@@ -389,6 +389,13 @@ bool write_all(const std::wstring& path, const std::string& text) {
 
 const wchar_t* payload_id() { return BLOX7_PAYLOAD_ID; }
 
+HMODULE system_library(const wchar_t* name) {
+  wchar_t dir[MAX_PATH];
+  const UINT n = GetSystemDirectoryW(dir, MAX_PATH);
+  if (n == 0 || n >= MAX_PATH) return nullptr;
+  return LoadLibraryExW((std::wstring(dir, n) + L"\\" + name).c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+}
+
 OsInfo os_info() {
   OsInfo info;
   using RtlGetNtVersionNumbers = void(WINAPI*)(DWORD*, DWORD*, DWORD*);
@@ -432,7 +439,7 @@ std::wstring install_runtime(const Paths& paths, const Progress& progress) {
   const DWORD cab_size = resource ? SizeofResource(nullptr, resource) : 0;
   if (!cab || !cab_size) return L"this Blox7.exe carries no runtime";
 
-  HMODULE cabinet = LoadLibraryW(L"cabinet.dll");
+  HMODULE cabinet = system_library(L"cabinet.dll");
   const auto create = reinterpret_cast<FdiCreate>(GetProcAddress(cabinet, "FDICreate"));
   const auto copy = reinterpret_cast<FdiCopy>(GetProcAddress(cabinet, "FDICopy"));
   const auto destroy = reinterpret_cast<FdiDestroy>(GetProcAddress(cabinet, "FDIDestroy"));

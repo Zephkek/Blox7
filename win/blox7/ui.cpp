@@ -1381,7 +1381,7 @@ void remove_flag() {
 
 bool run_file_dialog(OPENFILENAMEW& dialog, bool save) {
   using DialogFn = BOOL(WINAPI*)(LPOPENFILENAMEW);
-  static HMODULE comdlg = LoadLibraryW(L"comdlg32.dll");
+  static HMODULE comdlg = system_library(L"comdlg32.dll");
   const auto run = reinterpret_cast<DialogFn>(GetProcAddress(comdlg, save ? "GetSaveFileNameW" : "GetOpenFileNameW"));
   return run && run(&dialog);
 }
@@ -1713,7 +1713,7 @@ std::wstring encoder_label() {
 }
 
 std::wstring pick_folder(const std::wstring& start, const wchar_t* title) {
-  HMODULE ole = LoadLibraryW(L"ole32.dll");
+  HMODULE ole = system_library(L"ole32.dll");
   using InitFn = HRESULT(WINAPI*)(LPVOID, DWORD);
   using UninitFn = void(WINAPI*)();
   using CreateFn = HRESULT(WINAPI*)(REFCLSID, LPUNKNOWN, DWORD, REFIID, LPVOID*);
@@ -2565,8 +2565,8 @@ void open_settings(Tab tab) {
 }
 
 bool init_graphics() {
-  HMODULE d2d1 = LoadLibraryW(L"d2d1.dll");
-  HMODULE dwrite = LoadLibraryW(L"dwrite.dll");
+  HMODULE d2d1 = system_library(L"d2d1.dll");
+  HMODULE dwrite = system_library(L"dwrite.dll");
   using CreateD2D = HRESULT(WINAPI*)(D2D1_FACTORY_TYPE, REFIID, const D2D1_FACTORY_OPTIONS*, void**);
   using CreateDWrite = HRESULT(WINAPI*)(DWRITE_FACTORY_TYPE, REFIID, IUnknown**);
   auto create_d2d = d2d1 ? reinterpret_cast<CreateD2D>(GetProcAddress(d2d1, "D2D1CreateFactory")) : nullptr;
@@ -2646,7 +2646,7 @@ bool render_canvas(IWICImagingFactory* wic, Canvas& canvas, float scale, const s
 
 int render_ui(const std::wstring& dir) {
   if (!init_graphics()) return 1;
-  HMODULE ole = LoadLibraryW(L"ole32.dll");
+  HMODULE ole = system_library(L"ole32.dll");
   using CoInit = HRESULT(WINAPI*)(LPVOID, DWORD);
   using CoCreate = HRESULT(WINAPI*)(REFCLSID, LPUNKNOWN, DWORD, REFIID, LPVOID*);
   auto init = ole ? reinterpret_cast<CoInit>(GetProcAddress(ole, "CoInitializeEx")) : nullptr;

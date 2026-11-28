@@ -128,6 +128,7 @@ std::wstring check_icon(const std::wstring& file);
 Paths resolve_paths();
 OsInfo os_info();
 const wchar_t* payload_id();
+HMODULE system_library(const wchar_t* name);
 
 bool runtime_ready(const Paths& paths);
 std::wstring install_runtime(const Paths& paths, const Progress& progress);

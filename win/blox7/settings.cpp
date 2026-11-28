@@ -503,7 +503,7 @@ std::wstring short_gpu_name(std::wstring name) {
 }
 
 int windows_gpu_preference(const std::wstring& id) {
-  HMODULE dxgi = LoadLibraryW(L"dxgi.dll");
+  HMODULE dxgi = system_library(L"dxgi.dll");
   using CreateFactory = HRESULT(WINAPI*)(REFIID, void**);
   const auto create = dxgi ? reinterpret_cast<CreateFactory>(GetProcAddress(dxgi, "CreateDXGIFactory1")) : nullptr;
   IDXGIFactory6* factory = nullptr;
@@ -657,7 +657,7 @@ void release(T*& p) {
 
 std::wstring with_image(const std::wstring& file,
                         const std::function<std::wstring(IWICImagingFactory*, IWICBitmapDecoder*)>& use) {
-  HMODULE ole = LoadLibraryW(L"ole32.dll");
+  HMODULE ole = system_library(L"ole32.dll");
   using InitFn = HRESULT(WINAPI*)(LPVOID, DWORD);
   using UninitFn = void(WINAPI*)();
   using CreateFn = HRESULT(WINAPI*)(REFCLSID, LPUNKNOWN, DWORD, REFIID, LPVOID*);
@@ -1083,7 +1083,7 @@ void apply_launch_settings(const Paths& paths, bool vulkan_driver) {
     SetEnvironmentVariableW(L"BLOX7_WINDOW_ICON_FILE", widen(posix_path(icon + L".png")).c_str());
   if (s.aero_off && os_info().windows7()) {
     using EnableComposition = HRESULT(WINAPI*)(UINT);
-    HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+    HMODULE dwm = system_library(L"dwmapi.dll");
     const auto enable = dwm ? reinterpret_cast<EnableComposition>(GetProcAddress(dwm, "DwmEnableComposition")) : nullptr;
     if (enable) enable(0);
   }
@@ -1189,7 +1189,7 @@ std::wstring capture_folder(const Settings& s, bool videos) {
   static const GUID kPictures = {0x33E28130, 0x4E1E, 0x4676, {0x83, 0x5A, 0x98, 0x39, 0x5C, 0x3B, 0xC3, 0xBB}};
   static const GUID kVideos = {0x18989B1D, 0x99B5, 0x455B, {0x84, 0x1C, 0xAB, 0x7C, 0x74, 0xE4, 0xDD, 0xFC}};
   using FreeFn = void(WINAPI*)(LPVOID);
-  static const auto free_memory = reinterpret_cast<FreeFn>(GetProcAddress(LoadLibraryW(L"ole32.dll"), "CoTaskMemFree"));
+  static const auto free_memory = reinterpret_cast<FreeFn>(GetProcAddress(system_library(L"ole32.dll"), "CoTaskMemFree"));
   PWSTR known = nullptr;
   std::wstring folder;
   if (SUCCEEDED(SHGetKnownFolderPath(videos ? kVideos : kPictures, 0, nullptr, &known)) && known) folder = std::wstring(known) + L"\\Roblox";
@@ -1250,8 +1250,8 @@ std::wstring hardware_video_encoder() {
     static const GUID kNv12 = {0x3231564E, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71}};
     static const GUID kH264 = {0x34363248, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71}};
     static const GUID kFriendlyName = {0x314FFBAE, 0x5B41, 0x4C95, {0x9C, 0x19, 0x4E, 0x7D, 0x58, 0x6F, 0xAC, 0xE3}};
-    HMODULE mfplat = LoadLibraryW(L"mfplat.dll");
-    HMODULE ole = LoadLibraryW(L"ole32.dll");
+    HMODULE mfplat = system_library(L"mfplat.dll");
+    HMODULE ole = system_library(L"ole32.dll");
     using StartupFn = HRESULT(WINAPI*)(ULONG, DWORD);
     using ShutdownFn = HRESULT(WINAPI*)();
     using EnumFn = HRESULT(WINAPI*)(GUID, UINT32, const MFT_REGISTER_TYPE_INFO*, const MFT_REGISTER_TYPE_INFO*, IMFActivate***, UINT32*);
@@ -1439,7 +1439,7 @@ bool newer_than_windows7_drivers(UINT vendor, const LARGE_INTEGER& version) {
 
 std::vector<AdapterDriver> adapter_drivers() {
   std::vector<AdapterDriver> adapters;
-  HMODULE dxgi = LoadLibraryW(L"dxgi.dll");
+  HMODULE dxgi = system_library(L"dxgi.dll");
   using CreateFactory = HRESULT(WINAPI*)(REFIID, void**);
   const auto create = dxgi ? reinterpret_cast<CreateFactory>(GetProcAddress(dxgi, "CreateDXGIFactory1")) : nullptr;
   IDXGIFactory1* factory = nullptr;
