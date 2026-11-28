@@ -230,7 +230,7 @@ struct App {
   std::wstring version, backend, detail;
   bool vulkan_driver = true;
   std::vector<std::wstring> error_lines;
-  std::wstring wrong_date;
+  std::wstring wrong_date, unpack_error;
   bool gpu_too_old = false;
   DWORD exit_code = 0;
   bool details = false;
@@ -895,7 +895,7 @@ std::wstring headline() {
     case Stage::Unpacking: return L"Setting up Blox7";
     case Stage::Launching: return L"Starting Roblox";
     case Stage::Running: return L"Roblox is running";
-    case Stage::Failed: return L"Roblox didn't start";
+    case Stage::Failed: return g.unpack_error.empty() ? L"Roblox didn't start" : L"Couldn't set up Blox7";
     default: return g.version.empty() ? L"Ready to download Roblox" : L"Roblox " + g.version + L" is ready to play";
   }
 }
@@ -1004,6 +1004,7 @@ std::wstring status_line() {
     case Stage::Launching: return g.detail.empty() ? L"Waiting for Roblox's window..." : g.detail;
     case Stage::Running: return g.detail.empty() ? L"Close Roblox to come back here." : g.detail;
     case Stage::Failed:
+      if (!g.unpack_error.empty()) return g.unpack_error;
       if (!g.wrong_date.empty()) return L"Windows says it's " + g.wrong_date + L". Set the right date and try again.";
       if (g.gpu_too_old) return L"Update the graphics driver, Roblox needs a DirectX 10 card or newer.";
       if (nvidia_ended(g.exit_code)) return nvidia_ended_line();
@@ -1108,7 +1109,7 @@ void draw_main() {
   fill_rect(bar, ink(kFace));
   hline(0, w, bar.top, kSeparator);
   const float by = bar.top + kMargin;
-  if (g.stage == Stage::Failed) {
+  if (g.stage == Stage::Failed && g.unpack_error.empty()) {
     const int id = kDetailsButton;
     const float hv = hover(id);
     const D2D1_POINT_2F center = pt(kMargin + 9.5f, by + 11.5f);
@@ -2084,6 +2085,7 @@ bool child_has_window() {
 void launch() {
   if (!can_play()) return;
   g.wrong_date.clear();
+  g.unpack_error.clear();
   g.gpu_too_old = false;
   if (!runtime_ready(g.paths)) {
     start_unpack();
@@ -2461,8 +2463,9 @@ LRESULT handle(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
         refresh_info();
       } else {
         g.stage = Stage::Failed;
-        g.exit_code = 0;
-        g.error_lines = {*error};
+        g.unpack_error = *error + L".";
+        g.unpack_error[0] = static_cast<wchar_t>(towupper(g.unpack_error[0]));
+        g.details = false;
       }
       delete error;
       fit_main_window();
@@ -2690,6 +2693,7 @@ int render_ui(const std::wstring& dir) {
                {L"main-failed", Stage::Failed, true, kDetailsButton},
                {L"main-clock", Stage::Failed, false, 0},
                {L"main-old-gpu", Stage::Failed, false, 0},
+               {L"main-no-space", Stage::Failed, false, 0},
                {L"main-webview2-downloading", Stage::Ready, false, 0},
                {L"main-webview2-unpacking", Stage::Ready, false, 0},
                {L"main-webview2-ready", Stage::Ready, false, 0},
@@ -2725,6 +2729,9 @@ int render_ui(const std::wstring& dir) {
       g.exit_code = 1;
       g.wrong_date = wcscmp(shot.name, L"main-clock") == 0 ? L"1 January 2018" : L"";
       g.gpu_too_old = wcscmp(shot.name, L"main-old-gpu") == 0;
+      g.unpack_error = wcscmp(shot.name, L"main-no-space") == 0
+                           ? L"Not enough space on C:, unpacking needs 50 MB and 2 MB is free."
+                           : L"";
       g.webview2 = {};
       for (const auto& [name, status] : setups)
         if (wcscmp(shot.name, name) == 0) g.webview2 = status;
