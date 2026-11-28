@@ -52,5 +52,6 @@ if not (packed and os.path.exists(cab)):
     with open(stamp, 'w', encoding='ascii') as f:
         f.write(digest)
 with open(os.path.join(out, 'payload_id.h'), 'w', encoding='ascii', newline='\n') as f:
-    f.write(f'#pragma once\n#define BLOX7_PAYLOAD_ID L"{digest}"\n#define BLOX7_PAYLOAD_BYTES {total}ULL\n')
+    f.write(f'#pragma once\n#define BLOX7_PAYLOAD_ID L"{digest}"\n#define BLOX7_PAYLOAD_BYTES {total}ULL\n'
+            f'#define BLOX7_PAYLOAD_FILES {len(files) + 1}ULL\n')
 print(f'{len(files)} files, {total / 1048576:.1f} MB -> payload.cab {os.path.getsize(cab) / 1048576:.1f} MB, id {digest}')

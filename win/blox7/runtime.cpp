@@ -164,6 +164,7 @@ struct Stream {
   size_t size = 0;
   size_t pos = 0;
   HANDLE file = INVALID_HANDLE_VALUE;
+  std::wstring name;
 };
 
 struct Extraction {
@@ -174,7 +175,8 @@ struct Extraction {
   uint64_t written = 0;
   uint64_t reported = 0;
   const Progress* progress = nullptr;
-  std::wstring error;
+  std::wstring failed;
+  DWORD error = 0;
 };
 
 // fdi callbacks get no context, so a global. one at a time, as god intended
@@ -204,10 +206,14 @@ FNREAD(fdi_read) {
 
 FNWRITE(fdi_write) {
   auto* stream = reinterpret_cast<Stream*>(hf);
-  DWORD done = 0;
-  if (stream->file == INVALID_HANDLE_VALUE || !WriteFile(stream->file, pv, cb, &done, nullptr) || done != cb)
-    return static_cast<UINT>(-1);
   Extraction& x = *g_extraction;
+  DWORD done = 0;
+  const BOOL wrote = stream->file != INVALID_HANDLE_VALUE && WriteFile(stream->file, pv, cb, &done, nullptr);
+  if (!wrote || done != cb) {
+    x.failed = stream->name;
+    x.error = wrote ? ERROR_HANDLE_DISK_FULL : GetLastError();
+    return static_cast<UINT>(-1);
+  }
   x.written += cb;
   if (x.progress && *x.progress && x.total && x.written - x.reported >= (1u << 20)) {
     x.reported = x.written;
@@ -244,15 +250,17 @@ FNSEEK(fdi_seek) {
 FNFDINOTIFY(fdi_notify) {
   Extraction& x = *g_extraction;
   if (fdint == fdintCOPY_FILE) {
-    const std::wstring path = x.dir + L"\\" + widen(pfdin->psz1);
+    const std::wstring name = widen(pfdin->psz1), path = x.dir + L"\\" + name;
     make_dirs(parent_of(path));
     HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE) {
-      x.error = L"cannot write " + path;
+      x.failed = name;
+      x.error = GetLastError();
       return -1;
     }
     auto* stream = new Stream;
     stream->file = file;
+    stream->name = name;
     return reinterpret_cast<INT_PTR>(stream);
   }
   if (fdint == fdintCLOSE_FILE_INFO) {
@@ -281,6 +289,21 @@ std::wstring check_file_list(const std::wstring& dir) {
     ++checked;
   }
   return checked ? std::wstring() : L"the runtime has no file list";
+}
+
+std::wstring cannot_write(const Paths& paths, const std::wstring& name, DWORD error) {
+  if (error != ERROR_DISK_FULL && error != ERROR_HANDLE_DISK_FULL && error != ERROR_DISK_QUOTA_EXCEEDED)
+    return L"cannot write " + name + L" (error " + std::to_wstring(error) + L")";
+  wchar_t root[MAX_PATH] = {};
+  std::wstring drive = GetVolumePathNameW(paths.home.c_str(), root, MAX_PATH) ? root : L"the disk";
+  if (drive.size() > 2 && drive.back() == L'\\') drive.pop_back();
+  ULARGE_INTEGER available{};
+  GetDiskFreeSpaceExW(paths.home.c_str(), &available, nullptr, nullptr);
+  DWORD sectors = 0, bytes = 0, unused = 0, clusters = 0;
+  const uint64_t cluster = GetDiskFreeSpaceW(root, &sectors, &bytes, &unused, &clusters) ? uint64_t{sectors} * bytes : 0;
+  const uint64_t mb = 1 << 20, need = BLOX7_PAYLOAD_BYTES + BLOX7_PAYLOAD_FILES * cluster;
+  return L"not enough space on " + drive + L", unpacking needs " + std::to_wstring((need + mb - 1) / mb) + L" MB and " +
+         std::to_wstring(available.QuadPart / mb) + L" MB is free";
 }
 
 // we used to have another name. moving day, once, so nobody gets signed out
@@ -436,8 +459,8 @@ std::wstring install_runtime(const Paths& paths, const Progress& progress) {
   g_extraction = nullptr;
   if (!copied) {
     remove_tree(partial);
-    return x.error.empty() ? L"the runtime could not be unpacked (cabinet error " + std::to_wstring(erf.erfOper) + L")"
-                           : x.error;
+    return x.failed.empty() ? L"the runtime could not be unpacked (cabinet error " + std::to_wstring(erf.erfOper) + L")"
+                            : cannot_write(paths, x.failed, x.error);
   }
   std::wstring problem = check_file_list(partial);
   if (problem.empty()) {
