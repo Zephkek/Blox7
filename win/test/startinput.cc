@@ -122,7 +122,7 @@ void RealBytes() {
   Mutated(0x50, 0x7c, false, "branch that is not je or jne");
   Mutated(0x54, 0x28, false, "gamepad store to another field");
   Mutated(0x58, 0x0d, false, "gamepad store of another value");
-  Mutated(kTouch748 + 6, 0x04, false, "touch start already on mouse");
+  Mutated(kTouch748 + 6, 0x03, false, "touch start already on mouse");
   Mutated(kTouch748 + 7, 0x01, false, "touch value wider than a byte");
   Mutated(0x50, 0x74, true, "either branch polarity");
   Mutated(0x4f, 0x05, true, "the compare before the branch does not matter");
@@ -330,12 +330,12 @@ void Images(const std::string& dir) {
     const char* what;
   };
   const Case cases[] = {
-      {Damage::kNone, 4, true, "image: patched and cached under its build id"},
+      {Damage::kNone, 3, true, "image: patched and cached under its build id"},
       {Damage::kMagic, 7, false, "image without elf magic: left alone"},
       {Damage::kMachine, 7, false, "image for another machine: left alone"},
-      {Damage::kNoNote, 4, false, "image without a build id: patched, nothing cached"},
-      {Damage::kNoteOutside, 4, false, "build id note outside the loaded image: not read"},
-      {Damage::kHugeNote, 4, false, "build id note with a huge name size: not read"},
+      {Damage::kNoNote, 3, false, "image without a build id: patched, nothing cached"},
+      {Damage::kNoteOutside, 3, false, "build id note outside the loaded image: not read"},
+      {Damage::kHugeNote, 3, false, "build id note with a huge name size: not read"},
       {Damage::kTwoSites, 7, true, "image with two touch starts: left alone, cached as none"},
   };
   for (const Case& c : cases) {
@@ -473,12 +473,12 @@ void Cache(const std::string& library, std::uintptr_t rva, const std::string& di
   std::filesystem::remove_all(folder, ignored);
   double scan = 0;
   double cached = 0;
-  Expect(Start(library, cache, rva, &scan) == 4 && ReadText(cache) == good,
+  Expect(Start(library, cache, rva, &scan) == 3 && ReadText(cache) == good,
          "first start scans, writes the cache and starts games on mouse");
   Expect(FileByte(library, rva + 6) == 7, "the library file keeps its touch start");
 
   WriteText(cache, "1 " + id + " " + Hex(rva) + " kept\n");
-  Expect(Start(library, cache, rva, &cached) == 4 && ReadText(cache) == "1 " + id + " " + Hex(rva) + " kept\n",
+  Expect(Start(library, cache, rva, &cached) == 3 && ReadText(cache) == "1 " + id + " " + Hex(rva) + " kept\n",
          "cached start does not scan");
   std::printf("      scan %.1f ms, cached start %.2f ms\n", scan, cached);
 
@@ -495,7 +495,7 @@ void Cache(const std::string& library, std::uintptr_t rva, const std::string& di
     WriteText(cache, text);
     std::string name = text;
     if (!name.empty() && name.back() == '\n') name.pop_back();
-    Expect(Start(library, cache, rva, nullptr) == 4 && ReadText(cache) == good,
+    Expect(Start(library, cache, rva, nullptr) == 3 && ReadText(cache) == good,
            "stale cache \"" + name + "\" is scanned again");
   }
   std::filesystem::remove_all(folder, ignored);

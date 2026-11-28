@@ -18,7 +18,7 @@ namespace {
 constexpr std::size_t kReach = 0x100;
 constexpr std::size_t kStoreSize = 10;
 constexpr std::uint8_t kRexB = 0x41;
-constexpr std::uint32_t kMouseMovement = 4;
+constexpr std::uint32_t kMouseWheel = 3;
 constexpr std::uint32_t kTouch = 7;
 constexpr std::uint32_t kGamepad1 = 12;
 constexpr char kCacheVersion[] = "1";
@@ -201,14 +201,14 @@ void WriteCache(const std::filesystem::path& file, const std::string& build_id,
   }
 }
 
-bool WriteMouseMovement(std::uint8_t* value) {
+bool WriteMouseWheel(std::uint8_t* value) {
   const auto page_size = static_cast<std::uintptr_t>(sysconf(_SC_PAGESIZE));
   void* page = reinterpret_cast<void*>(reinterpret_cast<std::uintptr_t>(value) &
                                        ~(page_size - 1));
   if (mprotect(page, page_size, PROT_READ | PROT_WRITE) != 0) {
     return false;
   }
-  *value = kMouseMovement;
+  *value = kMouseWheel;
   __builtin___clear_cache(reinterpret_cast<char*>(value),
                           reinterpret_cast<char*>(value + 1));
   return mprotect(page, page_size, PROT_READ | PROT_EXEC) == 0;
@@ -304,7 +304,7 @@ void StartGamesOnMouse(std::uintptr_t base,
   }
   const auto rva = static_cast<std::size_t>(text->p_vaddr + *at);
   const std::optional<Store> touch = StoreAt(code, size, *at);
-  if (!touch || !WriteMouseMovement(code + touch->value_at)) {
+  if (!touch || !WriteMouseWheel(code + touch->value_at)) {
     std::fprintf(stderr,
                  "  [input] games start with touch input, +0x%zx cannot be "
                  "written\n",
