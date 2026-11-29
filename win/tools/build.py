@@ -363,11 +363,12 @@ def build_bridges():
     etc_objects = []
     for cc in (os.path.join(bridge, 'gles_etc.cc'), os.path.join(root, 'src', 'graphics', 'etc2_decoder.cc')):
         obj = os.path.join(objdir, os.path.basename(cc) + '.o')
-        subprocess.check_call([CLANGXX, '--target=x86_64-linux-android28', '-std=c++17', '-O3', '-Wall', '-Wextra', '-fPIC', '-c',
-                               f'-I{root}/include', '-o', obj, cc])
+        subprocess.check_call([CLANGXX, '--target=x86_64-linux-android28', '-std=c++17', '-O3', '-fvisibility=hidden', '-Wall',
+                               '-Wextra', '-fPIC', '-c', f'-I{root}/include', '-o', obj, cc])
         etc_objects.append(obj)
     for soname, sources in (('libGLESv2.so.2', ['gen/gles_bridge.c', 'gles_manual.c'] + etc_objects + ['-lc++_static',
-                                                                                                    '-lc++abi']),
+                                                                                                    '-lc++abi',
+                                                                                                    '-Wl,--exclude-libs,ALL']),
                             ('libSDL3.so', ['gen/sdl3_bridge.c', 'sdl3_manual.c', 'gen/vulkan_bridge.c', 'vulkan_manual.c',
                                             gles]),
                             ('libSDL3_ttf.so', ['gen/ttf_bridge.c', 'ttf_manual.c', '-lSDL3'])):
