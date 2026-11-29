@@ -199,6 +199,8 @@ static long append_tail(WCHAR* out, size_t pos, size_t cap, const char* tail) {
   return static_cast<long>(pos);
 }
 
+static volatile int g_sys_on_disk = 0;
+
 static long to_win32(const char* abs, WCHAR* out, size_t cap) {
   if (strncmp(abs, "/mnt/", 5) == 0 && ((abs[5] | 0x20) >= 'a' && (abs[5] | 0x20) <= 'z') && (abs[6] == 0 || abs[6] == '/')) {
     static const WCHAR kPrefix[] = {'\\', '\\', '?', '\\'};
@@ -607,6 +609,17 @@ bool is_dev_or_proc(const char* abs) {
          strcmp(abs, "/proc") == 0 || strcmp(abs, "/sys") == 0;
 }
 
+bool missing_sys_node(const char* abs) {
+  if (strncmp(abs, "/sys/", 5) != 0 && strcmp(abs, "/sys") != 0) return false;
+  int state = g_sys_on_disk;
+  if (state == 0) {
+    WCHAR win[W32_PATH_MAX];
+    state = to_win32("/sys", win, W32_PATH_MAX) == 0 && w32.GetFileAttributesW(win) != INVALID_FILE_ATTRIBUTES ? 2 : 1;
+    g_sys_on_disk = state;
+  }
+  return state == 1;
+}
+
 void proc_stat(W32ProcNode node, const char* abs, struct stat* st) {
   memset(st, 0, sizeof(*st));
   st->st_dev = strncmp(abs, "/sys", 4) == 0 ? makedev(0, 20) : makedev(0, 21);
@@ -634,6 +647,7 @@ long openat_impl(long dirfd, long path_l, long flags_l, long mode) {
     bool handled;
     r = open_special(abs, flags, &handled);
     if (handled) return r;
+    if (missing_sys_node(abs)) return -ENOENT;
   }
   WCHAR win[W32_PATH_MAX];
   r = to_win32(abs, win, W32_PATH_MAX);
@@ -1160,6 +1174,7 @@ long newfstatat_impl(long dirfd, long path_l, long st_l, long flags) {
       proc_stat(node, abs, st);
       return 0;
     }
+    if (missing_sys_node(abs)) return -ENOENT;
   }
   WCHAR win[W32_PATH_MAX];
   r = to_win32(abs, win, W32_PATH_MAX);
@@ -1575,6 +1590,7 @@ long sys_mkdirat(long dirfd, long path, long, long, long, long) {
   long r = w32_path(static_cast<int>(dirfd), reinterpret_cast<const char*>(path), win, W32_PATH_MAX);
   if (r < 0) return r;
   if (!w32.CreateDirectoryW(win, nullptr)) return w32_fail();
+  g_sys_on_disk = 0;
   return 0;
 }
 
@@ -1626,6 +1642,7 @@ long sys_renameat2(long olddir, long oldpath, long newdir, long newpath, long fl
     if (unlock) w32.SetFileAttributesW(to, ta);
     return err;
   }
+  g_sys_on_disk = 0;
   return 0;
 }
 
