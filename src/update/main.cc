@@ -2,6 +2,7 @@
 
 #include <array>
 #include <charconv>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
@@ -19,6 +20,9 @@
 #include "update/payload_store.h"
 #include "update/update_coordinator.h"
 #include "update/zip_archive.h"
+
+extern "C" void* __w32_pe_open(const char* utf8_path);
+extern "C" void* __w32_pe_symbol(void* module, const char* name);
 
 #ifndef BLOX7_DEFAULT_COMPATIBILITY_MANIFEST
 #define BLOX7_DEFAULT_COMPATIBILITY_MANIFEST \
@@ -195,6 +199,20 @@ void Usage(std::ostream& output) {
 }
 
 }  // namespace
+
+static void RunInBackground() {
+  constexpr std::uint32_t kProcessModeBackgroundBegin = 0x00100000;
+  using SetPriorityClassFn = int(__attribute__((ms_abi)) *)(void*, std::uint32_t);
+  void* kernel32 = __w32_pe_open("kernel32.dll");
+  const auto set_priority_class =
+      kernel32 != nullptr ? reinterpret_cast<SetPriorityClassFn>(
+                                __w32_pe_symbol(kernel32, "SetPriorityClass"))
+                          : nullptr;
+  if (set_priority_class != nullptr) {
+    set_priority_class(reinterpret_cast<void*>(static_cast<std::intptr_t>(-1)),
+                       kProcessModeBackgroundBegin);
+  }
+}
 
 int main(int argc, char** argv) {
   if (argc < 2) {
@@ -380,6 +398,9 @@ int main(int argc, char** argv) {
   if (request.force_run_latest) {
     std::cerr << "[native-updater] WARNING: latest Roblox will run once without "
                  "approval and will not become the active payload\n";
+  }
+  if (request.download_only) {
+    RunInBackground();
   }
   const blox7::update::UpdateResult updated =
       blox7::update::RunUpdate(paths, request);
