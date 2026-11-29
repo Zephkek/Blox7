@@ -2454,38 +2454,16 @@ jobject BuildDeviceParams(JNIEnv* env) {
   return params;
 }
 
-jobject BuildAppBridgeInitParams(JNIEnv* env, jstring client_settings,
-                                 jstring fast_flags, jstring app_params,
-                                 jstring asset_path, bool is_headless) {
+jobject BuildAppBridgeInitParams(JNIEnv* env, bool is_headless) {
   jobject params =
       NewObject(env, "com/roblox/engine/jni/autovalue/InitParams");
   if (!params) {
     return nullptr;
   }
-
-  jobject activity = NewObject(env, "com/roblox/client/RobloxActivity");
-  jobject context = NewObject(env, "android/content/Context");
-  jobject asset_manager = NewObject(env, "android/content/res/AssetManager");
-  jobject resources = NewObject(env, "android/content/res/Resources");
-  jobject class_loader = NewObject(env, "java/lang/ClassLoader");
-  jobject package_manager = NewObject(env, "android/content/pm/PackageManager");
-  jobject window = NewObject(env, "android/view/Window");
-  jobject display = NewObject(env, "android/view/Display");
   jobject surface = NewObject(env, "android/view/Surface");
-  jobject platform_params = BuildPlatformParams(env, surface, is_headless);
-  jobject device_params = BuildDeviceParams(env);
-  jobject surface_holder = NewObject(env, "android/view/SurfaceHolder");
-  jobject view = NewObject(env, "android/view/View");
-
   SetObjectField(env, params, "platformParams",
                  "Lcom/roblox/engine/jni/model/PlatformParams;",
-                 platform_params);
-  jobject start_game_device_params =
-      IsEnabled("BLOX7_START_GAME_DEVICE_PARAMS_NON_NULL") ? device_params
-                                                             : nullptr;
-  SetObjectField(env, params, "deviceParams",
-                 "Lcom/roblox/engine/jni/model/DeviceParams;",
-                 start_game_device_params);
+                 BuildPlatformParams(env, surface, is_headless));
   SetStringField(env, params, "baseURL", "https://www.roblox.com");
   const std::string user_agent = GetEnvString(
       "BLOX7_USER_AGENT", "Roblox/unknown (Linux; Android 16; SM-S908B)");
@@ -2494,73 +2472,6 @@ jobject BuildAppBridgeInitParams(JNIEnv* env, jstring client_settings,
   SetBooleanField(env, params, "isPotato", JNI_FALSE);
   SetBooleanField(env, params, "isVrDevice", JNI_FALSE);
   SetStringField(env, params, "buildVariant", "googleProdRelease");
-  SetObjectField(env, params, "vrContext", "Landroid/app/Activity;",
-                 activity);
-
-  SetObjectField(env, params, "activity", "Lcom/roblox/client/RobloxActivity;",
-                 activity);
-  SetObjectField(env, params, "robloxActivity",
-                 "Lcom/roblox/client/RobloxActivity;", activity);
-  SetObjectField(env, params, "mainActivity",
-                 "Lcom/roblox/client/RobloxActivity;", activity);
-  SetObjectField(env, params, "context", "Landroid/content/Context;", context);
-  SetObjectField(env, params, "applicationContext",
-                 "Landroid/content/Context;", context);
-  SetObjectField(env, params, "assetManager",
-                 "Landroid/content/res/AssetManager;", asset_manager);
-  SetObjectField(env, params, "assets",
-                 "Landroid/content/res/AssetManager;", asset_manager);
-  SetObjectField(env, params, "resources",
-                 "Landroid/content/res/Resources;", resources);
-  SetObjectField(env, params, "classLoader", "Ljava/lang/ClassLoader;",
-                 class_loader);
-  SetObjectField(env, params, "packageManager",
-                 "Landroid/content/pm/PackageManager;", package_manager);
-  SetObjectField(env, params, "window", "Landroid/view/Window;", window);
-  SetObjectField(env, params, "display", "Landroid/view/Display;", display);
-  SetObjectField(env, params, "surface", "Landroid/view/Surface;", surface);
-  SetObjectField(env, params, "surfaceHolder", "Landroid/view/SurfaceHolder;",
-                 surface_holder);
-  SetObjectField(env, params, "view", "Landroid/view/View;", view);
-  SetObjectField(env, params, "decorView", "Landroid/view/View;", view);
-  SetObjectField(env, params, "rootView", "Landroid/view/View;", view);
-
-  SetObjectField(env, params, "clientSettingsJson", "Ljava/lang/String;",
-                 client_settings);
-  SetObjectField(env, params, "clientSettings", "Ljava/lang/String;",
-                 client_settings);
-  SetObjectField(env, params, "fastFlagsJson", "Ljava/lang/String;",
-                 fast_flags);
-  SetObjectField(env, params, "fastFlags", "Ljava/lang/String;", fast_flags);
-  SetObjectField(env, params, "appParamsJson", "Ljava/lang/String;",
-                 app_params);
-  SetObjectField(env, params, "appParams", "Ljava/lang/String;", app_params);
-  SetObjectField(env, params, "launchParams", "Ljava/lang/String;",
-                 app_params);
-  SetObjectField(env, params, "assetPath", "Ljava/lang/String;", asset_path);
-
-  SetStringField(env, params, "packageName", "com.roblox.client");
-  SetStringField(env, params, "platformName", "Android");
-  const std::string init_app_version =
-      GetEnvString("BLOX7_ROBLOX_VERSION", "unknown");
-  SetStringField(env, params, "appVersion", init_app_version.c_str());
-  const std::string init_device_name =
-      GetEnvString("BLOX7_DEVICE_NAME", "Blox7 Headless");
-  SetStringField(env, params, "deviceName", init_device_name.c_str());
-  SetStringField(env, params, "locale", "en_us");
-  SetRobloxServiceUrlFields(env, params);
-
-  const blox7::runtime::DisplaySize init_display = HostDisplaySize();
-  SetIntField(env, params, "screenWidth", init_display.width);
-  SetIntField(env, params, "screenHeight", init_display.height);
-  SetIntField(env, params, "densityDpi", 160);
-  SetIntField(env, params, "sdkVersion", 33);
-  jboolean headless = is_headless ? JNI_TRUE : JNI_FALSE;
-  SetBooleanField(env, params, "headless", headless);
-  SetBooleanField(env, params, "isHeadless", headless);
-  SetBooleanField(env, params, "isFirstInstall", JNI_FALSE);
-  SetBooleanField(env, params, "isLowMemoryDevice", JNI_FALSE);
-
   return params;
 }
 
@@ -3466,8 +3377,6 @@ void* EngineStartupThread(void* arg) {
   jstring client_settings_group =
       NewStringFromEnvDefault(env, "BLOX7_CLIENT_SETTINGS_GROUP",
                               "GoogleAndroidApp");
-  jstring fast_flags =
-      NewStringFromEnvDefault(env, "BLOX7_FAST_FLAGS_JSON", "{}");
   const bool is_headless = IsHeadlessMode();
   const char* launch_mode = std::getenv("BLOX7_LAUNCH_MODE");
   const char* default_launch_mode = is_headless ? "headless" : "normal";
@@ -3786,8 +3695,7 @@ void* EngineStartupThread(void* arg) {
     }
     std::cout << "  [engine] nativeAppBridgeSetInitParams\n" << std::flush;
     jobject init_params =
-        BuildAppBridgeInitParams(env, client_settings, fast_flags, app_params,
-                                 asset_path, is_headless);
+        BuildAppBridgeInitParams(env, is_headless);
     context->native_set_init_params(env, startup_activity_class, init_params);
     std::cout << "  [engine] nativeAppBridgeSetInitParams returned\n"
               << std::flush;
@@ -3863,8 +3771,7 @@ void* EngineStartupThread(void* arg) {
     std::cout << "  [engine] nativeAppBridgeV2InitWithParams\n" << std::flush;
     if (context->call_real_init_with_params) {
       jobject init_params =
-          BuildAppBridgeInitParams(env, client_settings, fast_flags, app_params,
-                                   asset_path, app_bridge_init_headless);
+          BuildAppBridgeInitParams(env, app_bridge_init_headless);
       if (sigsetjmp(g_init_with_params_jmp_buf, 1) == 0) {
         g_init_with_params_recovery_in_progress = 1;
         context->native_init_with_params(env, native_gl_class, init_params);

@@ -746,19 +746,6 @@ int main(int argc, char* argv[]) {
     }
     std::cout << "  [runtime] HttpClient compatibility mode enabled: "
                  "generic LuaApp retry and RuntimeMutexRv disabled\n";
-    std::string fast_flags_overrides;
-    if (!blox7::runtime::MergeCrashReportFastFlagsOverrides(
-            environment.GetOr("BLOX7_FAST_FLAGS_JSON", "{}"),
-            &fast_flags_overrides, &command_line_error)) {
-      std::cerr << "[FATAL] Cannot apply crash-report fast-flags policy: "
-                << command_line_error << '\n';
-      return EXIT_FAILURE;
-    }
-    if (setenv("BLOX7_FAST_FLAGS_JSON", fast_flags_overrides.c_str(), 1) !=
-        0) {
-      std::cerr << "[FATAL] Cannot export crash-report fast-flags policy\n";
-      return EXIT_FAILURE;
-    }
     std::cout << "  [runtime] Roblox crash-report uploads disabled by "
                  "mandatory policy\n";
     const auto physics_worker_mode =

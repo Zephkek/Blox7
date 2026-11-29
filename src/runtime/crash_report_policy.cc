@@ -95,23 +95,6 @@ constexpr ClientSetting kCrashReportSettings[] = {
     {"FIntIsolatedAdsBacktraceAnrUploadPercent", "0"},
 };
 
-bool HasPrefix(std::string_view value, std::string_view prefix) {
-  return value.size() >= prefix.size() &&
-         value.substr(0, prefix.size()) == prefix;
-}
-
-bool IsFastVariable(std::string_view name) {
-  constexpr std::string_view kPrefixes[] = {
-      "DFFlag", "DFInt", "DFString", "FFlag", "FInt", "FString",
-  };
-  for (const std::string_view prefix : kPrefixes) {
-    if (HasPrefix(name, prefix)) {
-      return true;
-    }
-  }
-  return false;
-}
-
 bool ParseOverrideObject(std::string_view base_json, std::string_view label,
                          nlohmann::json* overrides, std::string* error) {
   *overrides = nlohmann::json::parse(base_json.empty() ? "{}" : base_json,
@@ -145,30 +128,6 @@ bool MergeCrashReportClientSettingsOverrides(std::string_view base_json,
 
   for (const ClientSetting& setting : kCrashReportSettings) {
     overrides[std::string(setting.name)] = std::string(setting.value);
-  }
-  *merged_json = overrides.dump();
-  return true;
-}
-
-bool MergeCrashReportFastFlagsOverrides(std::string_view base_json,
-                                        std::string* merged_json,
-                                        std::string* error) {
-  if (merged_json == nullptr) {
-    if (error != nullptr) {
-      *error = "crash-report fast-flags output is required";
-    }
-    return false;
-  }
-
-  nlohmann::json overrides;
-  if (!ParseOverrideObject(base_json, "fast-flags overrides", &overrides,
-                           error)) {
-    return false;
-  }
-  for (const ClientSetting& setting : kCrashReportSettings) {
-    if (IsFastVariable(setting.name)) {
-      overrides[std::string(setting.name)] = std::string(setting.value);
-    }
   }
   *merged_json = overrides.dump();
   return true;
