@@ -238,33 +238,12 @@ bool MergePerformanceClientSettingsOverrides(const PerformancePolicy& policy,
     const std::string workers = std::to_string(render_worker_count);
     const std::string occlusion_workers =
         std::to_string(std::max(1, render_worker_count / 2));
-    const char* custom_quality = std::getenv("BLOX7_GRAPHICS_QUALITY");
-    const std::string quality_str =
-        (custom_quality != nullptr && custom_quality[0] != '\0')
-            ? custom_quality
-            : "auto";
-
-    const std::array<ClientSetting, 8> pacing_settings = {{
+    const std::array<ClientSetting, 2> pacing_settings = {{
         {"FIntSmoothClusterTaskQueueMaxParallelTasks", workers},
         {"FIntOcclusionWorkerThreadCount", occlusion_workers},
-        {"FFlagVulkanCompressedTextureAliasing", "True"},
-        {"FFlagLuauStartupGcSuppression", "False"},
-        {"FIntLuauGcGoalCore", "120"},
-        {"FIntTaskSchedulerMaxTempArenaSizeBytes", "16777216"},
-        {"FIntAudioMetadataCacheSizeKB", "2048"},
-        {"FIntDefaultAudioDecodeBufferSizeMs", "50"},
     }};
     if (!apply_settings(pacing_settings)) {
       return false;
-    }
-    // the memory savers trade picture for ram, high quality keeps the picture
-    if (quality_str != "high") {
-      const std::array<ClientSetting, 1> memory_saver_settings = {{
-          {"FIntRenderTextureCompositorBudget", "32"},
-      }};
-      if (!apply_settings(memory_saver_settings)) {
-        return false;
-      }
     }
   }
   *merged_json = overrides.dump();

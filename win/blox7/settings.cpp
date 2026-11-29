@@ -1041,9 +1041,6 @@ void apply_launch_settings(const Paths& paths, bool vulkan_driver) {
   else if (s.gpu.rfind(L"8086:", 0) == 0) driver = L"*igvk*";
   else if (s.gpu.rfind(L"1002:", 0) == 0) driver = L"*amd*";
   SetEnvironmentVariableW(L"VK_LOADER_DRIVERS_SELECT", driver);
-  if (s.quality == L"high" || s.quality == L"superhq") SetEnvironmentVariableW(L"BLOX7_GRAPHICS_QUALITY", L"high");
-  else if (s.quality == L"performance") SetEnvironmentVariableW(L"BLOX7_GRAPHICS_QUALITY", L"1");
-  else SetEnvironmentVariableW(L"BLOX7_GRAPHICS_QUALITY", nullptr);
   SetEnvironmentVariableW(L"BLOX7_FULLSCREEN_REFRESH",
                           s.refresh_rate > 0 ? std::to_wstring(s.refresh_rate).c_str() : nullptr);
   const Phone* phone = find_phone(s.device);

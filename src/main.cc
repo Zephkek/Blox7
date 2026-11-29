@@ -678,11 +678,6 @@ int main(int argc, char* argv[]) {
       std::cout << "  [runtime] loaded " << fflags.count
                 << " FFlag overrides from " << fflags_path << '\n';
     }
-    if (const char* quality = std::getenv("BLOX7_GRAPHICS_QUALITY")) {
-      std::cout << "  [runtime] graphics quality=" << quality
-                << (std::string_view(quality) == "high" ? " (memory savers off)" : "")
-                << '\n';
-    }
     blox7::runtime::FrameRatePolicy frame_rate =
         runtime_config.config.frame_rate();
     const std::optional<int> roblox_cap =
