@@ -986,6 +986,7 @@ bool Init(int width, int height, const char* title) {
   SDL_SetHint(SDL_HINT_IME_IMPLEMENTED_UI, "composition");
   // sdl eats the activation click and skips clipping until that button comes back up
   SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
+  SDL_SetHint(SDL_HINT_AUTO_UPDATE_JOYSTICKS, "0");
 
   g_state.state_persistence_active =
       !g_window_state_path.empty() && !WindowStatePersistenceSuppressed();
@@ -2349,11 +2350,10 @@ bool PumpEvents() {
   };
 
   SDL_Event event;
-  bool pump_os_events = true;
-  pump_os_events = !g_in_live_resize_tick;
-  if (pump_os_events) {
+  if (!g_in_live_resize_tick) {
     SDL_PumpEvents();
   }
+  SDL_UpdateJoysticks();
   while (SDL_PeepEvents(&event, 1, SDL_GETEVENT, SDL_EVENT_FIRST,
                         SDL_EVENT_LAST) > 0) {
     if (event.type != SDL_EVENT_MOUSE_MOTION) {
