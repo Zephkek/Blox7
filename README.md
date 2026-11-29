@@ -36,7 +36,7 @@ window. It needs 64-bit Windows 7 SP1 or newer and a Vulkan or OpenGL driver.
 Run `Studio7.exe` and press Install. It downloads Roblox Studio (about 570 MB). It needs 64-bit Windows 7 SP1, 8 or 8.1.
 Windows 10 and 11 don't need it.
 
-Both need the WebView2 Runtime for the sign-in page. Windows 7, 8 and 8.1 stop at WebView2 109.
+Both need the WebView2 Runtime for the sign-in page. On Windows 7, 8 and 8.1 they set up WebView2 109 by themselves.
 
 ## The launchers
 
