@@ -50,8 +50,9 @@ struct W32_MEMORYSTATUSEX {
   DWORD length, load;
   uint64_t total_phys, avail_phys, total_page, avail_page, total_virtual, avail_virtual, avail_ext;
 };
-struct W32_PROCESS_MEMORY_COUNTERS {
-  DWORD cb, page_fault_count;
+struct W32_VM_COUNTERS {
+  size_t peak_virtual_size, virtual_size;
+  DWORD page_fault_count;
   size_t peak_working_set, working_set, quota_peak_paged_pool, quota_paged_pool, quota_peak_nonpaged_pool,
       quota_nonpaged_pool, pagefile_usage, peak_pagefile_usage;
 };

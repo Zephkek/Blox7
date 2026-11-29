@@ -91,23 +91,12 @@ Times process_times() {
 }
 
 
-W32_PROCESS_MEMORY_COUNTERS memory_counters() {
-  W32_PROCESS_MEMORY_COUNTERS pmc{};
-  pmc.cb = sizeof pmc;
-  w32.K32GetProcessMemoryInfo(w32.GetCurrentProcess(), &pmc, sizeof pmc);
-  return pmc;
-}
-
-uint64_t virtual_size() {
-  struct {
-    size_t peak_virtual_size, virtual_size;
-    unsigned long page_fault_count;
-    size_t rest[8];
-  } counters{};
-  if (w32.NtQueryInformationProcess(w32.GetCurrentProcess(), 3 /* ProcessVmCounters */, &counters, sizeof counters,
-                                    nullptr) < 0)
-    return memory_counters().pagefile_usage;
-  return counters.virtual_size;
+W32_VM_COUNTERS vm_counters() {
+  constexpr unsigned kProcessVmCounters = 3;
+  W32_VM_COUNTERS counters{};
+  if (w32.NtQueryInformationProcess(w32.GetCurrentProcess(), kProcessVmCounters, &counters, sizeof counters, nullptr) < 0)
+    return {};
+  return counters;
 }
 
 int current_umask() {
@@ -297,8 +286,8 @@ void cmdline(Text& t) {
 }
 
 void status(Text& t) {
-  const W32_PROCESS_MEMORY_COUNTERS pmc = memory_counters();
-  const uint64_t vsize = virtual_size();
+  const W32_VM_COUNTERS pmc = vm_counters();
+  const uint64_t vsize = pmc.virtual_size;
   const Code code = code_ranges();
   uint64_t blocked, ignored, caught;
   w32_signal_masks(&blocked, &ignored, &caught);
@@ -334,15 +323,15 @@ void status(Text& t) {
 
 void statm(Text& t) {
   // in pages: size resident shared text lib data dt
-  const W32_PROCESS_MEMORY_COUNTERS pmc = memory_counters();
+  const W32_VM_COUNTERS pmc = vm_counters();
   const Code code = code_ranges();
-  t.add("%llu %llu 0 %llu 0 %llu 0\n", static_cast<unsigned long long>(virtual_size() / 4096),
+  t.add("%llu %llu 0 %llu 0 %llu 0\n", static_cast<unsigned long long>(pmc.virtual_size / 4096),
         static_cast<unsigned long long>(pmc.working_set / 4096), static_cast<unsigned long long>((code.end - code.start) / 4096),
         static_cast<unsigned long long>(pmc.pagefile_usage / 4096));
 }
 
 void proc_stat(Text& t) {
-  const W32_PROCESS_MEMORY_COUNTERS pmc = memory_counters();
+  const W32_VM_COUNTERS pmc = vm_counters();
   const Times times = process_times();
   const Code code = code_ranges();
   uint64_t blocked, ignored, caught;
@@ -352,7 +341,7 @@ void proc_stat(Text& t) {
         "%llu %llu %llu 0 0 0 %llu %llu %llu 0 0 0 17 %lu 0 0 0 0 0 0 0 0 0 0 0 0 0\n",
         p, w32_process_comm(), p, p, static_cast<unsigned long>(pmc.page_fault_count), static_cast<unsigned long long>(times.user_ticks),
         static_cast<unsigned long long>(times.system_ticks), thread_count(), static_cast<unsigned long long>(times.start_ticks),
-        static_cast<unsigned long long>(virtual_size()), static_cast<unsigned long long>(pmc.working_set / 4096),
+        static_cast<unsigned long long>(pmc.virtual_size), static_cast<unsigned long long>(pmc.working_set / 4096),
         static_cast<unsigned long long>(code.start), static_cast<unsigned long long>(code.end),
         static_cast<unsigned long long>(w32_boot->stack_high), static_cast<unsigned long long>(blocked),
         static_cast<unsigned long long>(ignored), static_cast<unsigned long long>(caught),
