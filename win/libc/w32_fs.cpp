@@ -301,8 +301,8 @@ static long read_link_file(const WCHAR* win, char* out, size_t cap) {
   return w32_utf16_to_utf8(text, out, cap) < 0 ? -ENAMETOOLONG : 0;
 }
 
-static long read_link(const WCHAR* win, char* out, size_t cap) {
-  if (may_be_link_file(w32.GetFileAttributesW(win))) return read_link_file(win, out, cap);
+static long read_link(const WCHAR* win, DWORD attrs, char* out, size_t cap) {
+  if (may_be_link_file(attrs)) return read_link_file(win, out, cap);
   HANDLE h = w32.CreateFileW(win, 0, FILE_SHARE_ALL, nullptr, OPEN_EXISTING,
                              FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
   if (h == INVALID_HANDLE_VALUE) return w32_fail();
@@ -387,7 +387,7 @@ static long make_junction(const WCHAR* link_w, const WCHAR* target_w) {
 static bool is_link(const WCHAR* win, DWORD attrs) {
   if (attrs == INVALID_FILE_ATTRIBUTES || !(attrs & FILE_ATTRIBUTE_REPARSE_POINT || may_be_link_file(attrs))) return false;
   char target[W32_PATH_MAX];
-  return read_link(win, target, sizeof target) == 0;
+  return read_link(win, attrs, target, sizeof target) == 0;
 }
 
 static long make_link_file(const WCHAR* link_w, const char* target) {
@@ -660,10 +660,7 @@ long openat_impl(long dirfd, long path_l, long flags_l, long mode) {
     return install_new(f, flags & O_CLOEXEC);
   }
   if (flags & O_DIRECTORY) return exists ? -ENOTDIR : -ENOENT;
-  if (!exists && !(flags & O_CREAT)) {
-    DWORD err = w32.GetLastError();
-    return err == W32_ERROR_PATH_NOT_FOUND ? -ENOENT : -w32_errno_from_win32(err);
-  }
+  if (!exists && !(flags & O_CREAT)) return w32_fail();
 
   DWORD access = 0;
   switch (flags & O_ACCMODE) {
@@ -680,12 +677,7 @@ long openat_impl(long dirfd, long path_l, long flags_l, long mode) {
   }
   DWORD attributes = (flags & O_CREAT) && !(mode & 0222) ? FILE_ATTRIBUTE_READONLY : FILE_ATTRIBUTE_NORMAL;
   HANDLE h = w32.CreateFileW(win, access, FILE_SHARE_ALL, nullptr, disposition, attributes, nullptr);
-  if (h == INVALID_HANDLE_VALUE) {
-    DWORD err = w32.GetLastError();
-    if (err == W32_ERROR_FILE_EXISTS) return -EEXIST;
-    if (err == W32_ERROR_ACCESS_DENIED && exists && (attrs & FILE_ATTRIBUTE_READONLY)) return -EACCES;
-    return -w32_errno_from_win32(err);
-  }
+  if (h == INVALID_HANDLE_VALUE) return w32_fail();
   W32Kind kind = W32Kind::kFile;
   DWORD type = w32.GetFileType(h);
   if (type == FILE_TYPE_PIPE) kind = W32Kind::kPipe;
@@ -933,10 +925,8 @@ long do_write(W32File* f, const void* buf, size_t len, int64_t offset) {
     case W32Kind::kPipe: {
       if (offset >= 0) return -ESPIPE;
       DWORD done = 0;
-      if (!w32.WriteFile(f->handle, buf, len > 0x7ffff000 ? 0x7ffff000 : static_cast<DWORD>(len), &done, nullptr)) {
-        DWORD err = w32.GetLastError();
-        return (err == W32_ERROR_BROKEN_PIPE || err == W32_ERROR_NO_DATA) ? -EPIPE : -w32_errno_from_win32(err);
-      }
+      if (!w32.WriteFile(f->handle, buf, len > 0x7ffff000 ? 0x7ffff000 : static_cast<DWORD>(len), &done, nullptr))
+        return w32_fail();
       return static_cast<long>(done);
     }
     case W32Kind::kConsole:
@@ -1183,7 +1173,7 @@ long newfstatat_impl(long dirfd, long path_l, long st_l, long flags) {
   }
   if (flags & AT_SYMLINK_NOFOLLOW) {
     char target[W32_PATH_MAX];
-    if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_REPARSE_POINT) && read_link(win, target, sizeof target) == 0) {
+    if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_REPARSE_POINT) && read_link(win, attrs, target, sizeof target) == 0) {
       open_flags |= FILE_FLAG_OPEN_REPARSE_POINT;
       link_size = strlen(target);
     } else if (may_be_link_file(attrs) && read_link_file(win, target, sizeof target) == 0) {
@@ -1194,10 +1184,7 @@ long newfstatat_impl(long dirfd, long path_l, long st_l, long flags) {
     if (r < 0) return r;
   }
   HANDLE h = w32.CreateFileW(win, 0, FILE_SHARE_ALL, nullptr, OPEN_EXISTING, open_flags, nullptr);
-  if (h == INVALID_HANDLE_VALUE) {
-    DWORD err = w32.GetLastError();
-    return -(err == W32_ERROR_PATH_NOT_FOUND || err == W32_ERROR_INVALID_NAME ? ENOENT : w32_errno_from_win32(err));
-  }
+  if (h == INVALID_HANDLE_VALUE) return w32_fail();
   W32_BY_HANDLE_FILE_INFORMATION info;
   bool ok = w32.GetFileInformationByHandle(h, &info);
   w32.CloseHandle(h);
@@ -1587,10 +1574,7 @@ long sys_mkdirat(long dirfd, long path, long, long, long, long) {
   WCHAR win[W32_PATH_MAX];
   long r = w32_path(static_cast<int>(dirfd), reinterpret_cast<const char*>(path), win, W32_PATH_MAX);
   if (r < 0) return r;
-  if (!w32.CreateDirectoryW(win, nullptr)) {
-    DWORD err = w32.GetLastError();
-    return err == W32_ERROR_ALREADY_EXISTS ? -EEXIST : -w32_errno_from_win32(err);
-  }
+  if (!w32.CreateDirectoryW(win, nullptr)) return w32_fail();
   return 0;
 }
 
@@ -1704,8 +1688,9 @@ long sys_readlinkat(long dirfd, long path_l, long buf_l, long size, long, long) 
     WCHAR win[W32_PATH_MAX];
     r = to_win32(abs, win, W32_PATH_MAX);
     if (r < 0) return r;
-    if (w32.GetFileAttributesW(win) == INVALID_FILE_ATTRIBUTES) return w32_fail();
-    r = read_link(win, target, sizeof target);
+    const DWORD attrs = w32.GetFileAttributesW(win);
+    if (attrs == INVALID_FILE_ATTRIBUTES) return w32_fail();
+    r = read_link(win, attrs, target, sizeof target);
     if (r < 0) return r;
   }
   size_t n = strlen(target);
