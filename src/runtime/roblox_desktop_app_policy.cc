@@ -357,7 +357,6 @@ bool MergeDesktopAppPolicyClientSettingsOverride(std::string_view policy_json,
     return false;
   }
   overrides[std::string(kDesktopAppPolicyOverride)] = policy_json;
-  overrides.emplace("FFlagLuaAppChartsAppPage", "False");
   *merged_json = overrides.dump();
   return true;
 }

@@ -11,10 +11,10 @@ using blox7::runtime::DetectAvxState;
 using blox7::runtime::MergeLuauCodegenClientSettingsOverrides;
 
 constexpr char kBase[] =
-    R"({"DFIntTaskSchedulerTargetFps":"240","FFlagUseRuntimeMutexRvHttpClient":"False"})";
+    R"({"DFIntTaskSchedulerTargetFps":"240","FFlagDebugGraphicsPreferD3D11":"False"})";
 constexpr char kForced[] =
     R"({"DFIntTaskSchedulerTargetFps":"240","FFlagDebugDisableCodegen":"True","FFlagLuauCodegen":"False",)"
-    R"("FFlagUseRuntimeMutexRvHttpClient":"False"})";
+    R"("FFlagDebugGraphicsPreferD3D11":"False"})";
 constexpr char kOdd[] = "{ \"b\" : 1 ,\n  \"a\":\"x\",\"FFlagLuauCodegen\":\"True\" }";
 
 int g_failures = 0;

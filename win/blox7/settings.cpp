@@ -336,13 +336,12 @@ const Preset kPresets[] = {
 
 const char* const kPresetFlags[][2] = {
     {"FIntDebugForceMSAASamples", "4"},
-    {"DFIntTextureQualityOverride", "3"},
-    {"DFFlagTextureQualityOverrideEnabled", "\"True\""},
 };
+const char* const kOldPresetFlags[] = {"DFIntTextureQualityOverride", "DFFlagTextureQualityOverrideEnabled"};
 
 // roblox's own dynamic resolution: lanczos scales the 3D back up, the ui stays sharp
-const char* const kScaleFlags[] = {"DFIntDebugDynamicRenderKiloPixels", "FFlagRenderLoadExperimentalUpscalers",
-                                   "DFFlagRenderLanczosUpsamplingNonRinging"};
+const char* const kScaleFlags[] = {"DFIntDebugDynamicRenderKiloPixels", "FFlagRenderLoadExperimentalUpscalers"};
+const char* const kOldScaleFlags[] = {"DFFlagRenderLanczosUpsamplingNonRinging"};
 
 const char* const kCaptureFlags[] = {"FIntVideoCaptureMaxLongSide", "FIntVideoCaptureMaxShortSide", "DFIntCaptureVideoMaxFrameRate",
                                      "DFIntCaptureVideoBitsPerThousandPixels"};
@@ -388,7 +387,8 @@ bool own_flags(FlagList& flags, std::map<std::string, std::string>& ini, const c
 
 bool is_preset_flag(const std::string& name);
 bool is_scale_flag(const std::string& name) {
-  return std::find(std::begin(kScaleFlags), std::end(kScaleFlags), name) != std::end(kScaleFlags);
+  return std::find(std::begin(kScaleFlags), std::end(kScaleFlags), name) != std::end(kScaleFlags) ||
+         std::find(std::begin(kOldScaleFlags), std::end(kOldScaleFlags), name) != std::end(kOldScaleFlags);
 }
 
 const Preset* find_preset(const Settings& s) {
@@ -410,8 +410,7 @@ void apply_owned_flags(const Paths& paths, const Settings& s) {
   if (vulkan && s.render_scale > 0 && s.render_scale < 100) {
     const SIZE size = render_size(s);
     scale_flags = {{kScaleFlags[0], std::to_string(std::max<long>(1, (size.cx * size.cy + 500) / 1000))},
-                   {kScaleFlags[1], "\"True\""},
-                   {kScaleFlags[2], "\"True\""}};
+                   {kScaleFlags[1], "\"True\""}};
   }
   const bool presets = own_flags(flags, ini, "preset_flags", preset_flags, is_preset_flag);
   const bool scaled = own_flags(flags, ini, "scale_flags", scale_flags, is_scale_flag);
@@ -480,7 +479,7 @@ std::wstring shown_value(const std::string& raw) {
 bool is_preset_flag(const std::string& name) {
   for (const auto& pair : kPresetFlags)
     if (name == pair[0]) return true;
-  return false;
+  return std::find(std::begin(kOldPresetFlags), std::end(kOldPresetFlags), name) != std::end(kOldPresetFlags);
 }
 
 std::wstring trimmed_wide(const std::wstring& s) {

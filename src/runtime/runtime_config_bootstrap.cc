@@ -72,12 +72,12 @@ graphics:
   # vsync: off
 
 performance:
-  # Boolean (default: false): size Roblox scheduler/render queues from every
-  # physical CPU core. A place's Lua/main thread can still remain serial.
+  # Boolean (default: false): size Roblox render queues from every physical
+  # CPU core. A place's Lua/main thread can still remain serial.
   multithreaded_rendering: false
-  # String (default: throughput): `throughput` makes every physical core
-  # available to Roblox worker pools; `latency` preserves Roblox-managed pool
-  # sizes and coalesces midphase work. Supported: auto, latency, throughput.
+  # String (default: throughput): `throughput` sizes Roblox cluster and
+  # occlusion work from every physical core; `latency` preserves Roblox-managed
+  # pool sizes. Both coalesce midphase work. Supported: auto, latency, throughput.
   physics_worker_mode: throughput
   # Integer MiB (default: 0): stop Blox7 once its memory use passes this many
   # MiB. 0 disables the cap.

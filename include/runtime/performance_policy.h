@@ -19,8 +19,6 @@ enum class PhysicsWorkerMode {
 bool ParsePhysicsWorkerMode(std::string_view value, PhysicsWorkerMode* mode);
 std::string_view PhysicsWorkerModeName(PhysicsWorkerMode mode);
 
-int CalculateThroughputWorkerCount(int available_physical_cores);
-
 struct PerformancePolicy {
   bool multithreaded_rendering = false;
   int physical_core_count = 0;
@@ -54,15 +52,6 @@ bool MergeRuntimeClientSettingsOverrides(const FrameRatePolicy& frame_rate,
                                          std::string_view base_json,
                                          std::string* merged_json,
                                          std::string* error);
-
-bool MergeAudioDeviceMenuClientSettingsOverrides(std::string_view base_json,
-                                                 std::string *merged_json,
-                                                 std::string *error);
-
-bool MergeAudioCaptureClientSettingsOverrides(bool microphone_enabled,
-                                              std::string_view base_json,
-                                              std::string* merged_json,
-                                              std::string* error);
 
 }  // namespace runtime
 }  // namespace blox7

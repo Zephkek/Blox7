@@ -715,19 +715,10 @@ int main(int argc, char* argv[]) {
                 << command_line_error << '\n';
       return EXIT_FAILURE;
     }
-    std::string audio_capture_overrides;
-    if (!blox7::runtime::MergeAudioCaptureClientSettingsOverrides(
-            runtime_config.config.microphone_enabled(),
-            client_settings_overrides, &audio_capture_overrides,
-            &command_line_error)) {
-      std::cerr << "[FATAL] Cannot apply microphone permission policy: "
-                << command_line_error << '\n';
-      return EXIT_FAILURE;
-    }
     const blox7::runtime::AvxState avx = blox7::runtime::DetectAvxState();
     std::string luau_codegen_overrides;
     if (!blox7::runtime::MergeLuauCodegenClientSettingsOverrides(
-            avx, audio_capture_overrides, &luau_codegen_overrides,
+            avx, client_settings_overrides, &luau_codegen_overrides,
             &command_line_error)) {
       std::cerr << "[FATAL] Cannot apply Luau codegen policy: "
                 << command_line_error << '\n';
@@ -745,33 +736,28 @@ int main(int argc, char* argv[]) {
       return EXIT_FAILURE;
     }
     std::cout << "  [runtime] HttpClient compatibility mode enabled: "
-                 "generic LuaApp retry and RuntimeMutexRv disabled\n";
+                 "generic LuaApp retry disabled\n";
     std::cout << "  [runtime] Roblox crash-report uploads disabled by "
                  "mandatory policy\n";
     const auto physics_worker_mode =
         runtime_config.config.performance().physics_worker_mode;
     const int physical_core_count =
         runtime_config.config.performance().physical_core_count;
-    const int engine_worker_count =
-        physics_worker_mode == blox7::runtime::PhysicsWorkerMode::kThroughput
-            ? blox7::runtime::CalculateThroughputWorkerCount(
-                  physical_core_count)
-            : physical_core_count;
+    const int engine_worker_count = std::max(1, physical_core_count);
     if (physics_worker_mode == blox7::runtime::PhysicsWorkerMode::kLatency) {
       std::cout << "  [runtime] physics worker mode=latency: Roblox-managed "
                    "worker pools, midphase batch=128\n";
     } else if (physics_worker_mode ==
                blox7::runtime::PhysicsWorkerMode::kThroughput) {
-      std::cout << "  [runtime] physics worker mode=throughput: "
-                << engine_worker_count << " scheduler workers, async minimum="
-                << std::min(engine_worker_count, 3) << ", midphase batch=128\n";
+      std::cout << "  [runtime] physics worker mode=throughput: midphase "
+                   "batch=128\n";
     }
     if ((runtime_config.config.performance().multithreaded_rendering ||
          physics_worker_mode ==
              blox7::runtime::PhysicsWorkerMode::kThroughput) &&
         physics_worker_mode != blox7::runtime::PhysicsWorkerMode::kLatency) {
       std::cout << "  [runtime] full multithreaded engine queues enabled: "
-                << engine_worker_count << " scheduler workers, "
+                << engine_worker_count << " cluster tasks, "
                 << std::max(1, engine_worker_count / 2)
                 << " occlusion workers\n";
     } else if (runtime_config.config.performance().multithreaded_rendering &&
@@ -810,21 +796,6 @@ int main(int argc, char* argv[]) {
       std::cerr << "[FATAL] Cannot install fullscreen runtime bridge: "
                 << fullscreen_status.message() << '\n';
       return EXIT_FAILURE;
-    }
-    if (compatibility.profile.fmod_output_device_bridge &&
-        compatibility.profile.fmod_output_device_bridge->has_input_devices()) {
-      std::string menu_settings;
-      const char *settings =
-          std::getenv("BLOX7_CLIENT_SETTINGS_OVERRIDES_JSON");
-      if (!blox7::runtime::MergeAudioDeviceMenuClientSettingsOverrides(
-              settings ? settings : "{}", &menu_settings,
-              &command_line_error) ||
-          setenv("BLOX7_CLIENT_SETTINGS_OVERRIDES_JSON",
-                 menu_settings.c_str(), 1) != 0) {
-        std::cerr << "[FATAL] Cannot configure host audio device menu: "
-                  << command_line_error << '\n';
-        return EXIT_FAILURE;
-      }
     }
     const blox7::Status output_device_status =
         output_device_bridge.Install(compatibility.profile);

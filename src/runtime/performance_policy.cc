@@ -126,10 +126,6 @@ std::string_view PhysicsWorkerModeName(PhysicsWorkerMode mode) {
   return "auto";
 }
 
-int CalculateThroughputWorkerCount(int available_physical_cores) {
-  return std::max(1, available_physical_cores);
-}
-
 PerformancePolicy ParsePerformancePolicy(
     std::string_view multithreaded_rendering, std::string_view memory_limit_mb,
     std::string_view physics_worker_mode) {
@@ -224,7 +220,7 @@ bool MergePerformanceClientSettingsOverrides(const PerformancePolicy& policy,
   }
   const bool throughput_mode =
       policy.physics_worker_mode == PhysicsWorkerMode::kThroughput;
-  if (policy.physics_worker_mode == PhysicsWorkerMode::kLatency) {
+  if (policy.physics_worker_mode != PhysicsWorkerMode::kAuto) {
     const std::array<ClientSetting, 1> physics_settings = {{
         {"DFIntSimMidPhaseContactPipelineBatchSize", "128"},
     }};
@@ -232,43 +228,12 @@ bool MergePerformanceClientSettingsOverrides(const PerformancePolicy& policy,
       return false;
     }
   }
-  int render_worker_count = 0;
-  if (throughput_mode ||
-      (policy.multithreaded_rendering &&
-       policy.physics_worker_mode != PhysicsWorkerMode::kLatency)) {
+  if ((policy.multithreaded_rendering || throughput_mode) &&
+      policy.physics_worker_mode != PhysicsWorkerMode::kLatency) {
     const int available_workers = policy.physical_core_count > 0
                                       ? policy.physical_core_count
                                       : DetectAvailablePhysicalCoreCount();
-    render_worker_count = std::max(1, available_workers);
-  }
-  if (throughput_mode) {
-    constexpr int kMaximumAsyncMinimum = 3;
-    render_worker_count = CalculateThroughputWorkerCount(render_worker_count);
-    const std::string workers = std::to_string(render_worker_count);
-    const std::string async_minimum =
-        std::to_string(std::min(render_worker_count, kMaximumAsyncMinimum));
-    const std::array<ClientSetting, 4> physics_settings = {{
-        {"FIntTaskSchedulerThreadMin", "0"},
-        {"FIntTaskSchedulerAsyncTasksMinimumThreadCount", async_minimum},
-        {"FIntTaskSchedulerAutoThreadLimit", workers},
-        {"DFIntSimMidPhaseContactPipelineBatchSize", "128"},
-    }};
-    if (!apply_settings(physics_settings)) {
-      return false;
-    }
-  } else if (policy.multithreaded_rendering &&
-             policy.physics_worker_mode != PhysicsWorkerMode::kLatency) {
-    const std::string workers = std::to_string(render_worker_count);
-    const std::array<ClientSetting, 2> scheduler_settings = {{
-        {"FIntTaskSchedulerThreadMin", workers},
-        {"FIntTaskSchedulerAsyncTasksMinimumThreadCount", workers},
-    }};
-    if (!apply_settings(scheduler_settings)) {
-      return false;
-    }
-  }
-  if ((policy.multithreaded_rendering || throughput_mode) &&
-      policy.physics_worker_mode != PhysicsWorkerMode::kLatency) {
+    const int render_worker_count = std::max(1, available_workers);
     const std::string workers = std::to_string(render_worker_count);
     const std::string occlusion_workers =
         std::to_string(std::max(1, render_worker_count / 2));
@@ -278,75 +243,23 @@ bool MergePerformanceClientSettingsOverrides(const PerformancePolicy& policy,
             ? custom_quality
             : "auto";
 
-    const std::array<ClientSetting, 36> pacing_settings = {{
+    const std::array<ClientSetting, 8> pacing_settings = {{
         {"FIntSmoothClusterTaskQueueMaxParallelTasks", workers},
         {"FIntOcclusionWorkerThreadCount", occlusion_workers},
-        {"FFlagMovePrerenderV2", "True"},
-        {"FFlagGcInParallelWithRenderPrepare3", "True"},
-        {"FFlagSimRuntimeContentTranscodeBlockingCall", "False"},
-        {"FFlagRenderFixParticlesCulling", "True"},
-        {"FFlagLuauIncrementalGC", "True"},
-        {"FIntLuauGcStepMultiplier", "100"},
-        {"FIntLuauGcGoalRatio", "200"},
-        {"FIntAssetProviderThreads", "2"},
-        {"FFlagPhysicsMeshCompression", "True"},
-        {"FFlagStreamingObserverMemoryOptimization", "True"},
-        {"FIntNetworkStreamingGCMaxMicroSecondLimit", "5000"},
-        {"FFlagfeatureFastClusterCacheEnabled", "True"},
-        {"FFlagEnableMultiVETextureManagerSharing", "True"},
         {"FFlagVulkanCompressedTextureAliasing", "True"},
-        {"FFlagCSGPublishDedupSolidMesh", "True"},
-        {"FFlagDeduplicateLodRemovalRegions", "True"},
-        {"FFlagCurlUsePools", "True"},
-        {"FIntTextureCompositorActiveJobs", "1"},
-        {"FFlagContentProviderMmapAssets", "True"},
-        {"FIntAssetProviderAssetCacheReadThreadCount", "1"},
-        {"FIntAssetProviderAssetCacheWriteThreadCount", "1"},
-        {"FIntInitialAudioAssetCacheSize", "32"},
-        {"FFlagLayeredClothingCacheOptimizations", "True"},
         {"FFlagLuauStartupGcSuppression", "False"},
-        {"FIntLuauGcStepMul", "300"},
         {"FIntLuauGcGoalCore", "120"},
-        {"FIntLuauGcStartupWorkingSetMb", "64"},
-        {"FIntLuaGcMaxKb", "262144"},
         {"FIntTaskSchedulerMaxTempArenaSizeBytes", "16777216"},
-        {"FFlagLocalStorageArenaOptimization", "True"},
-        {"FIntProjectedMaxBytesUsedForSoundsMB", "32"},
         {"FIntAudioMetadataCacheSizeKB", "2048"},
         {"FIntDefaultAudioDecodeBufferSizeMs", "50"},
-        {"FIntMaxAudibleSoundChannels", "32"},
     }};
     if (!apply_settings(pacing_settings)) {
       return false;
     }
     // the memory savers trade picture for ram, high quality keeps the picture
     if (quality_str != "high") {
-      const std::array<ClientSetting, 25> memory_saver_settings = {{
-          {"FIntRenderTextureMipBias", quality_str == "1" ? "2" : "1"},
-          {"FFlagRenderEnableLowEndLOD", "True"},
-          {"FIntTerrainArraySliceSize", "4"},
-          {"FFlagUITextureCompressionDesktop", "True"},
-          {"FFlagTCTextureCompressionDesktop", "True"},
-          {"FFlagUITextureUncompressed", "False"},
-          {"FFlagMeshCompression", "True"},
-          {"FFlagSupportMeshLOD", "True"},
-          {"FFlagMeshLOD", "True"},
-          {"FFlagMeshLodApplyGeomMeshOptimizer", "False"},
-          {"FFlagAdaptiveMeshCacheSizeForAndroid", "True"},
-          {"FIntDefaultMeshCacheSizeMB", "64"},
-          {"FIntRenderMeshOrphanBudgetMB", "8"},
-          {"FIntTerrainGpuMeshMemoryTargetMib", "32"},
-          {"FIntAvatarMeshMemoryMax", "33554432"},
-          {"FIntSmoothTerrainPhysicsCacheSize", "32"},
-          {"FIntRenderTextureTotalBudgetMB", "128"},
-          {"FIntRenderTextureOrphanBudgetMB", "8"},
-          {"FFlagDebugTerrainVTCompressedTextures", "True"},
+      const std::array<ClientSetting, 1> memory_saver_settings = {{
           {"FIntRenderTextureCompositorBudget", "32"},
-          {"FIntTextureCompositorLowResFactor", "2"},
-          {"FIntTextureCompositorMeshCache", "16"},
-          {"FIntAvatarTextureMemoryMax", "33554432"},
-          {"FFlagEnableSLIMAvatars", "True"},
-          {"FFlagEnableSlimAvatarsDefaultEnabled", "True"},
       }};
       if (!apply_settings(memory_saver_settings)) {
         return false;
@@ -391,48 +304,6 @@ bool MergeRuntimeClientSettingsOverrides(const FrameRatePolicy& frame_rate,
   }
   return MergeClientFixSettingsOverrides(crash_report_overrides, merged_json,
                                          error);
-}
-
-bool MergeAudioDeviceMenuClientSettingsOverrides(std::string_view base_json,
-                                                 std::string *merged_json,
-                                                 std::string *error) {
-  if (merged_json == nullptr)
-    return false;
-  auto overrides = nlohmann::json::parse(base_json.empty() ? "{}" : base_json,
-                                         nullptr, false, true);
-  if (overrides.is_discarded() || !overrides.is_object()) {
-    if (error)
-      *error = "audio device menu overrides must be a JSON object";
-    return false;
-  }
-  overrides["FFlagDebugUseWebRtcAudioDevices"] = "False";
-  overrides["FFlagRemoteAudioDeviceSync"] = "False";
-  *merged_json = overrides.dump();
-  return true;
-}
-
-bool MergeAudioCaptureClientSettingsOverrides(bool microphone_enabled,
-                                              std::string_view base_json,
-                                              std::string* merged_json,
-                                              std::string* error) {
-  if (merged_json == nullptr) {
-    if (error != nullptr) {
-      *error = "audio capture client-settings output is required";
-    }
-    return false;
-  }
-  nlohmann::json overrides = nlohmann::json::parse(
-      base_json.empty() ? "{}" : base_json, nullptr, false, true);
-  if (overrides.is_discarded() || !overrides.is_object()) {
-    if (error != nullptr) {
-      *error = "audio capture client-settings input must be a JSON object";
-    }
-    return false;
-  }
-  (void)microphone_enabled;
-  overrides["DFFlagVoiceChatSkipPermissionCheckForTests"] = "False";
-  *merged_json = overrides.dump();
-  return true;
 }
 
 }  // namespace runtime

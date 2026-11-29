@@ -2673,8 +2673,6 @@ int render_ui(const std::wstring& dir) {
                    L"[runtime] could not open the Vulkan driver: VK_ERROR_INCOMPATIBLE_DRIVER",
                    L"[FATAL] no graphics backend could start"};
   g.flags = {{L"FIntDebugForceMSAASamples", L"4", true, L"Super HQ"},
-             {L"DFIntTextureQualityOverride", L"3", true, L"Super HQ"},
-             {L"DFFlagTextureQualityOverrideEnabled", L"True", true, L"Super HQ"},
              {L"FFlagDebugGraphicsPreferD3D11", L"False", false, {}},
              {L"FIntFRMMinGrassDistance", L"0", false, {}}};
   CreateDirectoryW(dir.c_str(), nullptr);
@@ -2717,7 +2715,7 @@ int render_ui(const std::wstring& dir) {
                  {L"settings-captures-open", Tab::Captures, kPopupFirst + 1, kCaptureSize},
                  {L"settings-performance", Tab::Performance, kOkButton, -1},
                  {L"settings-performance-win7", Tab::Performance, kAeroOff, -1},
-                 {L"settings-flags", Tab::Flags, kFlagRowFirst + 3, -1},
+                 {L"settings-flags", Tab::Flags, kFlagRowFirst + 1, -1},
                  {L"settings-device", Tab::Device, option_id(kProfile, 1), -1},
                  {L"settings-about", Tab::About, kDataLink, -1}};
   for (const float scale : {1.0f, 1.5f}) {
