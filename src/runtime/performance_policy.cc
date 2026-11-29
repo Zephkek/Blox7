@@ -68,10 +68,11 @@ int LogicalCpuFallback(const cpu_set_t* allowed) {
   return static_cast<int>(std::max(1U, std::thread::hardware_concurrency()));
 }
 
-constexpr std::array<ClientSetting, 3> kClientFixSettings = {{
+constexpr std::array<ClientSetting, 4> kClientFixSettings = {{
     {"DFFlagDebugEnableToggleForNonWindows", "True"},
     {"FFlagSlowDownRenderingHonorEarlyRelease", "True"},
     {"FStringGraphicsGLShlangExcludeListSuperHQShaders", ""},
+    {"FFlagGraphicsGLErrorOnBeginFrame", "True"},
 }};
 
 bool MergeClientFixSettingsOverrides(std::string_view base_json,
