@@ -125,6 +125,7 @@ struct Layer {
   int32_t width = 0;
   int32_t height = 0;
   bool shown = false;
+  bool painted = false;
   uint64_t revision = 0;
   Point position{};
   std::vector<uint8_t> rgba;
@@ -152,8 +153,9 @@ void Hide() {
   }
   layer.shown = false;
   layer.revision = 0;
-  if (layer.bits != nullptr) {
+  if (layer.painted) {
     Wipe(layer.bits, static_cast<std::size_t>(layer.width) * layer.height * 4);
+    layer.painted = false;
   }
 }
 
@@ -166,6 +168,7 @@ void ReleaseBitmap() {
   layer.bitmap = nullptr;
   layer.previous_bitmap = nullptr;
   layer.bits = nullptr;
+  layer.painted = false;
   layer.width = 0;
   layer.height = 0;
 }
@@ -304,6 +307,7 @@ bool UpdateTextLayer(void* game_window) {
     }
     const uint8_t* source = layer.rgba.data();
     uint8_t* target = layer.bits;
+    layer.painted = true;
     const std::size_t pixels = static_cast<std::size_t>(size.cx) * size.cy;
     for (std::size_t i = 0; i < pixels; ++i, source += 4, target += 4) {
       const uint32_t alpha = source[3];
