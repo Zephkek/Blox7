@@ -55,15 +55,19 @@ thread_local EGLSurface g_current_read_surface = nullptr;
 thread_local EGLint g_last_error = kEglSuccess;
 
 bool TraceEnabled() {
-  return std::getenv("BLOX7_EGL_TRACE") != nullptr ||
-         std::getenv("BLOX7_GL_TRACE") != nullptr ||
-         std::getenv("BLOX7_TRACE_ALL") != nullptr ||
-         std::getenv("BLOX7_FULL_TRACE") != nullptr;
+  static const bool enabled = std::getenv("BLOX7_EGL_TRACE") != nullptr ||
+                              std::getenv("BLOX7_GL_TRACE") != nullptr ||
+                              std::getenv("BLOX7_TRACE_ALL") != nullptr ||
+                              std::getenv("BLOX7_FULL_TRACE") != nullptr;
+  return enabled;
 }
 
 bool TestGraphicsStubsEnabled() {
-  const char* value = std::getenv("BLOX7_ENABLE_TEST_GRAPHICS_STUBS");
-  return value != nullptr && std::strcmp(value, "1") == 0;
+  static const bool enabled = [] {
+    const char* value = std::getenv("BLOX7_ENABLE_TEST_GRAPHICS_STUBS");
+    return value != nullptr && std::strcmp(value, "1") == 0;
+  }();
+  return enabled;
 }
 
 template <typename Fn>
@@ -574,14 +578,7 @@ __eglMustCastFP eglGetProcAddress(const char* procname) {
   if (gl_symbol != nullptr) {
     return reinterpret_cast<__eglMustCastFP>(gl_symbol);
   }
-  void* symbol = dlsym(RTLD_DEFAULT, procname);
-  if (symbol != nullptr) {
-    return reinterpret_cast<__eglMustCastFP>(symbol);
-  }
-  if (TraceEnabled()) {
-    return nullptr;
-  }
-  return nullptr;
+  return reinterpret_cast<__eglMustCastFP>(dlsym(RTLD_DEFAULT, procname));
 }
 
 }  // extern "C"
