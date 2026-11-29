@@ -68,10 +68,10 @@ python win/tools/build.py blox7
 ```
 
 Run them in that order. The last one writes `win/out/release/Blox7.exe` and needs the BearSSL 0.6 sources in
-`bearssl` under `BLOX7_DEPS_SRC`.
+`bearssl` and the LZMA SDK 25.01 in `lzma` under `BLOX7_DEPS_SRC`.
 
 Studio7 is one step and doesn't need any of the steps above. It only needs llvm-mingw and, under `BLOX7_DEPS_SRC`,
-the zlib sources in `zlib` and BearSSL 0.6 in `bearssl`.
+the zlib sources in `zlib`, BearSSL 0.6 in `bearssl` and the LZMA SDK 25.01 in `lzma`.
 
 ```bash
 python win/tools/build.py studio7
