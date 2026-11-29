@@ -19,7 +19,6 @@
 #include <utility>
 #include <vector>
 
-#include "blox7/graphics/gles_text_overlay_compositor.h"
 #include "blox7/graphics/present_mode_policy.h"
 #include "blox7/graphics/roblox_renderer_checks.h"
 #include "blox7/platform/display_refresh_capabilities.h"
@@ -186,7 +185,6 @@ static std::unique_ptr<SdlTextInputBackend> g_text_input_backend;
 static std::unique_ptr<WindowTextInputOwner> g_text_input_owner;
 static std::unique_ptr<SdlPointerCaptureBackend> g_pointer_capture_backend;
 static std::unique_ptr<WindowPointerCaptureOwner> g_pointer_capture_owner;
-static std::unique_ptr<graphics::GlesTextOverlayCompositor> g_gles_text_overlay;
 static bool g_auto_angle_retry_attempted = false;
 static bool g_gpu_lacks_gles3 = false;
 static std::filesystem::path g_window_state_path;
@@ -2626,7 +2624,6 @@ void Shutdown() {
   g_pointer_capture_backend.reset();
   g_text_input_owner.reset();
   g_text_input_backend.reset();
-  g_gles_text_overlay.reset();
   ::blox7::win32::DestroyTextLayer();
   g_present_window.store(nullptr, std::memory_order_release);
   if (!g_state.direct_vulkan && g_state.egl_context != nullptr) {

@@ -9,7 +9,6 @@ get_filename_component(BLOX7_PLATFORM_GRAPHICS_ROOT
 
 find_package(SDL3 3.4 REQUIRED CONFIG)
 find_path(BLOX7_EGL_INCLUDE_DIR EGL/egl.h REQUIRED)
-find_path(BLOX7_GLES3_INCLUDE_DIR GLES3/gl3.h REQUIRED)
 
 set(BLOX7_WINDOW_ICON_PNG "${BLOX7_PLATFORM_GRAPHICS_ROOT}/win/blox7/blox7.png")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
@@ -99,18 +98,6 @@ target_link_libraries(blox7_graphics_foundation PRIVATE
 )
 target_compile_features(blox7_graphics_foundation PUBLIC cxx_std_17)
 add_library(Blox7::GraphicsFoundation ALIAS blox7_graphics_foundation)
-
-add_library(blox7_gles_text_overlay STATIC
-  ${BLOX7_PLATFORM_GRAPHICS_ROOT}/src/graphics/gles_text_overlay_compositor.cc
-)
-target_include_directories(blox7_gles_text_overlay
-  PUBLIC ${BLOX7_PLATFORM_GRAPHICS_ROOT}/include
-  PRIVATE ${BLOX7_GLES3_INCLUDE_DIR}
-)
-target_link_libraries(blox7_gles_text_overlay PUBLIC SDL3::SDL3)
-target_compile_features(blox7_gles_text_overlay PUBLIC cxx_std_17)
-blox7_apply_compile_options(blox7_gles_text_overlay)
-add_library(Blox7::GlesTextOverlay ALIAS blox7_gles_text_overlay)
 
 add_library(blox7_sdl_vulkan_wsi STATIC
   ${BLOX7_PLATFORM_GRAPHICS_ROOT}/src/graphics/sdl_vulkan_wsi.cc

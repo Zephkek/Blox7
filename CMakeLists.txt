@@ -367,7 +367,7 @@ target_link_libraries(blox7_window PUBLIC
   Blox7::SdlVulkanWsi
   SDL3::SDL3
   ${CMAKE_DL_LIBS}
-  PRIVATE Blox7::Runtime Blox7::GlesTextOverlay Blox7::GraphicsFoundation
+  PRIVATE Blox7::Runtime Blox7::GraphicsFoundation
 )
 
 add_library(blox7_roblox_output_device_runtime STATIC
