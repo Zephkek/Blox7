@@ -1,12 +1,16 @@
 #include <errno.h>
 #include <sched.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/sysinfo.h>
 #include <sys/utsname.h>
 
+#include "platform/bionic/page.h"
+#include "private/get_cpu_count_from_string.h"
 #include "private/icu4x.h"
 #include "gwp_asan_wrappers.h"
 #include "w32_kernel.h"
@@ -130,6 +134,39 @@ long sys_sysinfo(long buf, long, long, long, long, long) {
   s->procs = 1;
   s->mem_unit = 1;
   return 0;
+}
+
+static int cpu_count_from(const char* sys_file) {
+  int cpu_count = 1;
+  FILE* fp = fopen(sys_file, "re");
+  if (fp != nullptr) {
+    char* line = nullptr;
+    size_t allocated_size = 0;
+    if (getline(&line, &allocated_size, fp) != -1) cpu_count = GetCpuCountFromString(line);
+    free(line);
+    fclose(fp);
+  }
+  return cpu_count;
+}
+
+int get_nprocs_conf() {
+  return cpu_count_from("/sys/devices/system/cpu/possible");
+}
+
+int get_nprocs() {
+  return cpu_count_from("/sys/devices/system/cpu/online");
+}
+
+long get_phys_pages() {
+  constexpr uintptr_t kNumberOfPhysicalPages = 0x7ffe02e8;
+  const int64_t pages = *reinterpret_cast<const volatile uint32_t*>(kNumberOfPhysicalPages);
+  return static_cast<long>(pages * 4096 / static_cast<int64_t>(page_size()));
+}
+
+long get_avphys_pages() {
+  struct sysinfo si;
+  sysinfo(&si);
+  return ((static_cast<int64_t>(si.freeram) + si.bufferram) * si.mem_unit) / page_size();
 }
 
 long sys_getrandom(long buf, long len, long, long, long, long) {

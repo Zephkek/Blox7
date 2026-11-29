@@ -41,6 +41,7 @@ LIBC_REPLACED = {
     'bionic/libc_init_static.cpp',
     'bionic/gwp_asan_wrappers.cpp',
     'bionic/spawn.cpp',
+    'bionic/sysinfo.cpp',
 }
 LIBC_INCLUDES = [
     norm(os.path.join(WIN, 'libc', 'override')),
