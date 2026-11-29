@@ -1,5 +1,6 @@
 """generates an android elf lib that forwards a C api to a windows dll (sysv -> ms_abi)
-usage: gen-bridge.py <ast.json> <header dir>[,...] <dll> <out.c> [--manual a,b] [--hook name=fn,...] [--attach a,b]"""
+usage: gen-bridge.py <ast.json> <header dir>[,...] <dll> <out.c> [--manual a,b] [--hook name=fn,...] [--attach a,b]
+       [--before regex=fn,...]"""
 import json, re, sys
 
 ast_path, dirs, dll, out_path = sys.argv[1:5]
@@ -15,6 +16,12 @@ if '--hook' in sys.argv:
 attach = set()
 if '--attach' in sys.argv:
     attach = set(sys.argv[sys.argv.index('--attach') + 1].split(','))
+before = []
+if '--before' in sys.argv:
+    for item in sys.argv[sys.argv.index('--before') + 1].split(','):
+        pattern, fn = item.rsplit('=', 1)
+        before.append((re.compile(pattern), fn))
+declared_before = set()
 dirs = [d.replace('\\', '/') for d in dirs.split(',')]
 
 tu = json.load(open(ast_path, encoding='utf-8'))
@@ -167,6 +174,13 @@ for fn in functions:
     if name in attach:
         body = ''.join(pre) + (f'  {call};\n  bridge_attach();\n' if ret == 'void'
                                else f'  const {ret} result = {call};\n  bridge_attach();\n  return result;\n')
+    for pattern, prelude in before:
+        if pattern.search(name):
+            if prelude not in declared_before:
+                out.append(f'void {prelude}(void);\n')
+                declared_before.add(prelude)
+            body = f'  {prelude}();\n' + body
+            break
     out.append(f'BRIDGE_EXPORT {ret} {name}({proto_params}) {{\n{body}}}\n')
     entries.append(name)
 

@@ -172,15 +172,19 @@ BRIDGE_EXPORT void glDisable(GLenum a0) {
   p_glDisable(a0);
 }
 static void (BRIDGE_MS *p_glDisableVertexAttribArray)(GLuint);
+void gles_disable_vertex_attrib_array(void (BRIDGE_MS *)(GLuint), GLuint a0);
 BRIDGE_EXPORT void glDisableVertexAttribArray(GLuint a0) {
-  p_glDisableVertexAttribArray(a0);
+  gles_disable_vertex_attrib_array(p_glDisableVertexAttribArray, a0);
 }
 static void (BRIDGE_MS *p_glDrawArrays)(GLenum, GLint, GLsizei);
+void gles_attrib_flush(void);
 BRIDGE_EXPORT void glDrawArrays(GLenum a0, GLint a1, GLsizei a2) {
+  gles_attrib_flush();
   p_glDrawArrays(a0, a1, a2);
 }
 static void (BRIDGE_MS *p_glDrawElements)(GLenum, GLsizei, GLenum, const void *);
 BRIDGE_EXPORT void glDrawElements(GLenum a0, GLsizei a1, GLenum a2, const void * a3) {
+  gles_attrib_flush();
   p_glDrawElements(a0, a1, a2, a3);
 }
 static void (BRIDGE_MS *p_glEnable)(GLenum);
@@ -188,8 +192,9 @@ BRIDGE_EXPORT void glEnable(GLenum a0) {
   p_glEnable(a0);
 }
 static void (BRIDGE_MS *p_glEnableVertexAttribArray)(GLuint);
+void gles_enable_vertex_attrib_array(void (BRIDGE_MS *)(GLuint), GLuint a0);
 BRIDGE_EXPORT void glEnableVertexAttribArray(GLuint a0) {
-  p_glEnableVertexAttribArray(a0);
+  gles_enable_vertex_attrib_array(p_glEnableVertexAttribArray, a0);
 }
 static void (BRIDGE_MS *p_glFinish)(void);
 void gles_finish(void (BRIDGE_MS *)(void));
@@ -332,14 +337,17 @@ BRIDGE_EXPORT GLint glGetUniformLocation(GLuint a0, const GLchar * a1) {
 }
 static void (BRIDGE_MS *p_glGetVertexAttribfv)(GLuint, GLenum, GLfloat *);
 BRIDGE_EXPORT void glGetVertexAttribfv(GLuint a0, GLenum a1, GLfloat * a2) {
+  gles_attrib_flush();
   p_glGetVertexAttribfv(a0, a1, a2);
 }
 static void (BRIDGE_MS *p_glGetVertexAttribiv)(GLuint, GLenum, GLint *);
 BRIDGE_EXPORT void glGetVertexAttribiv(GLuint a0, GLenum a1, GLint * a2) {
+  gles_attrib_flush();
   p_glGetVertexAttribiv(a0, a1, a2);
 }
 static void (BRIDGE_MS *p_glGetVertexAttribPointerv)(GLuint, GLenum, void **);
 BRIDGE_EXPORT void glGetVertexAttribPointerv(GLuint a0, GLenum a1, void ** a2) {
+  gles_attrib_flush();
   p_glGetVertexAttribPointerv(a0, a1, a2);
 }
 static void (BRIDGE_MS *p_glHint)(GLenum, GLenum);
@@ -601,6 +609,7 @@ BRIDGE_EXPORT void glReadBuffer(GLenum a0) {
 }
 static void (BRIDGE_MS *p_glDrawRangeElements)(GLenum, GLuint, GLuint, GLsizei, GLenum, const void *);
 BRIDGE_EXPORT void glDrawRangeElements(GLenum a0, GLuint a1, GLuint a2, GLsizei a3, GLenum a4, const void * a5) {
+  gles_attrib_flush();
   p_glDrawRangeElements(a0, a1, a2, a3, a4, a5);
 }
 static void (BRIDGE_MS *p_glTexImage3D)(GLenum, GLint, GLint, GLsizei, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *);
@@ -714,12 +723,14 @@ BRIDGE_EXPORT void glFlushMappedBufferRange(GLenum a0, GLintptr a1, GLsizeiptr a
   p_glFlushMappedBufferRange(a0, a1, a2);
 }
 static void (BRIDGE_MS *p_glBindVertexArray)(GLuint);
+void gles_bind_vertex_array(void (BRIDGE_MS *)(GLuint), GLuint a0);
 BRIDGE_EXPORT void glBindVertexArray(GLuint a0) {
-  p_glBindVertexArray(a0);
+  gles_bind_vertex_array(p_glBindVertexArray, a0);
 }
 static void (BRIDGE_MS *p_glDeleteVertexArrays)(GLsizei, const GLuint *);
+void gles_delete_vertex_arrays(void (BRIDGE_MS *)(GLsizei, const GLuint *), GLsizei a0, const GLuint * a1);
 BRIDGE_EXPORT void glDeleteVertexArrays(GLsizei a0, const GLuint * a1) {
-  p_glDeleteVertexArrays(a0, a1);
+  gles_delete_vertex_arrays(p_glDeleteVertexArrays, a0, a1);
 }
 static void (BRIDGE_MS *p_glGenVertexArrays)(GLsizei, GLuint *);
 BRIDGE_EXPORT void glGenVertexArrays(GLsizei a0, GLuint * a1) {
@@ -763,10 +774,12 @@ BRIDGE_EXPORT void glVertexAttribIPointer(GLuint a0, GLint a1, GLenum a2, GLsize
 }
 static void (BRIDGE_MS *p_glGetVertexAttribIiv)(GLuint, GLenum, GLint *);
 BRIDGE_EXPORT void glGetVertexAttribIiv(GLuint a0, GLenum a1, GLint * a2) {
+  gles_attrib_flush();
   p_glGetVertexAttribIiv(a0, a1, a2);
 }
 static void (BRIDGE_MS *p_glGetVertexAttribIuiv)(GLuint, GLenum, GLuint *);
 BRIDGE_EXPORT void glGetVertexAttribIuiv(GLuint a0, GLenum a1, GLuint * a2) {
+  gles_attrib_flush();
   p_glGetVertexAttribIuiv(a0, a1, a2);
 }
 static void (BRIDGE_MS *p_glVertexAttribI4i)(GLuint, GLint, GLint, GLint, GLint);
@@ -876,10 +889,12 @@ BRIDGE_EXPORT void glUniformBlockBinding(GLuint a0, GLuint a1, GLuint a2) {
 }
 static void (BRIDGE_MS *p_glDrawArraysInstanced)(GLenum, GLint, GLsizei, GLsizei);
 BRIDGE_EXPORT void glDrawArraysInstanced(GLenum a0, GLint a1, GLsizei a2, GLsizei a3) {
+  gles_attrib_flush();
   p_glDrawArraysInstanced(a0, a1, a2, a3);
 }
 static void (BRIDGE_MS *p_glDrawElementsInstanced)(GLenum, GLsizei, GLenum, const void *, GLsizei);
 BRIDGE_EXPORT void glDrawElementsInstanced(GLenum a0, GLsizei a1, GLenum a2, const void * a3, GLsizei a4) {
+  gles_attrib_flush();
   p_glDrawElementsInstanced(a0, a1, a2, a3, a4);
 }
 static GLsync (BRIDGE_MS *p_glFenceSync)(GLenum, GLbitfield);
@@ -1032,10 +1047,12 @@ BRIDGE_EXPORT void glDispatchComputeIndirect(GLintptr a0) {
 }
 static void (BRIDGE_MS *p_glDrawArraysIndirect)(GLenum, const void *);
 BRIDGE_EXPORT void glDrawArraysIndirect(GLenum a0, const void * a1) {
+  gles_attrib_flush();
   p_glDrawArraysIndirect(a0, a1);
 }
 static void (BRIDGE_MS *p_glDrawElementsIndirect)(GLenum, GLenum, const void *);
 BRIDGE_EXPORT void glDrawElementsIndirect(GLenum a0, GLenum a1, const void * a2) {
+  gles_attrib_flush();
   p_glDrawElementsIndirect(a0, a1, a2);
 }
 static void (BRIDGE_MS *p_glFramebufferParameteri)(GLenum, GLenum, GLint);
@@ -1380,14 +1397,17 @@ BRIDGE_EXPORT GLboolean glIsEnabledi(GLenum a0, GLuint a1) {
 }
 static void (BRIDGE_MS *p_glDrawElementsBaseVertex)(GLenum, GLsizei, GLenum, const void *, GLint);
 BRIDGE_EXPORT void glDrawElementsBaseVertex(GLenum a0, GLsizei a1, GLenum a2, const void * a3, GLint a4) {
+  gles_attrib_flush();
   p_glDrawElementsBaseVertex(a0, a1, a2, a3, a4);
 }
 static void (BRIDGE_MS *p_glDrawRangeElementsBaseVertex)(GLenum, GLuint, GLuint, GLsizei, GLenum, const void *, GLint);
 BRIDGE_EXPORT void glDrawRangeElementsBaseVertex(GLenum a0, GLuint a1, GLuint a2, GLsizei a3, GLenum a4, const void * a5, GLint a6) {
+  gles_attrib_flush();
   p_glDrawRangeElementsBaseVertex(a0, a1, a2, a3, a4, a5, a6);
 }
 static void (BRIDGE_MS *p_glDrawElementsInstancedBaseVertex)(GLenum, GLsizei, GLenum, const void *, GLsizei, GLint);
 BRIDGE_EXPORT void glDrawElementsInstancedBaseVertex(GLenum a0, GLsizei a1, GLenum a2, const void * a3, GLsizei a4, GLint a5) {
+  gles_attrib_flush();
   p_glDrawElementsInstancedBaseVertex(a0, a1, a2, a3, a4, a5);
 }
 static void (BRIDGE_MS *p_glFramebufferTexture)(GLenum, GLenum, GLuint, GLint);
@@ -1586,18 +1606,22 @@ BRIDGE_EXPORT GLboolean glIsEnablediOES(GLenum a0, GLuint a1) {
 }
 static void (BRIDGE_MS *p_glDrawElementsBaseVertexOES)(GLenum, GLsizei, GLenum, const void *, GLint);
 BRIDGE_EXPORT void glDrawElementsBaseVertexOES(GLenum a0, GLsizei a1, GLenum a2, const void * a3, GLint a4) {
+  gles_attrib_flush();
   p_glDrawElementsBaseVertexOES(a0, a1, a2, a3, a4);
 }
 static void (BRIDGE_MS *p_glDrawRangeElementsBaseVertexOES)(GLenum, GLuint, GLuint, GLsizei, GLenum, const void *, GLint);
 BRIDGE_EXPORT void glDrawRangeElementsBaseVertexOES(GLenum a0, GLuint a1, GLuint a2, GLsizei a3, GLenum a4, const void * a5, GLint a6) {
+  gles_attrib_flush();
   p_glDrawRangeElementsBaseVertexOES(a0, a1, a2, a3, a4, a5, a6);
 }
 static void (BRIDGE_MS *p_glDrawElementsInstancedBaseVertexOES)(GLenum, GLsizei, GLenum, const void *, GLsizei, GLint);
 BRIDGE_EXPORT void glDrawElementsInstancedBaseVertexOES(GLenum a0, GLsizei a1, GLenum a2, const void * a3, GLsizei a4, GLint a5) {
+  gles_attrib_flush();
   p_glDrawElementsInstancedBaseVertexOES(a0, a1, a2, a3, a4, a5);
 }
 static void (BRIDGE_MS *p_glMultiDrawElementsBaseVertexEXT)(GLenum, const GLsizei *, GLenum, const void *const *, GLsizei, const GLint *);
 BRIDGE_EXPORT void glMultiDrawElementsBaseVertexEXT(GLenum a0, const GLsizei * a1, GLenum a2, const void *const * a3, GLsizei a4, const GLint * a5) {
+  gles_attrib_flush();
   p_glMultiDrawElementsBaseVertexEXT(a0, a1, a2, a3, a4, a5);
 }
 static void (BRIDGE_MS *p_glFramebufferTextureOES)(GLenum, GLenum, GLuint, GLint);
@@ -1709,12 +1733,14 @@ BRIDGE_EXPORT void glTextureViewOES(GLuint a0, GLenum a1, GLuint a2, GLenum a3, 
   p_glTextureViewOES(a0, a1, a2, a3, a4, a5, a6, a7);
 }
 static void (BRIDGE_MS *p_glBindVertexArrayOES)(GLuint);
+void gles_bind_vertex_array(void (BRIDGE_MS *)(GLuint), GLuint a0);
 BRIDGE_EXPORT void glBindVertexArrayOES(GLuint a0) {
-  p_glBindVertexArrayOES(a0);
+  gles_bind_vertex_array(p_glBindVertexArrayOES, a0);
 }
 static void (BRIDGE_MS *p_glDeleteVertexArraysOES)(GLsizei, const GLuint *);
+void gles_delete_vertex_arrays(void (BRIDGE_MS *)(GLsizei, const GLuint *), GLsizei a0, const GLuint * a1);
 BRIDGE_EXPORT void glDeleteVertexArraysOES(GLsizei a0, const GLuint * a1) {
-  p_glDeleteVertexArraysOES(a0, a1);
+  gles_delete_vertex_arrays(p_glDeleteVertexArraysOES, a0, a1);
 }
 static void (BRIDGE_MS *p_glGenVertexArraysOES)(GLsizei, GLuint *);
 BRIDGE_EXPORT void glGenVertexArraysOES(GLsizei a0, GLuint * a1) {
@@ -1814,10 +1840,12 @@ BRIDGE_EXPORT void glRenderbufferStorageMultisampleANGLE(GLenum a0, GLsizei a1, 
 }
 static void (BRIDGE_MS *p_glDrawArraysInstancedANGLE)(GLenum, GLint, GLsizei, GLsizei);
 BRIDGE_EXPORT void glDrawArraysInstancedANGLE(GLenum a0, GLint a1, GLsizei a2, GLsizei a3) {
+  gles_attrib_flush();
   p_glDrawArraysInstancedANGLE(a0, a1, a2, a3);
 }
 static void (BRIDGE_MS *p_glDrawElementsInstancedANGLE)(GLenum, GLsizei, GLenum, const void *, GLsizei);
 BRIDGE_EXPORT void glDrawElementsInstancedANGLE(GLenum a0, GLsizei a1, GLenum a2, const void * a3, GLsizei a4) {
+  gles_attrib_flush();
   p_glDrawElementsInstancedANGLE(a0, a1, a2, a3, a4);
 }
 static void (BRIDGE_MS *p_glVertexAttribDivisorANGLE)(GLuint, GLuint);
@@ -1878,14 +1906,17 @@ BRIDGE_EXPORT void glEGLImageTargetTextureStorageEXT(GLuint a0, GLeglImageOES a1
 }
 static void (BRIDGE_MS *p_glDrawArraysInstancedBaseInstanceEXT)(GLenum, GLint, GLsizei, GLsizei, GLuint);
 BRIDGE_EXPORT void glDrawArraysInstancedBaseInstanceEXT(GLenum a0, GLint a1, GLsizei a2, GLsizei a3, GLuint a4) {
+  gles_attrib_flush();
   p_glDrawArraysInstancedBaseInstanceEXT(a0, a1, a2, a3, a4);
 }
 static void (BRIDGE_MS *p_glDrawElementsInstancedBaseInstanceEXT)(GLenum, GLsizei, GLenum, const void *, GLsizei, GLuint);
 BRIDGE_EXPORT void glDrawElementsInstancedBaseInstanceEXT(GLenum a0, GLsizei a1, GLenum a2, const void * a3, GLsizei a4, GLuint a5) {
+  gles_attrib_flush();
   p_glDrawElementsInstancedBaseInstanceEXT(a0, a1, a2, a3, a4, a5);
 }
 static void (BRIDGE_MS *p_glDrawElementsInstancedBaseVertexBaseInstanceEXT)(GLenum, GLsizei, GLenum, const void *, GLsizei, GLint, GLuint);
 BRIDGE_EXPORT void glDrawElementsInstancedBaseVertexBaseInstanceEXT(GLenum a0, GLsizei a1, GLenum a2, const void * a3, GLsizei a4, GLint a5, GLuint a6) {
+  gles_attrib_flush();
   p_glDrawElementsInstancedBaseVertexBaseInstanceEXT(a0, a1, a2, a3, a4, a5, a6);
 }
 static void (BRIDGE_MS *p_glBindFragDataLocationIndexedEXT)(GLuint, GLuint, GLuint, const GLchar *);
@@ -2019,30 +2050,37 @@ BRIDGE_EXPORT GLboolean glIsEnablediEXT(GLenum a0, GLuint a1) {
 }
 static void (BRIDGE_MS *p_glDrawElementsBaseVertexEXT)(GLenum, GLsizei, GLenum, const void *, GLint);
 BRIDGE_EXPORT void glDrawElementsBaseVertexEXT(GLenum a0, GLsizei a1, GLenum a2, const void * a3, GLint a4) {
+  gles_attrib_flush();
   p_glDrawElementsBaseVertexEXT(a0, a1, a2, a3, a4);
 }
 static void (BRIDGE_MS *p_glDrawRangeElementsBaseVertexEXT)(GLenum, GLuint, GLuint, GLsizei, GLenum, const void *, GLint);
 BRIDGE_EXPORT void glDrawRangeElementsBaseVertexEXT(GLenum a0, GLuint a1, GLuint a2, GLsizei a3, GLenum a4, const void * a5, GLint a6) {
+  gles_attrib_flush();
   p_glDrawRangeElementsBaseVertexEXT(a0, a1, a2, a3, a4, a5, a6);
 }
 static void (BRIDGE_MS *p_glDrawElementsInstancedBaseVertexEXT)(GLenum, GLsizei, GLenum, const void *, GLsizei, GLint);
 BRIDGE_EXPORT void glDrawElementsInstancedBaseVertexEXT(GLenum a0, GLsizei a1, GLenum a2, const void * a3, GLsizei a4, GLint a5) {
+  gles_attrib_flush();
   p_glDrawElementsInstancedBaseVertexEXT(a0, a1, a2, a3, a4, a5);
 }
 static void (BRIDGE_MS *p_glDrawArraysInstancedEXT)(GLenum, GLint, GLsizei, GLsizei);
 BRIDGE_EXPORT void glDrawArraysInstancedEXT(GLenum a0, GLint a1, GLsizei a2, GLsizei a3) {
+  gles_attrib_flush();
   p_glDrawArraysInstancedEXT(a0, a1, a2, a3);
 }
 static void (BRIDGE_MS *p_glDrawElementsInstancedEXT)(GLenum, GLsizei, GLenum, const void *, GLsizei);
 BRIDGE_EXPORT void glDrawElementsInstancedEXT(GLenum a0, GLsizei a1, GLenum a2, const void * a3, GLsizei a4) {
+  gles_attrib_flush();
   p_glDrawElementsInstancedEXT(a0, a1, a2, a3, a4);
 }
 static void (BRIDGE_MS *p_glDrawTransformFeedbackEXT)(GLenum, GLuint);
 BRIDGE_EXPORT void glDrawTransformFeedbackEXT(GLenum a0, GLuint a1) {
+  gles_attrib_flush();
   p_glDrawTransformFeedbackEXT(a0, a1);
 }
 static void (BRIDGE_MS *p_glDrawTransformFeedbackInstancedEXT)(GLenum, GLuint, GLsizei);
 BRIDGE_EXPORT void glDrawTransformFeedbackInstancedEXT(GLenum a0, GLuint a1, GLsizei a2) {
+  gles_attrib_flush();
   p_glDrawTransformFeedbackInstancedEXT(a0, a1, a2);
 }
 static void (BRIDGE_MS *p_glBufferStorageExternalEXT)(GLenum, GLintptr, GLsizeiptr, GLeglClientBufferEXT, GLbitfield);
@@ -2151,18 +2189,22 @@ BRIDGE_EXPORT void glImportMemoryWin32NameEXT(GLuint a0, GLuint64 a1, GLenum a2,
 }
 static void (BRIDGE_MS *p_glMultiDrawArraysEXT)(GLenum, const GLint *, const GLsizei *, GLsizei);
 BRIDGE_EXPORT void glMultiDrawArraysEXT(GLenum a0, const GLint * a1, const GLsizei * a2, GLsizei a3) {
+  gles_attrib_flush();
   p_glMultiDrawArraysEXT(a0, a1, a2, a3);
 }
 static void (BRIDGE_MS *p_glMultiDrawElementsEXT)(GLenum, const GLsizei *, GLenum, const void *const *, GLsizei);
 BRIDGE_EXPORT void glMultiDrawElementsEXT(GLenum a0, const GLsizei * a1, GLenum a2, const void *const * a3, GLsizei a4) {
+  gles_attrib_flush();
   p_glMultiDrawElementsEXT(a0, a1, a2, a3, a4);
 }
 static void (BRIDGE_MS *p_glMultiDrawArraysIndirectEXT)(GLenum, const void *, GLsizei, GLsizei);
 BRIDGE_EXPORT void glMultiDrawArraysIndirectEXT(GLenum a0, const void * a1, GLsizei a2, GLsizei a3) {
+  gles_attrib_flush();
   p_glMultiDrawArraysIndirectEXT(a0, a1, a2, a3);
 }
 static void (BRIDGE_MS *p_glMultiDrawElementsIndirectEXT)(GLenum, GLenum, const void *, GLsizei, GLsizei);
 BRIDGE_EXPORT void glMultiDrawElementsIndirectEXT(GLenum a0, GLenum a1, const void * a2, GLsizei a3, GLsizei a4) {
+  gles_attrib_flush();
   p_glMultiDrawElementsIndirectEXT(a0, a1, a2, a3, a4);
 }
 static void (BRIDGE_MS *p_glRenderbufferStorageMultisampleEXT)(GLenum, GLsizei, GLenum, GLsizei, GLsizei);
@@ -2715,14 +2757,17 @@ BRIDGE_EXPORT void glDrawBuffersNV(GLsizei a0, const GLenum * a1) {
 }
 static void (BRIDGE_MS *p_glDrawArraysInstancedNV)(GLenum, GLint, GLsizei, GLsizei);
 BRIDGE_EXPORT void glDrawArraysInstancedNV(GLenum a0, GLint a1, GLsizei a2, GLsizei a3) {
+  gles_attrib_flush();
   p_glDrawArraysInstancedNV(a0, a1, a2, a3);
 }
 static void (BRIDGE_MS *p_glDrawElementsInstancedNV)(GLenum, GLsizei, GLenum, const void *, GLsizei);
 BRIDGE_EXPORT void glDrawElementsInstancedNV(GLenum a0, GLsizei a1, GLenum a2, const void * a3, GLsizei a4) {
+  gles_attrib_flush();
   p_glDrawElementsInstancedNV(a0, a1, a2, a3, a4);
 }
 static void (BRIDGE_MS *p_glDrawVkImageNV)(GLuint64, GLuint, GLfloat, GLfloat, GLfloat, GLfloat, GLfloat, GLfloat, GLfloat, GLfloat, GLfloat);
 BRIDGE_EXPORT void glDrawVkImageNV(GLuint64 a0, GLuint a1, GLfloat a2, GLfloat a3, GLfloat a4, GLfloat a5, GLfloat a6, GLfloat a7, GLfloat a8, GLfloat a9, GLfloat a10) {
+  gles_attrib_flush();
   p_glDrawVkImageNV(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10);
 }
 static void (BRIDGE_MS *p_glWaitVkSemaphoreNV)(GLuint64);

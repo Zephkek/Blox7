@@ -871,7 +871,87 @@ static const struct debug_target* debug_target_for(GLDEBUGPROC proc, const void*
   return target;
 }
 
+static void (BRIDGE_MS* g_real_disable_attrib)(GLuint);
+static void (BRIDGE_MS* g_real_get_attrib_iv)(GLuint, GLenum, GLint*);
+static GLuint g_attrib_limit;
+static uint32_t g_attrib_driver;
+static uint32_t g_attrib_wanted;
+#ifdef BLOX7_GLES_ATTRIB_AB
+BRIDGE_EXPORT volatile int gles_attrib_ab = 1;
+#define ATTRIB_SHADOW gles_attrib_ab
+#else
+#define ATTRIB_SHADOW 1
+#endif
+
+static void attrib_read_back(void) {
+  g_attrib_driver = 0;
+  for (GLuint i = 0; i < g_attrib_limit; i++) {
+    GLint on = 0;
+    g_real_get_attrib_iv(i, GL_VERTEX_ATTRIB_ARRAY_ENABLED, &on);
+    if (on) g_attrib_driver |= 1u << i;
+  }
+  g_attrib_wanted = g_attrib_driver;
+}
+
+void gles_attrib_flush(void) {
+  uint32_t pending = g_attrib_driver & ~g_attrib_wanted;
+  if (__builtin_expect(pending == 0, 1)) return;
+  g_attrib_driver = g_attrib_wanted;
+  while (pending) {
+    const unsigned index = (unsigned)__builtin_ctz(pending);
+    pending &= pending - 1;
+    g_real_disable_attrib(index);
+  }
+}
+
+void gles_attrib_current(void) {
+  g_attrib_limit = 0;
+  g_attrib_driver = 0;
+  g_attrib_wanted = 0;
+  if (!g_real_get_string || !g_real_get_integerv || !g_real_disable_attrib || !g_real_get_attrib_iv) return;
+  const char* renderer = (const char*)g_real_get_string(GL_RENDERER);
+  if (!renderer || !strstr(renderer, "ANGLE")) return;
+  GLint limit = 0;
+  g_real_get_integerv(GL_MAX_VERTEX_ATTRIBS, &limit);
+  g_attrib_limit = limit <= 0 ? 0 : limit > 32 ? 32 : (GLuint)limit;
+  attrib_read_back();
+}
+
+void gles_enable_vertex_attrib_array(void (BRIDGE_MS* real)(GLuint), GLuint index) {
+  if (index < g_attrib_limit) {
+    const uint32_t bit = 1u << index;
+    g_attrib_wanted |= bit;
+    if (ATTRIB_SHADOW && (g_attrib_driver & bit)) return;
+    g_attrib_driver |= bit;
+  }
+  real(index);
+}
+
+void gles_disable_vertex_attrib_array(void (BRIDGE_MS* real)(GLuint), GLuint index) {
+  if (index < g_attrib_limit) {
+    const uint32_t bit = 1u << index;
+    g_attrib_wanted &= ~bit;
+    if (ATTRIB_SHADOW) return;
+    g_attrib_driver &= ~bit;
+  }
+  real(index);
+}
+
+void gles_bind_vertex_array(void (BRIDGE_MS* real)(GLuint), GLuint array) {
+  gles_attrib_flush();
+  real(array);
+  if (g_attrib_limit) attrib_read_back();
+}
+
+void gles_delete_vertex_arrays(void (BRIDGE_MS* real)(GLsizei, const GLuint*), GLsizei n, const GLuint* arrays) {
+  gles_attrib_flush();
+  real(n, arrays);
+  if (g_attrib_limit) attrib_read_back();
+}
+
 void gles_bridge_resolve_manual(void* (*lookup)(const char*)) {
+  g_real_disable_attrib = (void (BRIDGE_MS*)(GLuint))lookup("glDisableVertexAttribArray");
+  g_real_get_attrib_iv = (void (BRIDGE_MS*)(GLuint, GLenum, GLint*))lookup("glGetVertexAttribiv");
   g_real_debug_callback = (void (BRIDGE_MS*)(void*, const void*))lookup("glDebugMessageCallback");
   g_real_debug_callback_khr = (void (BRIDGE_MS*)(void*, const void*))lookup("glDebugMessageCallbackKHR");
   g_get_level_iv = (void (BRIDGE_MS*)(GLenum, GLint, GLenum, GLint*))lookup("glGetTexLevelParameteriv");

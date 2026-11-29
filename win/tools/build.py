@@ -338,7 +338,13 @@ def build_bridge_sources():
                                   'glGetTexLevelParameterfv=gles_get_tex_level_parameterfv,'
                                   'glGetString=gles_get_string,glGetStringi=gles_get_stringi,'
                                   'glGetIntegerv=gles_get_integerv,glGetInteger64v=gles_get_integer64v,'
-                                  'glGetFloatv=gles_get_floatv,glGetBooleanv=gles_get_booleanv',
+                                  'glGetFloatv=gles_get_floatv,glGetBooleanv=gles_get_booleanv,'
+                                  'glEnableVertexAttribArray=gles_enable_vertex_attrib_array,'
+                                  'glDisableVertexAttribArray=gles_disable_vertex_attrib_array,'
+                                  'glBindVertexArray=gles_bind_vertex_array,glBindVertexArrayOES=gles_bind_vertex_array,'
+                                  'glDeleteVertexArrays=gles_delete_vertex_arrays,'
+                                  'glDeleteVertexArraysOES=gles_delete_vertex_arrays',
+                                  '--before', '^gl(Multi)?Draw(?!Buffers)=gles_attrib_flush,^glGetVertexAttrib=gles_attrib_flush',
                                   '--manual', 'glDebugMessageCallback,glDebugMessageCallbackKHR,'
                                   'glInsertEventMarkerEXT,glPushGroupMarkerEXT,glPopGroupMarkerEXT'])
     with open(gles, encoding='utf-8') as f:
