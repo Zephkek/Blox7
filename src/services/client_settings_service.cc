@@ -251,11 +251,6 @@ ClientSettingsResult ClientSettingsService::Resolve(
     }
   }
 
-  if (options.sober_mode && !options.fetch) {
-    const std::string defaults = SafeDefaultsJson();
-    return {defaults, ClientSettingsSource::kSafeDefaults, true, false, {}};
-  }
-
   std::string update_error;
   if (options.auto_update && !options.cache_file.empty()) {
     HttpRequest request;
@@ -297,30 +292,6 @@ ClientSettingsResult ClientSettingsService::Resolve(
 
   return {kEmptyDefaults, ClientSettingsSource::kEmptyDefaults, true, false,
           std::move(update_error)};
-}
-
-std::string ClientSettingsService::SafeDefaultsJson() {
-  return R"json({
-    "applicationSettings": {
-      "BeginScheduledFlagFetch3": "False",
-      "BeginScheduledFlagFetch5": "false",
-      "RetryFlagPrefetchOnBackgroundFailure": "false",
-      "FFlagEnableVersionCheckFromClientSettingsCDN": "False",
-      "FIntScheduledFlagFetchPeriodMinutes": "1000000",
-      "FIntScheduledFlagFetchPeriodFlexMinutes": "0",
-      "DFFlagFetchAndWriteFlagsAfterSuccessfulCachedFlagsLoad": "False",
-      "DFFlagWriteFlagCacheAfterDynamicFetch": "False",
-      "DFFlagWriteFlagCacheAfterFlagFetch": "False",
-      "DFFlagWriteFlagCacheAfterFlagFetch2": "False",
-      "DFFlagEnableAppPlatformQoSEmergencyOnStartup3": "False",
-      "DFFlagEnableAppPlatformQoSEmergencyOnFlagReload3": "False",
-      "DFFlagEnableAppPlatformQoSEmergencyOnFlagReload4": "False",
-      "FFlagAndroidEnableQoS": "False",
-      "FFlagEnableNetworkStatusObserving": "False",
-      "DFFlagDontReportAccumulatedStatsInHttpClientDestroy2": "True",
-      "FFlagEnableJNIAppbridgeStartMilestone": "False"
-    }
-  })json";
 }
 
 std::string ClientSettingsService::DefaultUrl(const std::string& application) {

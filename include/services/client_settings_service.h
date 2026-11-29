@@ -15,7 +15,6 @@ enum class ClientSettingsSource {
   kExplicitJson,
   kExplicitFile,
   kBundledFile,
-  kSafeDefaults,
   kDownloaded,
   kCache,
   kEmptyDefaults,
@@ -29,7 +28,6 @@ struct ClientSettingsOptions {
   std::string application = "GoogleAndroidApp";
   std::string url;
   bool use_bundled = false;
-  bool sober_mode = true;
   bool fetch = false;
   bool auto_update = true;
 };
@@ -59,7 +57,6 @@ class ClientSettingsService {
 
   ClientSettingsResult Resolve(const ClientSettingsOptions& options);
 
-  static std::string SafeDefaultsJson();
   static std::string DefaultUrl(const std::string& application);
   static bool IsValidJson(const std::string& content);
 

@@ -2165,7 +2165,6 @@ std::string ResolveClientSettingsJson() {
   options.explicit_file =
       GetEnvString("BLOX7_CLIENT_SETTINGS_JSON_FILE", "");
   options.use_bundled = IsEnabled("BLOX7_USE_BUNDLED_CLIENT_SETTINGS");
-  options.sober_mode = IsEnabled("BLOX7_SOBER_MODE");
   options.fetch = IsEnabled("BLOX7_FETCH_CLIENT_SETTINGS");
   options.auto_update =
       !IsDisabled("BLOX7_CLIENT_SETTINGS_AUTO_UPDATE");
@@ -2197,9 +2196,6 @@ std::string ResolveClientSettingsJson() {
       std::cout << "  [settings] using bundled client settings "
                 << options.bundled_file << " bytes=" << result.json.size()
                 << '\n';
-      break;
-    case ClientSettingsSource::kSafeDefaults:
-      std::cout << "  [settings] using safe inline client settings\n";
       break;
     case ClientSettingsSource::kDownloaded:
       std::cout << "  [settings] flags "
