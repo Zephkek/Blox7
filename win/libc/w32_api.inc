@@ -119,10 +119,9 @@ W32_FN(DWORD, K32GetMappedFileNameW, HANDLE, void*, WCHAR*, DWORD)
 W32_FN(DWORD, QueryDosDeviceW, const WCHAR*, WCHAR*, DWORD)
 
 W32_MODULE(u"ntdll.dll")
-W32_FN(long, NtQueryInformationProcess, HANDLE, unsigned, void*, unsigned, unsigned*)
-W32_FN(long, RtlGetVersion, void*)
-W32_FN(long, NtDelayExecution, unsigned char, const int64_t*)
-W32_FN(long, NtQueryVolumeInformationFile, HANDLE, void*, void*, unsigned, unsigned)
+W32_FN(int, NtQueryInformationProcess, HANDLE, unsigned, void*, unsigned, unsigned*)
+W32_FN(int, NtDelayExecution, unsigned char, const int64_t*)
+W32_FN(int, NtQueryVolumeInformationFile, HANDLE, void*, void*, unsigned, unsigned)
 
 W32_MODULE(u"advapi32.dll")
 W32_FN(BOOL, SystemFunction036, void*, DWORD)  // RtlGenRandom wearing a fake mustache
