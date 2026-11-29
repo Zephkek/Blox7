@@ -85,7 +85,7 @@ void init_tsc_clock() {
   const char* choice = getenv("BLOX7_W32_CLOCK");
   if (choice && strcmp(choice, "qpc") == 0) return;
   const uint64_t hz = tsc_hz();
-  if (hz < 100000000) return;  // ?
+  if (hz < 100000000) return;
   unsigned a, b, c, d;
   __cpuid(0x80000001, a, b, c, d);
   g_rdtscp = (d >> 27) & 1;
