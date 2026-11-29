@@ -412,10 +412,18 @@ void apply_owned_flags(const Paths& paths, const Settings& s) {
     scale_flags = {{kScaleFlags[0], std::to_string(std::max<long>(1, (size.cx * size.cy + 500) / 1000))},
                    {kScaleFlags[1], "\"True\""}};
   }
+  const size_t listed = flags.size();
+  flags.erase(std::remove_if(flags.begin(), flags.end(),
+                             [](const auto& f) {
+                               return std::find(std::begin(kForcedFlags), std::end(kForcedFlags), f.first) !=
+                                      std::end(kForcedFlags);
+                             }),
+              flags.end());
+  const bool pruned = flags.size() != listed;
   const bool presets = own_flags(flags, ini, "preset_flags", preset_flags, is_preset_flag);
   const bool scaled = own_flags(flags, ini, "scale_flags", scale_flags, is_scale_flag);
   const bool captures = own_flags(flags, ini, "capture_flags", capture_flags(s), is_capture_flag);
-  if (presets || scaled || captures) {
+  if (pruned || presets || scaled || captures) {
     make_parent(flags_file);
     write_all(flags_file, write_flags(flags));
     write_ini(ini_path(paths), ini);
