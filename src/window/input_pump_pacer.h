@@ -1,6 +1,7 @@
 #ifndef BLOX7_WINDOW_INPUT_PUMP_PACER_H_
 #define BLOX7_WINDOW_INPUT_PUMP_PACER_H_
 
+#include <algorithm>
 #include <cstdint>
 #include <limits>
 
@@ -26,7 +27,9 @@ class InputPumpPacer final {
       return 0;
     }
     const uint64_t delay_ns = next_deadline_ns_ - now_ns;
-    next_deadline_ns_ = AddSaturating(next_deadline_ns_, interval_ns_);
+    next_deadline_ns_ =
+        std::min(AddSaturating(next_deadline_ns_, interval_ns_),
+                 AddSaturating(AddSaturating(now_ns, interval_ns_), interval_ns_));
     return delay_ns;
   }
 
