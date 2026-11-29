@@ -2262,7 +2262,6 @@ std::string RuntimeVersion() {
   return TakeString(version);
 }
 
-// 7, 8 and 8.1 stop at webview2 109, so those get pointed at the update catalog
 OSVERSIONINFOW WindowsVersion() {
   using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
   OSVERSIONINFOW os{};
