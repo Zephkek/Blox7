@@ -406,7 +406,8 @@ def write_default_config(gen):
 
 def write_forced_flags(gen):
     names = set()
-    for policy in ('performance', 'frame_rate', 'http_client', 'texture_memory', 'crash_report'):
+    for policy in ('performance', 'frame_rate', 'http_client', 'texture_memory', 'crash_report', 'graphics_launch',
+                   'roblox_desktop_app'):
         with open(os.path.join(os.path.dirname(WIN), 'src', 'runtime', f'{policy}_policy.cc'), encoding='utf-8') as f:
             names |= set(re.findall(r'"((?:D|S)?F(?:Flag|Int|String|Log)[A-Za-z0-9_]+)"', f.read()))
     with open(os.path.join(gen, 'forced_flags.h'), 'w', encoding='utf-8', newline='\n') as f:
