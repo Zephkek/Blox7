@@ -1680,8 +1680,8 @@ void* GetGLProcAddress(const char* name) {
 }
 
 void ShowIfHidden() {
-  if (!g_state.initialised || !g_state.sdl_window || g_state.visible ||
-      IsDisabledEnv("BLOX7_SHOW_WINDOW_ON_FIRST_SWAP")) {
+  static const bool kept_hidden = IsDisabledEnv("BLOX7_SHOW_WINDOW_ON_FIRST_SWAP");
+  if (!g_state.initialised || !g_state.sdl_window || g_state.visible || kept_hidden) {
     return;
   }
   // ShowWindow from another thread can deadlock on this very frame, the pump does it
