@@ -1277,16 +1277,6 @@ const abi::AndroidConfigurationTable kConfigurationTable = {
     &ConfigurationReleaseJavaProxy,
 };
 
-abi::Result QuerySupportedEngineInterface(abi::Uint32 index,
-                                          abi::InterfaceId* iid) {
-  if (iid == nullptr) {
-    return abi::kResultParameterInvalid;
-  }
-  *iid = index == 0 ? SL_IID_ENGINE : nullptr;
-  return *iid != nullptr ? abi::kResultSuccess
-                         : abi::kResultParameterInvalid;
-}
-
 }  // namespace
 }  // namespace blox7::audio
 
@@ -1354,23 +1344,6 @@ BLOX7_OPENSL_API_ENTRY slCreateEngine(
   }
   *engine = object->ObjectInterface();
   return abi::kResultSuccess;
-}
-
-BLOX7_OPENSL_EXPORT blox7::audio::opensl_abi::Result
-BLOX7_OPENSL_API_ENTRY slQueryNumSupportedEngineInterfaces(
-    blox7::audio::opensl_abi::Uint32* count) {
-  if (count == nullptr) {
-    return blox7::audio::opensl_abi::kResultParameterInvalid;
-  }
-  *count = 1;
-  return blox7::audio::opensl_abi::kResultSuccess;
-}
-
-BLOX7_OPENSL_EXPORT blox7::audio::opensl_abi::Result
-BLOX7_OPENSL_API_ENTRY slQuerySupportedEngineInterfaces(
-    blox7::audio::opensl_abi::Uint32 index,
-    blox7::audio::opensl_abi::InterfaceId* iid) {
-  return blox7::audio::QuerySupportedEngineInterface(index, iid);
 }
 
 }  // extern "C"
