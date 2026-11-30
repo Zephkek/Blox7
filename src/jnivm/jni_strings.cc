@@ -244,10 +244,6 @@ std::string JavaStringUtf8Bytes(const std::vector<jchar>& utf16) {
 
 jbyteArray JavaStringGetUtf8Bytes(jobject obj, jstring charset_name) {
   if (!IsUtf8CharsetName(charset_name)) {
-    if (TraceEnabled()) {
-      std::cerr << "  [JNI] java/lang/String.getBytes rejected unsupported "
-                   "charset\n";
-    }
     return nullptr;
   }
 

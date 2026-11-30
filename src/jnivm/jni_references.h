@@ -31,7 +31,6 @@ struct PseudoJavaObject : Object {
   std::unordered_map<std::string, jboolean> boolean_fields;
 };
 
-inline bool TraceEnabled() { return false; }
 void RegisterLocalRef(jobject obj);
 void UnregisterLocalRef(jobject obj);
 void RetainJniReference(jobject obj);
