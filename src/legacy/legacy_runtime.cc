@@ -177,7 +177,6 @@ struct EngineStartupContext {
   bool call_real_init_with_params;
   bool run_start_app_with_params;
   bool call_real_start_app_with_params;
-  bool run_app_lifecycle_active;
   bool run_native_fragment_start;
   bool run_display_refresh_rate;
   bool run_start_lua_app_dm;
@@ -211,7 +210,6 @@ struct EngineStartupContext {
       native_set_task_scheduler_background_mode;
   NativeAppBridgeObjectParamsFn native_start_app_with_params;
   NativeSetStringParamFn native_set_asset_path;
-  NativeNoArgFn native_app_lifecycle_set_active;
   NativeNoArgFn native_on_fragment_start;
   NativePassSupportedRefreshRatesFn native_pass_supported_refresh_rates;
   NativePassCurrentDisplayRefreshRateFn native_pass_current_display_refresh_rate;
@@ -676,11 +674,6 @@ std::string GetEnvString(const char* name, const char* default_value) {
     return default_value ? default_value : "";
   }
   return value;
-}
-
-bool HasEnvValue(const char* name) {
-  const char* value = CachedGetenv(name);
-  return value != nullptr && value[0] != '\0';
 }
 
 extern "C" int blox7_mprotect(void* addr, size_t len, int prot) {
@@ -1302,11 +1295,7 @@ std::string Blox7CookiePath() {
   return Blox7ConfigRoot() + "/cookie";
 }
 
-void ApplyAuthStartupDefaults(bool credential_available,
-                              bool user_overrode_start_lua_app_dm,
-                              bool user_overrode_start_lua_step,
-                              bool user_overrode_start_app_step,
-                              bool user_overrode_call_start_app) {
+void ApplyAuthStartupDefaults(bool credential_available) {
   if (credential_available) {
     std::cout << "  [auth] typed Roblox credential ready for native startup\n";
     return;
@@ -1314,23 +1303,6 @@ void ApplyAuthStartupDefaults(bool credential_available,
   if (IsEnabled("BLOX7_ALLOW_NO_COOKIE_LUA_APP")) {
     std::cout << "  [auth] no Roblox cookie found; continuing in no-cookie mode\n"
               << std::flush;
-    return;
-  }
-
-  std::cerr << "  [auth] no Roblox cookie found; continuing in strict mode\n"
-            << std::flush;
-
-  if (!user_overrode_start_lua_app_dm) {
-    setenv("BLOX7_START_LUA_APP_DM", "0", 1);
-  }
-  if (!user_overrode_start_lua_step) {
-    setenv("BLOX7_STEP_START_LUA_APP_DM", "0", 1);
-  }
-  if (!user_overrode_start_app_step) {
-    setenv("BLOX7_STEP_START_APP_WITH_PARAMS", "0", 1);
-  }
-  if (!user_overrode_call_start_app) {
-    setenv("BLOX7_CALL_REAL_APP_BRIDGE_START", "0", 1);
   }
 }
 
@@ -2459,16 +2431,6 @@ std::cerr << "  [engine] nativeAppBridgeV2InitWithParams recovered\n"
     }
   }
 
-  if (context->run_app_lifecycle_active &&
-      context->native_app_lifecycle_set_active) {
-    env = ensure_env();
-    std::cout << "  [engine] JNIAppLifecycleNativeAdapter.setActive\n"
-              << std::flush;
-    context->native_app_lifecycle_set_active(env, native_gl_class);
-    std::cout << "  [engine] JNIAppLifecycleNativeAdapter.setActive returned\n"
-              << std::flush;
-  }
-
   if (context->run_native_fragment_start &&
       context->native_on_fragment_start) {
     env = ensure_env();
@@ -2544,34 +2506,12 @@ std::cerr << "  [engine] nativeAppBridgeV2InitWithParams recovered\n"
     }
   }
 
-	  const bool effective_run_start_app_with_params =
-	      HasEnvValue("BLOX7_STEP_START_APP_WITH_PARAMS")
-	          ? IsEnabled("BLOX7_STEP_START_APP_WITH_PARAMS")
-	          : context->run_start_app_with_params;
-  const bool effective_call_real_start_app_with_params =
-      effective_run_start_app_with_params &&
-      (HasEnvValue("BLOX7_CALL_REAL_APP_BRIDGE_START")
-           ? IsEnabled("BLOX7_CALL_REAL_APP_BRIDGE_START")
-           : context->call_real_start_app_with_params);
-  if (context->run_start_app_with_params != effective_run_start_app_with_params ||
-      context->call_real_start_app_with_params !=
-          effective_call_real_start_app_with_params) {
-    std::cerr << "  [engine] start-app flags drifted: context_run_start_app_with_params="
-              << (context->run_start_app_with_params ? 1 : 0)
-              << " effective=" << (effective_run_start_app_with_params ? 1 : 0)
-              << " context_call_real_start_app_with_params="
-              << (context->call_real_start_app_with_params ? 1 : 0)
-              << " effective_call_real_start_app_with_params="
-              << (effective_call_real_start_app_with_params ? 1 : 0) << '\n'
-              << std::flush;
-  }
-
-	  if (effective_run_start_app_with_params) {
+	  if (context->run_start_app_with_params) {
 	    env = ensure_env();
 	    std::cout << "  [engine] nativeAppBridgeV2StartAppWithParams\n"
 	              << std::flush;
     volatile sig_atomic_t start_app_recovered = 0;
-    if (effective_call_real_start_app_with_params) {
+    if (context->call_real_start_app_with_params) {
       if (sigsetjmp(g_start_app_with_params_jmp_buf, 1) == 0) {
             g_start_app_with_params_recovery_in_progress =
             kStage6RecoveryInline;
@@ -2620,16 +2560,6 @@ std::cerr << "  [engine] nativeAppBridgeV2InitWithParams recovered\n"
 int blox7::legacy::Run(const runtime::CommandLineOptions& options,
                           RuntimeDependencies dependencies) {
   const auto run_started = std::chrono::steady_clock::now();
-  const bool user_overrode_start_lua_app_dm =
-      HasEnvValue("BLOX7_START_LUA_APP_DM");
-  const bool user_overrode_start_lua_step =
-      HasEnvValue("BLOX7_STEP_START_LUA_APP_DM");
-  const bool user_overrode_start_app_step =
-      HasEnvValue("BLOX7_STEP_START_APP_WITH_PARAMS");
-  const bool user_overrode_call_start_app =
-      HasEnvValue("BLOX7_CALL_REAL_APP_BRIDGE_START");
-  const bool user_overrode_call_update_surface =
-      HasEnvValue("BLOX7_CALL_REAL_APP_BRIDGE_UPDATE_SURFACE");
 
   std::cout << "======================================================\n"
             << "  Blox7 Roblox Compatibility Layer\n"
@@ -2767,11 +2697,7 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
     return EXIT_FAILURE;
   }
 
-  ApplyAuthStartupDefaults(!dependencies.roblox_credential().empty(),
-                           user_overrode_start_lua_app_dm,
-                           user_overrode_start_lua_step,
-                           user_overrode_start_app_step,
-                           user_overrode_call_start_app);
+  ApplyAuthStartupDefaults(!dependencies.roblox_credential().empty());
   EnableFullTraceIfRequested();
   if (TraceAllEnabled()) {
     std::cout << "  [trace] full tracing enabled\n" << std::flush;
@@ -2787,10 +2713,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
   std::cout << "  [compat] signal-recovery handler disabled for this Build "
                "ID\n";
   const bool is_headless = runtime_config.headless();
-  if (!HasEnvValue("BLOX7_APP_BRIDGE_HEADLESS_INIT_PARAMS")) {
-    setenv("BLOX7_APP_BRIDGE_HEADLESS_INIT_PARAMS", is_headless ? "1" : "0",
-           1);
-  }
   PrintStage(1, "Initialising Bionic linker + Pseudo-JVM");
 
   ::linker::init();
@@ -2991,25 +2913,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
   if (!has_window) {
     std::cout << "  [window] GUI-bound startup steps disabled (no SDL window)\n"
               << std::flush;
-  } else {
-    if (!HasEnvValue("BLOX7_APP_LIFECYCLE_ACTIVE") &&
-        !HasEnvValue("BLOX7_STEP_APP_LIFECYCLE_ACTIVE")) {
-      setenv("BLOX7_APP_LIFECYCLE_ACTIVE", "1", 1);
-      std::cout << "  [window] windowed startup: auto-enabled "
-                << "AppLifecycleNativeAdapter.setActive\n"
-                << std::flush;
-    }
-    if (!user_overrode_call_update_surface) {
-      std::cout << "  [window] windowed startup: leaving real UpdateSurfaceAppWithPlatformParams opt-in\n"
-                << std::flush;
-    }
-    if (!user_overrode_call_start_app &&
-        IsEnabled("BLOX7_STEP_START_APP_WITH_PARAMS")) {
-      setenv("BLOX7_CALL_REAL_APP_BRIDGE_START", "1", 1);
-      std::cout << "  [window] windowed startup: auto-enabled real "
-                << "StartAppWithParams when auth allows it\n"
-                << std::flush;
-    }
   }
 
   PrintStage(3, "Building Bionic symbol table from stubs");
@@ -4056,11 +3959,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
             roblox_handle,
             "Java_com_roblox_client_startup_MainGameActivity_"
             "nativeSetAssetPath"));
-    auto* native_app_lifecycle_set_active =
-        reinterpret_cast<NativeNoArgFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_universalapp_applifecyclenativeadapter_"
-            "JNIAppLifecycleNativeAdapter_setActive"));
     g_native_call_messages_from_main_thread =
         native_call_messages_from_main_thread;
     std::cout << "  [engine] Stage6 symbol resolve done" << std::endl;
@@ -4111,9 +4009,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
               << '\n'
               << "    native_set_asset_path="
               << reinterpret_cast<const void*>(native_set_asset_path) << '\n'
-              << "    native_app_lifecycle_set_active="
-              << reinterpret_cast<const void*>(native_app_lifecycle_set_active)
-              << '\n'
               << "    native_on_fragment_start="
               << reinterpret_cast<const void*>(native_on_fragment_start)
               << '\n'
@@ -4177,9 +4072,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
     const bool call_real_init_with_params =
         run_init_with_params &&
         !IsDisabled("BLOX7_CALL_REAL_APP_BRIDGE_INIT");
-    const bool run_app_lifecycle_active =
-        ShouldRunStartupStep("BLOX7_STEP_APP_LIFECYCLE_ACTIVE",
-                             has_window && IsEnabled("BLOX7_APP_LIFECYCLE_ACTIVE"));
     const bool run_native_fragment_start =
         ShouldRunStartupStep("BLOX7_STEP_NATIVE_FRAGMENT_START",
                              has_window &&
@@ -4211,7 +4103,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
                                      run_app_bridge_app_start ||
                                      run_native_settings ||
                                      run_init_with_params ||
-                                     run_app_lifecycle_active ||
                                      run_native_fragment_start ||
                                      run_display_refresh_rate ||
                                      run_start_app_with_params ||
@@ -4226,8 +4117,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
     PrintStepDecision("NativeSettings directories", run_native_settings);
     PrintStepDecision("nativeAppBridgeV2InitWithParams", run_init_with_params);
     PrintStepDecision("nativeAppBridgeAppStart", run_app_bridge_app_start);
-    PrintStepDecision("JNIAppLifecycleNativeAdapter.setActive",
-                      run_app_lifecycle_active);
     PrintStepDecision("NativeGLInterface.nativeOnFragmentStart",
                       run_native_fragment_start);
     PrintStepDecision("NativeGLInterface.nativePassCurrentDisplayRefreshRate",
@@ -4342,7 +4231,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         call_real_init_with_params,
         run_start_app_with_params,
         call_real_start_app_with_params,
-        run_app_lifecycle_active,
         run_native_fragment_start,
         run_display_refresh_rate,
         run_start_lua_app_dm,
@@ -4375,7 +4263,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         native_set_task_scheduler_background_mode,
         native_start_app_with_params,
         native_set_asset_path,
-        native_app_lifecycle_set_active,
         native_on_fragment_start,
         native_pass_supported_refresh_rates,
         native_pass_current_display_refresh_rate,
