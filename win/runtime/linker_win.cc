@@ -15,7 +15,6 @@ void __w32_ns_set_library_path(const char* path);
 void* __w32_ns_synthetic(const char* soname);
 void __w32_ns_add_symbols(void* handle, const char* const* names, void* const* addrs, size_t count);
 uintptr_t __w32_ns_base(void* handle);
-void __w32_ns_code_region(void* handle, uintptr_t* base, size_t* size);
 void __w32_ns_set_constructor_hooks(void (*before)(const char*, uintptr_t), bool (*skip)(const char*));
 
 void blox7_before_soinfo_constructors(const char* realpath, uintptr_t base) __attribute__((weak));
@@ -52,14 +51,10 @@ extern "C" {
 
 void* __loader_dlopen(const char* filename, int flags, const void*) { return __w32_ns_dlopen(filename, flags); }
 void* __loader_dlsym(void* handle, const char* symbol, const void* caller) { return __w32_ns_dlsym(handle, symbol, caller); }
-int __loader_dladdr(const void* addr, Dl_info* info) { return ::dladdr(addr, info); }
 int __loader_dlclose(void* handle) { return ::dlclose(handle); }
 char* __loader_dlerror() { return ::dlerror(); }
 int __loader_dl_iterate_phdr(int (*cb)(dl_phdr_info*, size_t, void*), void* data) { return ::dl_iterate_phdr(cb, data); }
 void __loader_android_update_LD_LIBRARY_PATH(const char* path) { __w32_ns_set_library_path(path); }
-void* __loader_android_dlopen_ext(const char* filename, int flags, const android_dlextinfo*, const void*) {
-  return __w32_ns_dlopen(filename, flags);
-}
 
 }  // extern "C"
 
@@ -90,20 +85,8 @@ void* load_library(const char* name, const std::unordered_map<std::string, void*
   return handle;
 }
 
-int unload_library(void*) { return 0; }
-
 void relocate(void* handle, const std::unordered_map<std::string, void*>& symbols) { add_symbols(handle, symbols); }
 
 size_t get_library_base(void* handle) { return __w32_ns_base(handle); }
-
-void get_library_code_region(void* handle, size_t& base, size_t& size) {
-  uintptr_t b = 0;
-  size_t s = 0;
-  __w32_ns_code_region(handle, &b, &s);
-  base = b;
-  size = s;
-}
-
-int dlclose_unlocked(void* handle) { return ::dlclose(handle); }
 
 }  // namespace linker

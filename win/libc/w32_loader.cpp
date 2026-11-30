@@ -948,18 +948,6 @@ W32_EXPORT void __w32_ns_add_symbols(void* handle, const char* const* names, voi
 
 W32_EXPORT uintptr_t __w32_ns_base(void* handle) { return static_cast<Object*>(handle)->base; }
 
-W32_EXPORT void __w32_ns_code_region(void* handle, uintptr_t* base, size_t* size) {
-  Object* o = static_cast<Object*>(handle);
-  *base = 0;
-  *size = 0;
-  for (size_t i = 0; i < o->phnum; i++) {
-    if (o->phdr[i].p_type == PT_LOAD && (o->phdr[i].p_flags & PF_X)) {
-      *base = o->base + o->phdr[i].p_vaddr;
-      *size = o->phdr[i].p_memsz;
-    }
-  }
-}
-
 W32_EXPORT void __w32_ns_set_constructor_hooks(void (*before)(const char*, uintptr_t), bool (*skip)(const char*)) {
   g_before_constructors = before;
   g_skip_constructors = skip;
