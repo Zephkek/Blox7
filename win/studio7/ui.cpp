@@ -131,7 +131,7 @@ struct Stop {
 
 struct Fonts {
   IDWriteTextFormat *body = nullptr, *centered = nullptr, *field = nullptr, *instruction = nullptr, *paragraph = nullptr,
-                    *mono = nullptr, *strong = nullptr;
+                    *mono = nullptr;
 };
 
 struct Canvas {
@@ -227,7 +227,6 @@ void create_fonts() {
   constexpr auto normal = DWRITE_FONT_WEIGHT_NORMAL;
   Fonts& f = g.fonts;
   f.body = make_font(12, normal, lead, false, true);
-  f.strong = make_font(12, DWRITE_FONT_WEIGHT_BOLD, lead, false, true);
   f.centered = make_font(12, normal, DWRITE_TEXT_ALIGNMENT_CENTER, true, true);
   f.field = make_font(12, normal, lead, true, true);
   f.instruction = make_font(16, normal, lead, false, true);
