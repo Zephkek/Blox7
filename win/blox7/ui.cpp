@@ -41,6 +41,7 @@ constexpr UINT kAboutCommand = 0x0010;
 constexpr float kMargin = 11, kMainWidth = 460, kCommandHeight = 45;
 constexpr float kDialogWidth = 490, kDialogHeight = 380, kTabHeight = 21;
 constexpr float kButtonWidth = 75, kButtonHeight = 23, kGap = 7;
+constexpr float kAdvancedWidth = 520, kAdvancedHeight = 288;
 
 constexpr uint32_t kWhite = 0xFFFFFF, kBlack = 0x000000, kFace = 0xF0F0F0, kSeparator = 0xDFDFDF;
 constexpr uint32_t kInstruction = 0x003399, kText = 0x000000, kSecondary = 0x5D5D5D, kDisabled = 0x838383;
@@ -104,6 +105,10 @@ enum : int {
   kIconRemove,
   kModsLink,
   kWebView2Link,
+  kAdvancedButton,
+  kAdvancedOk,
+  kAdvancedCancel,
+  kAdvancedReset,
   kTabFirst = 100,
   kFlagRowFirst = 200,
   kBackdrop = 899,
@@ -141,6 +146,7 @@ enum Control : int {
   kDateLink,
   kAeroOff,
   kTextures,
+  kAdvancedFirst = 40,
 };
 
 constexpr int option_id(Control control, size_t option) { return kOptionFirst + control * 100 + static_cast<int>(option); }
@@ -211,13 +217,16 @@ struct App {
   std::vector<DeviceChoice> devices;
   std::vector<int> rates;
   int monitor_hz = 60, screen_w = 1920, screen_h = 1080;
+  SIZE client{};
 
   ID2D1Factory* d2d = nullptr;
   IDWriteFactory* dw = nullptr;
   ID2D1StrokeStyle* round = nullptr;
   ID2D1PathGeometry* logo[4] = {};
   Fonts fonts;
-  Canvas main, dialog;
+  Canvas main, dialog, advanced;
+  Settings advanced_before;
+  bool advanced_dirty_before = false;
 
   Stage stage = Stage::Ready;
   std::atomic<double> unpacked{0};
@@ -260,6 +269,9 @@ std::unordered_map<std::wstring, std::wstring> g_fitted;
 
 void launch();
 void open_settings(Tab tab);
+void open_advanced();
+HWND create_window(Canvas& canvas, const wchar_t* klass, const wchar_t* title, DWORD style, DWORD ex_style, float width,
+                   float height, HWND owner);
 
 IDWriteTextFormat* make_font(float size, DWRITE_FONT_WEIGHT weight, DWRITE_TEXT_ALIGNMENT align, bool middle, bool single_line,
                              const wchar_t* family = L"Segoe UI") {
@@ -591,7 +603,7 @@ bool can_play() { return g.stage == Stage::Ready || g.stage == Stage::Failed; }
 
 bool animating() {
   if (c == &g.main && (busy() || (can_play() && c->active))) return true;
-  if (c == &g.dialog && c->active) return true;
+  if ((c == &g.dialog || c == &g.advanced) && c->active) return true;
   for (const auto& entry : c->springs)
     if (entry.second.value != entry.second.target) return true;
   return false;
@@ -652,12 +664,18 @@ std::wstring device_name(const std::wstring& id) {
   return id.empty() ? L"Custom device" : id;
 }
 
-std::wstring quality_name(const std::wstring& quality) {
-  if (quality == L"performance") return L"Performance";
-  if (quality == L"balanced") return L"Balanced";
-  if (quality == L"high") return L"High";
-  if (quality == L"superhq") return L"Super HQ";
-  return L"Roblox decides";
+std::wstring resolution_name(int tenths) {
+  if (tenths == -1) return L"Dynamic";
+  if (tenths == 10) return L"Native";
+  return std::to_wstring(std::lround(std::sqrt(tenths / 10.0) * 100)) + L"%";
+}
+
+std::wstring quality_line(const Settings& s) {
+  std::wstring line = preset_label(s.quality);
+  const int tenths = effective_resolution(s);
+  if (tenths >= 2 && tenths <= 8) line += L", " + resolution_name(tenths) + L" resolution";
+  if (advanced_in_use(s)) line += L", advanced";
+  return line;
 }
 
 Look look_of(int id, bool enabled) {
@@ -1026,9 +1044,7 @@ void draw_main() {
   text(headline(), g.fonts.instruction, rect(x, 9, tw, 22), kInstruction);
   const std::pair<const wchar_t*, std::wstring> facts[] = {
       {L"Renderer:", g.backend},
-      {L"Quality:", quality_name(g.settings.quality) + (runs_vulkan(g.settings) && g.settings.render_scale < 100
-                                                         ? L", " + std::to_wstring(g.settings.render_scale) + L"% resolution"
-                                                         : L"")},
+      {L"Quality:", quality_line(g.settings)},
       {L"Device:", device_name(g.settings.device)}};
   float y = 37;
   for (const auto& [label, value] : facts) {
@@ -1135,24 +1151,38 @@ void page_graphics(const D2D1_RECT_F& page) {
             });
   y += 50 + kMargin;
 
-  static const std::vector<std::wstring> qualities = {L"auto", L"performance", L"balanced", L"high", L"superhq"};
-  group(rect(x, y, w, 102), L"Quality");
-  combo_row(L"Preset:", ix, y + 16, 64, 200, kQuality, {L"Roblox decides", L"Performance", L"Balanced", L"High", L"Super HQ"},
-            index_of(qualities, g.pending.quality), true, [](size_t i) {
-              g.pending.quality = qualities[i];
-              mark_dirty();
-            });
-  static const int scales[] = {100, 90, 80, 70, 60, 50};
-  size_t scale = 0;
-  for (size_t i = 0; i < std::size(scales); ++i)
-    if (scales[i] == g.pending.render_scale) scale = i;
-  combo_row(L"Resolution:", ix, y + 42, 64, 120, kRenderScale, {L"Native", L"90%", L"80%", L"70%", L"60%", L"50%"}, scale,
-            runs_vulkan(g.pending), [](size_t i) {
-              g.pending.render_scale = scales[i];
-              mark_dirty();
-            });
-  if (runs_vulkan(g.pending) && g.pending.render_scale < 100) {
-    const SIZE size = render_size(g.pending);
+  const std::vector<PresetChoice> presets = preset_choices();
+  std::vector<std::wstring> preset_labels;
+  size_t preset = 0;
+  for (size_t i = 0; i < presets.size(); ++i) {
+    preset_labels.push_back(presets[i].label);
+    if (presets[i].id == g.pending.quality) preset = i;
+  }
+  const bool locked = quality_locked(g.pending);
+  const float quality_height = locked ? 124 : 102;
+  group(rect(x, y, w, quality_height), L"Quality");
+  combo_row(L"Preset:", ix, y + 16, 64, 200, kQuality, preset_labels, preset, true, [presets](size_t i) {
+    g.pending.quality = presets[i].id;
+    mark_dirty();
+  });
+  push_button(kAdvancedButton, rect(ix + iw - kButtonWidth, y + 16, kButtonWidth, kButtonHeight), L"Advanced...", true,
+              open_advanced);
+  static const int resolutions[] = {0, -1, 10, 8, 7, 6, 5, 4, 3, 2};
+  const int tenths = effective_resolution(g.pending);
+  Settings automatic = g.pending;
+  automatic.resolution = 0;
+  std::vector<std::wstring> resolution_labels{L"Auto (" + resolution_name(effective_resolution(automatic)) + L")"};
+  size_t resolution = 0;
+  for (size_t i = 1; i < std::size(resolutions); ++i) {
+    resolution_labels.push_back(resolution_name(resolutions[i]));
+    if (resolutions[i] == g.pending.resolution) resolution = i;
+  }
+  combo_row(L"Resolution:", ix, y + 42, 64, 120, kRenderScale, resolution_labels, resolution, true, [](size_t i) {
+    g.pending.resolution = resolutions[i];
+    mark_dirty();
+  });
+  if (tenths >= 2 && tenths <= 8) {
+    const SIZE size = scene_size(g.client, tenths);
     text(L"3D at " + std::to_wstring(size.cx) + L" x " + std::to_wstring(size.cy), g.fonts.body,
          rect(ix + 194, y + 46, iw - 194, 15), kSecondary);
   }
@@ -1162,7 +1192,8 @@ void page_graphics(const D2D1_RECT_F& page) {
               g.pending.textures = texture_modes[i];
               mark_dirty();
             });
-  y += 102 + kMargin;
+  if (locked) text(L"Roblox's in-game graphics slider is locked.", g.fonts.body, rect(ix, y + 99, iw, 15), kSecondary);
+  y += quality_height + kMargin;
 
   std::vector<std::wstring> labels{L"Automatic"};
   size_t selected = g.pending.gpu.empty() ? 0 : g.gpus.size() + 1;
@@ -1204,6 +1235,7 @@ void page_display(const D2D1_RECT_F& page) {
             static_cast<size_t>(std::find(sizes.begin(), sizes.end(), current) - sizes.begin()), true, [sizes](size_t i) {
               g.pending.width = sizes[i].first;
               g.pending.height = sizes[i].second;
+              g.client = startup_client_size(g.paths, g.pending);
               mark_dirty();
             });
   const int windows_scale = static_cast<int>(std::lround(c->dpi * 100 / 96));
@@ -1223,6 +1255,7 @@ void page_display(const D2D1_RECT_F& page) {
             });
   checkbox(kFullscreen, ix, y + 76, iw, g.pending.fullscreen, L"Start Roblox in fullscreen", [] {
     g.pending.fullscreen = !g.pending.fullscreen;
+    g.client = startup_client_size(g.paths, g.pending);
     mark_dirty();
   });
   y += 104 + kMargin;
@@ -1321,7 +1354,7 @@ void add_flag() {
   for (FastFlag& flag : g.flags)
     if (flag.name == name) {
       if (flag.managed) {
-        g.flag_message = L"Super HQ sets this flag. Change the preset first.";
+        g.flag_message = owner_message(flag.owner);
         g.flag_error = true;
         return;
       }
@@ -1769,10 +1802,10 @@ void page_captures(const D2D1_RECT_F& page) {
               g.pending.capture_processor = i == 1;
               mark_dirty();
             });
-  const SIZE frame = capture_frame(g.pending);
+  const SIZE frame = capture_frame(g.client, g.pending);
   wchar_t note[128];
   std::swprintf(note, 128, L"Videos come out at %ld x %ld, about %.0f MB per 30 seconds.", frame.cx, frame.cy,
-                std::max(1.0, capture_megabytes(g.pending)));
+                std::max(1.0, capture_megabytes(g.client, g.pending)));
   text(note, g.fonts.body, rect(ix, y + 124, iw, 15), kSecondary);
   y += 150 + kMargin;
 
@@ -1985,13 +2018,105 @@ void apply_settings() {
     return;
   }
   g.settings = g.pending;
+  own_flags(g.paths, launch_settings(g.settings, g.vulkan_driver));
   g.flags = load_fast_flags(g.paths);
   g.dirty = false;
   refresh_info();
   repaint(g.main);
 }
 
+void close_advanced(bool keep) {
+  if (!g.advanced.hwnd) return;
+  if (!keep) g.pending = g.advanced_before;
+  if (!keep || g.pending.advanced == g.advanced_before.advanced) g.dirty = g.advanced_dirty_before;
+  EnableWindow(g.dialog.hwnd, TRUE);
+  SetForegroundWindow(g.dialog.hwnd);
+  DestroyWindow(g.advanced.hwnd);
+  repaint(g.dialog);
+}
+
+void draw_advanced() {
+  const float w = c->width, h = c->height;
+  fill_rect(D2D1::RectF(0, 0, w, h), ink(kFace));
+  const D2D1_RECT_F page = D2D1::RectF(kMargin, kMargin, w - kMargin, h - kMargin - kButtonHeight - kMargin);
+  fill_rect(page, ink(kWhite));
+  stroke_rect(page, kTabEdge);
+  const std::vector<AdvancedControl> controls = advanced_controls();
+  const bool vulkan = runs_vulkan(g.pending);
+  const bool scaled_ui = g.pending.ui_scale > 100 || (g.pending.ui_scale == 0 && g.main.dpi > 96);
+  const int tenths = effective_resolution(g.pending);
+  const float column = (page.right - page.left - kMargin * 3) / 2, label_width = 108, field_width = column - 18 - label_width;
+  float tops[2] = {page.top + kMargin, page.top + kMargin};
+  const wchar_t* const groups[] = {L"Detail", L"Image", L"Textures", L"Lighting"};
+  for (size_t at = 0; at < std::size(groups); ++at) {
+    const int side = at < 2 ? 0 : 1;
+    std::vector<size_t> rows;
+    for (size_t i = 0; i < controls.size(); ++i)
+      if (controls[i].group == groups[at]) rows.push_back(i);
+    std::wstring status;
+    for (const size_t i : rows) {
+      if (controls[i].vulkan_only && !vulkan) status = L"Needs the Vulkan renderer.";
+      else if (controls[i].id == "ssao" && scaled_ui && status.empty()) status = L"Off while UI scale is above 100%.";
+    }
+    const float gx = page.left + kMargin + side * (column + kMargin);
+    const float height = 24 + 26 * static_cast<float>(rows.size()) + (status.empty() ? 0 : 22);
+    group(rect(gx, tops[side], column, height), groups[at]);
+    float ry = tops[side] + 16;
+    for (const size_t i : rows) {
+      const AdvancedControl& control = controls[i];
+      std::vector<std::wstring> labels;
+      for (const AdvancedOption& option : control.options) labels.push_back(option.label);
+      const std::wstring automatic = advanced_default(g.pending, control.id);
+      if (!automatic.empty()) labels[0] = L"Auto (" + automatic + L")";
+      const auto found = g.pending.advanced.find(control.id);
+      size_t selected = 0;
+      for (size_t j = 1; j < control.options.size(); ++j)
+        if (found != g.pending.advanced.end() && control.options[j].id == found->second) selected = j;
+      bool enabled = !control.vulkan_only || vulkan;
+      if (control.id == "filter") enabled = tenths >= 2 && tenths <= 8;
+      if (control.id == "ssao" && scaled_ui) enabled = false;
+      const std::string id = control.id;
+      const std::vector<AdvancedOption> options = control.options;
+      combo_row(control.label, gx + 9, ry, label_width, field_width, static_cast<Control>(kAdvancedFirst + static_cast<int>(i)),
+                labels, selected, enabled, [id, options](size_t pick) {
+                  if (pick == 0) g.pending.advanced.erase(id);
+                  else g.pending.advanced[id] = options[pick].id;
+                  mark_dirty();
+                });
+      ry += 26;
+    }
+    if (!status.empty()) text(status, g.fonts.body, rect(gx + 9, ry + 3, column - 18, 15), kSecondary);
+    tops[side] += height + kMargin;
+  }
+  const float by = h - kMargin - kButtonHeight, right = w - kMargin;
+  link(kAdvancedReset, kMargin + 2, by + 4, L"Set all to Auto", [] {
+    if (g.pending.advanced.empty()) return;
+    g.pending.advanced.clear();
+    mark_dirty();
+  });
+  push_button(kAdvancedCancel, rect(right - kButtonWidth, by, kButtonWidth, kButtonHeight), L"Cancel", true,
+              [] { close_advanced(false); });
+  push_button(kAdvancedOk, rect(right - kButtonWidth * 2 - kGap, by, kButtonWidth, kButtonHeight), L"OK", true,
+              [] { close_advanced(true); }, true);
+}
+
+void open_advanced() {
+  if (g.advanced.hwnd) {
+    SetForegroundWindow(g.advanced.hwnd);
+    return;
+  }
+  g.advanced_before = g.pending;
+  g.advanced_dirty_before = g.dirty;
+  g.advanced.draw = draw_advanced;
+  HWND hwnd = create_window(g.advanced, kDialogClass, L"Advanced graphics", WS_POPUP | WS_CAPTION | WS_SYSMENU,
+                            WS_EX_DLGMODALFRAME, kAdvancedWidth, kAdvancedHeight, g.dialog.hwnd);
+  if (!hwnd) return;
+  EnableWindow(g.dialog.hwnd, FALSE);
+  ShowWindow(hwnd, SW_SHOW);
+}
+
 void close_settings() {
+  close_advanced(false);
   if (!g.dialog.hwnd) return;
   EnableWindow(g.main.hwnd, TRUE);
   SetForegroundWindow(g.main.hwnd);
@@ -2317,8 +2442,13 @@ LRESULT handle(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
       if (c->rt) c->rt->SetDpi(c->dpi, c->dpi);
       return 0;
     }
+    case WM_DISPLAYCHANGE:
+    case WM_SETTINGCHANGE:
+      if (c == &g.dialog) g.client = startup_client_size(g.paths, g.pending);
+      break;
     case WM_ACTIVATE:
       c->active = LOWORD(wp) != WA_INACTIVE;
+      if (c == &g.dialog && c->active) g.client = startup_client_size(g.paths, g.pending);
       InvalidateRect(hwnd, nullptr, FALSE);
       break;
     case WM_MOUSEMOVE:
@@ -2391,9 +2521,11 @@ LRESULT handle(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
       if (focused_text() && (wp == VK_RETURN || wp == VK_ESCAPE || wp == VK_TAB)) return 0;
       if (wp == VK_ESCAPE) {
         if (c->open_combo >= 0) c->open_combo = -1;
+        else if (c == &g.advanced) close_advanced(false);
         else if (c == &g.dialog) close_settings();
       } else if (wp == VK_RETURN) {
         if (c == &g.main) launch();
+        else if (c == &g.advanced && c->open_combo < 0) close_advanced(true);
         else if (c == &g.dialog && c->open_combo < 0) {
           apply_settings();
           if (!g.dirty) close_settings();
@@ -2441,6 +2573,10 @@ LRESULT handle(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
       return 0;
     }
     case WM_CLOSE:
+      if (c == &g.advanced) {
+        close_advanced(false);
+        return 0;
+      }
       if (c == &g.dialog) {
         close_settings();
         return 0;
@@ -2520,6 +2656,8 @@ void open_settings(Tab tab) {
   }
   g.tab = tab;
   g.pending = g.settings;
+  g.client = startup_client_size(g.paths, g.pending);
+  own_flags(g.paths, launch_settings(g.settings, g.vulkan_driver));
   g.flags = load_fast_flags(g.paths);
   g.rates = refresh_rates();
   g.dirty = false;
@@ -2632,7 +2770,7 @@ int render_ui(const std::wstring& dir) {
   g.settings = Settings{};
   g.settings.quality = L"superhq";
   g.settings.frame_rate_limit = L"144";
-  g.settings.render_scale = 80;
+  g.settings.resolution = 6;
   g.settings.cursor_arrow = L"C:\\Mods\\2013\\ArrowFarCursor.png";
   g.settings.cursor_hand = L"C:\\Mods\\2013\\ArrowCursor.png";
   g.settings.window_icon = L"C:\\Mods\\roblox-2013.ico";
@@ -2643,12 +2781,13 @@ int render_ui(const std::wstring& dir) {
   g.error_lines = {L"[engine] joining startup thread with timeout 120000ms",
                    L"[runtime] could not open the Vulkan driver: VK_ERROR_INCOMPATIBLE_DRIVER",
                    L"[FATAL] no graphics backend could start"};
-  g.flags = {{L"FIntDebugForceMSAASamples", L"4", true, L"Super HQ"},
+  g.flags = {{L"FIntDebugForceMSAASamples", L"8", true, L"Ultra"},
              {L"FFlagDebugGraphicsPreferD3D11", L"False", false, {}},
              {L"FIntFRMMinGrassDistance", L"0", false, {}}};
   CreateDirectoryW(dir.c_str(), nullptr);
   g.main.draw = draw_main;
   g.dialog.draw = draw_dialog;
+  g.client = startup_client_size(g.paths, g.settings);
   int written = 0;
   struct MainShot {
     const wchar_t* name;
@@ -2679,6 +2818,10 @@ int render_ui(const std::wstring& dir) {
     int open;
   } dialogs[] = {{L"settings-graphics", Tab::Graphics, kTabFirst + 1, -1},
                  {L"settings-graphics-open", Tab::Graphics, kPopupFirst + 3, kQuality},
+                 {L"settings-graphics-low", Tab::Graphics, kAdvancedButton, -1},
+                 {L"settings-graphics-ultra", Tab::Graphics, 0, -1},
+                 {L"settings-graphics-res-open", Tab::Graphics, kPopupFirst + 6, kRenderScale},
+                 {L"settings-graphics-gles", Tab::Graphics, 0, -1},
                  {L"settings-display", Tab::Display, option_id(kFullscreen, 0), -1},
                  {L"settings-effects", Tab::Effects, option_id(kVibrance, 0), -1},
                  {L"settings-mods", Tab::Mods, kModsLink, -1},
@@ -2719,7 +2862,17 @@ int render_ui(const std::wstring& dir) {
     for (const DialogShot& shot : dialogs) {
       const bool seven = wcscmp(shot.name, L"settings-performance-win7") == 0;
       g.os = seven ? OsInfo{6, 1, 7601} : machine;
+      g.pending = g.settings;
       g.pending.aero_off = seven;
+      if (wcscmp(shot.name, L"settings-graphics-low") == 0) {
+        g.pending.quality = L"low";
+        g.pending.resolution = 0;
+      } else if (wcscmp(shot.name, L"settings-graphics-ultra") == 0) {
+        g.pending.quality = L"ultra";
+        g.pending.resolution = 0;
+      } else if (wcscmp(shot.name, L"settings-graphics-gles") == 0) {
+        g.pending.backend = L"opengl";
+      }
       g.tab = shot.tab;
       g.dialog.springs.clear();
       g.dialog.hot = shot.hot;
@@ -2739,6 +2892,39 @@ int render_ui(const std::wstring& dir) {
       wchar_t file[64];
       std::swprintf(file, 64, L"\\%ls@%gx.png", shot.name, scale);
       written += render_canvas(wic, g.dialog, scale, dir + file);
+    }
+    struct AdvancedShot {
+      const wchar_t* name;
+      const wchar_t* quality;
+      const wchar_t* backend;
+      int open;
+    } advanced[] = {{L"advanced", L"superhq", L"direct-vulkan", -1},
+                    {L"advanced-open", L"superhq", L"direct-vulkan", kAdvancedFirst},
+                    {L"advanced-low", L"low", L"direct-vulkan", -1},
+                    {L"advanced-ultra", L"ultra", L"direct-vulkan", -1},
+                    {L"advanced-gles", L"superhq", L"opengl", -1},
+                    {L"advanced-ui150", L"superhq", L"direct-vulkan", -1}};
+    g.advanced.draw = draw_advanced;
+    for (const AdvancedShot& shot : advanced) {
+      g.pending = g.settings;
+      g.pending.quality = shot.quality;
+      g.pending.backend = shot.backend;
+      g.pending.resolution = 0;
+      g.pending.ui_scale = wcscmp(shot.name, L"advanced-ui150") == 0 ? 150 : 100;
+      g.pending.advanced.clear();
+      if (wcscmp(shot.name, L"advanced") == 0) {
+        g.pending.resolution = 5;
+        g.pending.advanced = {{"msaa", "8"}, {"shadows", "half"}};
+      }
+      g.advanced.springs.clear();
+      g.advanced.hot = 0;
+      g.advanced.open_combo = shot.open;
+      g.advanced.active = true;
+      g.advanced.width = kAdvancedWidth;
+      g.advanced.height = kAdvancedHeight;
+      wchar_t file[64];
+      std::swprintf(file, 64, L"\\%ls@%gx.png", shot.name, scale);
+      written += render_canvas(wic, g.advanced, scale, dir + file);
     }
   }
   release(wic);

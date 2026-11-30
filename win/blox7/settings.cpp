@@ -331,29 +331,153 @@ std::wstring basic_settings_path(const Paths& paths) {
   return newest_basic_settings(paths.data + L"\\root\\.local\\share\\blox7\\android\\data\\files\\appData");
 }
 
+enum : unsigned { kOnVulkan = 1, kOnGl = 2, kOnAny = 3 };
+
+struct FlagValue {
+  const char* name;
+  const char* raw;
+  unsigned renderers = kOnAny;
+};
+
+struct Option {
+  const char* id;
+  const wchar_t* label;
+  std::vector<FlagValue> flags;
+};
+
+struct Control {
+  const char* id;
+  const wchar_t* group;
+  const wchar_t* label;
+  unsigned renderers;
+  std::vector<Option> options;
+};
+
 struct Preset {
   const char* id;
-  int saved_level;
-  int graphics_level;
+  const wchar_t* label;
+  int saved, graphics;
   bool max_quality;
-  bool flags;
+  int resolution;
+  std::vector<std::pair<std::string, std::string>> defaults;
 };
 
-const Preset kPresets[] = {
-    {"performance", 1, 1, false, false},
-    {"balanced", 5, 10, false, false},
-    {"high", 8, 17, false, false},
-    {"superhq", 10, 21, true, true},
-};
+constexpr const char* kTrue = "\"True\"";
+constexpr const char* kFalse = "\"False\"";
+constexpr const char* kLevelLock = "DFIntDebugFRMQualityLevelOverride";
+constexpr const char* kDrawDistance = "FIntFRMDrawDistanceScalePercent";
+constexpr const char* kMsaa = "FIntDebugForceMSAASamples";
+constexpr const char* kTerrainTiles = "FIntTerrainAtlasTileSize";
+constexpr const char* kMipBias = "DFIntRenderTextureMipBias";
+constexpr const char* kFuture = "FIntEnableFIB3VulkanHundredthPercent";
 
-const char* const kPresetFlags[][2] = {
-    {"FIntDebugForceMSAASamples", "4"},
-};
-const char* const kOldPresetFlags[] = {"DFIntTextureQualityOverride", "DFFlagTextureQualityOverrideEnabled"};
+std::vector<FlagValue> grass(const char* inner, const char* outer) {
+  return {{"FIntFRMMinGrassDistance", inner}, {"FIntFRMMaxGrassDistance", outer}};
+}
 
-// roblox's own dynamic resolution: lanczos scales the 3D back up, the ui stays sharp
-const char* const kScaleFlags[] = {"DFIntDebugDynamicRenderKiloPixels", "FFlagRenderLoadExperimentalUpscalers"};
-const char* const kOldScaleFlags[] = {"DFFlagRenderLanczosUpsamplingNonRinging"};
+std::vector<FlagValue> shadow_maps(const char* table) {
+  return {{"FStringRenderShadowResolutionQualityByRam", table, kOnVulkan},
+          {"FFlagRenderShadowResolutionScaling", kTrue, kOnVulkan},
+          {"FFlagRenderShadowResolutionUseMemoryTierPolicy", kFalse, kOnVulkan}};
+}
+
+const std::vector<FlagValue>& crisp_upscaling() {
+  static const std::vector<FlagValue> flags = {{"DFFlagDebugRenderSmootherStepUpsampling", kTrue},
+                                               {"DFFlagRenderSmootherStepUpsampling2", kTrue}};
+  return flags;
+}
+
+const std::vector<Control>& controls() {
+  static const std::vector<Control> table = {
+      {"quality", L"Detail", L"Quality level:", kOnAny,
+       {{"", L"Auto", {}},
+        {"1", L"1", {{kLevelLock, "1"}}},
+        {"2", L"2", {{kLevelLock, "4"}}},
+        {"3", L"3", {{kLevelLock, "6"}}},
+        {"4", L"4", {{kLevelLock, "8"}}},
+        {"5", L"5", {{kLevelLock, "10"}}},
+        {"6", L"6", {{kLevelLock, "12"}}},
+        {"7", L"7", {{kLevelLock, "14"}}},
+        {"8", L"8", {{kLevelLock, "16"}}},
+        {"9", L"9", {{kLevelLock, "18"}}},
+        {"10", L"10", {{kLevelLock, "21"}}}}},
+      {"distance", L"Detail", L"Draw distance:", kOnAny,
+       {{"", L"Auto", {}},
+        {"100", L"100%", {{kDrawDistance, "100"}}},
+        {"75", L"75%", {{kDrawDistance, "75"}}},
+        {"60", L"60%", {{kDrawDistance, "60"}}},
+        {"50", L"50%", {{kDrawDistance, "50"}}}}},
+      {"grass", L"Detail", L"Grass:", kOnAny, {{"", L"Auto", {}}, {"on", L"On", grass("100", "290")}, {"off", L"Off", grass("0", "0")}}},
+      {"filter", L"Image", L"Upscaling:", kOnAny,
+       {{"", L"Auto", {}},
+        {"smooth", L"Smooth", {}},
+        {"sharp", L"Sharp", {{"DFFlagDebugRenderLanczosSubpixel", kTrue}, {"DFFlagRenderLanczosSubpixel", kTrue}}},
+        {"sharpest", L"Sharpest",
+         {{"DFFlagDebugRenderLanczosUpsamplingNonRinging", kTrue}, {"DFFlagRenderLanczosUpsamplingNonRinging2", kTrue}}}}},
+      {"msaa", L"Image", L"Anti-aliasing:", kOnAny,
+       {{"", L"Auto", {}},
+        {"1", L"Off", {{kMsaa, "1"}}},
+        {"2", L"2x", {{kMsaa, "2"}}},
+        {"4", L"4x", {{kMsaa, "4"}}},
+        {"8", L"8x", {{kMsaa, "8"}}}}},
+      {"terrain", L"Textures", L"Terrain:", kOnAny,
+       {{"", L"Auto", {}}, {"normal", L"Normal", {{kTerrainTiles, "256"}}}, {"high", L"High", {{kTerrainTiles, "512"}}}}},
+      {"texture", L"Textures", L"Detail:", kOnAny,
+       {{"", L"Auto", {}}, {"full", L"Full", {{kMipBias, "0"}}}, {"half", L"Half", {{kMipBias, "100"}}}}},
+      {"shadows", L"Lighting", L"Shadow maps:", kOnVulkan,
+       {{"", L"Auto", {}},
+        {"full", L"Full", shadow_maps("\"\"")},
+        {"three", L"3/4", shadow_maps("\"1048576,1\"")},
+        {"half", L"1/2", shadow_maps("\"1048576,2\"")},
+        {"quarter", L"1/4", shadow_maps("\"1048576,3\"")}}},
+      {"future", L"Lighting", L"Future lighting:", kOnVulkan,
+       {{"", L"Auto", {}}, {"on", L"On", {{kFuture, "10000", kOnVulkan}}}, {"off", L"Off", {{kFuture, "0", kOnVulkan}}}}},
+      {"ssao", L"Lighting", L"Ambient occlusion:", kOnVulkan, {{"", L"Auto", {}}, {"off", L"Off", {}}}},
+  };
+  return table;
+}
+
+const std::vector<Preset>& presets() {
+  static const std::vector<Preset> table = {
+      {"auto", L"Roblox decides", 0, 0, false, -1, {}},
+      {"low", L"Low", 1, 1, false, 5,
+       {{"quality", "1"}, {"distance", "60"}, {"grass", "off"}, {"texture", "half"}, {"shadows", "quarter"}, {"future", "off"}}},
+      {"performance", L"Performance", 1, 1, false, 10, {}},
+      {"balanced", L"Balanced", 5, 10, false, 10, {}},
+      {"high", L"High", 8, 16, false, 10, {}},
+      {"superhq", L"Super HQ", 10, 21, true, 10, {}},
+      {"ultra", L"Ultra", 10, 21, true, 10, {{"quality", "10"}, {"terrain", "high"}, {"msaa", "8"}}},
+  };
+  return table;
+}
+
+const Preset& preset_of(const std::wstring& id) {
+  const std::string plain = narrow(id);
+  for (const Preset& p : presets())
+    if (plain == p.id) return p;
+  return presets().front();
+}
+
+const Control* control_of(const std::string& id) {
+  for (const Control& control : controls())
+    if (id == control.id) return &control;
+  return nullptr;
+}
+
+const Option* option_of(const Control& control, const std::string& id) {
+  for (const Option& option : control.options)
+    if (id == option.id) return &option;
+  return nullptr;
+}
+
+std::string chosen_option(const Settings& s, const Control& control, bool* explicit_choice) {
+  const auto found = s.advanced.find(control.id);
+  *explicit_choice = found != s.advanced.end() && !found->second.empty();
+  if (*explicit_choice) return found->second;
+  for (const auto& [id, option] : preset_of(s.quality).defaults)
+    if (id == control.id) return option;
+  return {};
+}
 
 const char* const kCaptureFlags[] = {"FIntVideoCaptureMaxLongSide", "FIntVideoCaptureMaxShortSide", "DFIntCaptureVideoMaxFrameRate",
                                      "DFIntCaptureVideoBitsPerThousandPixels"};
@@ -384,75 +508,247 @@ FlagList capture_flags(const Settings& s) {
   return flags;
 }
 
-bool is_capture_flag(const std::string& name) {
-  return std::find(std::begin(kCaptureFlags), std::end(kCaptureFlags), name) != std::end(kCaptureFlags);
+struct Wanted {
+  std::string name, raw, owner;
+};
+
+std::vector<Wanted> wanted_flags(const Settings& s, SIZE client) {
+  std::vector<Wanted> out;
+  const auto put = [&out](const std::string& name, const std::string& raw, const std::string& owner) {
+    for (Wanted& wanted : out)
+      if (wanted.name == name) {
+        wanted.raw = raw;
+        wanted.owner = owner;
+        return;
+      }
+    out.push_back({name, raw, owner});
+  };
+  const unsigned renderer = uses_vulkan(s.backend) ? kOnVulkan : kOnGl;
+  const Preset& preset = preset_of(s.quality);
+  for (const Control& control : controls()) {
+    bool chosen = false;
+    const std::string id = chosen_option(s, control, &chosen);
+    const Option* option = id.empty() || std::string(control.id) == "filter" ? nullptr : option_of(control, id);
+    if (!option || !(control.renderers & renderer)) continue;
+    for (const FlagValue& flag : option->flags)
+      if (flag.renderers & renderer) put(flag.name, flag.raw, chosen ? "advanced" : preset.id);
+  }
+  const int tenths = s.resolution != 0 ? s.resolution : preset.resolution;
+  const std::string owner = s.resolution != 0 ? "resolution" : preset.id;
+  if (tenths >= 2 && tenths <= 10) {
+    put("DFIntDebugAutomaticDRSAreaScaleOverrideTenths", std::to_string(tenths), owner);
+    put("DFFlagDisableDPIScale", kTrue, owner);
+  }
+  if (tenths >= 2 && tenths <= 8) {
+    put("FFlagAutomaticDRS5", kTrue, owner);
+    put("FIntAutomaticDRSHundredthPercent", "10000", owner);
+    put("FFlagAutomaticDRSPlaceDenyListEnabled", kFalse, owner);
+    put("FFlagRenderLoadExperimentalUpscalers", kTrue, owner);
+    const long pixels = std::lround(static_cast<double>(client.cx) * client.cy * tenths / 10000.0);
+    put("DFIntDebugDynamicRenderKiloPixels", std::to_string(std::max(1L, pixels)), owner);
+    bool chosen = false;
+    const std::string id = chosen_option(s, *control_of("filter"), &chosen);
+    const Option* option = id.empty() ? nullptr : option_of(*control_of("filter"), id);
+    for (const FlagValue& flag : option ? option->flags : crisp_upscaling()) put(flag.name, flag.raw, chosen ? "advanced" : owner);
+  }
+  for (const auto& [name, raw] : capture_flags(s)) put(name, raw, "captures");
+  return out;
 }
 
-bool own_flags(FlagList& flags, std::map<std::string, std::string>& ini, const char* key, const FlagList& wanted,
-               bool (*mine)(const std::string&)) {
-  if (wanted.empty() && ini[key] != "1") return false;
-  flags.erase(std::remove_if(flags.begin(), flags.end(), [mine](const auto& f) { return mine(f.first); }), flags.end());
-  flags.insert(flags.end(), wanted.begin(), wanted.end());
-  ini[key] = wanted.empty() ? "" : "1";
-  return true;
+std::wstring owner_label(const std::string& owner) {
+  if (owner == "resolution") return L"Resolution";
+  if (owner == "advanced") return L"Advanced";
+  if (owner == "captures") return L"Captures";
+  for (const Preset& p : presets())
+    if (owner == p.id) return p.label;
+  return widen(owner);
 }
 
-bool is_preset_flag(const std::string& name);
-bool is_scale_flag(const std::string& name) {
-  return std::find(std::begin(kScaleFlags), std::end(kScaleFlags), name) != std::end(kScaleFlags) ||
-         std::find(std::begin(kOldScaleFlags), std::end(kOldScaleFlags), name) != std::end(kOldScaleFlags);
+struct Owned {
+  std::string owner, written, prior;
+  bool operator==(const Owned&) const = default;
+};
+
+std::wstring ledger_path(const Paths& paths) { return paths.data + L"\\root\\.config\\blox7\\fflags-owned.tsv"; }
+
+std::map<std::string, Owned> read_ledger(const Paths& paths) {
+  std::map<std::string, Owned> ledger;
+  for (const std::string& line : split_lines(read_all(ledger_path(paths)))) {
+    const size_t a = line.find('\t');
+    const size_t b = a == std::string::npos ? a : line.find('\t', a + 1);
+    const size_t d = b == std::string::npos ? b : line.find('\t', b + 1);
+    if (d == std::string::npos || a == 0) continue;
+    ledger[line.substr(0, a)] = {line.substr(a + 1, b - a - 1), line.substr(b + 1, d - b - 1), line.substr(d + 1)};
+  }
+  return ledger;
 }
 
-const Preset* find_preset(const Settings& s) {
-  const std::string id = narrow(s.quality);
-  for (const Preset& p : kPresets)
-    if (id == p.id) return &p;
-  return nullptr;
+bool write_ledger(const Paths& paths, const std::map<std::string, Owned>& ledger) {
+  const std::wstring path = ledger_path(paths);
+  if (ledger.empty()) return DeleteFileW(path.c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND;
+  std::string text;
+  for (const auto& [name, owned] : ledger) text += name + "\t" + owned.owner + "\t" + owned.written + "\t" + owned.prior + "\n";
+  make_parent(path);
+  return write_all(path, text);
 }
 
-void apply_owned_flags(const Paths& paths, const Settings& s) {
-  const Preset* preset = find_preset(s);
+void own_flags_now(const Paths& paths, const Settings& launch, SIZE client) {
   auto ini = read_ini(ini_path(paths));
   const std::wstring flags_file = fflags_path(paths);
   auto flags = read_flags(read_all(flags_file));
-  FlagList preset_flags, scale_flags;
-  if (preset && preset->flags)
-    for (const auto& pair : kPresetFlags) preset_flags.emplace_back(pair[0], pair[1]);
-  const bool vulkan = uses_vulkan(s.backend);
-  if (vulkan && s.render_scale > 0 && s.render_scale < 100) {
-    const SIZE size = render_size(s);
-    scale_flags = {{kScaleFlags[0], std::to_string(std::max<long>(1, (size.cx * size.cy + 500) / 1000))},
-                   {kScaleFlags[1], "\"True\""}};
-  }
-  const size_t listed = flags.size();
+  auto ledger = read_ledger(paths);
+  const auto old_flags = flags;
+  const auto old_ledger = ledger;
+  const auto entry = [&flags](const std::string& name) {
+    return std::find_if(flags.begin(), flags.end(), [&name](const auto& flag) { return flag.first == name; });
+  };
   flags.erase(std::remove_if(flags.begin(), flags.end(),
                              [](const auto& f) {
                                return std::find(std::begin(kForcedFlags), std::end(kForcedFlags), f.first) !=
                                       std::end(kForcedFlags);
                              }),
               flags.end());
-  const bool pruned = flags.size() != listed;
-  const bool presets = own_flags(flags, ini, "preset_flags", preset_flags, is_preset_flag);
-  const bool scaled = own_flags(flags, ini, "scale_flags", scale_flags, is_scale_flag);
-  const bool captures = own_flags(flags, ini, "capture_flags", capture_flags(s), is_capture_flag);
-  if (pruned || presets || scaled || captures) {
-    make_parent(flags_file);
-    write_all(flags_file, write_flags(flags));
-    write_ini(ini_path(paths), ini);
+  const struct {
+    const char* marker;
+    const char* owner;
+    std::vector<const char*> names;
+  } markers[] = {
+      {"preset_flags", "superhq", {"FIntDebugForceMSAASamples", "DFIntTextureQualityOverride", "DFFlagTextureQualityOverrideEnabled"}},
+      {"scale_flags", "resolution",
+       {"DFIntDebugDynamicRenderKiloPixels", "FFlagRenderLoadExperimentalUpscalers", "DFFlagRenderLanczosUpsamplingNonRinging"}},
+      {"capture_flags", "captures", {std::begin(kCaptureFlags), std::end(kCaptureFlags)}},
+  };
+  bool markers_cleared = false;
+  for (const auto& group : markers) {
+    if (ini[group.marker].empty()) continue;
+    for (const char* name : group.names) {
+      const auto found = entry(name);
+      if (found != flags.end() && !ledger.count(name)) ledger[name] = {group.owner, found->second, ""};
+    }
+    ini[group.marker] = "";
+    markers_cleared = true;
   }
+  const std::vector<Wanted> wanted = wanted_flags(launch, client);
+  for (auto it = ledger.begin(); it != ledger.end();) {
+    if (std::any_of(wanted.begin(), wanted.end(), [&it](const Wanted& w) { return w.name == it->first; })) {
+      ++it;
+      continue;
+    }
+    const auto found = entry(it->first);
+    if (found != flags.end() && found->second == it->second.written) {
+      if (it->second.prior.empty()) flags.erase(found);
+      else found->second = it->second.prior;
+    }
+    it = ledger.erase(it);
+  }
+  for (const Wanted& w : wanted) {
+    const auto found = entry(w.name);
+    const auto owned = ledger.find(w.name);
+    const std::string prior = owned != ledger.end() ? owned->second.prior : found != flags.end() ? found->second : std::string();
+    if (found == flags.end()) flags.emplace_back(w.name, w.raw);
+    else found->second = w.raw;
+    ledger[w.name] = {w.owner, w.raw, prior};
+  }
+  if (ledger != old_ledger && !write_ledger(paths, ledger)) return;
+  if (flags != old_flags) {
+    make_parent(flags_file);
+    if (!write_all(flags_file, write_flags(flags))) {
+      if (ledger != old_ledger) write_ledger(paths, old_ledger);
+      return;
+    }
+  }
+  if (markers_cleared) write_ini(ini_path(paths), ini);
+}
+
+const struct {
+  const char* tag;
+  const char* name;
+} kQualityKeys[] = {{"token", "SavedQualityLevel"}, {"int", "GraphicsQualityLevel"}, {"bool", "MaxQualityEnabled"}};
+
+std::wstring quality_loan_path(const Paths& paths) { return paths.data + L"\\root\\.local\\state\\blox7\\roblox-quality-loan"; }
+
+std::optional<std::string> xml_value(const std::string& xml, const char* name) {
+  const std::string needle = std::string("name=\"") + name + "\">";
+  const size_t at = xml.find(needle);
+  if (at == std::string::npos) return std::nullopt;
+  const size_t start = at + needle.size(), end = xml.find('<', start);
+  if (end == std::string::npos) return std::nullopt;
+  return xml.substr(start, end - start);
+}
+
+std::string xml_with(std::string xml, const char* tag, const char* name, const std::string& value) {
+  if (xml_value(xml, name)) return set_xml_value(xml, name, value);
+  const size_t properties = xml.find("<Properties>");
+  const size_t line = properties == std::string::npos ? std::string::npos : xml.find('\n', properties);
+  if (line == std::string::npos) return xml;
+  const size_t indent_end = xml.find_first_not_of(" \t", line + 1);
+  const std::string indent = xml.substr(line + 1, indent_end == std::string::npos ? 0 : indent_end - line - 1);
+  xml.insert(line + 1, indent + "<" + tag + " name=\"" + name + "\">" + value + "</" + tag + ">\n");
+  return xml;
+}
+
+std::string xml_without(std::string xml, const char* name) {
+  const size_t at = xml.find(std::string("name=\"") + name + "\">");
+  if (at == std::string::npos) return xml;
+  const size_t newline = xml.rfind('\n', at);
+  const size_t begin = newline == std::string::npos ? 0 : newline + 1;
+  const size_t end = xml.find('\n', at);
+  return xml.erase(begin, end == std::string::npos ? std::string::npos : end + 1 - begin);
+}
+
+using QualityLoan = std::map<std::string, std::pair<std::string, std::string>>;
+
+QualityLoan read_quality_loan(const Paths& paths) {
+  QualityLoan loan;
+  for (const std::string& line : split_lines(read_all(quality_loan_path(paths)))) {
+    const size_t a = line.find(' '), b = a == std::string::npos ? a : line.find(' ', a + 1);
+    if (b != std::string::npos) loan[line.substr(0, a)] = {line.substr(a + 1, b - a - 1), line.substr(b + 1)};
+  }
+  return loan;
 }
 
 void apply_quality(const Paths& paths, const Settings& s) {
-  const Preset* preset = find_preset(s);
-  if (!preset) return;
   const std::wstring xml_path = basic_settings_path(paths);
   if (xml_path.empty()) return;
   std::string xml = read_all(xml_path);
   if (xml.empty()) return;
-  xml = set_xml_value(xml, "SavedQualityLevel", std::to_string(preset->saved_level));
-  xml = set_xml_value(xml, "GraphicsQualityLevel", std::to_string(preset->graphics_level));
-  xml = set_xml_value(xml, "MaxQualityEnabled", preset->max_quality ? "true" : "false");
-  write_all(xml_path, xml);
+  const std::wstring loan_path = quality_loan_path(paths);
+  const QualityLoan loan = read_quality_loan(paths);
+  const Preset& preset = preset_of(s.quality);
+  if (!preset.saved) {
+    if (loan.empty()) return;
+    for (const auto& key : kQualityKeys) {
+      const auto lent = loan.find(key.name);
+      const auto current = xml_value(xml, key.name);
+      if (lent == loan.end() || !current || *current != lent->second.first) continue;
+      xml = lent->second.second == "-" ? xml_without(xml, key.name) : xml_with(xml, key.tag, key.name, lent->second.second);
+    }
+    if (write_all(xml_path, xml)) DeleteFileW(loan_path.c_str());
+    return;
+  }
+  const std::string values[] = {std::to_string(preset.saved), std::to_string(preset.graphics),
+                                preset.max_quality ? "true" : "false"};
+  QualityLoan next;
+  bool changed = false;
+  for (size_t i = 0; i < std::size(kQualityKeys); ++i) {
+    const auto& key = kQualityKeys[i];
+    const auto current = xml_value(xml, key.name);
+    const auto lent = loan.find(key.name);
+    std::string replaced = current ? *current : "-";
+    if (lent != loan.end() && current && *current == lent->second.first) replaced = lent->second.second;
+    next[key.name] = {values[i], replaced};
+    if (current != values[i]) {
+      xml = xml_with(xml, key.tag, key.name, values[i]);
+      changed = true;
+    }
+  }
+  if (next != loan) {
+    std::string text;
+    for (const auto& [name, pair] : next) text += name + " " + pair.first + " " + pair.second + "\n";
+    make_parent(loan_path);
+    if (!write_all(loan_path, text)) return;
+  }
+  if (changed) write_all(xml_path, xml);
 }
 
 enum class FlagKind { kNone, kFlag, kInt, kString, kLog };
@@ -494,12 +790,6 @@ std::wstring shown_value(const std::string& raw) {
     out += raw[i];
   }
   return widen(out);
-}
-
-bool is_preset_flag(const std::string& name) {
-  for (const auto& pair : kPresetFlags)
-    if (name == pair[0]) return true;
-  return std::find(std::begin(kOldPresetFlags), std::end(kOldPresetFlags), name) != std::end(kOldPresetFlags);
 }
 
 std::wstring trimmed_wide(const std::wstring& s) {
@@ -853,7 +1143,8 @@ Settings load_settings(const Paths& paths) {
   const size_t full = state.find("\"fullscreen\"");
   s.fullscreen = full != std::string::npos && state.find("true", full) < state.find_first_of(",}", full);
 
-  if (const auto quality = ini.find("quality"); quality != ini.end()) s.quality = widen(quality->second);
+  if (const auto quality = ini.find("quality"); quality != ini.end() && !quality->second.empty())
+    s.quality = widen(preset_of(widen(quality->second)).id);
   if (const auto gpu = ini.find("gpu"); gpu != ini.end()) s.gpu = widen(gpu->second);
   if (const auto vulkan = ini.find("vulkan_on_modded_driver"); vulkan != ini.end()) s.vulkan_on_modded_driver = vulkan->second == "on";
   if (const auto angle = ini.find("angle"); angle != ini.end()) s.angle = angle->second == "on";
@@ -861,8 +1152,18 @@ Settings load_settings(const Paths& paths) {
       textures != ini.end() && (textures->second == "compressed" || textures->second == "uncompressed"))
     s.textures = widen(textures->second);
   if (const auto links = ini.find("join_links"); links != ini.end()) s.join_links = !links->second.empty();
-  if (const auto scale = ini.find("render_scale"); scale != ini.end() && !scale->second.empty())
-    s.render_scale = std::clamp(atoi(scale->second.c_str()), 50, 100);
+  if (const auto resolution = ini.find("resolution"); resolution != ini.end() && !resolution->second.empty()) {
+    const std::string& value = resolution->second;
+    const int tenths = atoi(value.c_str());
+    s.resolution = value == "dynamic" ? -1 : value == "native" ? 10 : tenths >= 2 && tenths <= 8 ? tenths : 0;
+  } else if (const auto scale = ini.find("render_scale"); scale != ini.end() && !scale->second.empty()) {
+    const int percent = atoi(scale->second.c_str());
+    s.resolution = percent == 90 ? 8 : percent == 80 ? 6 : percent == 70 ? 5 : percent == 60 ? 4 : percent == 50 ? 3 : 0;
+  }
+  for (const Control& control : controls()) {
+    const auto found = ini.find(std::string("adv_") + control.id);
+    if (found != ini.end() && !found->second.empty() && option_of(control, found->second)) s.advanced[control.id] = found->second;
+  }
   if (const auto refresh = ini.find("refresh_rate"); refresh != ini.end()) s.refresh_rate = std::max(0, atoi(refresh->second.c_str()));
   const auto number = [&ini](const char* key, float fallback) {
     const auto found = ini.find(key);
@@ -979,13 +1280,18 @@ std::wstring save_settings(const Paths& paths, const Settings& s) {
   }
 
   auto ini = read_ini(ini_path(paths));
-  ini["quality"] = narrow(s.quality);
+  ini["quality"] = s.quality == L"auto" ? "" : narrow(s.quality);
   ini["gpu"] = narrow(s.gpu);
   ini["vulkan_on_modded_driver"] = s.vulkan_on_modded_driver ? "on" : "";
   ini["angle"] = s.angle ? "on" : "";
   ini["textures"] = s.textures == L"auto" ? "" : narrow(s.textures);
   ini["refresh_rate"] = s.refresh_rate > 0 ? std::to_string(s.refresh_rate) : "";
-  ini["render_scale"] = s.render_scale < 100 ? std::to_string(s.render_scale) : "";
+  ini["render_scale"] = "";
+  ini["resolution"] = s.resolution == -1 ? "dynamic" : s.resolution == 10 ? "native" : s.resolution > 0 ? std::to_string(s.resolution) : "";
+  for (const Control& control : controls()) {
+    const auto found = s.advanced.find(control.id);
+    ini[std::string("adv_") + control.id] = found == s.advanced.end() ? "" : found->second;
+  }
   ini["profile"] = profile;
   const auto decimal = [](float value) {
     char text[32];
@@ -1040,18 +1346,18 @@ void request_gpu(const std::wstring& gpu) {
 }  // namespace
 
 void apply_launch_settings(const Paths& paths, bool vulkan_driver) {
-  Settings s = load_settings(paths);
+  const Settings saved = load_settings(paths);
+  Settings s = launch_settings(saved, vulkan_driver);
   request_gpu(s.gpu);
-  // no vulkan driver (most intel gpus on win7) or a modded win7/8 driver: this launch runs opengl es, the saved choice stays
-  if ((!vulkan_driver && uses_vulkan(s.backend)) ||
-      vulkan_held_back(s)) {
-    s.backend = L"opengl";
-    SetEnvironmentVariableW(L"BLOX7_GRAPHICS_BACKEND", L"opengl");
-  }
+  if (s.backend != saved.backend) SetEnvironmentVariableW(L"BLOX7_GRAPHICS_BACKEND", L"opengl");
   if (s.angle && (s.backend == L"opengl" || s.backend == L"gles")) SetEnvironmentVariableW(L"BLOX7_ANGLE", L"on");
   if (s.textures != L"uncompressed") SetEnvironmentVariableW(L"BLOX7_ETC2_STORAGE", s.textures == L"compressed" ? L"bc" : L"auto");
-  apply_owned_flags(paths, s);
+  own_flags(paths, s);
   apply_quality(paths, s);
+  bool chosen = false;
+  const bool no_ssao = uses_vulkan(s.backend) && chosen_option(s, *control_of("ssao"), &chosen) == "off";
+  SetEnvironmentVariableW(L"BLOX7_CLIENT_SETTINGS_PATCHES_JSON",
+                          no_ssao ? L"{\"FStringFRMLockstepProfileOverride\":{\"SSAO\":{\"0-21\":0}}}" : nullptr);
   SetEnvironmentVariableW(L"BLOX7_VULKAN_DEVICE", s.gpu.empty() ? nullptr : s.gpu.c_str());
   SetEnvironmentVariableW(L"BLOX7_SCREENSHOTS_DIR", s.screenshots_dir.empty() ? nullptr : s.screenshots_dir.c_str());
   SetEnvironmentVariableW(L"BLOX7_VIDEOS_DIR", s.videos_dir.empty() ? nullptr : s.videos_dir.c_str());
@@ -1186,15 +1492,12 @@ std::vector<int> refresh_rates() {
 }
 
 std::vector<FastFlag> load_fast_flags(const Paths& paths) {
-  auto ini = read_ini(ini_path(paths));
-  const bool presets = ini["preset_flags"] == "1", scaled = ini["scale_flags"] == "1", captured = ini["capture_flags"] == "1";
+  const auto ledger = read_ledger(paths);
   std::vector<FastFlag> flags;
   for (const auto& [name, raw] : read_flags(read_all(fflags_path(paths)))) {
-    const wchar_t* owner = presets && is_preset_flag(name)    ? L"Super HQ"
-                           : scaled && is_scale_flag(name)     ? L"Render scale"
-                           : captured && is_capture_flag(name) ? L"Captures"
-                                                               : nullptr;
-    flags.push_back({widen(name), shown_value(raw), owner != nullptr, owner ? owner : L""});
+    const auto owned = ledger.find(name);
+    const bool managed = owned != ledger.end();
+    flags.push_back({widen(name), shown_value(raw), managed, managed ? owner_label(owned->second.owner) : L""});
   }
   return flags;
 }
@@ -1213,8 +1516,7 @@ std::wstring capture_folder(const Settings& s, bool videos) {
   return folder;
 }
 
-SIZE capture_frame(const Settings& s) {
-  const SIZE game = render_size(s);
+SIZE capture_frame(SIZE game, const Settings& s) {
   const CaptureBox box = capture_box(s.capture_size);
   const double longer = std::max(game.cx, game.cy), shorter = std::min(game.cx, game.cy);
   if (longer <= 0 || shorter <= 0) return {0, 0};
@@ -1222,8 +1524,8 @@ SIZE capture_frame(const Settings& s) {
   return {static_cast<LONG>(std::lround(game.cx * scale)) & ~1L, static_cast<LONG>(std::lround(game.cy * scale)) & ~1L};
 }
 
-double capture_megabytes(const Settings& s) {
-  const SIZE frame = capture_frame(s);
+double capture_megabytes(SIZE game, const Settings& s) {
+  const SIZE frame = capture_frame(game, s);
   const double area = static_cast<double>(frame.cx) * frame.cy;
   if (area <= 0) return 0;
   const double bits = s.capture_fps * std::pow(8294400.0 / area, 0.5) * capture_bits(s.capture_quality) / 1000.0 * area;
@@ -1305,14 +1607,126 @@ std::wstring hardware_video_encoder() {
   return found;
 }
 
-SIZE render_size(const Settings& s) {
-  double w = s.width, h = s.height;
-  if (s.fullscreen) {
-    w = GetSystemMetrics(SM_CXSCREEN);
-    h = GetSystemMetrics(SM_CYSCREEN);
+namespace {
+
+long json_number(const std::string& text, size_t from, size_t to, const char* key) {
+  const std::string needle = std::string("\"") + key + "\":";
+  const size_t at = text.find(needle, from);
+  return at == std::string::npos || at >= to ? 0 : atol(text.c_str() + at + needle.size());
+}
+
+bool json_true(const std::string& text, size_t from, size_t to, const char* key) {
+  const std::string needle = std::string("\"") + key + "\":";
+  const size_t at = text.find(needle, from);
+  return at != std::string::npos && at < to && text.compare(at + needle.size(), 4, "true") == 0;
+}
+
+}  // namespace
+
+SIZE startup_client_size(const Paths& paths, const Settings& s) {
+  const std::string state = read_all(window_state_path(paths));
+  const size_t configured = state.find("\"configured\"");
+  const size_t configured_end = configured == std::string::npos ? configured : state.find('}', configured);
+  const size_t windowed = state.find("\"windowed\"");
+  const size_t windowed_end = windowed == std::string::npos ? windowed : state.find('}', windowed);
+  const bool restored = configured != std::string::npos &&
+                        json_number(state, configured, configured_end, "width") == s.width &&
+                        json_number(state, configured, configured_end, "height") == s.height;
+  LONG width = s.width, height = s.height;
+  bool maximized = false;
+  RECT where{};
+  bool placed = false;
+  if (restored && windowed != std::string::npos) {
+    const long w = json_number(state, windowed, windowed_end, "width"), h = json_number(state, windowed, windowed_end, "height");
+    if (w > 0 && h > 0) {
+      width = w;
+      height = h;
+    }
+    maximized = json_true(state, 0, state.size(), "maximized");
+    if (json_true(state, windowed, windowed_end, "has_position")) {
+      const long x = json_number(state, windowed, windowed_end, "x"), y = json_number(state, windowed, windowed_end, "y");
+      where = {static_cast<LONG>(x), static_cast<LONG>(y), static_cast<LONG>(x + width), static_cast<LONG>(y + height)};
+      placed = true;
+    }
   }
-  const double scale = std::clamp(s.render_scale, 50, 100) / 100.0;
-  return {static_cast<LONG>(std::lround(w * scale)), static_cast<LONG>(std::lround(h * scale))};
+  if (!s.fullscreen && !maximized) return {width, height};
+  MONITORINFO info{};
+  info.cbSize = sizeof info;
+  const POINT origin{0, 0};
+  const HMONITOR monitor = placed ? MonitorFromRect(&where, MONITOR_DEFAULTTOPRIMARY) : MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY);
+  if (!GetMonitorInfoW(monitor, &info)) return {width, height};
+  if (s.fullscreen) return {info.rcMonitor.right - info.rcMonitor.left, info.rcMonitor.bottom - info.rcMonitor.top};
+  RECT frame{};
+  AdjustWindowRectEx(&frame, WS_OVERLAPPEDWINDOW, FALSE, 0);
+  const LONG caption = -frame.top - frame.bottom;
+  return {info.rcWork.right - info.rcWork.left, info.rcWork.bottom - info.rcWork.top - caption};
+}
+
+SIZE scene_size(SIZE client, int tenths) {
+  const double share = std::sqrt(std::clamp(tenths, 1, 10) / 10.0);
+  return {std::max(1L, std::lround(client.cx * share)), std::max(1L, std::lround(client.cy * share))};
+}
+
+Settings launch_settings(const Settings& saved, bool vulkan_driver) {
+  Settings s = saved;
+  if ((!vulkan_driver && uses_vulkan(s.backend)) || vulkan_held_back(s)) s.backend = L"opengl";
+  return s;
+}
+
+void own_flags(const Paths& paths, const Settings& launch) {
+  HANDLE lock = CreateMutexW(nullptr, FALSE, L"Local\\Blox7.Flags");
+  if (lock) WaitForSingleObject(lock, 10000);
+  own_flags_now(paths, launch, startup_client_size(paths, launch));
+  if (lock) {
+    ReleaseMutex(lock);
+    CloseHandle(lock);
+  }
+}
+
+std::vector<PresetChoice> preset_choices() {
+  std::vector<PresetChoice> choices;
+  for (const Preset& p : presets()) choices.push_back({widen(p.id), p.label});
+  return choices;
+}
+
+std::wstring preset_label(const std::wstring& id) { return preset_of(id).label; }
+
+std::vector<AdvancedControl> advanced_controls() {
+  std::vector<AdvancedControl> views;
+  for (const Control& control : controls()) {
+    AdvancedControl view{control.id, control.group, control.label, control.renderers == kOnVulkan, {}};
+    for (const Option& option : control.options) view.options.push_back({option.id, option.label});
+    views.push_back(std::move(view));
+  }
+  return views;
+}
+
+std::wstring advanced_default(const Settings& s, const std::string& id) {
+  const Control* control = control_of(id);
+  if (!control) return {};
+  if (id == "filter") return effective_resolution(s) >= 2 && effective_resolution(s) <= 8 ? L"Crisp" : L"";
+  for (const auto& [name, option] : preset_of(s.quality).defaults)
+    if (name == id)
+      if (const Option* found = option_of(*control, option)) return found->label;
+  return {};
+}
+
+int effective_resolution(const Settings& s) { return s.resolution != 0 ? s.resolution : preset_of(s.quality).resolution; }
+
+bool quality_locked(const Settings& s) {
+  bool chosen = false;
+  return !chosen_option(s, *control_of("quality"), &chosen).empty();
+}
+
+bool advanced_in_use(const Settings& s) {
+  return std::any_of(s.advanced.begin(), s.advanced.end(), [](const auto& entry) { return !entry.second.empty(); });
+}
+
+std::wstring owner_message(const std::wstring& owner) {
+  if (owner == L"Resolution") return L"Resolution sets this flag. Change it under Graphics.";
+  if (owner == L"Advanced") return L"Advanced graphics sets this flag. Set it to Auto first.";
+  if (owner == L"Captures") return L"Captures sets this flag. Change it on the Captures tab.";
+  return owner + L" sets this flag. Change the preset first.";
 }
 
 std::wstring check_fast_flag(const std::wstring& name, std::wstring* value, const Settings& pending) {
@@ -1321,10 +1735,8 @@ std::wstring check_fast_flag(const std::wstring& name, std::wstring* value, cons
   const std::string plain = narrow(name);
   for (const char* forced : kForcedFlags)
     if (plain == forced) return L"Blox7 sets this flag itself, so it can't be added.";
-  if (pending.quality == L"superhq" && is_preset_flag(plain)) return L"Super HQ sets this flag. Change the preset first.";
-  if (pending.backend.find(L"vulkan") != std::wstring::npos && pending.render_scale < 100 && is_scale_flag(plain))
-    return L"Render scale sets this flag. Change it under Graphics.";
-  if (!capture_flags(pending).empty() && is_capture_flag(plain)) return L"Captures sets this flag. Change it on the Captures tab.";
+  for (const Wanted& wanted : wanted_flags(launch_settings(pending, vulkan_installed()), {1920, 1080}))
+    if (wanted.name == plain) return owner_message(owner_label(wanted.owner));
   std::wstring v = trimmed_wide(*value);
   if (kind == FlagKind::kFlag) {
     std::wstring lower = v;

@@ -56,7 +56,8 @@ struct Settings {
   std::wstring quality = L"auto";
   std::wstring gpu;
   bool join_links = false;
-  int render_scale = 100;
+  int resolution = 0;
+  std::map<std::string, std::string> advanced;
   int capture_size = 720;
   int capture_fps = 30;
   std::wstring capture_quality = L"auto";
@@ -94,6 +95,24 @@ struct FastFlag {
   std::wstring owner;
 };
 
+struct PresetChoice {
+  std::wstring id;
+  std::wstring label;
+};
+
+struct AdvancedOption {
+  std::string id;
+  std::wstring label;
+};
+
+struct AdvancedControl {
+  std::string id;
+  std::wstring group;
+  std::wstring label;
+  bool vulkan_only = false;
+  std::vector<AdvancedOption> options;
+};
+
 using Progress = std::function<void(double fraction)>;
 
 Settings load_settings(const Paths& paths);
@@ -112,13 +131,24 @@ std::wstring check_fast_flag(const std::wstring& name, std::wstring* value, cons
 std::wstring save_fast_flags(const Paths& paths, const std::vector<FastFlag>& flags);
 std::wstring refresh_shader(const Paths& paths, const std::wstring& source, bool* rebuilt);
 std::wstring import_fast_flags(const std::wstring& file, std::vector<FastFlag>* flags, const Settings& pending, bool* failed);
-SIZE render_size(const Settings& settings);
+std::vector<PresetChoice> preset_choices();
+std::wstring preset_label(const std::wstring& id);
+std::vector<AdvancedControl> advanced_controls();
+std::wstring advanced_default(const Settings& settings, const std::string& control);
+int effective_resolution(const Settings& settings);
+bool quality_locked(const Settings& settings);
+bool advanced_in_use(const Settings& settings);
+Settings launch_settings(const Settings& saved, bool vulkan_driver);
+SIZE startup_client_size(const Paths& paths, const Settings& settings);
+SIZE scene_size(SIZE client, int tenths);
+void own_flags(const Paths& paths, const Settings& launch);
+std::wstring owner_message(const std::wstring& owner);
 std::wstring export_fast_flags(const std::wstring& file, const std::vector<FastFlag>& flags);
 void effects_preset(Settings* settings, const std::wstring& preset);
 std::wstring compile_shader(const Paths& paths, const std::wstring& source);
 std::wstring capture_folder(const Settings& settings, bool videos);
-SIZE capture_frame(const Settings& settings);
-double capture_megabytes(const Settings& settings);
+SIZE capture_frame(SIZE game, const Settings& settings);
+double capture_megabytes(SIZE game, const Settings& settings);
 std::wstring hardware_video_encoder();
 std::wstring mods_folder(const Paths& paths);
 std::wstring check_cursor(const std::wstring& file);
