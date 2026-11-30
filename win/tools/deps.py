@@ -39,7 +39,7 @@ DEPS = [
                       '-DCURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt', '-DCURL_CA_PATH=none']),
     ('libyaml', 'libyaml', ['-DBUILD_SHARED_LIBS=OFF', '-DBUILD_TESTING=OFF', '-DINSTALL_CMAKE_DIR=lib/cmake/yaml']),
     ('capstone', 'capstone', ['-DBUILD_SHARED_LIBS=OFF', '-DCAPSTONE_BUILD_TESTS=OFF', '-DCAPSTONE_BUILD_CSTOOL=OFF',
-                              '-DCAPSTONE_ARCHITECTURE_DEFAULT=OFF', '-DCAPSTONE_X86_SUPPORT=ON', '-DCAPSTONE_ARM64_SUPPORT=ON']),
+                              '-DCAPSTONE_ARCHITECTURE_DEFAULT=OFF', '-DCAPSTONE_X86_SUPPORT=ON']),
     ('utf8proc', 'utf8proc', ['-DBUILD_SHARED_LIBS=OFF', '-DUTF8PROC_ENABLE_TESTING=OFF']),
     ('freetype', 'freetype', ['-DBUILD_SHARED_LIBS=OFF', '-DFT_DISABLE_BZIP2=ON', '-DFT_DISABLE_PNG=ON', '-DFT_DISABLE_HARFBUZZ=ON',
                               '-DFT_DISABLE_BROTLI=ON', '-DFT_REQUIRE_ZLIB=ON']),
