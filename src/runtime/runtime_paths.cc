@@ -403,11 +403,7 @@ std::filesystem::path RuntimePaths::DefaultAssetPath() const {
   if (active && active.active) {
     return active.assets_content;
   }
-  std::filesystem::path relative = "rbx_bin/assets/content";
-  if (Exists(working_directory_ / relative)) {
-    return relative;
-  }
-  return DefaultSoberAwarePath(sober_data_root_ / "assets/content", relative);
+  return "rbx_bin/assets/content";
 }
 
 ActivePayloadPaths RuntimePaths::ResolveActivePayload() const {
