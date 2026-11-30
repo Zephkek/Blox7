@@ -324,7 +324,6 @@ target_link_libraries(blox7_linker PUBLIC libc_shim)
 
 add_subdirectory(stubs)
 foreach(stub_target IN ITEMS
-    stub_sys_m stub_sys_z stub_sys_dl stub_sys_c
     stub_android stub_log stub_mediandk stub_openmax
     stub_egl stub_glesv2 stub_vulkan)
   blox7_apply_compile_options(${stub_target})

@@ -18,27 +18,6 @@ function(configure_stub TARGET SONAME)
   target_compile_options(${TARGET} PRIVATE -Wno-unused-parameter)
 endfunction()
 
-foreach(_pair
-  "libm.so|m"
-  "libz.so|z"
-  "libdl.so|dl"
-)
-  string(REPLACE "|" ";" _parts "${_pair}")
-  list(GET _parts 0 _soname)
-  list(GET _parts 1 _link)
-
-  string(REGEX REPLACE "[^a-z0-9]" "_" _target "stub_sys_${_link}")
-  add_library(${_target} SHARED empty.cc)
-  configure_stub(${_target} ${_soname})
-  target_link_options(${_target} PRIVATE "LINKER:--no-as-needed")
-  target_link_libraries(${_target} PRIVATE -l${_link})
-endforeach()
-
-# GCC links libc implicitly.
-add_library(stub_sys_c SHARED empty.cc)
-configure_stub(stub_sys_c "libc.so")
-target_link_options(stub_sys_c PRIVATE "LINKER:--no-as-needed")
-
 add_library(stub_android SHARED
   libandroid_stub.cc
   ${CMAKE_SOURCE_DIR}/src/libc_shim/vulkan_etc1_sky_transcoder.cc
@@ -162,7 +141,6 @@ target_link_libraries(stub_vulkan PRIVATE
 )
 
 add_custom_target(all_stubs DEPENDS
-  stub_sys_m stub_sys_z stub_sys_dl stub_sys_c
   stub_android stub_log stub_mediandk blox7_opensles stub_openmax
   stub_egl stub_glesv2 stub_vulkan
 )
