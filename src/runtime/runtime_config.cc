@@ -1,7 +1,6 @@
 #include "runtime/runtime_config.h"
 
 #include <algorithm>
-#include <array>
 #include <cerrno>
 #include <charconv>
 #include <climits>
@@ -48,16 +47,6 @@ std::string EncodeProxyCredential(std::string_view value) {
   }
   return encoded;
 }
-
-constexpr std::array<std::string_view, 7> kUnsafeDetachedThreadOverrides = {
-    "BLOX7_APP_BRIDGE_APP_START_THREAD",
-    "BLOX7_CALL_REAL_APP_BRIDGE_INIT_THREAD",
-    "BLOX7_START_LUA_APP_DM_THREAD",
-    "BLOX7_CALL_REAL_APP_BRIDGE_UPDATE_SURFACE_THREAD",
-    "BLOX7_CALL_REAL_APP_BRIDGE_START_THREAD",
-    "BLOX7_SEND_APP_READY_THREAD",
-    "BLOX7_SEND_GAME_LOADED_THREAD",
-};
 
 bool LegacyEnabled(const Environment& environment, std::string_view name) {
   const std::optional<std::string> value = environment.Get(name);
@@ -364,11 +353,6 @@ RuntimeConfig RuntimeConfig::FromEnvironment(const Environment& environment) {
     config.ca_bundle_ = *ca_bundle;
     config.ca_bundle_valid_ = !ca_bundle->empty() &&
                               config.ca_bundle_->is_absolute();
-  }
-  for (const std::string_view name : kUnsafeDetachedThreadOverrides) {
-    if (LegacyEnabled(environment, name)) {
-      config.unsafe_detached_thread_overrides_.emplace_back(name);
-    }
   }
   return config;
 }

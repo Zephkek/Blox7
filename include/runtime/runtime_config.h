@@ -5,7 +5,6 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <vector>
 
 #include "runtime/device_profile.h"
 #include "runtime/environment.h"
@@ -114,13 +113,6 @@ class RuntimeConfig {
     return fleasion_ca_certificate_;
   }
 
-  bool has_unsafe_detached_thread_overrides() const {
-    return !unsafe_detached_thread_overrides_.empty();
-  }
-  const std::vector<std::string>& unsafe_detached_thread_overrides() const {
-    return unsafe_detached_thread_overrides_;
-  }
-
   static GraphicsBackend ParseGraphicsBackend(std::string_view name);
 
  private:
@@ -150,7 +142,6 @@ class RuntimeConfig {
   std::optional<NetworkProxyConfig> network_proxy_;
   std::optional<std::filesystem::path> ca_bundle_;
   bool ca_bundle_valid_ = true;
-  std::vector<std::string> unsafe_detached_thread_overrides_;
 };
 
 }  // namespace runtime
