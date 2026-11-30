@@ -111,9 +111,6 @@ window:
   height: 720
   # String (default: Roblox): window title.
   title: Roblox
-  # Boolean (default: false): render at physical display-pixel density instead
-  # of the logical desktop resolution. Enable only for sharper high-DPI output.
-  high_dpi: false
   # String (default: auto): size of Roblox's UI. auto follows Windows' display
   # scale; a percentage from 100 to 400 overrides it. At 100 Roblox counts sizes
   # in real pixels.
@@ -231,6 +228,7 @@ constexpr OldSetting kOldSettings[] = {
     {"performance", "gamemode"},
     {"network", "use_system_proxy"},
     {"integrations", "discord_rpc"},
+    {"window", "high_dpi"},
 };
 
 std::string_view WithoutCarriageReturn(std::string_view line) {

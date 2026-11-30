@@ -237,9 +237,6 @@ RuntimeConfig RuntimeConfig::FromEnvironment(const Environment& environment) {
                                           config.window_.height);
   config.window_.title =
       environment.GetOr("BLOX7_WIN_TITLE", config.window_.title);
-  config.window_.high_dpi = ReadBoolean(environment, "BLOX7_WIN_HIGH_DPI",
-                                        config.window_.high_dpi,
-                                        &config.window_.high_dpi_valid);
   config.window_.ui_scale = ReadUiScale(environment, config.window_.ui_scale,
                                        &config.window_.ui_scale_valid);
   config.theme_mode_ =

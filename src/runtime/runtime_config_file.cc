@@ -188,7 +188,6 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
        "window.width",
        "window.height",
        "window.title",
-       "window.high_dpi",
        "window.ui_scale",
        "input.touch_enabled",
       "compatibility.desktop_playability",
@@ -412,14 +411,6 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
       return false;
     }
     (*environment)["BLOX7_WIN_TITLE"] = *title;
-  }
-  if (const auto high_dpi = value("window.high_dpi"); high_dpi.has_value()) {
-    bool parsed = false;
-    if (!ParseBoolean(*high_dpi, &parsed)) {
-      *error = "window.high_dpi must be true or false";
-      return false;
-    }
-    (*environment)["BLOX7_WIN_HIGH_DPI"] = parsed ? "1" : "0";
   }
   if (const auto scale = value("window.ui_scale"); scale.has_value()) {
     int parsed = 0;
@@ -700,8 +691,6 @@ RuntimeConfigLoadResult LoadRuntimeConfig(
     result.error = "graphics backend is invalid";
   } else if (!result.config.theme_mode_valid()) {
     result.error = "theme mode is invalid";
-  } else if (!result.config.window().high_dpi_valid) {
-    result.error = "window high-DPI policy is invalid";
   } else if (!result.config.window().ui_scale_valid) {
     result.error = "window UI scale policy is invalid";
   } else if (result.config.vsync_mode() != "auto" &&
@@ -824,8 +813,6 @@ bool ExportRuntimeConfigEnvironment(const RuntimeConfig& config,
       SetEnvironmentValue("BLOX7_WIN_HEIGHT",
                           std::to_string(config.window().height), error) &&
       SetEnvironmentValue("BLOX7_WIN_TITLE", config.window().title, error) &&
-      SetEnvironmentValue("BLOX7_WIN_HIGH_DPI",
-                          config.window().high_dpi ? "1" : "0", error) &&
       SetEnvironmentValue("BLOX7_WIN_UI_SCALE",
                           config.window().ui_scale > 0
                               ? std::to_string(config.window().ui_scale)
