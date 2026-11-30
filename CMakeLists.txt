@@ -79,7 +79,6 @@ endfunction()
 
 add_library(linker STATIC win/runtime/linker_win.cc)
 target_include_directories(linker PUBLIC third_party/mcpelauncher-linker/public_include)
-target_compile_definitions(linker PUBLIC BLOX7_WIN32=1)
 
 set(VULKAN_HEADERS_ENABLE_TESTS OFF CACHE BOOL
   "Build Khronos Vulkan-Headers tests" FORCE)

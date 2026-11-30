@@ -27,13 +27,10 @@ if '--configure' in sys.argv or not os.path.exists(os.path.join(BUILD, 'build.ni
         f'-DCURL_DIR={deps.PREFIX}/lib/cmake/CURL',
         f'-Dnlohmann_json_DIR={deps.PREFIX}/share/cmake/nlohmann_json',
         f'-DZLIB_ROOT={deps.PREFIX}',
-        f'-DCMAKE_C_FLAGS=-I{deps.SRC}/SDL/include -DBLOX7_WIN32=1',
-        f'-DCMAKE_CXX_FLAGS=-I"{deps.PREFIX}/include" -DBLOX7_WIN32=1 -include "{WIN}/compat/blox7_win32_compat.h"'.replace('\\', '/'),
+        f'-DCMAKE_C_FLAGS=-I{deps.SRC}/SDL/include',
+        f'-DCMAKE_CXX_FLAGS=-I"{deps.PREFIX}/include" -include "{WIN}/compat/blox7_win32_compat.h"'.replace('\\', '/'),
         f'-DCMAKE_EXE_LINKER_FLAGS=-Wl,--pack-dyn-relocs=relr -Wl,--export-dynamic-symbol=main -L"{OUT}"',
         f'-DCMAKE_SHARED_LINKER_FLAGS=-Wl,--pack-dyn-relocs=relr -L"{OUT}"',
-        '-DBUILD_TESTING=OFF',
-        '-DBLOX7_BUILD_FREEBSD_SOCKET_HELPER=OFF',
-        '-DBLOX7_WIN32=ON',
     ]
     p = subprocess.run(cmd, capture_output=True, encoding='utf-8', errors='replace')
     print(p.stdout[-3000:])
