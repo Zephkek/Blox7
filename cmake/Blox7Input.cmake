@@ -23,7 +23,6 @@ add_library(blox7_input_runtime STATIC
   ${BLOX7_INPUT_ROOT}/src/runtime/roblox_text_surface_overlay.cc
   ${BLOX7_INPUT_ROOT}/src/runtime/roblox_window_input_runtime.cc
 )
-add_library(Blox7::InputRuntime ALIAS blox7_input_runtime)
 target_include_directories(blox7_input_runtime PUBLIC
   ${BLOX7_INPUT_ROOT}/include
 )

@@ -115,7 +115,6 @@ include(${CMAKE_SOURCE_DIR}/cmake/Blox7ElfCompatibility.cmake)
 add_library(blox7_bionic_stdio_runtime STATIC
   src/compat/bionic_stdio_runtime.cc
 )
-add_library(Blox7::BionicStdio ALIAS blox7_bionic_stdio_runtime)
 target_include_directories(blox7_bionic_stdio_runtime PUBLIC include)
 blox7_apply_compile_options(blox7_bionic_stdio_runtime)
 
@@ -265,7 +264,6 @@ add_library(blox7_services STATIC
   src/services/browser_tracker_service.cc
   src/services/client_settings_service.cc
 )
-add_library(Blox7::Services ALIAS blox7_services)
 target_include_directories(blox7_services PUBLIC include)
 target_link_libraries(blox7_services PUBLIC
   blox7_runtime
@@ -379,7 +377,6 @@ add_library(blox7_experience_runtime STATIC
   src/runtime/roblox_fresh_game_launch_controller.cc
   src/runtime/roblox_platform_web_symbols.cc
 )
-add_library(Blox7::ExperienceRuntime ALIAS blox7_experience_runtime)
 target_include_directories(blox7_experience_runtime PUBLIC include)
 target_include_directories(blox7_experience_runtime PRIVATE src)
 target_link_libraries(blox7_experience_runtime PUBLIC

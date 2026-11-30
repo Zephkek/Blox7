@@ -79,9 +79,6 @@ target_compile_features(blox7_fmod_jni_audio_bridge PUBLIC cxx_std_17)
 set_target_properties(blox7_fmod_jni_audio_bridge PROPERTIES
   POSITION_INDEPENDENT_CODE ON
 )
-add_library(Blox7::FmodJniAudioBridge ALIAS
-  blox7_fmod_jni_audio_bridge
-)
 
 add_library(blox7_audio_opensl_adapter STATIC
   ${BLOX7_AUDIO_ROOT}/src/audio/opensl_simple_buffer_queue.cc
