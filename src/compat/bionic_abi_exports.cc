@@ -26,8 +26,6 @@ volatile uintptr_t g_blox7_abort_libroblox_base = 0;
 
 namespace {
 
-std::atomic<bool> g_legacy_bionic_diagnostics_enabled{false};
-
 const char* EnvironmentOr(const char* name, const char* fallback) {
   const char* value = std::getenv(name);
   return value != nullptr && value[0] != '\0' ? value : fallback;
@@ -42,14 +40,6 @@ const char* GuestAbiPropertyValue() {
 }
 
 }  // namespace
-
-namespace blox7::compat {
-
-void SetLegacyBionicDiagnosticsEnabled(bool enabled) {
-  g_legacy_bionic_diagnostics_enabled.store(enabled, std::memory_order_release);
-}
-
-}  // namespace blox7::compat
 
 extern "C" {
 void* blox7_egl_display() { return blox7::window::GetEGLDisplay(); }
@@ -78,19 +68,6 @@ __attribute__((noreturn)) void blox7_abort() {
                static_cast<unsigned long>(caller_offset),
                reinterpret_cast<void*>(rax), reinterpret_cast<void*>(rbx),
                reinterpret_cast<void*>(rdi), reinterpret_cast<void*>(r15));
-  if (g_legacy_bionic_diagnostics_enabled.load(std::memory_order_acquire) &&
-      caller_offset == 0x2c18f35 && rbx >= 0x10000 &&
-      rbx < 0x0000800000000000ULL) {
-    const auto* key = reinterpret_cast<const uint64_t*>(rbx);
-    std::fprintf(stderr,
-                 "  [abort] emutls key=%p size=0x%llx align=0x%llx "
-                 "index=0x%llx init=0x%llx\n",
-                 reinterpret_cast<const void*>(key),
-                 static_cast<unsigned long long>(key[0]),
-                 static_cast<unsigned long long>(key[1]),
-                 static_cast<unsigned long long>(key[2]),
-                 static_cast<unsigned long long>(key[3]));
-  }
   std::fflush(stderr);
   std::abort();
 }

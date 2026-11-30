@@ -18,12 +18,6 @@ extern "C" {
 int blox7_system_property_get(const char* name, char* value);
 }
 
-namespace blox7::compat {
-
-void SetLegacyBionicDiagnosticsEnabled(bool enabled);
-
-}  // namespace blox7::compat
-
 struct Blox7BionicPthreadAttr {
   std::uint32_t flags;
   void* stack_base;

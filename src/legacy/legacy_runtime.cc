@@ -89,7 +89,6 @@
   "config/roblox_compatibility.json"
 #endif
 
-std::atomic<bool> g_allow_legacy_binary_patches{false};
 std::atomic<bool> g_allow_host_abi_bridges{false};
 std::atomic<bool> g_allow_host_constructor_replay{false};
 std::atomic<const blox7::compat::HostAbiProfile*>
@@ -386,49 +385,6 @@ bool IsEnabled(const char* name);
 bool IsDisabled(const char* name);
 
 
-bool IsLegacyBinaryCompatibilityToggle(const char* name) {
-  if (name == nullptr) {
-    return false;
-  }
-  static constexpr const char* kUnsafePrefixes[] = {
-      "BLOX7_PATCH_",
-      "BLOX7_RECOVER_",
-      "BLOX7_STAGE6_",
-      "BLOX7_TRACE_STAGE6_",
-      "BLOX7_DUMP_STAGE6_",
-      "BLOX7_INSTALL_STAGE6_",
-      "BLOX7_CALL_STAGE6_",
-      "BLOX7_SEED_STAGE6_",
-      "BLOX7_RESET_STAGE6_",
-      "BLOX7_LIBROBLOX_CTOR_",
-      "BLOX7_SKIP_LIBROBLOX_CTOR_",
-      "BLOX7_ALLOW_LIBROBLOX_CTOR_",
-      "BLOX7_QUARANTINE_LIBROBLOX_",
-      "BLOX7_EMUTLS_",
-  };
-  for (const char* prefix : kUnsafePrefixes) {
-    if (std::strncmp(name, prefix, std::strlen(prefix)) == 0) {
-      return true;
-    }
-  }
-  static constexpr const char* kUnsafeExactNames[] = {
-      "BLOX7_HEADLESS_SIGSEGV_GUARDS",
-      "BLOX7_DEFER_RBXM_SIGNATURE_CHECK_TO_POST_TTI",
-      "BLOX7_KEEP_CONSTRUCTOR_EMUTLS_HELPERS_PATCHED",
-      "BLOX7_MAX_LIBROBLOX_CTORS",
-      "BLOX7_NO_RECOVER_START_APP",
-      "BLOX7_RESTORE_KNOWN_EMUTLS_KEYS",
-      "BLOX7_RUN_LIBROBLOX_CTORS",
-      "BLOX7_SKIP_CONSTRUCTOR_PATCH_OFFSETS",
-  };
-  for (const char* unsafe_name : kUnsafeExactNames) {
-    if (std::strcmp(name, unsafe_name) == 0) {
-      return true;
-    }
-  }
-  return false;
-}
-
 const char* CachedGetenv(const char* name) {
   if (name == nullptr) {
     return nullptr;
@@ -446,19 +402,11 @@ const char* CachedGetenv(const char* name) {
 }
 
 bool IsEnabled(const char* name) {
-  if (!g_allow_legacy_binary_patches.load(std::memory_order_acquire) &&
-      IsLegacyBinaryCompatibilityToggle(name)) {
-    return false;
-  }
   const char* value = CachedGetenv(name);
   return value != nullptr && value[0] != '\0' && std::strcmp(value, "0") != 0;
 }
 
 bool IsDisabled(const char* name) {
-  if (!g_allow_legacy_binary_patches.load(std::memory_order_acquire) &&
-      IsLegacyBinaryCompatibilityToggle(name)) {
-    return true;
-  }
   const char* value = CachedGetenv(name);
   return value != nullptr && std::strcmp(value, "0") == 0;
 }
@@ -4134,8 +4082,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
       blox7::compat::FindHostAbiProfile(build_profile.elf_build_id);
   const bool experiment_allowed =
       build_profile.default_allowed || options.allow_unverified_build;
-  g_allow_legacy_binary_patches.store(
-      build_profile.allow_legacy_binary_patches, std::memory_order_release);
   const bool allow_host_abi_bridges =
       build_profile.allow_host_abi_bridges && experiment_allowed &&
       host_abi_profile != nullptr &&
@@ -4167,8 +4113,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         user_agent, build_profile.version_name);
     if (filled != user_agent) setenv("BLOX7_USER_AGENT", filled.c_str(), 1);
   }
-  blox7::compat::SetLegacyBionicDiagnosticsEnabled(
-      build_profile.allow_legacy_binary_patches);
   std::cout << "  [compat] Roblox " << build_profile.version_name
             << " Build ID " << build_profile.elf_build_id << " ("
             << blox7::compat::BuildStatusName(build_profile.status) << ")\n";
