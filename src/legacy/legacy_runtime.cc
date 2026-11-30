@@ -6049,10 +6049,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
                     << startup_timeout_ms
                     << "ms, cancelling and requiring a physical join\n"
                     << std::flush;
-          for (int dump_index = 0; dump_index < 3; ++dump_index) {
-            startup_thread.Signal(SIGUSR1);
-            usleep(100 * 1000);
-          }
         } else {
           std::cerr << "  [engine] startup thread join failed: "
                     << wait_result.platform_error << '\n'
