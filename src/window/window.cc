@@ -609,13 +609,6 @@ void EnableAngleShaderCache() {
   }
 }
 
-bool ShouldShowWindowImmediately() {
-  if (IsEnabledEnv("BLOX7_HIDE_WINDOW_UNTIL_FIRST_SWAP")) {
-    return false;
-  }
-  return IsEnabledEnv("BLOX7_DEBUG_SHOW_WINDOW_BEFORE_FRAME");
-}
-
 bool ConfigureGraphicsBackendBeforeSDL() {
   WarnAboutUnknownWindowsAngleSettings();
   if (WindowsAngleForced()) {
@@ -697,13 +690,7 @@ void KeepOpenGlFullscreenComposited(SDL_Window* window) {
 }
 
 void ShowWindowAccordingToStartupMode() {
-  if (ShouldShowWindowImmediately()) {
-    SDL_ShowWindow(g_state.sdl_window);
-    SDL_RaiseWindow(g_state.sdl_window);
-    g_state.visible = true;
-  } else {
-    fprintf(stderr, "  [window] hidden until first Roblox frame\n");
-  }
+  fprintf(stderr, "  [window] hidden until first Roblox frame\n");
 }
 
 void* QueryNativeWindowHandle() {
@@ -921,9 +908,7 @@ bool Init(int width, int height, const char* title) {
     if (presentation.fullscreen_at_creation) {
       window_flags |= SDL_WINDOW_FULLSCREEN;
     }
-    if (!ShouldShowWindowImmediately()) {
-      window_flags |= SDL_WINDOW_HIDDEN;
-    }
+    window_flags |= SDL_WINDOW_HIDDEN;
     SDL_SetHint(SDL_HINT_WINDOWS_ERASE_BACKGROUND_MODE, "0");
     g_state.sdl_window = SDL_CreateWindow(title ? title : "Roblox",
                                           width, height, window_flags);
@@ -1039,9 +1024,7 @@ bool Init(int width, int height, const char* title) {
   if (presentation.fullscreen_at_creation) {
     window_flags |= SDL_WINDOW_FULLSCREEN;
   }
-  if (!ShouldShowWindowImmediately()) {
-    window_flags |= SDL_WINDOW_HIDDEN;
-  }
+  window_flags |= SDL_WINDOW_HIDDEN;
 
   g_state.sdl_window = SDL_CreateWindow(title ? title : "Roblox",
                                         width, height, window_flags);
@@ -1066,10 +1049,6 @@ bool Init(int width, int height, const char* title) {
   ShowWindowAccordingToStartupMode();
 
   SDL_GLContext sdl_context = SDL_GL_CreateContext(g_state.sdl_window);
-  if (!sdl_context && IsEnabledEnv("BLOX7_ALLOW_GLES2_RESEARCH")) {
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
-    sdl_context = SDL_GL_CreateContext(g_state.sdl_window);
-  }
   if (!sdl_context) {
     fprintf(stderr,
             "  [window] OpenGL ES 3.0 context required; "
@@ -1121,8 +1100,7 @@ bool Init(int width, int height, const char* title) {
   }
   const bool roblox_draws_here =
       graphics::RobloxAcceptsGlesVersion(WindowsGlString(0x1F02));
-  const bool unsupported_version =
-      !roblox_draws_here && !IsEnabledEnv("BLOX7_ALLOW_GLES2_RESEARCH");
+  const bool unsupported_version = !roblox_draws_here;
   bool refuse_context = unsupported_version;
   if (!WindowsAngleForced() && StringEquals(WindowsAngleMode(), "retry-test")) {
     fprintf(stderr,
@@ -1696,9 +1674,7 @@ bool ShouldIgnoreCloseRequest() {
       std::strcmp(explicit_ignore, "0") != 0) {
     return true;
   }
-  const char* keepalive_ms = std::getenv("BLOX7_KEEPALIVE_MS");
-  return keepalive_ms && keepalive_ms[0] != '\0' &&
-         std::strcmp(keepalive_ms, "0") != 0;
+  return false;
 }
 
 bool FullscreenShortcutEnabled() {
