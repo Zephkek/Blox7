@@ -124,6 +124,7 @@ HttpResponse PerformRequest(const HttpRequest& request,
   curl_easy_setopt(handle, CURLOPT_WRITEDATA, &writer);
   curl_easy_setopt(handle, CURLOPT_HEADERFUNCTION, WriteHeader);
   curl_easy_setopt(handle, CURLOPT_HEADERDATA, &response.headers);
+  curl_easy_setopt(handle, CURLOPT_SUPPRESS_CONNECT_HEADERS, 1L);
   if (const char* ca_bundle = std::getenv("BLOX7_CA_BUNDLE")) {
     curl_easy_setopt(handle, CURLOPT_CAINFO, ca_bundle);
   }
