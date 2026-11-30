@@ -64,19 +64,6 @@ set(BLOX7_DEFAULT_DOWNLOAD_SOURCES_MANIFEST
   "${CMAKE_SOURCE_DIR}/config/roblox_download_sources.json"
   CACHE FILEPATH "Pinned Roblox APK download sources"
 )
-set(BLOX7_DISCORD_APPLICATION_ID "1537088975720812655" CACHE STRING
-  "Discord application ID baked into Blox7 Rich Presence releases"
-)
-string(LENGTH "${BLOX7_DISCORD_APPLICATION_ID}"
-  BLOX7_DISCORD_APPLICATION_ID_LENGTH)
-if(NOT BLOX7_DISCORD_APPLICATION_ID STREQUAL "" AND
-   (NOT BLOX7_DISCORD_APPLICATION_ID MATCHES "^[0-9]+$" OR
-    BLOX7_DISCORD_APPLICATION_ID_LENGTH LESS 17 OR
-    BLOX7_DISCORD_APPLICATION_ID_LENGTH GREATER 20))
-  message(FATAL_ERROR
-    "BLOX7_DISCORD_APPLICATION_ID must be empty or a Discord snowflake")
-endif()
-
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -205,7 +192,6 @@ target_include_directories(blox7_legacy_jnivm PUBLIC
 add_library(blox7_runtime STATIC
   src/runtime/command_line.cc
   src/runtime/crash_report_policy.cc
-  src/runtime/discord_rpc.cc
   src/runtime/device_memory_profile.cc
   src/runtime/device_profile.cc
   src/runtime/environment.cc
@@ -252,7 +238,6 @@ target_include_directories(blox7_runtime PUBLIC
   ${BLOX7_JNI_INCLUDE_DIRS}
 )
 target_compile_definitions(blox7_runtime PRIVATE
-  "BLOX7_DISCORD_APPLICATION_ID=\"${BLOX7_DISCORD_APPLICATION_ID}\""
   "BLOX7_INSTALL_LIBDIR=\"${CMAKE_INSTALL_LIBDIR}\""
 )
 set_property(SOURCE src/runtime/session_log.cc APPEND PROPERTY

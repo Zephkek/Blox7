@@ -344,13 +344,11 @@ Status BuildFreshStartGameParams(JNIEnv* env,
 RobloxFreshGameLaunchController::RobloxFreshGameLaunchController(
     JniEnvironmentProvider environment, RobloxGameSessionSymbols symbols,
     RobloxFreshLaunchPresentBoundary present_boundary,
-    RobloxGameSurfaceJniConfig surface_config,
-    RobloxGamePresentedObserver presented_observer)
+    RobloxGameSurfaceJniConfig surface_config)
     : environment_(environment),
       symbols_(symbols),
       present_boundary_(present_boundary),
-      surface_config_(std::move(surface_config)),
-      presented_observer_(presented_observer) {}
+      surface_config_(std::move(surface_config)) {}
 
 RobloxFreshGameLaunchController::~RobloxFreshGameLaunchController() {
   Shutdown();
@@ -388,7 +386,7 @@ Status RobloxFreshGameLaunchController::Launch(
   }
 
   runtime_ = std::make_unique<RobloxGameSessionRuntime>(
-      environment_, symbols_, surface_config_, presented_observer_);
+      environment_, symbols_, surface_config_);
   observer_registered_ = present_boundary_.register_observer(
       present_boundary_.context,
       &RobloxGameSessionRuntime::SuccessfulPresentCallback, runtime_.get());

@@ -194,22 +194,11 @@ class RobloxGameSessionNativeAdapter final {
   bool initialized_ = false;
 };
 
-using RobloxGamePresentedCallback = void (*)(void* context,
-                                             uint64_t frame_serial);
-
-struct RobloxGamePresentedObserver {
-  void* context = nullptr;
-  RobloxGamePresentedCallback notify = nullptr;
-
-  bool valid() const { return notify != nullptr; }
-};
-
 class RobloxGameSessionRuntime final {
  public:
   RobloxGameSessionRuntime(JniEnvironmentProvider environment,
                            RobloxGameSessionSymbols symbols,
-                           RobloxGameSurfaceJniConfig surface_config = {},
-                           RobloxGamePresentedObserver presented_observer = {});
+                           RobloxGameSurfaceJniConfig surface_config = {});
 
   RobloxGameSessionRuntime(const RobloxGameSessionRuntime&) = delete;
   RobloxGameSessionRuntime& operator=(const RobloxGameSessionRuntime&) = delete;
@@ -232,7 +221,6 @@ class RobloxGameSessionRuntime final {
  private:
   RobloxGameSessionNativeAdapter adapter_;
   GameSessionCoordinator coordinator_;
-  const RobloxGamePresentedObserver presented_observer_;
   mutable std::mutex lifecycle_mutex_;
   std::atomic<bool> present_evidence_recorded_{false};
   mutable std::mutex status_mutex_;

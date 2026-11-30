@@ -49,25 +49,6 @@ struct NetworkProxyConfig {
   std::string password;
 };
 
-struct DiscordRpcTextConfig {
-  std::string browsing = "Browsing experiences";
-  std::string joining = "Joining an experience";
-  std::string playing = "{place_name}";
-  std::string state = "Playing Roblox";
-  std::string unknown_place = "Unknown experience";
-};
-
-struct DiscordRpcConfig {
-  bool enabled = false;
-  bool show_place_name = true;
-  bool show_elapsed_time = true;
-  bool join_enabled = true;
-  bool public_servers_only = true;
-  std::string join_button_label = "Join Server";
-  std::string application_id;
-  DiscordRpcTextConfig text;
-};
-
 std::optional<NetworkProxyConfig> ParseNetworkProxyConfig(
     std::string_view host, std::string_view port,
     std::string_view scheme = "http", std::string_view username = {},
@@ -134,8 +115,6 @@ class RuntimeConfig {
   const std::optional<std::filesystem::path>& fleasion_ca_certificate() const {
     return fleasion_ca_certificate_;
   }
-  const DiscordRpcConfig& discord_rpc() const { return discord_rpc_; }
-  bool discord_rpc_valid() const { return discord_rpc_valid_; }
 
   bool has_unsafe_detached_thread_overrides() const {
     return !unsafe_detached_thread_overrides_.empty();
@@ -173,8 +152,6 @@ class RuntimeConfig {
   std::optional<NetworkProxyConfig> network_proxy_;
   std::optional<std::filesystem::path> ca_bundle_;
   bool ca_bundle_valid_ = true;
-  DiscordRpcConfig discord_rpc_;
-  bool discord_rpc_valid_ = true;
   std::vector<std::string> unsafe_detached_thread_overrides_;
 };
 

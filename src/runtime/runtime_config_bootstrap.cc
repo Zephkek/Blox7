@@ -103,30 +103,6 @@ integrations:
     # Optional absolute public CA path. Default: $XDG_CONFIG_HOME/Fleasion/proxy_ca/ca.crt
     # or ~/.config/Fleasion/proxy_ca/ca.crt. Never select ca.key.
     # ca_certificate: /home/user/.config/Fleasion/proxy_ca/ca.crt
-  discord_rpc:
-    # Boolean (default: false): publish Blox7 activity to Discord Desktop.
-    # This never signs in to Discord and never reads an account token.
-    enabled: false
-    # Boolean (default: true): show the current Roblox experience name.
-    show_place_name: true
-    # Boolean (default: true): show how long the current session has run.
-    show_elapsed_time: true
-    join:
-      # Boolean (default: true): let friends open the current experience. When
-      # Roblox provides a public server ID, the button targets that server.
-      enabled: true
-      # Boolean (default: true): never expose private or reserved joins.
-      public_servers_only: true
-      # button_label: Join Server
-    # English defaults. Uncomment only the lines you want to customize.
-    # text:
-    #   browsing: Browsing experiences
-    #   joining: Joining an experience
-    #   playing: "{place_name}"
-    #   state: Playing Roblox
-    #   unknown_place: Unknown experience
-    # Advanced: overrides the application bundled by the package maintainer.
-    # application_id: 123456789012345678
 
 window:
   # Integer (default: 1280): initial game area width, in pixels on Windows.
@@ -254,6 +230,7 @@ constexpr OldSetting kOldSettings[] = {
     {"auth", "use_libsecret"},
     {"performance", "gamemode"},
     {"network", "use_system_proxy"},
+    {"integrations", "discord_rpc"},
 };
 
 std::string_view WithoutCarriageReturn(std::string_view line) {
@@ -303,6 +280,14 @@ std::string WithoutOldSettings(std::string_view text) {
         continue;
       }
       drop[i] = true;
+      for (std::size_t below = i + 1; below < lines.size(); ++below) {
+        std::size_t below_indent = 0;
+        const std::string_view child =
+            Indented(WithoutCarriageReturn(lines[below]), &below_indent);
+        if (child.empty()) continue;
+        if (below_indent <= indent) break;
+        drop[below] = true;
+      }
       for (std::size_t above = i; above > header + 1; --above) {
         std::size_t above_indent = 0;
         const std::string_view comment =

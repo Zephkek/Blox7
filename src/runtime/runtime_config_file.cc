@@ -5,7 +5,6 @@
 #include <unistd.h>
 #include <yaml.h>
 
-#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <charconv>
@@ -91,6 +90,10 @@ bool ReadMapping(yaml_document_t* document, const yaml_node_t* mapping,
 bool ReadNestedMapping(yaml_document_t* document, const yaml_node_t* mapping,
                        const std::string& section, int remaining_depth,
                        ValueMap* values, std::string* error) {
+  if (mapping != nullptr && mapping->type == YAML_SCALAR_NODE &&
+      mapping->data.scalar.length == 0) {
+    return true;
+  }
   if (mapping == nullptr || mapping->type != YAML_MAPPING_NODE) {
     *error = section + " must be a mapping";
     return false;
@@ -199,18 +202,6 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
       "integrations.fleasion.proxy_mode",
       "integrations.fleasion.proxy_port",
       "integrations.fleasion.ca_certificate",
-      "integrations.discord_rpc.enabled",
-      "integrations.discord_rpc.show_place_name",
-      "integrations.discord_rpc.show_elapsed_time",
-      "integrations.discord_rpc.application_id",
-      "integrations.discord_rpc.join.enabled",
-      "integrations.discord_rpc.join.public_servers_only",
-      "integrations.discord_rpc.join.button_label",
-      "integrations.discord_rpc.text.browsing",
-      "integrations.discord_rpc.text.joining",
-      "integrations.discord_rpc.text.playing",
-      "integrations.discord_rpc.text.state",
-      "integrations.discord_rpc.text.unknown_place",
   };
   for (const auto& [key, ignored] : yaml) {
     if (supported.find(key) == supported.end()) {
@@ -505,17 +496,7 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
   }
   for (const auto& [key, variable] : {
            std::pair<std::string_view, std::string_view>(
-               "integrations.discord_rpc.enabled",
-               "BLOX7_DISCORD_RPC_ENABLED"),
-           {"integrations.fleasion.enabled", "BLOX7_FLEASION_ENABLED"},
-           {"integrations.discord_rpc.show_place_name",
-            "BLOX7_DISCORD_RPC_SHOW_PLACE_NAME"},
-           {"integrations.discord_rpc.show_elapsed_time",
-            "BLOX7_DISCORD_RPC_SHOW_ELAPSED_TIME"},
-           {"integrations.discord_rpc.join.enabled",
-            "BLOX7_DISCORD_RPC_JOIN_ENABLED"},
-           {"integrations.discord_rpc.join.public_servers_only",
-            "BLOX7_DISCORD_RPC_PUBLIC_SERVERS_ONLY"},
+               "integrations.fleasion.enabled", "BLOX7_FLEASION_ENABLED"),
        }) {
     const std::optional<std::string> configured = value(key);
     if (!configured.has_value()) {
@@ -536,54 +517,6 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
        }) {
     if (const auto configured = value(key))
       (*environment)[std::string(variable)] = *configured;
-  }
-  if (const auto application_id =
-          value("integrations.discord_rpc.application_id");
-      application_id.has_value()) {
-    if (application_id->size() < 17 || application_id->size() > 20 ||
-        !std::all_of(application_id->begin(), application_id->end(),
-                     [](unsigned char byte) {
-                       return byte >= '0' && byte <= '9';
-                     })) {
-      *error = "integrations.discord_rpc.application_id must be a Discord "
-               "snowflake";
-      return false;
-    }
-    (*environment)["BLOX7_DISCORD_APPLICATION_ID"] = *application_id;
-  }
-  struct DiscordStringField {
-    std::string_view yaml;
-    std::string_view variable;
-    std::size_t maximum;
-  };
-  for (const DiscordStringField& field : {
-           DiscordStringField{"integrations.discord_rpc.join.button_label",
-                              "BLOX7_DISCORD_RPC_JOIN_BUTTON_LABEL", 32},
-           {"integrations.discord_rpc.text.browsing",
-            "BLOX7_DISCORD_RPC_TEXT_BROWSING", 128},
-           {"integrations.discord_rpc.text.joining",
-            "BLOX7_DISCORD_RPC_TEXT_JOINING", 128},
-           {"integrations.discord_rpc.text.playing",
-            "BLOX7_DISCORD_RPC_TEXT_PLAYING", 128},
-           {"integrations.discord_rpc.text.state",
-            "BLOX7_DISCORD_RPC_TEXT_STATE", 128},
-           {"integrations.discord_rpc.text.unknown_place",
-            "BLOX7_DISCORD_RPC_TEXT_UNKNOWN_PLACE", 128},
-       }) {
-    const std::optional<std::string> configured = value(field.yaml);
-    if (!configured.has_value()) {
-      continue;
-    }
-    if (configured->empty() || configured->size() > field.maximum ||
-        std::any_of(configured->begin(), configured->end(),
-                    [](unsigned char byte) {
-                      return byte < 0x20 || byte == 0x7f;
-                    })) {
-      *error = std::string(field.yaml) +
-               " must be non-empty, bounded, and contain no control bytes";
-      return false;
-    }
-    (*environment)[std::string(field.variable)] = *configured;
   }
   return true;
 }
@@ -791,8 +724,6 @@ RuntimeConfigLoadResult LoadRuntimeConfig(
                    "no conflicting fixed proxy";
   } else if (!result.config.ca_bundle_valid()) {
     result.error = "CA bundle path is invalid";
-  } else if (!result.config.discord_rpc_valid()) {
-    result.error = "Discord Rich Presence configuration is invalid";
   }
   return result;
 }
@@ -840,12 +771,6 @@ bool ExportRuntimeConfigEnvironment(const RuntimeConfig& config,
   if (!config.ca_bundle_valid()) {
     if (error != nullptr) {
       *error = "cannot export an invalid CA bundle path";
-    }
-    return false;
-  }
-  if (!config.discord_rpc_valid()) {
-    if (error != nullptr) {
-      *error = "cannot export an invalid Discord Rich Presence policy";
     }
     return false;
   }
@@ -934,35 +859,7 @@ bool ExportRuntimeConfigEnvironment(const RuntimeConfig& config,
       SetEnvironmentValue("BLOX7_AUDIO_OUTPUT_DEVICE",
                           config.audio_output_device(), error) &&
       SetEnvironmentValue("BLOX7_AUDIO_INPUT_DEVICE",
-                          config.audio_input_device(), error) &&
-      SetEnvironmentValue("BLOX7_DISCORD_RPC_ENABLED",
-                          config.discord_rpc().enabled ? "1" : "0", error) &&
-      SetEnvironmentValue(
-          "BLOX7_DISCORD_RPC_SHOW_PLACE_NAME",
-          config.discord_rpc().show_place_name ? "1" : "0", error) &&
-      SetEnvironmentValue(
-          "BLOX7_DISCORD_RPC_SHOW_ELAPSED_TIME",
-          config.discord_rpc().show_elapsed_time ? "1" : "0", error) &&
-      SetEnvironmentValue("BLOX7_DISCORD_RPC_JOIN_ENABLED",
-                          config.discord_rpc().join_enabled ? "1" : "0",
-                          error) &&
-      SetEnvironmentValue(
-          "BLOX7_DISCORD_RPC_PUBLIC_SERVERS_ONLY",
-          config.discord_rpc().public_servers_only ? "1" : "0", error) &&
-      SetEnvironmentValue("BLOX7_DISCORD_RPC_JOIN_BUTTON_LABEL",
-                          config.discord_rpc().join_button_label, error) &&
-      SetEnvironmentValue("BLOX7_DISCORD_APPLICATION_ID",
-                          config.discord_rpc().application_id, error) &&
-      SetEnvironmentValue("BLOX7_DISCORD_RPC_TEXT_BROWSING",
-                          config.discord_rpc().text.browsing, error) &&
-      SetEnvironmentValue("BLOX7_DISCORD_RPC_TEXT_JOINING",
-                          config.discord_rpc().text.joining, error) &&
-      SetEnvironmentValue("BLOX7_DISCORD_RPC_TEXT_PLAYING",
-                          config.discord_rpc().text.playing, error) &&
-      SetEnvironmentValue("BLOX7_DISCORD_RPC_TEXT_STATE",
-                          config.discord_rpc().text.state, error) &&
-      SetEnvironmentValue("BLOX7_DISCORD_RPC_TEXT_UNKNOWN_PLACE",
-                          config.discord_rpc().text.unknown_place, error);
+                          config.audio_input_device(), error);
   if (!base_exported) {
     return false;
   }

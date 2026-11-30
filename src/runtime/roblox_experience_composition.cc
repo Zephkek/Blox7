@@ -323,7 +323,6 @@ RobloxExperienceComposition::RobloxExperienceComposition(
     RobloxGameSurfaceJniConfig surface_config,
     const SecureRobloxCredential* initial_web_view_credential,
     RobloxExperienceSurfaceProvider surface_provider,
-    RobloxExperiencePresenceObserver presence_observer,
     bool clear_persisted_web_view_cookie, bool microphone_enabled,
     RobloxAccountProtocolSymbols account_symbols)
     : environment_(environment),
@@ -343,7 +342,6 @@ RobloxExperienceComposition::RobloxExperienceComposition(
               ? surface_provider
               : RobloxExperienceSurfaceProvider{nullptr,
                                                 &SnapshotProductionSurface}),
-      presence_observer_(presence_observer),
       web_surface_exit_target_(std::make_shared<WebSurfaceExitTarget>()),
       lifecycle_target_(std::make_shared<LifecycleTarget>()),
       clear_persisted_web_view_cookie_(clear_persisted_web_view_cookie) {
@@ -530,9 +528,7 @@ Status RobloxExperienceComposition::OnLuaAppReady(
   }
 
   auto controller = std::make_shared<RobloxFreshGameLaunchController>(
-      environment_, game_symbols_, present_boundary_, surface_config_,
-      RobloxGamePresentedObserver{this,
-                                  &RobloxExperienceComposition::GamePresented});
+      environment_, game_symbols_, present_boundary_, surface_config_);
   RobloxExperienceMessageBusObjects bridge_objects;
   {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -1314,12 +1310,9 @@ Status RobloxExperienceComposition::DrainLaunchRequests() {
       }
       if (!completed_result.ok()) {
         pending_launch_requests_.clear();
-        presence_request_.reset();
-        playing_presence_published_ = false;
       }
     }
     if (!completed_result.ok()) {
-      NotifyPresence(RobloxExperiencePresencePhase::kBrowsing, nullptr);
       return completed_result;
     }
   }
@@ -1344,10 +1337,7 @@ Status RobloxExperienceComposition::DrainLaunchRequests() {
       }
       game_active_ = false;
       active_game_canonical_json_.clear();
-      presence_request_.reset();
-      playing_presence_published_ = false;
     }
-    NotifyPresence(RobloxExperiencePresencePhase::kBrowsing, nullptr);
   }
 
   Status external_launch_status = DrainExternalLaunchRequests();
@@ -1355,7 +1345,6 @@ Status RobloxExperienceComposition::DrainLaunchRequests() {
     return external_launch_status;
 
   bool switch_active_game = false;
-  std::optional<RobloxExperienceLaunchRequest> joining_request;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!subscribed_ || controller_ == nullptr || objects_ == nullptr) {
@@ -1408,12 +1397,7 @@ Status RobloxExperienceComposition::DrainLaunchRequests() {
                  task->context.join_request_type);
     active_launch_ = std::move(task);
     launch_in_progress_ = true;
-    presence_request_ = active_launch_->request;
-    playing_presence_published_ = false;
-    joining_request = active_launch_->request;
   }
-
-  NotifyPresence(RobloxExperiencePresencePhase::kJoining, &*joining_request);
 
   const int start_error =
       launch_worker_.Start(&RobloxExperienceComposition::RunLaunchWorker, this,
@@ -1424,12 +1408,9 @@ Status RobloxExperienceComposition::DrainLaunchRequests() {
     std::lock_guard<std::mutex> lock(mutex_);
     launch_in_progress_ = false;
     active_launch_.reset();
-    presence_request_.reset();
     active_game_canonical_json_.clear();
-    playing_presence_published_ = false;
     pending_launch_requests_.clear();
   }
-  NotifyPresence(RobloxExperiencePresencePhase::kBrowsing, nullptr);
   return Status::Error(StatusCode::kPlatformError,
                        "could not start experience launch worker: " +
                            std::to_string(start_error));
@@ -1440,34 +1421,6 @@ void* RobloxExperienceComposition::RunLaunchWorker(void* context) {
     static_cast<RobloxExperienceComposition*>(context)->RunActiveLaunch();
   }
   return nullptr;
-}
-
-void RobloxExperienceComposition::GamePresented(void* context,
-                                                uint64_t frame_serial) {
-  if (context != nullptr && frame_serial != 0) {
-    static_cast<RobloxExperienceComposition*>(context)
-        ->PublishPresentedPresence(frame_serial);
-  }
-}
-
-void RobloxExperienceComposition::PublishPresentedPresence(
-    uint64_t frame_serial) {
-  std::optional<RobloxExperienceLaunchRequest> request;
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (!subscribed_ || playing_presence_published_ ||
-        !presence_request_.has_value()) {
-      return;
-    }
-    playing_presence_published_ = true;
-    request = presence_request_;
-  }
-  std::fprintf(stderr,
-               "  [experience] first game frame published to presence "
-               "frame=%llu place_id=%lld\n",
-               static_cast<unsigned long long>(frame_serial),
-               static_cast<long long>(request->place_id));
-  NotifyPresence(RobloxExperiencePresencePhase::kPlaying, &*request);
 }
 
 void RobloxExperienceComposition::RunActiveLaunch() {
@@ -1615,8 +1568,6 @@ Status RobloxExperienceComposition::Shutdown() {
     subscribed_ = false;
     game_active_ = false;
     active_game_canonical_json_.clear();
-    presence_request_.reset();
-    playing_presence_published_ = false;
     lua_app_return_pending_ = false;
     lua_app_surface_recreation_pending_ = false;
     pending_launch_requests_.clear();
@@ -1715,14 +1666,6 @@ GameSessionSnapshot RobloxExperienceComposition::Snapshot() const {
     controller = controller_;
   }
   return controller != nullptr ? controller->Snapshot() : GameSessionSnapshot{};
-}
-
-void RobloxExperienceComposition::NotifyPresence(
-    RobloxExperiencePresencePhase phase,
-    const RobloxExperienceLaunchRequest* request) const {
-  if (presence_observer_.valid()) {
-    presence_observer_.notify(presence_observer_.context, phase, request);
-  }
 }
 
 Status RobloxExperienceComposition::BuildPlatformGlobalObjects() {
@@ -2138,8 +2081,6 @@ Status RobloxExperienceComposition::ReleaseGlobalObjects() {
     platform_protocols_initialized_ = false;
     readiness_ = {};
     active_game_canonical_json_.clear();
-    presence_request_.reset();
-    playing_presence_published_ = false;
     lua_app_surface_recreation_pending_ = false;
     pending_launch_requests_.clear();
     next_request_id_ = 1;
@@ -2173,8 +2114,6 @@ Status RobloxExperienceComposition::ReleaseLuaAppGlobalObjects() {
     }
     readiness_ = {};
     active_game_canonical_json_.clear();
-    presence_request_.reset();
-    playing_presence_published_ = false;
     pending_launch_requests_.clear();
     next_request_id_ = 1;
   }

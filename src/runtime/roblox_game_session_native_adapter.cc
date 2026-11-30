@@ -785,11 +785,9 @@ void RobloxGameSessionNativeAdapter::ReleaseGlobalReferenceLocked(
 
 RobloxGameSessionRuntime::RobloxGameSessionRuntime(
     JniEnvironmentProvider environment, RobloxGameSessionSymbols symbols,
-    RobloxGameSurfaceJniConfig surface_config,
-    RobloxGamePresentedObserver presented_observer)
+    RobloxGameSurfaceJniConfig surface_config)
     : adapter_(environment, symbols, std::move(surface_config)),
-      coordinator_(adapter_.Capabilities()),
-      presented_observer_(presented_observer) {}
+      coordinator_(adapter_.Capabilities()) {}
 
 Status RobloxGameSessionRuntime::InitializeAndStart(
     const RobloxGameSessionBinding& binding, GameSessionPrincipal principal,
@@ -903,10 +901,6 @@ void RobloxGameSessionRuntime::SuccessfulPresentCallback(
   const GameSessionUpdateResult result = runtime->RecordPresent(frame_serial);
   if (result.changed()) {
     runtime->present_evidence_recorded_.store(true, std::memory_order_release);
-  }
-  if (result.changed() && runtime->presented_observer_.valid()) {
-    runtime->presented_observer_.notify(runtime->presented_observer_.context,
-                                        frame_serial);
   }
   if (result.changed()) {
     std::fprintf(stderr, "  [game-session] host present accepted frame=%llu\n",

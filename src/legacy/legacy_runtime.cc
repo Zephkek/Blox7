@@ -63,7 +63,6 @@
 #include "runtime/device_memory_profile.h"
 #include "runtime/display_size.h"
 #include "runtime/environment.h"
-#include "runtime/discord_rpc.h"
 #include "runtime/jnivm_platform_web_callbacks.h"
 #include "runtime/owned_pthread.h"
 #include "runtime/platform_cache_migration.h"
@@ -4344,17 +4343,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
   const blox7::runtime::ProcessEnvironment process_environment;
   const blox7::runtime::RuntimeConfig runtime_config =
       blox7::runtime::RuntimeConfig::FromEnvironment(process_environment);
-  blox7::runtime::DiscordRpcSession discord_rpc(
-      runtime_config.discord_rpc());
-  if (runtime_config.discord_rpc().enabled) {
-    std::string discord_rpc_detail;
-    if (discord_rpc.Start(&discord_rpc_detail)) {
-      std::cout << "  [discord-rpc] enabled; browsing activity queued\n";
-    } else {
-      std::cerr << "  [discord-rpc] unavailable: " << discord_rpc_detail
-                << "; continuing without Rich Presence\n";
-    }
-  }
   const blox7::runtime::InputCapabilityConfig& input_capabilities =
       runtime_config.input_capabilities();
   if (!runtime_config.frame_rate().valid()) {
@@ -6522,7 +6510,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
               jni_factory, present_boundary, std::move(surface_config),
               &dependencies.roblox_credential(),
               blox7::runtime::RobloxExperienceSurfaceProvider{},
-              discord_rpc.observer(),
               dependencies.clear_persisted_web_view_cookie(),
               runtime_config.microphone_enabled(),
               platform_web_symbols.account);
