@@ -40,7 +40,7 @@ PARTS = [
     ('Capstone', 'https://www.capstone-engine.org', 'Disassembly for the updater\'s compatibility checks.',
      [f'{SRC}/capstone/LICENSE.TXT', f'{SRC}/capstone/LICENSE_LLVM.TXT']),
     ('utf8proc', 'https://juliastrings.github.io/utf8proc/', 'Unicode text handling.', [f'{SRC}/utf8proc/LICENSE.md']),
-    ('FreeType', 'https://freetype.org', 'Font rendering (blox7.so and SDL3_ttf.dll), used under the FreeType '
+    ('FreeType', 'https://freetype.org', 'Font rendering, inside SDL3_ttf.dll, used under the FreeType '
      'License.', [f'{SRC}/freetype/docs/FTL.TXT']),
     ('HarfBuzz', 'https://harfbuzz.github.io', 'Text shaping, inside SDL3_ttf.dll.', [f'{LIC}/harfbuzz.txt']),
     ('JSON for Modern C++', 'https://github.com/nlohmann/json', 'JSON parsing.', [f'{SRC}/json/LICENSE.MIT']),

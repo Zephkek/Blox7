@@ -41,8 +41,6 @@ DEPS = [
     ('capstone', 'capstone', ['-DBUILD_SHARED_LIBS=OFF', '-DCAPSTONE_BUILD_TESTS=OFF', '-DCAPSTONE_BUILD_CSTOOL=OFF',
                               '-DCAPSTONE_ARCHITECTURE_DEFAULT=OFF', '-DCAPSTONE_X86_SUPPORT=ON']),
     ('utf8proc', 'utf8proc', ['-DBUILD_SHARED_LIBS=OFF', '-DUTF8PROC_ENABLE_TESTING=OFF']),
-    ('freetype', 'freetype', ['-DBUILD_SHARED_LIBS=OFF', '-DFT_DISABLE_BZIP2=ON', '-DFT_DISABLE_PNG=ON', '-DFT_DISABLE_HARFBUZZ=ON',
-                              '-DFT_DISABLE_BROTLI=ON', '-DFT_REQUIRE_ZLIB=ON']),
     ('json', 'json', ['-DJSON_BuildTests=OFF', '-DJSON_Install=ON']),
     ('libpng', 'libpng', ['-DPNG_SHARED=OFF', '-DPNG_STATIC=ON', '-DPNG_TESTS=OFF', '-DPNG_TOOLS=OFF',
                           '-DPNG_FRAMEWORK=OFF', f'-DZLIB_ROOT={PREFIX}']),
