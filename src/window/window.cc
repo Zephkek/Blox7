@@ -240,18 +240,6 @@ void ApplyFullscreenRefreshMode(SDL_Window* window) {
                mode.w, mode.h, mode.refresh_rate);
 }
 
-bool TraceFlagEnabled(const char* name) {
-  const char* value = std::getenv(name);
-  return value != nullptr && value[0] != '\0' && std::strcmp(value, "0") != 0;
-}
-
-bool WindowTraceEnabled() {
-  static const bool enabled = TraceFlagEnabled("BLOX7_WINDOW_TRACE") ||
-                              TraceFlagEnabled("BLOX7_TRACE_ALL") ||
-                              TraceFlagEnabled("BLOX7_FULL_TRACE");
-  return enabled;
-}
-
 const char* GetEnvNonEmpty(const char* name) {
   if (name == nullptr) {
     return nullptr;
@@ -263,6 +251,13 @@ const char* GetEnvNonEmpty(const char* name) {
 bool IsEnabledEnv(const char* name) {
   const char* value = GetEnvNonEmpty(name);
   return value != nullptr && std::strcmp(value, "0") != 0;
+}
+
+bool WindowTraceEnabled() {
+  static const bool enabled = IsEnabledEnv("BLOX7_WINDOW_TRACE") ||
+                              IsEnabledEnv("BLOX7_TRACE_ALL") ||
+                              IsEnabledEnv("BLOX7_FULL_TRACE");
+  return enabled;
 }
 
 bool IsDisabledEnv(const char* name) {
@@ -1305,9 +1300,7 @@ void UpdateWindowTextLayer() {
           ? SDL_GetPointerProperty(SDL_GetWindowProperties(g_state.sdl_window),
                                    SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr)
           : nullptr;
-  if (!::blox7::win32::UpdateTextLayer(hwnd)) {
-    return;
-  }
+  ::blox7::win32::UpdateTextLayer(hwnd);
 }
 
 std::atomic<void*> g_present_window{nullptr};
@@ -1669,12 +1662,7 @@ extern "C" void blox7_window_note_vulkan_surface_out_of_date() {
 }
 
 bool ShouldIgnoreCloseRequest() {
-  const char* explicit_ignore = std::getenv("BLOX7_IGNORE_WINDOW_CLOSE");
-  if (explicit_ignore && explicit_ignore[0] != '\0' &&
-      std::strcmp(explicit_ignore, "0") != 0) {
-    return true;
-  }
-  return false;
+  return IsEnabledEnv("BLOX7_IGNORE_WINDOW_CLOSE");
 }
 
 bool FullscreenShortcutEnabled() {

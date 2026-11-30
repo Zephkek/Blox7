@@ -8,6 +8,7 @@
 #include "blox7/status.h"
 #include "window/platform_event_observer.h"
 #include "window/present_observer.h"
+#include "window/window_fullscreen_state_sync.h"
 #include "window/window_pointer_capture_owner.h"
 #include "window/window_surface_lifecycle.h"
 #include "window/window_text_input_owner.h"
@@ -16,7 +17,6 @@ namespace blox7 {
 namespace window {
 
 using PreTextInputPumpCallback = bool (*)(void* context);
-using FullscreenStateSyncCallback = bool (*)(void* context, bool fullscreen);
 
 Status ConfigureWindowStatePersistence(const std::filesystem::path& path);
 
