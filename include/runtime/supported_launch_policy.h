@@ -6,7 +6,7 @@
 namespace blox7 {
 namespace runtime {
 
-bool ApplySupportedLaunchPolicy(bool interactive, std::string* error = nullptr);
+bool ApplySupportedLaunchPolicy(std::string* error);
 
 }  // namespace runtime
 }  // namespace blox7

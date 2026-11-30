@@ -91,12 +91,9 @@ bool ApplyInstalledResourceDefaults(std::string* error) {
 
 }  // namespace
 
-bool ApplySupportedLaunchPolicy(bool interactive, std::string* error) {
+bool ApplySupportedLaunchPolicy(std::string* error) {
   if (!ApplyInstalledResourceDefaults(error)) {
     return false;
-  }
-  if (!interactive) {
-    return true;
   }
 
   const std::vector<std::pair<const char*, std::string>> defaults = {

@@ -218,8 +218,7 @@ int main(int argc, char* argv[]) {
     return EXIT_SUCCESS;
   }
   std::string command_line_error;
-  if (!blox7::runtime::ApplySupportedLaunchPolicy(true,
-                                                  &command_line_error)) {
+  if (!blox7::runtime::ApplySupportedLaunchPolicy(&command_line_error)) {
     std::cerr << "[FATAL] " << command_line_error << '\n';
     return EXIT_FAILURE;
   }
