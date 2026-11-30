@@ -202,14 +202,9 @@ std::vector<std::string> ParseApkPureExactDownloadUrls(
   return result;
 }
 
-ApkPureProvider::ApkPureProvider(MetadataFetcher metadata, Downloader download)
-    : metadata_(std::move(metadata)), download_(std::move(download)) {
-  if (!metadata_) metadata_ = FetchMetadata;
-}
-
 ProviderVersion ApkPureProvider::CheckLatest() const {
   const HttpBytesResult metadata =
-      metadata_(compat::kGuestAbi);
+      FetchMetadata(compat::kGuestAbi);
   if (!metadata) return ProviderVersion{{}, 0, metadata.error};
   return ParseApkPureLatestMetadata(metadata.bytes);
 }
@@ -241,7 +236,7 @@ ProviderDownloadResult ApkPureProvider::DownloadVerified(
     result.error = "cannot create APKPure download directory";
     return result;
   }
-  HttpBytesResult metadata = metadata_(compat::kGuestAbi);
+  HttpBytesResult metadata = FetchMetadata(compat::kGuestAbi);
   if (!metadata) {
     result.error = metadata.error;
     return result;
@@ -250,7 +245,7 @@ ProviderDownloadResult ApkPureProvider::DownloadVerified(
   std::vector<std::string> urls = ParseApkPureExactDownloadUrls(
       metadata.bytes, version.version_name, &parse_error, version.version_code);
   if (urls.empty()) {
-    metadata = metadata_("arm64-v8a,armeabi-v7a,armeabi,x86,x86_64");
+    metadata = FetchMetadata("arm64-v8a,armeabi-v7a,armeabi,x86,x86_64");
     if (!metadata) {
       result.error = metadata.error;
       return result;
@@ -282,7 +277,7 @@ ProviderDownloadResult ApkPureProvider::DownloadVerified(
       return false;
     };
     if (ZipMagic(destination) && accept()) return result;
-    const auto downloaded = download_(request, destination, progress_fd);
+    const auto downloaded = DownloadFile(request, destination, progress_fd);
     if (!downloaded || !ZipMagic(destination)) {
       std::filesystem::remove(destination, filesystem_error);
       result.error = downloaded ? "APKPure response is not a ZIP archive"

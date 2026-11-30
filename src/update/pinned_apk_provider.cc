@@ -111,9 +111,8 @@ PinnedApkSource LoadPinnedApkSource(const std::filesystem::path& manifest,
   return result;
 }
 
-PinnedApkProvider::PinnedApkProvider(std::filesystem::path manifest,
-                                     Downloader download)
-    : manifest_(std::move(manifest)), download_(std::move(download)) {}
+PinnedApkProvider::PinnedApkProvider(std::filesystem::path manifest)
+    : manifest_(std::move(manifest)) {}
 
 ProviderVersion PinnedApkProvider::CheckLatest() const {
   return {{}, 0, "pinned APK sources do not provide version discovery"};
@@ -143,7 +142,7 @@ ProviderDownloadResult PinnedApkProvider::DownloadExact(
       request.allowed_hosts = kDownloadHosts;
       request.maximum_bytes = archive.size;
       request.transfer_timeout_ms = 0;
-      const auto downloaded = download_(request, destination, progress_fd);
+      const auto downloaded = DownloadFile(request, destination, progress_fd);
       if (!downloaded) {
         result.error = downloaded.error;
         return result;

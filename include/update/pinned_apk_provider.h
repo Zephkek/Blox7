@@ -2,7 +2,6 @@
 #define BLOX7_UPDATE_PINNED_APK_PROVIDER_H_
 
 #include <filesystem>
-#include <functional>
 #include <string>
 #include <vector>
 
@@ -32,11 +31,7 @@ PinnedApkSource LoadPinnedApkSource(const std::filesystem::path& manifest,
 
 class PinnedApkProvider final : public ApkProvider {
  public:
-  using Downloader = std::function<HttpDownloadResult(
-      const HttpTransferRequest&, const std::filesystem::path&, int)>;
-
-  explicit PinnedApkProvider(std::filesystem::path manifest,
-                             Downloader download = DownloadFile);
+  explicit PinnedApkProvider(std::filesystem::path manifest);
 
   std::string_view name() const override { return "pinned"; }
   bool HasVersionDiscovery() const override { return false; }
@@ -47,7 +42,6 @@ class PinnedApkProvider final : public ApkProvider {
 
  private:
   std::filesystem::path manifest_;
-  Downloader download_;
 };
 
 }  // namespace blox7::update

@@ -12,8 +12,6 @@ struct UnsafeLatestRunOptions {
   std::filesystem::path payload_directory;
   std::filesystem::path compatibility_manifest;
   std::filesystem::path host_abi_profile;
-
-  std::vector<std::string> inherited_environment;
 };
 
 struct UnsafeLatestRunResult {

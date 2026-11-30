@@ -363,6 +363,25 @@ std::map<std::string, std::filesystem::path> CollectReferenceSidecars(
   return sidecars;
 }
 
+std::optional<SupportedPayloadProfile> ResolveReferenceProfile(
+    const std::filesystem::path& location,
+    const std::vector<SupportedPayloadProfile>& profiles,
+    std::filesystem::path* sidecar) {
+  const std::map<std::string, std::filesystem::path> sidecars =
+      CollectReferenceSidecars(location);
+  std::optional<SupportedPayloadProfile> selected;
+  for (const SupportedPayloadProfile& profile : profiles) {
+    const auto found = sidecars.find(profile.elf_build_id);
+    if (found == sidecars.end()) continue;
+    if (!selected.has_value() ||
+        selected->version_code < profile.version_code) {
+      selected = profile;
+      if (sidecar != nullptr) *sidecar = found->second;
+    }
+  }
+  return selected;
+}
+
 ReferenceProfile ResolveReference(
     const UpdatePaths& paths, const PayloadStoreResult& installed,
     const std::vector<SupportedPayloadProfile>& profiles,
@@ -630,27 +649,6 @@ std::string CollectSupersededPayloads(PayloadStore* store,
          " superseded payload" + (collected.removed.size() == 1 ? "" : "s");
 }
 
-}  // namespace
-
-std::optional<SupportedPayloadProfile> ResolveReferenceProfile(
-    const std::filesystem::path& location,
-    const std::vector<SupportedPayloadProfile>& profiles,
-    std::filesystem::path* sidecar) {
-  const std::map<std::string, std::filesystem::path> sidecars =
-      CollectReferenceSidecars(location);
-  std::optional<SupportedPayloadProfile> selected;
-  for (const SupportedPayloadProfile& profile : profiles) {
-    const auto found = sidecars.find(profile.elf_build_id);
-    if (found == sidecars.end()) continue;
-    if (!selected.has_value() ||
-        selected->version_code < profile.version_code) {
-      selected = profile;
-      if (sidecar != nullptr) *sidecar = found->second;
-    }
-  }
-  return selected;
-}
-
 std::vector<UpdateCandidatePlan> PlanUpdateCandidates(
     const std::vector<SupportedPayloadProfile>& profiles,
     const SupportedPayloadProfile& preferred, const ProviderVersion* latest,
@@ -688,8 +686,9 @@ std::vector<UpdateCandidatePlan> PlanUpdateCandidates(
   return plans;
 }
 
-UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
-                       const ApkProvider* source) {
+}  // namespace
+
+UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
   UpdateResult result;
   StageTimer total_timer("total");
   UpdateLock update_lock(paths.data_root, &result.error);
@@ -791,8 +790,7 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
         "no runnable payload is installed and automatic updates are disabled";
     return finish();
   }
-  const ProviderChain providers = BuildProviderChain(configured.config, paths.download_sources_manifest);
-  const ApkProvider& provider = source != nullptr ? *source : providers;
+  const ProviderChain provider = BuildProviderChain(configured.config, paths.download_sources_manifest);
   std::optional<ProviderVersion> latest_version;
   if (request.startup_preflight) state["metadata_status"] = "deferred";
   if (!request.startup_preflight) {

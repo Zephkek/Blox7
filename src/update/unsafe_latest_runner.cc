@@ -64,9 +64,7 @@ std::vector<std::string> CurrentEnvironment() {
 
 std::vector<std::string> BuildEnvironment(
     const UnsafeLatestRunOptions& options) {
-  const std::vector<std::string> inherited =
-      options.inherited_environment.empty() ? CurrentEnvironment()
-                                            : options.inherited_environment;
+  const std::vector<std::string> inherited = CurrentEnvironment();
   std::vector<std::string> result;
   result.reserve(inherited.size() + 10U);
   for (const std::string& entry : inherited) {

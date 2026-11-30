@@ -55,18 +55,7 @@ struct UpdateCandidatePlan {
   std::string origin;
 };
 
-std::optional<SupportedPayloadProfile> ResolveReferenceProfile(
-    const std::filesystem::path& location,
-    const std::vector<SupportedPayloadProfile>& profiles,
-    std::filesystem::path* sidecar);
-
-std::vector<UpdateCandidatePlan> PlanUpdateCandidates(
-    const std::vector<SupportedPayloadProfile>& profiles,
-    const SupportedPayloadProfile& preferred, const ProviderVersion* latest,
-    const PayloadStoreResult& current, const PayloadStoreResult& installed);
-
-UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
-                       const ApkProvider* source = nullptr);
+UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request);
 
 }  // namespace blox7::update
 
