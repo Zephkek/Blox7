@@ -31,11 +31,6 @@
 #include <elf.h>
 #include <fcntl.h>
 #include <unistd.h>
-#include <sys/prctl.h>
-#if defined(__x86_64__)
-#include <asm/prctl.h>
-#endif
-#include <sys/syscall.h>
 #include <vector>
 
 #include <jni.h>
@@ -536,16 +531,7 @@ void* OpenRealGlesLibrary() {
   const char* env_library = std::getenv("BLOX7_GLES_LIBRARY");
   const char* candidates[] = {
       env_library,
-      "/usr/lib/libGLESv2.so.2",
-      "/usr/lib64/libGLESv2.so.2",
       "libGLESv2.so.2",
-      "/usr/lib/chromium/libGLESv2.so",
-      "/usr/lib/chromium-browser/libGLESv2.so",
-      "/usr/lib/electron42/libGLESv2.so",
-      "/usr/lib/electron41/libGLESv2.so",
-      "/usr/lib/electron40/libGLESv2.so",
-      "/usr/lib/electron39/libGLESv2.so",
-      "/usr/lib/cef/libGLESv2.so",
   };
   for (const char* candidate : candidates) {
     if (IsBlox7StubGlesPath(candidate)) {
@@ -3983,15 +3969,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
   if (TraceAllEnabled()) {
     std::cout << "  [trace] full tracing enabled\n" << std::flush;
   }
-
-#if defined(__x86_64__)
-  {
-    long r = syscall(SYS_arch_prctl, ARCH_SHSTK_DISABLE, ARCH_SHSTK_SHSTK);
-    if (r == 0) {
-      std::cout << "  [cet] shadow-stack (SHSTK) disabled\n";
-    }
-  }
-#endif
 
   if (build_profile.allow_legacy_binary_patches) {
     std::cerr
