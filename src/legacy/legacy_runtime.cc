@@ -398,39 +398,14 @@ void* OpenRealGlesLibrary() {
 }
 
 void ApplyRuntimeDefaults() {
-  SetEnvDefault("BLOX7_SOBER_MODE", "1");
-  SetEnvDefault("BLOX7_HEADLESS", "0");
-  SetEnvDefault("BLOX7_ENGINE_DETACH", "0");
-  SetEnvDefault("BLOX7_INIT_CLIENT_SETTINGS", "0");
-  SetEnvDefault("BLOX7_POST_CLIENT_SETTINGS", "0");
-  SetEnvDefault("BLOX7_ALLOW_NO_COOKIE_LUA_APP", "1");
   // the apk starts the app bridge before v2 init, otherwise sign-in challenges never call back
   SetEnvDefault("BLOX7_APP_BRIDGE_APP_START", "1");
-  SetEnvDefault("BLOX7_APP_BRIDGE_APP_START_THREAD", "0");
-  SetEnvDefault("BLOX7_START_LUA_APP_DM", "1");
-  SetEnvDefault("BLOX7_START_LUA_APP_DM_THREAD", "0");
   SetEnvDefault("BLOX7_APP_BRIDGE_HEADLESS_INIT_PARAMS", "0");
-  SetEnvDefault("BLOX7_CALL_REAL_APP_BRIDGE_INIT", "1");
-  SetEnvDefault("BLOX7_CALL_REAL_APP_BRIDGE_INIT_THREAD", "0");
-  SetEnvDefault("BLOX7_APP_BRIDGE_INIT_THREAD_TIMEOUT_MS", "1500");
-  SetEnvDefault("BLOX7_CALL_REAL_APP_BRIDGE_START", "1");
   SetEnvDefault("BLOX7_SET_APP_BRIDGE_NOTIFICATION_LISTENER", "1");
-  SetEnvDefault("BLOX7_CALL_REAL_APP_BRIDGE_START_THREAD", "0");
   SetEnvDefault("BLOX7_ASMA_START_TASK_SCHEDULER_FOREGROUND", "1");
-  SetEnvDefault("BLOX7_TASK_SCHEDULER_FOREGROUND_ON_MAIN_THREAD", "1");
   SetEnvDefault("BLOX7_NATIVE_FRAGMENT_START", "1");
   SetEnvDefault("BLOX7_PASS_CURRENT_DISPLAY_REFRESH_RATE", "1");
   SetEnvDefault("BLOX7_PASS_SUPPORTED_REFRESH_RATES", "1");
-  SetEnvDefault("BLOX7_SEND_APP_READY_THREAD", "0");
-  SetEnvDefault("BLOX7_SEND_GAME_LOADED_THREAD", "0");
-  SetEnvDefault("BLOX7_CALL_REAL_APP_BRIDGE_UPDATE_SURFACE", "0");
-  SetEnvDefault("BLOX7_CALL_REAL_APP_BRIDGE_UPDATE_SURFACE_THREAD", "0");
-  SetEnvDefault("BLOX7_NATIVE_SET_USER_ID", "0");
-  SetEnvDefault("BLOX7_MAIN_THREAD_MESSAGE_PUMP", "0");
-  SetEnvDefault("BLOX7_IGNORE_WINDOW_CLOSE", "0");
-  SetEnvDefault("BLOX7_WIN_TITLE", "Roblox");
-  SetEnvDefault("BLOX7_GRAPHICS_BACKEND", "direct-vulkan");
-  SetEnvDefault("BLOX7_REQUIRE_REAL_GRAPHICS", "0");
 }
 
 bool IsHeadlessMode() {
@@ -2589,16 +2564,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
          input_capabilities.mouse_enabled ? "1" : "0", 1);
   setenv("BLOX7_KEYBOARD_ENABLED_INTERNAL",
          input_capabilities.keyboard_enabled ? "1" : "0", 1);
-  if (runtime_config.has_unsafe_detached_thread_overrides()) {
-    std::cerr << "[FATAL] Unsupported detached legacy thread overrides:\n";
-    for (const std::string& name :
-         runtime_config.unsafe_detached_thread_overrides()) {
-      std::cerr << "  - " << name << '\n';
-    }
-    std::cerr << "  Supported runtime requires synchronous or owned worker "
-                 "execution.\n";
-    return EXIT_FAILURE;
-  }
   const runtime::ScopedRobloxCredentialBinding credential_binding(
       dependencies.jni_vm().get(), dependencies.roblox_credential());
   if (!credential_binding.bound()) {
@@ -2823,15 +2788,10 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
               << std::flush;
     window_initialised = blox7::window::Init(win_w, win_h, win_title);
     if (!window_initialised) {
-      if (IsEnabled("BLOX7_SOBER_MODE")) {
-        std::cerr << "  [window] FATAL: the game window could not be "
-                  << "created; the [window] lines above say why.\n"
-                  << std::flush;
-        return EXIT_FAILURE;
-      }
-      std::cerr
-          << "  [window] WARNING: window init failed, continuing headless\n"
-          << std::flush;
+      std::cerr << "  [window] FATAL: the game window could not be "
+                << "created; the [window] lines above say why.\n"
+                << std::flush;
+      return EXIT_FAILURE;
     } else {
       std::cout << "  [window] Window ready; waiting for Roblox frames\n"
                 << std::flush;
@@ -4267,11 +4227,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         native_pass_supported_refresh_rates,
         native_pass_current_display_refresh_rate,
         native_start_lua_app_dm};
-    if (IsEnabled("BLOX7_ENGINE_DETACH")) {
-      std::cerr << "[FATAL] Detached startup workers are unsupported because "
-                   "their runtime ownership cannot be proven\n";
-      return EXIT_FAILURE;
-    }
     EngineStartupContext* startup_context = &startup_context_value;
 
     std::cout << "  [engine] starting pthread startup path\n" << std::flush;

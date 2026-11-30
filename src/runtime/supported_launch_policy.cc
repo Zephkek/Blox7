@@ -101,15 +101,12 @@ bool ApplySupportedLaunchPolicy(bool interactive, std::string* error) {
 
   const std::vector<std::pair<const char*, std::string>> defaults = {
       {"BLOX7_ALLOW_NO_COOKIE_LUA_APP", "1"},
-      {"BLOX7_ENGINE_DETACH", "0"},
       {"BLOX7_CALL_REAL_APP_BRIDGE_INIT", "1"},
-      {"BLOX7_CALL_REAL_APP_BRIDGE_INIT_THREAD", "0"},
       {"BLOX7_INIT_CLIENT_SETTINGS", "1"},
       {"BLOX7_HEADLESS", "0"},
       {"BLOX7_STARTUP_THREAD_TIMEOUT_MS", "120000"},
       {"BLOX7_CALL_REAL_APP_BRIDGE_START", "1"},
       {"BLOX7_STEP_START_APP_WITH_PARAMS", "1"},
-      {"BLOX7_CALL_REAL_APP_BRIDGE_UPDATE_SURFACE", "1"},
       {"BLOX7_START_LUA_APP_DM", "1"},
       {"BLOX7_STEP_START_LUA_APP_DM", "1"},
       {"BLOX7_POST_CLIENT_SETTINGS", "1"},
