@@ -1513,33 +1513,6 @@ void PrintContextBacktrace(ucontext_t* ucontext, const char* prefix) {
   (void)prefix;
 }
 
-bool EnvOffsetListContains(const char* name, uintptr_t offset) {
-  const char* skip_list = std::getenv(name);
-  if (skip_list == nullptr || *skip_list == '\0') {
-    return false;
-  }
-  const char* cursor = skip_list;
-  while (*cursor != '\0') {
-    while (*cursor == ',' || std::isspace(static_cast<unsigned char>(*cursor))) {
-      ++cursor;
-    }
-    if (*cursor == '\0') {
-      break;
-    }
-    char* end = nullptr;
-    errno = 0;
-    unsigned long long parsed = std::strtoull(cursor, &end, 0);
-    if (end == cursor) {
-      break;
-    }
-    if (errno == 0 && static_cast<uintptr_t>(parsed) == offset) {
-      return true;
-    }
-    cursor = end;
-  }
-  return false;
-}
-
 extern "C" int blox7_recover_stack_chk_fail() {
   if (g_init_with_params_recovery_in_progress != 0) {
     g_init_with_params_recovery_in_progress = 0;
@@ -1571,61 +1544,6 @@ extern "C" int blox7_recover_stack_chk_fail() {
   return 0;
 }
 
-bool EnvIndexRangeListContains(const char* name, size_t index) {
-  const char* range_list = std::getenv(name);
-  if (range_list == nullptr || *range_list == '\0') {
-    return false;
-  }
-
-  const char* cursor = range_list;
-  while (*cursor != '\0') {
-    while (*cursor == ',' || std::isspace(static_cast<unsigned char>(*cursor))) {
-      ++cursor;
-    }
-    if (*cursor == '\0') {
-      break;
-    }
-
-    char* end = nullptr;
-    unsigned long long start = std::strtoull(cursor, &end, 0);
-    if (end == cursor) {
-      break;
-    }
-
-    unsigned long long stop = start;
-    cursor = end;
-    if (*cursor == '-') {
-      ++cursor;
-      char* range_end = nullptr;
-      stop = std::strtoull(cursor, &range_end, 0);
-      if (range_end == cursor) {
-        break;
-      }
-      cursor = range_end;
-    }
-
-    if (start <= index && index <= stop) {
-      return true;
-    }
-
-    while (*cursor != '\0' && *cursor != ',') {
-      ++cursor;
-    }
-  }
-
-  return false;
-}
-
-
-bool LibRobloxConstructorOffsetSkipped(uintptr_t offset) {
-  return EnvOffsetListContains("BLOX7_SKIP_LIBROBLOX_CTOR_OFFSETS", offset);
-}
-
-bool LibRobloxConstructorIndexSkipped(size_t index) {
-  return EnvIndexRangeListContains("BLOX7_SKIP_LIBROBLOX_CTOR_INDEX_RANGES",
-                                   index);
-}
-
 
 static size_t g_current_ctor_index = 0;
 static std::vector<uintptr_t> g_original_ctors;
@@ -1634,19 +1552,8 @@ static size_t g_libroblox_ctor_start_index = 0;
 static size_t g_libroblox_ctor_end_index = 0;
 static size_t g_libroblox_ctor_executed_count = 0;
 static size_t g_libroblox_ctor_skipped_range_count = 0;
-static size_t g_libroblox_ctor_skipped_index_count = 0;
-static size_t g_libroblox_ctor_skipped_env_count = 0;
 
 
-
-size_t GetCtorIndexEnv(const char* name, size_t default_value,
-                       size_t max_value) {
-  int value = GetEnvInt(name, -1);
-  if (value < 0) {
-    return default_value;
-  }
-  return std::min(static_cast<size_t>(value), max_value);
-}
 
 void MaybePrintLibRobloxConstructorSummary(size_t idx) {
   if (idx + 1 != g_original_ctors.size()) {
@@ -1655,8 +1562,6 @@ void MaybePrintLibRobloxConstructorSummary(size_t idx) {
   std::cout << "  [ctor] Summary: executed="
             << g_libroblox_ctor_executed_count
             << " skipped_by_range=" << g_libroblox_ctor_skipped_range_count
-            << " skipped_by_index=" << g_libroblox_ctor_skipped_index_count
-            << " skipped_by_env=" << g_libroblox_ctor_skipped_env_count
             << '\n'
             << std::flush;
 }
@@ -1701,24 +1606,6 @@ extern "C" void Blox7ConstructorWrapper() {
       std::cout << "  [ctor] [" << idx << "] Skipped by typed "
                 << (use_native_mimalloc ? "native Mimalloc" : "host bridge")
                 << " run ranges.\n"
-                << std::flush;
-    }
-    MaybePrintLibRobloxConstructorSummary(idx);
-    return;
-  }
-  if (LibRobloxConstructorIndexSkipped(idx)) {
-    ++g_libroblox_ctor_skipped_index_count;
-    if (trace_constructor) {
-      std::cout << "  [ctor] [" << idx << "] Skipped by ctor index env.\n"
-                << std::flush;
-    }
-    MaybePrintLibRobloxConstructorSummary(idx);
-    return;
-  }
-  if (LibRobloxConstructorOffsetSkipped(offset)) {
-    ++g_libroblox_ctor_skipped_env_count;
-    if (trace_constructor) {
-      std::cout << "  [ctor] [" << idx << "] Skipped by env.\n"
                 << std::flush;
     }
     MaybePrintLibRobloxConstructorSummary(idx);
@@ -1817,8 +1704,6 @@ extern "C" void blox7_before_soinfo_constructors(const char* realpath,
   g_current_ctor_index = 0;
   g_libroblox_ctor_executed_count = 0;
   g_libroblox_ctor_skipped_range_count = 0;
-  g_libroblox_ctor_skipped_index_count = 0;
-  g_libroblox_ctor_skipped_env_count = 0;
 
   size_t kCtorCount = host_abi->init_array_count;
   uintptr_t init_array_offset = host_abi->init_array_offset;
@@ -1829,21 +1714,8 @@ extern "C" void blox7_before_soinfo_constructors(const char* realpath,
       use_native_mimalloc
           ? host_abi->NativeMimallocConstructorRangeEndExclusive()
           : host_abi->ConstructorRangeEndExclusive();
-  g_libroblox_ctor_start_index = std::max(
-      profile_ctor_start,
-      GetCtorIndexEnv("BLOX7_LIBROBLOX_CTOR_START_INDEX",
-                      profile_ctor_start, kCtorCount));
-  g_libroblox_ctor_end_index = std::min(
-      profile_ctor_end,
-      GetCtorIndexEnv("BLOX7_LIBROBLOX_CTOR_END_INDEX", profile_ctor_end,
-                      kCtorCount));
-  int max_ctors = GetEnvInt("BLOX7_MAX_LIBROBLOX_CTORS", -1);
-  if (max_ctors >= 0) {
-    g_libroblox_ctor_end_index =
-        std::min(g_libroblox_ctor_end_index,
-                 g_libroblox_ctor_start_index +
-                     static_cast<size_t>(max_ctors));
-  }
+  g_libroblox_ctor_start_index = profile_ctor_start;
+  g_libroblox_ctor_end_index = profile_ctor_end;
   if (g_libroblox_ctor_end_index < g_libroblox_ctor_start_index) {
     g_libroblox_ctor_end_index = g_libroblox_ctor_start_index;
   }
