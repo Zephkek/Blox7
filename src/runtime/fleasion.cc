@@ -27,13 +27,6 @@ bool ReadFile(const std::filesystem::path& path, std::string* contents) {
   return static_cast<bool>(input.read(contents->data(), contents->size()));
 }
 
-std::filesystem::path DefaultCertificate(const Environment& environment,
-                                         const RuntimePaths& paths) {
-  std::filesystem::path root = environment.GetOr("XDG_CONFIG_HOME", "");
-  if (!root.is_absolute()) root = paths.home() / ".config";
-  return root / "Fleasion/proxy_ca/ca.crt";
-}
-
 bool WriteBundle(const std::filesystem::path& destination,
                   const char* contents, std::size_t size) {
   std::error_code error;
@@ -68,8 +61,7 @@ FleasionPreparation PrepareFleasion(const RuntimeConfig& config,
     result.error = "invalid Fleasion configuration";
     return result;
   }
-  result.certificate = config.fleasion_ca_certificate().value_or(
-      DefaultCertificate(environment, paths));
+  result.certificate = *config.fleasion_ca_certificate();
   result.bundle = paths.cache_root() / "fleasion/cacert.pem";
   result.base_bundle = config.ca_bundle().value_or(std::filesystem::path{});
   if (result.base_bundle == result.bundle ||
@@ -77,13 +69,9 @@ FleasionPreparation PrepareFleasion(const RuntimeConfig& config,
     result.base_bundle = environment.GetOr("BLOX7_FLEASION_BASE_CA_BUNDLE", "");
   }
   if (result.base_bundle.empty()) {
-    for (const char* candidate : {"/etc/ssl/cert.pem", "/etc/ssl/certs/ca-certificates.crt"}) {
-      std::error_code error;
-      if (std::filesystem::is_regular_file(candidate, error)) {
-        result.base_bundle = candidate;
-        break;
-      }
-    }
+    std::error_code error;
+    if (std::filesystem::is_regular_file("/etc/ssl/certs/ca-certificates.crt", error))
+      result.base_bundle = "/etc/ssl/certs/ca-certificates.crt";
   }
   std::error_code equivalent_error;
   const bool certificate_is_output = std::filesystem::equivalent(

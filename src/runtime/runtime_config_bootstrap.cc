@@ -100,9 +100,9 @@ integrations:
     proxy_mode: env
     # Integer: Fleasion's local HTTP proxy port in env mode.
     proxy_port: 58443
-    # Optional absolute public CA path. Default: $XDG_CONFIG_HOME/Fleasion/proxy_ca/ca.crt
-    # or ~/.config/Fleasion/proxy_ca/ca.crt. Never select ca.key.
-    # ca_certificate: /home/user/.config/Fleasion/proxy_ca/ca.crt
+    # Absolute path (required when enabled): Fleasion's public CA certificate.
+    # Never select ca.key. C:\ is /mnt/c here.
+    # ca_certificate: /mnt/c/path/to/ca.crt
 
 window:
   # Integer (default: 1280): initial game area width, in pixels on Windows.

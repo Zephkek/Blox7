@@ -363,6 +363,7 @@ RuntimeConfig RuntimeConfig::FromEnvironment(const Environment& environment) {
       config.fleasion_valid_ = false;
   }
   if (config.fleasion_enabled_) {
+    if (!config.fleasion_ca_certificate_) config.fleasion_valid_ = false;
     if (config.fleasion_proxy_mode_ == "env" && fleasion_proxy) {
       if (config.network_proxy_ &&
           (config.network_proxy_->host != fleasion_proxy->host ||
