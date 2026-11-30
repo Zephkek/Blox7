@@ -119,12 +119,11 @@ std::shared_ptr<RobloxSecretStore> OpenRobloxSecretStore() {
   return std::make_shared<DpapiSecretStore>();
 }
 
-StoredCookie ReadRobloxCookieFile(const std::filesystem::path& path,
-                                  bool required) {
+StoredCookie ReadRobloxCookieFile(const std::filesystem::path& path) {
   const int descriptor =
       open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
   if (descriptor < 0) {
-    if (errno == ENOENT && !required) return {};
+    if (errno == ENOENT) return {};
     return {StoredCookieStatus::kUnavailable,
             {},
             "configured Roblox cookie file is unavailable"};
@@ -172,8 +171,6 @@ StoredCookie ReadRobloxCookieFile(const std::filesystem::path& path,
       metadata.st_ctim.tv_nsec != after.st_ctim.tv_nsec ||
       static_cast<uintmax_t>(after.st_size) != result.value.size())
     result.error = "Roblox cookie file changed while it was read";
-  if (required && result.value.empty())
-    result.error = "configured Roblox cookie file is empty";
   if (!result.error.empty()) {
     ClearString(&result.value);
     result.status = StoredCookieStatus::kUnavailable;

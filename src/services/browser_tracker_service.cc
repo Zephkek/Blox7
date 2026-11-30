@@ -424,7 +424,7 @@ bool AtomicWriteText(const std::filesystem::path& path,
 
 BrowserTrackerResult BrowserTrackerService::EnsureInitialized(
     const std::filesystem::path& app_storage_file,
-    const std::filesystem::path& cookie_file, bool allow_cookie_update) {
+    const std::filesystem::path& cookie_file) {
   BrowserTrackerResult result;
   if (app_storage_file.empty() || cookie_file.empty()) {
     result.error = "BrowserTracker storage path is empty";
@@ -511,12 +511,6 @@ BrowserTrackerResult BrowserTrackerService::EnsureInitialized(
     storage["BrowserTrackerId"] = authoritative_id;
     if (AtomicWrite(app_storage_file, storage, &result.error))
       result.status = BrowserTrackerStatus::kCreated;
-    close(lock);
-    return result;
-  }
-  if (!allow_cookie_update) {
-    result.error =
-        "external cookie file has no RBXEventTrackerV2 browser identity";
     close(lock);
     return result;
   }

@@ -31,16 +31,7 @@ std::string ReadStoredRoblosecurityCookie(
   const ProcessEnvironment environment;
   const RuntimePaths paths = RuntimePaths::FromEnvironment(environment);
   if (secrets == nullptr) secrets = OpenRobloxSecretStore();
-  StoredCookie cookie;
-  if (environment.HasNonEmpty("BLOX7_ROBLOX_COOKIES")) {
-    cookie.status = StoredCookieStatus::kFound;
-    cookie.value = environment.GetOr("BLOX7_ROBLOX_COOKIES", "");
-  } else if (environment.HasNonEmpty("BLOX7_COOKIE_FILE")) {
-    cookie = ReadRobloxCookieFile(environment.GetOr("BLOX7_COOKIE_FILE", ""),
-                                  true);
-  } else {
-    cookie = LoadManagedRobloxCookie(paths.cookie_file(), *secrets);
-  }
+  StoredCookie cookie = LoadManagedRobloxCookie(paths.cookie_file(), *secrets);
   if (cookie.status != StoredCookieStatus::kFound) return {};
   std::string value;
   std::string_view remaining(cookie.value);

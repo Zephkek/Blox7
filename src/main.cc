@@ -747,16 +747,9 @@ int main(int argc, char* argv[]) {
   {
     auto http_client = std::make_shared<blox7::services::CurlHttpClient>();
     blox7::services::BrowserTrackerService browser_tracker(*http_client);
-    std::filesystem::path tracker_cookie_file =
-        paths.data_root() / "browser_tracker.cookie";
-    bool tracker_cookie_owned = true;
-    if (environment.HasNonEmpty("BLOX7_COOKIE_FILE")) {
-      tracker_cookie_file = environment.GetOr("BLOX7_COOKIE_FILE", "");
-      tracker_cookie_owned = false;
-    }
     const blox7::services::BrowserTrackerResult browser_tracker_result =
-        browser_tracker.EnsureInitialized(app_storage_file, tracker_cookie_file,
-                                          tracker_cookie_owned);
+        browser_tracker.EnsureInitialized(
+            app_storage_file, paths.data_root() / "browser_tracker.cookie");
     if (!browser_tracker_result) {
       std::cerr << "  [runtime] BrowserTracker bootstrap skipped: "
                 << browser_tracker_result.error;

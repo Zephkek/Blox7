@@ -27,7 +27,7 @@ class BrowserTrackerService {
 
   BrowserTrackerResult EnsureInitialized(
       const std::filesystem::path& app_storage_file,
-      const std::filesystem::path& cookie_file, bool allow_cookie_update);
+      const std::filesystem::path& cookie_file);
 
  private:
   HttpClient& http_client_;

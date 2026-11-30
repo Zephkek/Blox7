@@ -29,8 +29,7 @@ class RobloxSecretStore {
 
 std::shared_ptr<RobloxSecretStore> OpenRobloxSecretStore();
 
-StoredCookie ReadRobloxCookieFile(const std::filesystem::path& path,
-                                  bool required = false);
+StoredCookie ReadRobloxCookieFile(const std::filesystem::path& path);
 
 StoredCookie LoadManagedRobloxCookie(const std::filesystem::path& path,
                                      RobloxSecretStore& secrets);

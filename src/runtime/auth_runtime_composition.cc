@@ -38,8 +38,6 @@ using CookieLoadStatus = StoredCookieStatus;
 
 enum class CookieSource {
   kNone,
-  kEnvironment,
-  kExplicitFile,
   kManagedFile,
   kSecretStore,
 };
@@ -102,14 +100,7 @@ struct CookiePersistenceContext {
       pending.clear();
       writing = true;
       lock.unlock();
-      const bool stored =
-          preserve_managed_file
-              ? secrets->Store(path, credential)
-              : PersistRobloxCookie(path, credential, secrets);
-      if (preserve_managed_file && !stored)
-        secrets->Warn(
-            "The updated Roblox session could not be saved securely. "
-            "The explicitly supplied cookie file was preserved.");
+      const bool stored = PersistRobloxCookie(path, credential, secrets);
       lock.lock();
       if (stored) {
         ClearSensitiveString(&last_saved);
@@ -130,7 +121,6 @@ struct CookiePersistenceContext {
   std::condition_variable condition;
   std::string pending;
   std::string last_saved;
-  bool preserve_managed_file = false;
   bool writing = false;
   bool stopping = false;
   std::thread worker;
@@ -405,17 +395,11 @@ bool PersistRobloxCredential(void* opaque, const char* data, size_t size) {
 
 std::shared_ptr<CookiePersistenceContext> InstallCredentialPersistence(
     const std::shared_ptr<jnivm::VM>& vm, const RuntimePaths& paths,
-    const Environment& environment,
     std::shared_ptr<services::HttpClient> live_auth_http_client,
     std::shared_ptr<RobloxSecretStore> secrets) {
   if (vm == nullptr) return nullptr;
   auto context = std::make_shared<CookiePersistenceContext>(
       paths.cookie_file(), std::move(secrets));
-  std::error_code error;
-  if (environment.HasNonEmpty("BLOX7_COOKIE_FILE"))
-    context->preserve_managed_file = std::filesystem::equivalent(
-        environment.GetOr("BLOX7_COOKIE_FILE", ""), paths.cookie_file(),
-        error);
   context->vm = vm;
   context->live_auth_http_client = std::move(live_auth_http_client);
   vm->SetRobloxCredentialSink(
@@ -442,23 +426,6 @@ bool SameFileVersion(const struct stat& left, const struct stat& right) {
          left.st_mtim.tv_nsec == right.st_mtim.tv_nsec &&
          left.st_ctim.tv_sec == right.st_ctim.tv_sec &&
          left.st_ctim.tv_nsec == right.st_ctim.tv_nsec;
-}
-
-CookieLoadResult ReadCookieFile(const std::filesystem::path& path,
-                                bool missing_is_unavailable) {
-  StoredCookie cookie = ReadRobloxCookieFile(path, missing_is_unavailable);
-  return {cookie.status, std::move(cookie.value), std::move(cookie.error)};
-}
-
-CookieLoadResult ReadCookieSource(const std::filesystem::path& path,
-                                  bool missing_is_unavailable,
-                                  CookieSource source) {
-  CookieLoadResult result = ReadCookieFile(path, missing_is_unavailable);
-  if (result.status == CookieLoadStatus::kFound) {
-    result.source = source;
-    result.source_path = path;
-  }
-  return result;
 }
 
 bool ReadDescriptorContents(int descriptor, std::string* contents) {
@@ -711,25 +678,8 @@ bool ClearRejectedCookieFile(const std::filesystem::path& path,
   return true;
 }
 
-CookieLoadResult LoadSavedCookie(const Environment& environment,
-                                 const RuntimePaths& paths,
+CookieLoadResult LoadSavedCookie(const RuntimePaths& paths,
                                  RobloxSecretStore& secrets) {
-  std::optional<std::string> environment_cookie =
-      environment.Get("BLOX7_ROBLOX_COOKIES");
-  if (environment_cookie.has_value() && !environment_cookie->empty()) {
-    CookieLoadResult result;
-    result.status = CookieLoadStatus::kFound;
-    result.value = std::move(*environment_cookie);
-    result.source = CookieSource::kEnvironment;
-    return result;
-  }
-
-  const std::optional<std::string> explicit_file =
-      environment.Get("BLOX7_COOKIE_FILE");
-  if (explicit_file.has_value() && !explicit_file->empty()) {
-    return ReadCookieSource(*explicit_file, true, CookieSource::kExplicitFile);
-  }
-
   StoredCookie saved = LoadManagedRobloxCookie(paths.cookie_file(), secrets);
   if (saved.from_secret_store &&
       saved.status == CookieLoadStatus::kUnavailable) {
@@ -918,7 +868,7 @@ AuthRuntimeComposition ComposeAuthRuntime(
     std::shared_ptr<RobloxSecretStore> secrets) {
   if (secrets == nullptr) secrets = OpenRobloxSecretStore();
   AuthRuntimeComposition composition;
-  CookieLoadResult cookie = LoadSavedCookie(environment, paths, *secrets);
+  CookieLoadResult cookie = LoadSavedCookie(paths, *secrets);
   if (cookie.status == CookieLoadStatus::kUnavailable) {
     composition.error = std::move(cookie.error);
     return composition;
@@ -979,7 +929,7 @@ AuthRuntimeComposition ComposeAuthRuntime(
     composition.status = AuthRuntimeStatus::kGuest;
     composition.http_status = session.http_status;
     composition.jni_vm = std::make_shared<jnivm::VM>();
-    InstallCredentialPersistence(composition.jni_vm, paths, environment,
+    InstallCredentialPersistence(composition.jni_vm, paths,
                                  live_auth_http_client, secrets);
     return composition;
   }
@@ -996,7 +946,7 @@ AuthRuntimeComposition ComposeAuthRuntime(
       identity.display_name = session.identity.display_name;
       jni_vm->SetRobloxAuthIdentity(identity);
       const auto persistence = InstallCredentialPersistence(
-          jni_vm, paths, environment, live_auth_http_client, secrets);
+          jni_vm, paths, live_auth_http_client, secrets);
       if (!credential.empty()) {
         (void)jni_vm->DispatchRobloxCredential(credential.c_str(),
                                                credential.size());
@@ -1011,7 +961,7 @@ AuthRuntimeComposition ComposeAuthRuntime(
     case services::AuthSessionStatus::kGuest:
       composition.status = AuthRuntimeStatus::kGuest;
       composition.jni_vm = std::make_shared<jnivm::VM>();
-      InstallCredentialPersistence(composition.jni_vm, paths, environment,
+      InstallCredentialPersistence(composition.jni_vm, paths,
                                    live_auth_http_client, secrets);
       break;
     case services::AuthSessionStatus::kInvalid:
