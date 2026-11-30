@@ -503,15 +503,10 @@ void EnableFullTraceIfRequested() {
   }
   const char* kTraceEnvNames[] = {
       "BLOX7_ENGINE_TRACE",
-      "BLOX7_JNI_VM_TRACE",
-      "BLOX7_JNI_STRING_TRACE",
       "BLOX7_GL_TRACE",
       "BLOX7_EGL_TRACE",
       "BLOX7_WINDOW_TRACE",
-      "BLOX7_ANDROID_TRACE",
       "BLOX7_ASSET_TRACE",
-      "BLOX7_TRACE_POST_CLIENT_SETTINGS_JNI",
-      "BLOX7_TRACE_START_LUA_JNI",
   };
   for (const char* name : kTraceEnvNames) {
     setenv(name, "1", 1);
