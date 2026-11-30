@@ -33,7 +33,6 @@
 #include "window/vulkan_surface_recovery_gate.h"
 #include "window/window_fullscreen_request_gate.h"
 #include "window/window_fullscreen_state_sync.h"
-#include "window/window_creation_policy.h"
 #include "window/window_pointer_capture_owner.h"
 #include "window/window_state_store.h"
 #include "window/window_text_input_owner.h"
@@ -897,9 +896,7 @@ bool Init(int width, int height, const char* title) {
     }
     const WindowStartupPresentationPlan presentation =
         RestoredWindowPresentationPlan();
-    SDL_WindowFlags window_flags = ApplyHighPixelDensityWindowFlag(
-        SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE,
-        IsEnabledEnv("BLOX7_WIN_HIGH_DPI"));
+    SDL_WindowFlags window_flags = SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE;
     if (presentation.fullscreen_at_creation) {
       window_flags |= SDL_WINDOW_FULLSCREEN;
     }
@@ -1013,9 +1010,7 @@ bool Init(int width, int height, const char* title) {
 
   const WindowStartupPresentationPlan presentation =
       RestoredWindowPresentationPlan();
-  SDL_WindowFlags window_flags = ApplyHighPixelDensityWindowFlag(
-      SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE,
-      IsEnabledEnv("BLOX7_WIN_HIGH_DPI"));
+  SDL_WindowFlags window_flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE;
   if (presentation.fullscreen_at_creation) {
     window_flags |= SDL_WINDOW_FULLSCREEN;
   }
