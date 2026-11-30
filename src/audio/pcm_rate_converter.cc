@@ -6,9 +6,7 @@
 #include <new>
 #include <numeric>
 
-#if defined(__SSE__)
 #include <xmmintrin.h>
-#endif
 
 namespace blox7::audio {
 namespace {
@@ -39,7 +37,6 @@ double Sinc(double x) {
 }
 
 float Dot(const float* a, const float* b, std::size_t count) {
-#if defined(__SSE__)
   __m128 sum0 = _mm_setzero_ps();
   __m128 sum1 = _mm_setzero_ps();
   std::size_t i = 0;
@@ -59,11 +56,6 @@ float Dot(const float* a, const float* b, std::size_t count) {
   float total = _mm_cvtss_f32(sum0);
   for (; i < count; ++i) total += a[i] * b[i];
   return total;
-#else
-  float total = 0.0F;
-  for (std::size_t i = 0; i < count; ++i) total += a[i] * b[i];
-  return total;
-#endif
 }
 
 }  // namespace

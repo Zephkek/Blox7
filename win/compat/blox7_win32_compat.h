@@ -9,8 +9,6 @@ extern "C" ssize_t copy_file_range(int fd_in, off64_t* off_in, int fd_out, off64
                                    unsigned int flags);
 #endif
 
-#if __has_include(<openssl/base.h>)
 #define EVP_MD_get_size EVP_MD_size
 #define evp_md_ctx_st env_md_ctx_st
-#endif
 #endif
