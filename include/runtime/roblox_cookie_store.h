@@ -39,7 +39,6 @@ StoredCookie ReadRobloxCookieFile(const std::filesystem::path& path,
 
 StoredCookie LoadManagedRobloxCookie(const std::filesystem::path& path,
                                      RobloxSecretStore& secrets);
-bool RemoveLegacyWebViewCookies(const std::filesystem::path& directory);
 
 }  // namespace blox7::runtime
 

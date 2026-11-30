@@ -209,26 +209,4 @@ StoredCookie LoadManagedRobloxCookie(const std::filesystem::path& path,
                                                      : std::move(file);
 }
 
-bool RemoveLegacyWebViewCookies(const std::filesystem::path& directory) {
-  if (directory.empty()) return true;
-  const int fd =
-      open(directory.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
-  if (fd < 0) return errno == ENOENT;
-  struct stat metadata{};
-  bool removed = fstat(fd, &metadata) == 0 && metadata.st_uid == geteuid();
-  for (const char* name : {"cookies.sqlite", "cookies.sqlite-wal",
-                           "cookies.sqlite-shm", "cookies.sqlite-journal"}) {
-    if (!removed) break;
-    if (fstatat(fd, name, &metadata, AT_SYMLINK_NOFOLLOW) != 0) {
-      removed = errno == ENOENT;
-      continue;
-    }
-    removed = S_ISREG(metadata.st_mode) && metadata.st_uid == geteuid() &&
-              metadata.st_nlink == 1 && unlinkat(fd, name, 0) == 0;
-  }
-  if (removed) removed = fsync(fd) == 0;
-  close(fd);
-  return removed;
-}
-
 }  // namespace blox7::runtime

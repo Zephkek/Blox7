@@ -96,8 +96,7 @@ AuthRuntimeComposition ComposeAuthRuntime(
 
 bool PersistRobloxCookie(const std::filesystem::path& path,
                          std::string_view cookie_value,
-                         std::shared_ptr<RobloxSecretStore> secrets = nullptr,
-                         const std::filesystem::path& legacy_webview = {});
+                         std::shared_ptr<RobloxSecretStore> secrets = nullptr);
 
 }  // namespace runtime
 }  // namespace blox7

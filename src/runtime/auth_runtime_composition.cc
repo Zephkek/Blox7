@@ -63,11 +63,9 @@ void ClearSensitiveString(std::string* value);
 
 struct CookiePersistenceContext {
   CookiePersistenceContext(std::filesystem::path path,
-                           std::shared_ptr<RobloxSecretStore> secrets,
-                           std::filesystem::path legacy_webview)
+                           std::shared_ptr<RobloxSecretStore> secrets)
       : path(std::move(path)),
         secrets(std::move(secrets)),
-        legacy_webview(std::move(legacy_webview)),
         worker([this] { Run(); }) {}
 
   ~CookiePersistenceContext() {
@@ -107,7 +105,7 @@ struct CookiePersistenceContext {
       const bool stored =
           preserve_managed_file
               ? (!secrets->enabled() || secrets->Store(path, credential))
-              : PersistRobloxCookie(path, credential, secrets, legacy_webview);
+              : PersistRobloxCookie(path, credential, secrets);
       if (preserve_managed_file && !stored)
         secrets->Warn(
             "The updated Roblox session could not be saved securely. "
@@ -125,7 +123,6 @@ struct CookiePersistenceContext {
 
   std::filesystem::path path;
   std::shared_ptr<RobloxSecretStore> secrets;
-  std::filesystem::path legacy_webview;
   std::weak_ptr<jnivm::VM> vm;
   std::shared_ptr<services::HttpClient> live_auth_http_client;
   std::mutex promotion_mutex;
@@ -416,12 +413,8 @@ std::shared_ptr<CookiePersistenceContext> InstallCredentialPersistence(
     std::shared_ptr<services::HttpClient> live_auth_http_client,
     std::shared_ptr<RobloxSecretStore> secrets) {
   if (vm == nullptr) return nullptr;
-  const auto data =
-      environment.HasNonEmpty("XDG_DATA_HOME")
-          ? std::filesystem::path(environment.GetOr("XDG_DATA_HOME", ""))
-          : paths.home() / ".local/share";
   auto context = std::make_shared<CookiePersistenceContext>(
-      paths.cookie_file(), std::move(secrets), data / "blox7/webview");
+      paths.cookie_file(), std::move(secrets));
   std::error_code error;
   if (environment.HasNonEmpty("BLOX7_COOKIE_FILE"))
     context->preserve_managed_file = std::filesystem::equivalent(
@@ -810,8 +803,7 @@ void ClearSensitiveString(std::string* value) {
 
 bool PersistRobloxCookie(const std::filesystem::path& path,
                          std::string_view cookie_value,
-                         std::shared_ptr<RobloxSecretStore> secrets,
-                         const std::filesystem::path& legacy_webview) {
+                         std::shared_ptr<RobloxSecretStore> secrets) {
   if (cookie_value.empty() || cookie_value.size() > kMaximumCookieFileBytes ||
       cookie_value.find_first_of("\r\n") != cookie_value.npos ||
       cookie_value.find('\0') != cookie_value.npos)
@@ -839,8 +831,7 @@ bool PersistRobloxCookie(const std::filesystem::path& path,
     return false;
   }
   if (secrets->enabled() && secrets->Store(path, canonical)) {
-    const bool removed = RemoveLegacyWebViewCookies(legacy_webview) &&
-                         RemoveMigratedCookieFile(path, previous.value);
+    const bool removed = RemoveMigratedCookieFile(path, previous.value);
     ClearSensitiveString(&previous.value);
     ClearSensitiveString(&canonical);
     if (!removed)
