@@ -1,4 +1,4 @@
-"""build.py libc | boot | bridges | bridge-sources | webview | test | blox7 | studio7 [--clean]"""
+"""build.py libc | boot | bridges | bridge-sources | webview | blox7 | studio7 [--clean]"""
 import glob, hashlib, json, os, re, shlex, shutil, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 
