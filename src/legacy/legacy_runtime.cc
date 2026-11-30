@@ -167,7 +167,6 @@ struct EngineStartupContext {
   const std::string* browser_tracker_cookie;
   bool run_prepare_jni;
   bool run_set_asset_path;
-  bool call_real_set_asset_path;
   bool run_global_init;
   bool run_init_client_settings;
   bool run_post_client_settings;
@@ -913,15 +912,6 @@ void PrintStepDecision(const char* name, bool enabled) {
             << std::flush;
 }
 
-void PrintNativeBypass(const char* name, const char* flag) {
-  if (!VerboseOutputEnabled()) {
-    return;
-  }
-  std::cout << "  [engine] bypass native " << name << " (set " << flag
-            << "=1 to call Roblox entrypoint)\n"
-            << std::flush;
-}
-
 blox7::compat::HostAbiExperimentResult g_host_abi_install_result;
 bool g_host_abi_install_attempted = false;
 
@@ -1243,15 +1233,6 @@ std::string JStringToString(JNIEnv* env, jstring value) {
   std::string result(chars);
   env->ReleaseStringUTFChars(value, chars);
   return result;
-}
-
-void Blox7SetAssetPath(JNIEnv* env, jstring asset_path) {
-  std::string path = JStringToString(env, asset_path);
-  if (path.empty()) {
-    path = DefaultAssetPath();
-  }
-  setenv("BLOX7_ASSET_ROOT", path.c_str(), 1);
-  std::cout << "  [engine] asset root set to " << path << '\n' << std::flush;
 }
 
 jstring NewStringFromEnvDefault(JNIEnv* env, const char* env_name,
@@ -1754,85 +1735,64 @@ void ConfigureNativeSettings(JNIEnv* env, jclass settings_class,
                                           http_proxy_host_string,
                                           http_proxy_port);
   }
-  if (context->native_set_exception_reason_filename &&
-      ShouldRunStartupStep("BLOX7_NATIVE_SET_EXCEPTION_REASON_FILENAME",
-                           true)) {
+  if (context->native_set_exception_reason_filename) {
     std::cout << "  [engine] NativeSettings exceptionReasonFilename="
               << exception_reason_filename << '\n'
               << std::flush;
     context->native_set_exception_reason_filename(
         env, settings_class, exception_reason_filename_string);
   }
-  if (context->native_set_base_url &&
-      ShouldRunStartupStep("BLOX7_NATIVE_SET_BASE_URL", true)) {
+  if (context->native_set_base_url) {
     std::cout << "  [engine] NativeSettings baseUrl=" << base_url
               << " apiUrl=" << api_url << '\n' << std::flush;
     context->native_set_base_url(env, settings_class, base_url_string,
                                  api_url_string);
   }
-  if (context->native_set_roblox_channel &&
-      ShouldRunStartupStep("BLOX7_NATIVE_SET_ROBLOX_CHANNEL", true)) {
+  if (context->native_set_roblox_channel) {
     std::cout << "  [engine] NativeSettings robloxChannel=" << roblox_channel
               << '\n'
               << std::flush;
     context->native_set_roblox_channel(env, settings_class,
                                        roblox_channel_string);
   }
-  if (context->native_override_channel_platform_name &&
-      ShouldRunStartupStep("BLOX7_NATIVE_OVERRIDE_CHANNEL_PLATFORM_NAME",
-                           true)) {
+  if (context->native_override_channel_platform_name) {
     std::cout << "  [engine] NativeSettings channelPlatformName="
               << channel_platform_name << '\n' << std::flush;
     context->native_override_channel_platform_name(
         env, settings_class, channel_platform_name_string);
   }
-  if (context->native_set_roblox_version &&
-      ShouldRunStartupStep("BLOX7_NATIVE_SET_ROBLOX_VERSION", true)) {
+  if (context->native_set_roblox_version) {
     std::cout << "  [engine] NativeSettings robloxVersion=" << roblox_version
               << '\n' << std::flush;
     context->native_set_roblox_version(env, settings_class,
                                        roblox_version_string);
   }
-  if (context->native_set_device_info &&
-      ShouldRunStartupStep("BLOX7_NATIVE_SET_DEVICE_INFO", true)) {
+  if (context->native_set_device_info) {
     std::cout << "  [engine] NativeSettings deviceInfo\n" << std::flush;
     jobject device_params = BuildDeviceParams(env);
     context->native_set_device_info(env, settings_class, device_params);
   }
 
-  if (ShouldRunStartupStep("BLOX7_NATIVE_SET_BASE_DATA_DIRS", true)) {
-    context->native_set_base_data_directories(env, settings_class,
-                                              data_dir_string,
-                                              external_base_string);
-  }
-  if (ShouldRunStartupStep("BLOX7_NATIVE_SET_CACHE_DIR", true)) {
-    context->native_set_cache_directory(env, settings_class,
-                                        settings_cache_dir_string);
-  }
-  if (ShouldRunStartupStep("BLOX7_NATIVE_SET_FILES_DIR", true)) {
-    context->native_set_files_directory(env, settings_class,
-                                        files_dir_string);
-  }
-  if (ShouldRunStartupStep("BLOX7_NATIVE_SET_EXTERNAL_DIR", true)) {
-    context->native_set_external_directory(env, settings_class,
-                                           external_dir_string);
-  }
-  if (ShouldRunStartupStep("BLOX7_NATIVE_SET_PREFERENCES_FILE", true)) {
-    context->native_set_preferences_file(env, settings_class,
-                                         preferences_file_string);
-  }
+  context->native_set_base_data_directories(env, settings_class,
+                                            data_dir_string,
+                                            external_base_string);
+  context->native_set_cache_directory(env, settings_class,
+                                      settings_cache_dir_string);
+  context->native_set_files_directory(env, settings_class, files_dir_string);
+  context->native_set_external_directory(env, settings_class,
+                                         external_dir_string);
+  context->native_set_preferences_file(env, settings_class,
+                                       preferences_file_string);
   if (ShouldRunStartupStep("BLOX7_NATIVE_SET_DEFAULT_POLICY_FILE", false)) {
     context->native_set_default_app_policy_file(env, settings_class,
                                                 default_policy_file_string);
   }
-  if (context->native_init_fast_log &&
-      ShouldRunStartupStep("BLOX7_NATIVE_INIT_FAST_LOG", true)) {
+  if (context->native_init_fast_log) {
     std::cout << "  [engine] NativeSettings initFastLog\n" << std::flush;
     context->native_init_fast_log(env, settings_class);
   }
 
-  if (context->native_set_multiple_cookies && !startup_cookies.empty() &&
-      ShouldRunStartupStep("BLOX7_NATIVE_SET_MULTIPLE_COOKIES", true)) {
+  if (context->native_set_multiple_cookies && !startup_cookies.empty()) {
     std::cout << "  [engine] NativeSettings multipleCookies base="
               << cookie_base_url << " bytes=" << startup_cookies.size() << '\n'
               << std::flush;
@@ -1882,8 +1842,7 @@ void ConfigureLocalStorage(JNIEnv* env, const EngineStartupContext* context) {
     return asset_manager;
   };
 
-  if (context->native_init_asset_manager &&
-      ShouldRunStartupStep("BLOX7_JNI_ASSET_MANAGER_SETUP", true)) {
+  if (context->native_init_asset_manager) {
     jclass asset_manager_setup_class =
         env->FindClass("com/roblox/client/JNIAAssetManagerSetup");
     std::cout << "  [engine] JNIAAssetManagerSetup.initNative\n"
@@ -1894,9 +1853,7 @@ void ConfigureLocalStorage(JNIEnv* env, const EngineStartupContext* context) {
               << std::flush;
   }
 
-  if (!context->native_init_storage_manager ||
-      !ShouldRunStartupStep("BLOX7_LOCAL_STORAGE_INIT_STORAGE_MANAGER",
-                            true)) {
+  if (!context->native_init_storage_manager) {
     return;
   }
 
@@ -2087,17 +2044,13 @@ void* EngineStartupThread(void* arg) {
   if (context->run_set_asset_path) {
     env = ensure_env();
     std::cout << "  [engine] nativeSetAssetPath\n" << std::flush;
-    if (context->call_real_set_asset_path) {
-      if (EngineTraceEnabled()) {
-        std::cerr << "  [engine] nativeSetAssetPath env=" << (void*)env
-                  << " class=" << (void*)startup_activity_class
-                  << " path=" << asset_path_value << '\n'
-                  << std::flush;
-      }
-      context->native_set_asset_path(env, startup_activity_class, asset_path);
-    } else {
-      Blox7SetAssetPath(env, asset_path);
+    if (EngineTraceEnabled()) {
+      std::cerr << "  [engine] nativeSetAssetPath env=" << (void*)env
+                << " class=" << (void*)startup_activity_class
+                << " path=" << asset_path_value << '\n'
+                << std::flush;
     }
+    context->native_set_asset_path(env, startup_activity_class, asset_path);
     std::cout << "  [engine] nativeSetAssetPath returned\n" << std::flush;
   }
 
@@ -2135,8 +2088,7 @@ void* EngineStartupThread(void* arg) {
     write(1, msg, sizeof(msg) - 1);
   }
 
-  if (context->native_update_adapter_init &&
-      !IsDisabled("BLOX7_UPDATE_ADAPTER_INIT")) {
+  if (context->native_update_adapter_init) {
     env = ensure_env();
     std::cout << "  [engine] nativeUpdateAdapterInit\n" << std::flush;
     context->native_update_adapter_init(env, native_gl_class);
@@ -2155,9 +2107,7 @@ void* EngineStartupThread(void* arg) {
       std::cout << "  [engine] nativeInitClientSettings returned "
                 << settings_result << " via classic\n"
                 << std::flush;
-      if (context->run_native_settings &&
-          ShouldRunStartupStep("BLOX7_REAPPLY_NATIVE_SETTINGS_AFTER_INIT",
-                               true)) {
+      if (context->run_native_settings) {
         std::cout << "  [engine] reapplying NativeSettings after "
                   << "nativeInitClientSettings\n"
                   << std::flush;
@@ -3743,55 +3693,25 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
 
     std::cout << "  [compat] skipped fixed-offset Stage 6 patch set\n"
               << std::flush;
-    const bool requested_set_asset_path =
-        ShouldRunStartupStep("BLOX7_STEP_SET_ASSET_PATH", true);
-    const bool requested_init_with_params =
-        ShouldRunStartupStep("BLOX7_STEP_INIT_WITH_PARAMS", true);
-    const bool run_set_asset_path = requested_set_asset_path;
-    const bool call_real_set_asset_path =
-        run_set_asset_path &&
-        !IsDisabled("BLOX7_CALL_REAL_NATIVE_SET_ASSET_PATH");
-    const bool run_global_init =
-        ShouldRunStartupStep("BLOX7_STEP_GAME_GLOBAL_INIT",
-                             !IsDisabled("BLOX7_GAME_GLOBAL_INIT"));
-    const bool run_init_client_settings =
-        ShouldRunStartupStep("BLOX7_STEP_INIT_CLIENT_SETTINGS", true);
+    const bool run_set_asset_path = true;
+    const bool run_global_init = true;
+    const bool run_init_client_settings = true;
     const bool run_post_client_settings = true;
     const bool run_app_bridge_app_start =
-        ShouldRunStartupStep("BLOX7_STEP_APP_BRIDGE_APP_START",
-                             IsEnabled("BLOX7_APP_BRIDGE_APP_START")) &&
+        IsEnabled("BLOX7_APP_BRIDGE_APP_START") &&
         native_app_bridge_app_start != nullptr;
-    const bool run_init_with_params = requested_init_with_params;
+    const bool run_init_with_params = true;
     const bool run_native_fragment_start =
-        ShouldRunStartupStep("BLOX7_STEP_NATIVE_FRAGMENT_START",
-                             has_window &&
-                                 IsEnabled("BLOX7_NATIVE_FRAGMENT_START")) &&
+        has_window && IsEnabled("BLOX7_NATIVE_FRAGMENT_START") &&
         native_on_fragment_start != nullptr;
     const bool run_display_refresh_rate =
-        ShouldRunStartupStep(
-            "BLOX7_STEP_PASS_CURRENT_DISPLAY_REFRESH_RATE",
-            has_window &&
-                IsEnabled("BLOX7_PASS_CURRENT_DISPLAY_REFRESH_RATE")) &&
+        has_window && IsEnabled("BLOX7_PASS_CURRENT_DISPLAY_REFRESH_RATE") &&
         (native_pass_current_display_refresh_rate != nullptr ||
          native_pass_supported_refresh_rates != nullptr);
     const bool run_start_app_with_params = true;
     const bool run_start_lua_app_dm = true;
-    const bool run_native_settings =
-        ShouldRunStartupStep("BLOX7_STEP_NATIVE_SETTINGS",
-                             run_init_with_params ||
-                                 run_start_app_with_params);
-    const bool run_prepare_jni =
-        ShouldRunStartupStep("BLOX7_STEP_PREP_JNI",
-                                 run_set_asset_path || run_global_init ||
-                                     run_init_client_settings ||
-                                     run_post_client_settings ||
-                                     run_app_bridge_app_start ||
-                                     run_native_settings ||
-                                     run_init_with_params ||
-                                     run_native_fragment_start ||
-                                     run_display_refresh_rate ||
-                                     run_start_app_with_params ||
-                                     run_start_lua_app_dm);
+    const bool run_native_settings = true;
+    const bool run_prepare_jni = true;
 
     PrintStepDecision("prepare JNI args", run_prepare_jni);
     PrintStepDecision("nativeSetAssetPath", run_set_asset_path);
@@ -3809,10 +3729,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
     PrintStepDecision("nativeAppBridgeStartLuaAppDM", run_start_lua_app_dm);
     PrintStepDecision("nativeAppBridgeV2StartAppWithParams",
                       run_start_app_with_params);
-    if (run_set_asset_path && !call_real_set_asset_path) {
-      PrintNativeBypass("nativeSetAssetPath",
-                        "BLOX7_CALL_REAL_NATIVE_SET_ASSET_PATH");
-    }
     std::cout << "  [engine] startup decisions resolved. "
               << "run_prepare_jni=" << (run_prepare_jni ? 1 : 0) << '\n'
               << "  run_init_with_params=" << (run_init_with_params ? 1 : 0)
@@ -3898,7 +3814,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         &dependencies.browser_tracker_cookie(),
         run_prepare_jni,
         run_set_asset_path,
-        call_real_set_asset_path,
         run_global_init,
         run_init_client_settings,
         run_post_client_settings,
