@@ -72,7 +72,7 @@ uint32_t mix(uint32_t a, uint32_t b, float t) {
 enum class Stage { Unpacking, Ready, Launching, Running, Failed };
 enum class Tab { Graphics, Display, Effects, Mods, Captures, Performance, Flags, Device, About };
 enum class Look { Normal, Hot, Pressed, Disabled };
-enum class Glyph { Phone, Tablet, Pc, Console };
+enum class Glyph { Phone, Pc };
 enum class Cursor { Arrow, Hand, Beam };
 
 enum : int {
@@ -560,26 +560,12 @@ void draw_glyph(Glyph glyph, float x, float y, float size) {
       fill_vgrad(D2D1::RectF(4.8f, 2.3f, 11.2f, 12.6f), 0.5f, {{0, 0x82CFFB}, {1, 0x2B79C8}});
       dot(pt(8, 14), 0.8f, 0.8f, ink(0x9AA7B6));
       break;
-    case Glyph::Tablet:
-      fill_vgrad(D2D1::RectF(1.5f, 1, 14.5f, 15), 1.8f, {{0, 0x4B5A6E}, {1, 0x222C38}});
-      fill_vgrad(D2D1::RectF(2.8f, 2.5f, 13.2f, 12.6f), 0.5f, {{0, 0x82CFFB}, {1, 0x2B79C8}});
-      dot(pt(8, 13.8f), 0.7f, 0.7f, ink(0x9AA7B6));
-      break;
     case Glyph::Pc:
       fill_vgrad(D2D1::RectF(0.5f, 1.5f, 15.5f, 11.5f), 1.5f, {{0, 0x5A6B80}, {1, 0x2C3846}});
       fill_vgrad(D2D1::RectF(2, 3, 14, 10), 0.5f, {{0, 0x82CFFB}, {1, 0x2B79C8}});
       path({pt(2, 3), pt(14, 3), pt(2, 8)}, ink(kWhite, 0.22f), 0, true, true);
       fill_rect(D2D1::RectF(6.6f, 11.5f, 9.4f, 13.4f), ink(0x6F7E92));
       fill_vgrad(D2D1::RectF(4, 13.4f, 12, 15), 0.7f, {{0, 0x9AA6B5}, {1, 0x5D6A7C}});
-      break;
-    case Glyph::Console:
-      fill_vgrad(D2D1::RectF(0.5f, 4, 15.5f, 12.5f), 4, {{0, 0x5E6C7E}, {1, 0x29333F}});
-      fill_rect(D2D1::RectF(3.2f, 7.6f, 6.6f, 8.9f), ink(kWhite, 0.9f));
-      fill_rect(D2D1::RectF(4.25f, 6.55f, 5.55f, 9.95f), ink(kWhite, 0.9f));
-      dot(pt(10.7f, 7.4f), 0.95f, 0.95f, ink(0xF25022));
-      dot(pt(12.3f, 8.8f), 0.95f, 0.95f, ink(0x7FBA00));
-      dot(pt(9.9f, 9.3f), 0.95f, 0.95f, ink(0x00A4EF));
-      dot(pt(11.5f, 10.7f), 0.95f, 0.95f, ink(0xFFB900));
       break;
   }
   c->rt->SetTransform(saved);
@@ -1512,14 +1498,7 @@ void page_flags(const D2D1_RECT_F& page) {
        kSecondary);
 }
 
-Glyph device_glyph(DeviceKind kind) {
-  switch (kind) {
-    case DeviceKind::kTablet: return Glyph::Tablet;
-    case DeviceKind::kPc: return Glyph::Pc;
-    case DeviceKind::kConsole: return Glyph::Console;
-    default: return Glyph::Phone;
-  }
-}
+Glyph device_glyph(DeviceKind kind) { return kind == DeviceKind::kPc ? Glyph::Pc : Glyph::Phone; }
 
 void page_device(const D2D1_RECT_F& page) {
   const float x = page.left + kMargin, w = page.right - page.left - kMargin * 2;

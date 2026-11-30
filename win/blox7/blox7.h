@@ -71,7 +71,7 @@ struct Settings {
   bool aero_off = false;
 };
 
-enum class DeviceKind { kPhone, kTablet, kPc, kConsole };
+enum class DeviceKind { kPhone, kPc };
 
 struct DeviceChoice {
   std::wstring id;
