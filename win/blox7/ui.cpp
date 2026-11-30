@@ -2455,6 +2455,10 @@ LRESULT handle(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
       c->hits.clear();
       c->springs.clear();
       c->open_combo = -1;
+      c->tracking = false;
+      c->hot = 0;
+      c->pressed = 0;
+      c->drag = nullptr;
       if (c == &g.main) PostQuitMessage(0);
       return 0;
   }
