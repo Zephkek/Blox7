@@ -28,8 +28,6 @@ private:
   std::shared_ptr<Class> klass_;
 };
 
-using MethodCallback = std::function<void(JNIEnv *, jobject)>;
-
 struct RobloxAuthIdentity {
   int64_t user_id = -1;
   std::string username;
@@ -218,17 +216,8 @@ public:
 
   const std::string &GetName() const { return name_; }
 
-  void RegisterMethod(const std::string &method_name,
-                      const std::string &signature, MethodCallback callback);
-
-  const std::unordered_map<std::string, MethodCallback> &GetMethods() const {
-    return methods_;
-  }
-
 private:
   std::string name_;
-
-  std::unordered_map<std::string, MethodCallback> methods_;
 };
 
 class VM {
@@ -239,10 +228,6 @@ public:
   VM(const VM &) = delete;
   VM &operator=(const VM &) = delete;
 
-  std::shared_ptr<Class> RegisterClass(const std::string &class_name);
-
-  std::shared_ptr<Class> FindClass(const std::string &class_name) const;
-
   JavaVM *GetJavaVM() { return java_vm_; }
 
   static VM *FromJavaVM(JavaVM *java_vm);
@@ -250,8 +235,6 @@ public:
   static void KeepUntilExit(std::shared_ptr<VM> vm);
 
   JNIEnv *GetJNIEnv();
-
-  std::size_t GetClassCount() const { return class_registry_.size(); }
 
   void SetRobloxAuthIdentity(const RobloxAuthIdentity &identity);
 
@@ -399,8 +382,6 @@ private:
   JNINativeInterface_ native_interface_ = {};
   JNIEnv jni_env_storage_ = {};
   JNIEnv *jni_env_ = nullptr;
-
-  std::unordered_map<std::string, std::shared_ptr<Class>> class_registry_;
 
   mutable std::mutex roblox_auth_identity_mutex_;
   RobloxAuthIdentity roblox_auth_identity_;

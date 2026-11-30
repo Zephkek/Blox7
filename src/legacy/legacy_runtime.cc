@@ -2316,6 +2316,8 @@ void* EngineStartupThread(void* arg) {
     }
     std::cout << "  [engine] nativeAppBridgeV2InitWithParams returned\n"
               << std::flush;
+    g_native_gl_class_for_main_thread =
+        static_cast<jclass>(env->NewGlobalRef(native_gl_class));
     g_main_thread_message_pump_ready.store(1);
     if (IsEnabled("BLOX7_TRACE_MAIN_THREAD_PUMP")) {
       std::cerr << "  [engine] nativeCallMessagesFromMainThread pump ready\n"
@@ -2603,93 +2605,7 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
   }
   std::cout << "  Pseudo-JVM instance created successfully.\n";
 
-  PrintStage(2, "Registering Android SDK JNI classes");
-
-  auto context_class = jni_vm->RegisterClass("android/content/Context");
-  auto activity_class =
-      jni_vm->RegisterClass("com/roblox/client/RobloxActivity");
-  auto settings_class = jni_vm->RegisterClass("rbx/JNIRobloxSettings");
-
-  settings_class->RegisterMethod(
-      "nativeInitClientSettings", "()V",
-      [](JNIEnv*, jobject) {
-        std::cout << "  [JNI callback] nativeInitClientSettings invoked\n";
-      });
-
-  auto native_gl_interface_class =
-      jni_vm->RegisterClass("com/roblox/engine/jni/NativeGLInterface");
-  g_native_gl_class_for_main_thread =
-      reinterpret_cast<jclass>(native_gl_interface_class.get());
   g_vm_for_main_thread_pump = jni_vm.get();
-  jni_vm->RegisterClass("com/roblox/engine/jni/NativeInputInterface");
-  jni_vm->RegisterClass("com/roblox/engine/jni/NativeSettingsInterface");
-  jni_vm->RegisterClass("com/roblox/engine/jni/NativeAppBridgeInterface");
-  jni_vm->RegisterClass("com/roblox/engine/jni/NativeGLJavaInterface");
-  jni_vm->RegisterClass("com/roblox/engine/jni/EngineJavaCallback2");
-  jni_vm->RegisterClass("com/roblox/engine/jni/OnAppBridgeNotificationListener");
-  jni_vm->RegisterClass("com/roblox/client/flags/FlagJniInterface");
-  jni_vm->RegisterClass("com/roblox/client/flags/NativeFlagsInitResult");
-  jni_vm->RegisterClass("com/roblox/engine/jni/model/DeviceStaticParams");
-  jni_vm->RegisterClass("com/roblox/engine/jni/model/DeviceParams");
-  jni_vm->RegisterClass("com/roblox/engine/jni/model/PlatformParams");
-  jni_vm->RegisterClass("com/roblox/engine/jni/model/NativeTextBoxInfo");
-  jni_vm->RegisterClass("com/roblox/engine/jni/autovalue/InitParams");
-  jni_vm->RegisterClass("com/roblox/engine/jni/autovalue/StartAppParams");
-  jni_vm->RegisterClass("com/roblox/client/startup/MainGameActivity");
-  jni_vm->RegisterClass("com/roblox/client/startup/NativeHelper");
-  jni_vm->RegisterClass(
-      "com/roblox/universalapp/activitylifecyclecallbacks/"
-      "JNIActivityLifecycleCallbacks");
-  jni_vm->RegisterClass("com/roblox/universalapp/messagebus/MessageBus");
-  jni_vm->RegisterClass("com/roblox/universalapp/messagebus/Connection");
-  jni_vm->RegisterClass(
-      "com/roblox/universalapp/systemtheme/SystemThemeProtocol");
-  jni_vm->RegisterClass("com/roblox/universalapp/cookie/JNICookieManager");
-  jni_vm->RegisterClass("com/roblox/universalapp/cookie/JNICookieProtocol");
-  jni_vm->RegisterClass(
-      "com/roblox/universalapp/cookie/JNICookieProtocol$OnSetCookieHandler");
-  jni_vm->RegisterClass("com/roblox/client/JNIAAssetManagerSetup");
-  jni_vm->RegisterClass("org/fmod/FMOD");
-  jni_vm->RegisterClass("android/content/res/AssetManager");
-  jni_vm->RegisterClass("android/media/AudioManager");
-  jni_vm->RegisterClass(
-      "com/roblox/protocols/systemdialog/PlatformSystemDialogHandler");
-  jni_vm->RegisterClass(
-      "com/roblox/protocols/systemdialogplatforminterface/generated/"
-      "SystemDialogRequest");
-  jni_vm->RegisterClass(
-      "com/roblox/protocols/systemdialogplatforminterface/generated/"
-      "ISystemDialogCallback");
-  jni_vm->RegisterClass("com/google/androidgamesdk/GameActivity");
-  jni_vm->RegisterClass("com/google/androidgamesdk/gametextinput/InputConnection");
-  jni_vm->RegisterClass("com/google/androidgamesdk/gametextinput/State");
-  jni_vm->RegisterClass("com/roblox/client/LocalStorageManager");
-  jni_vm->RegisterClass(
-      "com/roblox/protocols/localstorageplatforminterface/generated/"
-      "ILocalStorageHandlerCore");
-  jni_vm->RegisterClass(
-      "com/roblox/protocols/localstorageplatforminterface/generated/"
-      "ILocalStorageHandlerCore$CppProxy");
-  jni_vm->RegisterClass(
-      "com/roblox/protocols/localstorageplatforminterface/generated/"
-      "IPlatformLocalStorageHandler");
-  jni_vm->RegisterClass(
-      "com/roblox/protocols/localstorageplatforminterface/generated/"
-      "IPlatformLocalStorageHandler$CppProxy");
-  jni_vm->RegisterClass("java/util/HashSet");
-  jni_vm->RegisterClass("java/util/Iterator");
-  jni_vm->RegisterClass("android/os/LocaleList");
-  jni_vm->RegisterClass("java/util/Locale");
-  jni_vm->RegisterClass("androidx/core/graphics/Insets");
-  jni_vm->RegisterClass("androidx/core/view/WindowInsetsCompat$Type");
-  jni_vm->RegisterClass("android/view/MotionEvent");
-  jni_vm->RegisterClass("android/view/KeyEvent");
-  jni_vm->RegisterClass("android/view/Surface");
-  jni_vm->RegisterClass("java/lang/String");
-  jni_vm->RegisterClass("java/lang/Object");
-
-  std::cout << "  Registered " << jni_vm->GetClassCount()
-            << " JNI class(es)\n";
 
   bool window_initialised = false;
   if (!is_headless) {

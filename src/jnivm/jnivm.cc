@@ -33,13 +33,6 @@ namespace jnivm {
 
 using namespace internal;
 
-void Class::RegisterMethod(const std::string& method_name,
-                           const std::string& signature,
-                           MethodCallback callback) {
-  const std::string key = method_name + ":" + signature;
-  methods_[key] = std::move(callback);
-}
-
 namespace {
 thread_local JNIEnv* g_thread_local_env = nullptr;
 thread_local JNIEnv g_thread_env_storage = {};
@@ -5315,26 +5308,6 @@ void VM::RestoreFunctions() {
   if (g_thread_vm_instance == this && IsThreadLocalEnvValid()) {
     g_thread_local_env->functions = &native_interface_;
   }
-}
-
-std::shared_ptr<Class> VM::RegisterClass(const std::string& class_name) {
-  std::lock_guard<std::recursive_mutex> lock(g_jni_state_mutex);
-  auto it = class_registry_.find(class_name);
-  if (it != class_registry_.end()) {
-    return it->second;
-  }
-  auto cls = std::make_shared<Class>(class_name);
-  class_registry_[class_name] = cls;
-  return cls;
-}
-
-std::shared_ptr<Class> VM::FindClass(const std::string& class_name) const {
-  std::lock_guard<std::recursive_mutex> lock(g_jni_state_mutex);
-  auto it = class_registry_.find(class_name);
-  if (it == class_registry_.end()) {
-    return nullptr;
-  }
-  return it->second;
 }
 
 void VM::InitJNIFunctionTables() {
