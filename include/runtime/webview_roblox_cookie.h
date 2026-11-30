@@ -12,9 +12,6 @@ namespace blox7 {
 namespace runtime {
 
 inline constexpr std::size_t kMaximumWebViewRobloxCookieValueBytes = 16 * 1024;
-inline constexpr std::string_view kWebViewRobloxCookieName = ".ROBLOSECURITY";
-inline constexpr std::string_view kWebViewRobloxCookieDomain = ".roblox.com";
-inline constexpr std::string_view kWebViewRobloxCookiePath = "/";
 
 struct WebViewRobloxCookieResult;
 
