@@ -178,7 +178,6 @@ GameSessionUpdateResult GameSessionCoordinator::SurfaceCreated(
   }
 
   state_ = GameSessionState::kPreparingSurface;
-  ++revision_;
   lock.unlock();
   const Status status =
       capabilities_.set_game_foreground(capabilities_.context);
@@ -248,7 +247,6 @@ GameSessionUpdateResult GameSessionCoordinator::UpdateSurface(
     pending_surface_available_ = true;
     DiscardPendingPresentLocked();
     state_ = GameSessionState::kResuming;
-    ++revision_;
     lock.unlock();
     const Status status =
         capabilities_.resume_game(capabilities_.context, surface);
@@ -279,7 +277,6 @@ GameSessionUpdateResult GameSessionCoordinator::UpdateSurface(
   pending_surface_available_ = true;
   DiscardPendingPresentLocked();
   state_ = GameSessionState::kUpdatingSurface;
-  ++revision_;
   lock.unlock();
   const Status status =
       capabilities_.update_surface(capabilities_.context, surface);
@@ -350,7 +347,6 @@ GameSessionUpdateResult GameSessionCoordinator::SurfaceDestroyed(
   DiscardPendingSurfaceLocked();
   DiscardPendingPresentLocked();
   state_ = GameSessionState::kPausing;
-  ++revision_;
   lock.unlock();
   const Status status = capabilities_.pause_game(capabilities_.context);
   lock.lock();
@@ -426,14 +422,11 @@ GameSessionUpdateResult GameSessionCoordinator::RecordGamePresent(
     }
     pending_present_ = true;
     pending_present_evidence_ = evidence;
-    ++revision_;
     return {GameSessionUpdateStatus::kApplied, state_, Status::Ok(),
             "game present evidence pending native transition success"};
   }
 
   game_presented_ = true;
-  first_presented_frame_ = evidence.frame_serial;
-  ++revision_;
   return {GameSessionUpdateStatus::kApplied, state_, Status::Ok(),
           state_ == GameSessionState::kPaused
               ? "late last-surface game frame observed while paused"
@@ -456,7 +449,6 @@ GameSessionUpdateResult GameSessionCoordinator::LeaveGame() {
   }
 
   state_ = GameSessionState::kLeaving;
-  ++revision_;
   lock.unlock();
   const Status status = capabilities_.leave_game(capabilities_.context);
   lock.lock();
@@ -495,7 +487,6 @@ GameSessionUpdateResult GameSessionCoordinator::Shutdown() {
 
   shutdown_attempted_ = true;
   state_ = GameSessionState::kStopping;
-  ++revision_;
   lock.unlock();
   const Status status = capabilities_.shutdown_runtime(capabilities_.context);
   lock.lock();
@@ -528,7 +519,6 @@ GameSessionUpdateResult GameSessionCoordinator::StartIfReadyLocked(
   }
 
   state_ = GameSessionState::kStarting;
-  ++revision_;
   DiscardPendingPresentLocked();
   const GameSessionPrincipal principal = principal_;
   const GameJoinRequest request = request_;
@@ -554,7 +544,6 @@ GameSessionUpdateResult GameSessionCoordinator::StartIfReadyLocked(
 GameSessionUpdateResult GameSessionCoordinator::ApplyLocked(
     GameSessionState state, std::string message) {
   state_ = state;
-  ++revision_;
   return {GameSessionUpdateStatus::kApplied, state_, Status::Ok(),
           std::move(message)};
 }
@@ -572,7 +561,6 @@ GameSessionUpdateResult GameSessionCoordinator::FailLocked(
     failure_reason_ += ": " + cause.message();
   }
   state_ = GameSessionState::kFailure;
-  ++revision_;
   return {GameSessionUpdateStatus::kRejected, state_, std::move(cause),
           failure_reason_};
 }
@@ -593,31 +581,14 @@ GameSessionUpdateResult GameSessionCoordinator::RejectTerminalLocked(
 GameSessionSnapshot GameSessionCoordinator::SnapshotLocked() const {
   GameSessionSnapshot snapshot;
   snapshot.state = state_;
-  snapshot.revision = revision_;
-  snapshot.principal_ready = principal_ready_;
-  snapshot.principal_kind = principal_.kind;
-  snapshot.join_request_queued = join_request_queued_;
-  snapshot.surface_created = surface_created_;
-  snapshot.pending_surface_available = pending_surface_available_;
   snapshot.active_surface_available = active_surface_available_;
-  snapshot.initial_start_completed = initial_start_completed_;
   snapshot.game_running = state_ == GameSessionState::kRunning ||
                           state_ == GameSessionState::kUpdatingSurface ||
                           state_ == GameSessionState::kPausing;
   snapshot.game_paused = game_paused_;
   snapshot.game_present_pending = pending_present_;
-  snapshot.game_presented = game_presented_;
-  snapshot.returned_to_lua_app = returned_to_lua_app_;
-  snapshot.stopped = state_ == GameSessionState::kStopped;
-  snapshot.principal_generation = principal_.generation;
-  snapshot.request_id = request_.request_id;
-  snapshot.prepared_surface_generation = prepared_surface_generation_;
   snapshot.pending_surface_generation = pending_surface_.generation;
   snapshot.active_surface_generation = active_surface_.generation;
-  snapshot.active_surface_width = active_surface_.width;
-  snapshot.active_surface_height = active_surface_.height;
-  snapshot.first_presented_frame = first_presented_frame_;
-  snapshot.failure_reason = failure_reason_;
   return snapshot;
 }
 
@@ -660,8 +631,6 @@ void GameSessionCoordinator::DiscardPendingSurfaceLocked() {
 void GameSessionCoordinator::CommitPendingPresentLocked() {
   if (pending_present_ && !game_presented_) {
     game_presented_ = true;
-    first_presented_frame_ = pending_present_evidence_.frame_serial;
-    ++revision_;
   }
   DiscardPendingPresentLocked();
 }

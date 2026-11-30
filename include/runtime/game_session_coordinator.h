@@ -104,30 +104,12 @@ struct GameSessionUpdateResult {
 
 struct GameSessionSnapshot {
   GameSessionState state = GameSessionState::kCreated;
-  uint64_t revision = 0;
-  bool principal_ready = false;
-  GameSessionPrincipalKind principal_kind =
-      GameSessionPrincipalKind::kLocalGuest;
-  bool join_request_queued = false;
-  bool surface_created = false;
-  bool pending_surface_available = false;
   bool active_surface_available = false;
-  bool initial_start_completed = false;
   bool game_running = false;
   bool game_paused = false;
   bool game_present_pending = false;
-  bool game_presented = false;
-  bool returned_to_lua_app = false;
-  bool stopped = false;
-  uint64_t principal_generation = 0;
-  uint64_t request_id = 0;
-  uint64_t prepared_surface_generation = 0;
   uint64_t pending_surface_generation = 0;
   uint64_t active_surface_generation = 0;
-  uint32_t active_surface_width = 0;
-  uint32_t active_surface_height = 0;
-  uint64_t first_presented_frame = 0;
-  std::string failure_reason;
 };
 
 class GameSessionCoordinator final {
@@ -183,7 +165,6 @@ class GameSessionCoordinator final {
   const GameSessionCapabilities capabilities_;
 
   GameSessionState state_ = GameSessionState::kCreated;
-  uint64_t revision_ = 0;
   bool principal_ready_ = false;
   bool join_request_queued_ = false;
   bool surface_created_ = false;
@@ -202,7 +183,6 @@ class GameSessionCoordinator final {
   GameSurface pending_surface_;
   GameSurface active_surface_;
   GamePresentEvidence pending_present_evidence_;
-  uint64_t first_presented_frame_ = 0;
   std::string failure_reason_;
 };
 

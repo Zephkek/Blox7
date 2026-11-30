@@ -454,12 +454,10 @@ Status RobloxFreshGameLaunchController::ObserveLuaAppReturn() {
   if (runtime_ != nullptr) {
     last_snapshot_ = runtime_->Snapshot();
     last_snapshot_.state = GameSessionState::kReturnedToLuaApp;
-    last_snapshot_.returned_to_lua_app = true;
     last_snapshot_.game_running = false;
     last_snapshot_.game_paused = false;
     last_snapshot_.game_present_pending = false;
     last_snapshot_.active_surface_available = false;
-    last_snapshot_.surface_created = false;
     runtime_.reset();
   }
   active_ = false;
