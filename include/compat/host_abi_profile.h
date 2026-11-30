@@ -98,9 +98,6 @@ struct HostAbiProfile {
   bool ShouldInitializeNativeMimallocThreadAfterConstructor(
       size_t index) const noexcept;
   bool HasValidNativePreJniBootstrap() const noexcept;
-  HostAllocatorStrategy ResolveAllocatorStrategy(
-      bool host_bridges_override_present,
-      bool host_bridges_override_enabled) const noexcept;
 };
 
 const HostAbiProfile *FindHostAbiProfile(std::string_view build_id) noexcept;

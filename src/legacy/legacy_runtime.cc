@@ -50,7 +50,6 @@
 #include "compat/guest_abi.h"
 #include "compat/host_abi_experiment.h"
 #include "compat/host_abi_profile.h"
-#include "compat/host_allocator_bridge.h"
 #include "jnivm/jnivm.h"
 #include "legacy/legacy_runtime.h"
 #include "libc_shim/libc_shim.h"
@@ -170,7 +169,6 @@ constexpr sig_atomic_t kStage6RecoveryInline = 1;
 
 void PrintBacktraceNoSig(const char* prefix);
 void PrintContextBacktrace(ucontext_t* ucontext, const char* prefix);
-static uintptr_t NullVtableStub();
 
 using JniOnLoadFn = jint (*)(JavaVM*, void*);
 using NativeGameGlobalInitFn = void (*)(JNIEnv*, jclass);
@@ -1282,36 +1280,8 @@ bool InstallActiveHostAbiExperiment(uintptr_t libroblox_base) {
     return false;
   }
 
-  const blox7::compat::HostAbiBridgeTargets targets{
-      reinterpret_cast<void*>(&blox7::compat::HostAllocate),
-      reinterpret_cast<void*>(&blox7::compat::HostReallocate),
-      reinterpret_cast<void*>(&blox7::compat::HostAlignedAllocate),
-      reinterpret_cast<void*>(&blox7::compat::HostFree),
-      reinterpret_cast<void*>(&blox7::compat::HostUsableSize),
-      reinterpret_cast<void*>(&blox7::compat::HostAllocatorObjectAllocate),
-      reinterpret_cast<void*>(&NullVtableStub),
-  };
-  const char* allocator_bridge_override =
-      std::getenv("BLOX7_HOST_ALLOCATOR_BRIDGES");
-  const blox7::compat::HostAllocatorStrategy allocator_strategy =
-      profile->ResolveAllocatorStrategy(
-          allocator_bridge_override != nullptr,
-          IsEnabled("BLOX7_HOST_ALLOCATOR_BRIDGES"));
-  const bool install_allocator_bridges =
-      allocator_strategy ==
-      blox7::compat::HostAllocatorStrategy::kHostBridges;
-  const blox7::compat::HostAbiExperimentOptions options{
-      install_allocator_bridges,
-      install_allocator_bridges &&
-          !IsDisabled("BLOX7_HOST_ALLOCATOR_OBJECT"),
-      install_allocator_bridges && !IsDisabled("BLOX7_HOST_EMPTY_STRING"),
-      install_allocator_bridges &&
-          !IsDisabled("BLOX7_HOST_ALLOC_ARENA_INIT"),
-      install_allocator_bridges &&
-          !IsDisabled("BLOX7_HOST_JNI_SINGLETON_SEED"),
-  };
-  g_host_abi_install_result = blox7::compat::InstallHostAbiExperiment(
-      libroblox_base, *profile, targets, options);
+  g_host_abi_install_result =
+      blox7::compat::InstallHostAbiExperiment(libroblox_base, *profile);
   return static_cast<bool>(g_host_abi_install_result);
 }
 
@@ -1326,9 +1296,6 @@ bool InitializeActiveHostAbiThread() {
   }
   return blox7::compat::InitializeHostAbiThread(g_libroblox_base, *profile);
 }
-
-
-static uintptr_t NullVtableStub() { return 0; }
 
 
 void PrintBacktraceNoSig(const char* prefix) { (void)prefix; }

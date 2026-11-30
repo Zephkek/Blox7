@@ -8,28 +8,9 @@
 
 namespace blox7::compat {
 
-struct HostAbiBridgeTargets {
-  void *allocate = nullptr;
-  void *reallocate = nullptr;
-  void *aligned_allocate = nullptr;
-  void *free = nullptr;
-  void *usable_size = nullptr;
-  void *allocator_object_allocate = nullptr;
-  void *null_vtable_stub = nullptr;
-};
-
-struct HostAbiExperimentOptions {
-  bool install_allocator_bridges = true;
-  bool seed_allocator_object = true;
-  bool seed_empty_string = true;
-  bool initialize_arena = true;
-  bool seed_jni_singleton = true;
-};
-
 struct HostAbiExperimentResult {
   bool installed = false;
   bool uses_native_mimalloc = false;
-  size_t bridge_entries_installed = 0;
   const char *error = nullptr;
 
   explicit operator bool() const noexcept { return installed; }
@@ -49,9 +30,8 @@ enum class NativePreJniBootstrapStatus {
 };
 
 HostAbiExperimentResult
-InstallHostAbiExperiment(uintptr_t library_base, const HostAbiProfile &profile,
-                         const HostAbiBridgeTargets &targets,
-                         const HostAbiExperimentOptions &options) noexcept;
+InstallHostAbiExperiment(uintptr_t library_base,
+                         const HostAbiProfile &profile) noexcept;
 
 bool InitializeHostAbiThread(uintptr_t library_base,
                              const HostAbiProfile &profile) noexcept;

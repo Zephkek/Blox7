@@ -17,7 +17,6 @@ add_library(blox7_compat STATIC
   ${BLOX7_ELF_COMPAT_ROOT}/src/compat/elf_build_id.cc
   ${BLOX7_ELF_COMPAT_ROOT}/src/compat/build_profile.cc
   ${BLOX7_ELF_COMPAT_ROOT}/src/compat/payload_compatibility.cc
-  ${BLOX7_ELF_COMPAT_ROOT}/src/compat/host_allocator_bridge.cc
   ${BLOX7_ELF_COMPAT_ROOT}/src/compat/host_abi_experiment.cc
   ${BLOX7_ELF_COMPAT_ROOT}/src/compat/host_abi_profile.cc
   ${BLOX7_ELF_COMPAT_ROOT}/src/compat/host_abi_profile_loader.cc
