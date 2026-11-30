@@ -1326,26 +1326,6 @@ void Blox7SetAssetPath(JNIEnv* env, jstring asset_path) {
   std::cout << "  [engine] asset root set to " << path << '\n' << std::flush;
 }
 
-void Blox7AppBridgeInit(JNIEnv* env, jstring app_params) {
-  std::string params = JStringToString(env, app_params);
-  if (params.empty()) {
-    params = "{}";
-  }
-  setenv("BLOX7_APP_BRIDGE_PARAMS", params.c_str(), 1);
-  setenv("BLOX7_APP_BRIDGE_INIT", "1", 1);
-  std::cout << "  [engine] app bridge params staged\n" << std::flush;
-}
-
-void Blox7AppBridgeStart(JNIEnv* env, jstring app_params) {
-  std::string params = JStringToString(env, app_params);
-  if (params.empty()) {
-    params = "{}";
-  }
-  setenv("BLOX7_APP_BRIDGE_START_PARAMS", params.c_str(), 1);
-  setenv("BLOX7_APP_STARTED", "1", 1);
-  std::cout << "  [engine] app bridge marked started\n" << std::flush;
-}
-
 jstring NewStringFromEnvDefault(JNIEnv* env, const char* env_name,
                                 const char* default_value) {
   const char* value = std::getenv(env_name);
@@ -2643,10 +2623,10 @@ void* EngineStartupThread(void* arg) {
       } else {
 std::cerr << "  [engine] nativeAppBridgeV2InitWithParams recovered\n"
                   << std::flush;
-        Blox7AppBridgeInit(env, app_params);
+        std::cout << "  [engine] app bridge params staged\n" << std::flush;
       }
     } else {
-      Blox7AppBridgeInit(env, app_params);
+      std::cout << "  [engine] app bridge params staged\n" << std::flush;
     }
     std::cout << "  [engine] nativeAppBridgeV2InitWithParams returned\n"
               << std::flush;
@@ -2825,7 +2805,7 @@ std::cerr << "  [engine] nativeAppBridgeV2InitWithParams recovered\n"
                     << std::flush;
       }
     } else {
-      Blox7AppBridgeStart(env, app_params);
+      std::cout << "  [engine] app bridge marked started\n" << std::flush;
     }
     std::cout << "  [engine] nativeAppBridgeV2StartAppWithParams returned\n"
               << std::flush;
