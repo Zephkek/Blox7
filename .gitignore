@@ -1,11 +1,4 @@
 # Build
-/build/
-/build_*/
-/cmake-build-*/
-/out/
-/dist/
-/bin/
-/lib/
 /CMakeFiles/
 CMakeCache.txt
 CMakeScripts/
@@ -48,33 +41,8 @@ Makefile.cmake
 
 /_deps/
 
-# Roblox payload
-/rbx_bin/
-
-# Runtime state
-/runtime/
-/appData/
-/cache/
-/assets/
-/ContentProvider_*/
-/http/
-/sounds/
-/tmp/
-/temp/
-
 # Logs
-/logs/
-/*.log
-/run_*.log
-/build_err.txt
-/relocations.txt
-/undefined_symbols.txt
-/base-error.zip
 *.log
-*.core
-core
-core.*
-vgcore.*
 
 # Reverse-engineering output
 *.i64
