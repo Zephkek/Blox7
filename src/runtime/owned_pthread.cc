@@ -4,8 +4,6 @@
 
 #include "runtime/owned_pthread.h"
 
-#include <signal.h>
-
 #include <cerrno>
 #include <chrono>
 #include <cstdlib>
@@ -105,10 +103,6 @@ OwnedPthreadCancelResult OwnedPthread::CancelAndJoinFor(int timeout_ms,
   result.cancel_error = ENOSYS;
   result.wait = WaitFor(timeout_ms, poll_interval_ms, pump, pump_context);
   return result;
-}
-
-int OwnedPthread::Signal(int signal_number) const {
-  return joinable_ ? pthread_kill(thread_, signal_number) : ESRCH;
 }
 
 const char* OwnedPthreadWaitStatusName(OwnedPthreadWaitStatus status) {

@@ -46,7 +46,6 @@ class OwnedPthread final {
                                             int poll_interval_ms,
                                             PthreadWaitPump pump = nullptr,
                                             void* pump_context = nullptr);
-  int Signal(int signal_number) const;
 
   bool joinable() const { return joinable_; }
 
