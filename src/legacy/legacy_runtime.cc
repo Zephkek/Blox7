@@ -50,6 +50,7 @@
 #include "linker/linker.h"
 #include "blox7/graphics/bionic_egl_bridge.h"
 #include "runtime/album_saver.h"
+#include "runtime/client_settings_patch.h"
 #include "runtime/device_memory_profile.h"
 #include "runtime/display_size.h"
 #include "runtime/environment.h"
@@ -1273,11 +1274,6 @@ std::string ResolveClientSettingsJson() {
   return result.json;
 }
 
-jstring NewClientSettingsString(JNIEnv* env) {
-  std::string content = ResolveClientSettingsJson();
-  return env->NewStringUTF(content.c_str());
-}
-
 void SetObjectField(JNIEnv* env, jobject object, const char* name,
                     const char* signature, jobject value) {
   if (!env || !object || !name || !signature) {
@@ -1932,10 +1928,19 @@ void* EngineStartupThread(void* arg) {
       NewStringFromEnvDefault(env, "BLOX7_ANDROID_ID", "0000000000000000");
   jstring launch_source =
       NewStringFromEnvDefault(env, "BLOX7_LAUNCH_SOURCE", "AppAndroidV");
-  jstring client_settings = NewClientSettingsString(env);
-  jstring client_settings_overrides =
-      NewStringFromEnvDefault(env, "BLOX7_CLIENT_SETTINGS_OVERRIDES_JSON",
-                              "{}");
+  const std::string server_settings = ResolveClientSettingsJson();
+  jstring client_settings = env->NewStringUTF(server_settings.c_str());
+  std::string overrides =
+      GetEnvString("BLOX7_CLIENT_SETTINGS_OVERRIDES_JSON", "{}");
+  const std::string patches =
+      GetEnvString("BLOX7_CLIENT_SETTINGS_PATCHES_JSON", "");
+  if (!patches.empty()) {
+    std::string note;
+    overrides = blox7::runtime::ApplyClientSettingsPatches(
+        server_settings, overrides, patches, &note);
+    std::cout << "  [settings] " << note << '\n';
+  }
+  jstring client_settings_overrides = env->NewStringUTF(overrides.c_str());
   jstring client_settings_group =
       NewStringFromEnvDefault(env, "BLOX7_CLIENT_SETTINGS_GROUP",
                               "GoogleAndroidApp");
