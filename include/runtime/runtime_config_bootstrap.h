@@ -3,7 +3,6 @@
 
 #include <filesystem>
 #include <string>
-#include <string_view>
 
 namespace blox7 {
 namespace runtime {
@@ -27,8 +26,6 @@ struct RuntimeConfigBootstrapResult {
     return status == RuntimeConfigBootstrapStatus::kCleanedExisting;
   }
 };
-
-std::string_view DefaultRuntimeConfigYaml();
 
 RuntimeConfigBootstrapResult EnsureRuntimeConfigFile(
     const std::filesystem::path& config_file);

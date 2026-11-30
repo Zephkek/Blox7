@@ -401,8 +401,6 @@ bool InspectExistingConfig(const std::filesystem::path& config_file,
 
 }  // namespace
 
-std::string_view DefaultRuntimeConfigYaml() { return kDefaultRuntimeConfig; }
-
 RuntimeConfigBootstrapResult EnsureRuntimeConfigFile(
     const std::filesystem::path& config_file) {
   RuntimeConfigBootstrapResult result;
