@@ -545,7 +545,7 @@ bool RunTaskSchedulerForegroundOnMainThread(
     NativeSetTaskSchedulerBackgroundModeFn native_set_task_scheduler_background_mode,
     jclass native_gl_class) {
   if (IsDisabled("BLOX7_TASK_SCHEDULER_FOREGROUND_ON_MAIN_THREAD") ||
-      IsEnabled("BLOX7_ENGINE_INLINE") || !blox7::window::IsInitialised()) {
+      !blox7::window::IsInitialised()) {
     return false;
   }
   if (native_set_task_scheduler_background_mode == nullptr ||
@@ -564,8 +564,7 @@ bool RunTaskSchedulerForegroundOnMainThread(
             << "scheduled on main thread\n"
             << std::flush;
 
-  const int timeout_ms = GetEnvInt(
-      "BLOX7_TASK_SCHEDULER_FOREGROUND_MAIN_THREAD_TIMEOUT_MS", 3000);
+  const int timeout_ms = 3000;
   const uint64_t start_ms = MonotonicMillis();
   while (true) {
     const int state = g_pending_main_thread_task_scheduler_state.load(
@@ -588,33 +587,27 @@ bool RunTaskSchedulerForegroundOnMainThread(
       return true;
     }
 
-    if (timeout_ms >= 0) {
-      const uint64_t now_ms = MonotonicMillis();
-      if (now_ms >= start_ms &&
-          now_ms - start_ms >= static_cast<uint64_t>(timeout_ms)) {
-        g_pending_main_thread_task_scheduler_state.store(
-            kMainThreadTaskSchedulerTimedOut, std::memory_order_release);
-        std::cerr << "  [engine] main-thread "
-                  << "setTaskSchedulerBackgroundMode timed out after "
-                  << timeout_ms << " ms\n"
-                  << std::flush;
-        return true;
-      }
+    const uint64_t now_ms = MonotonicMillis();
+    if (now_ms >= start_ms &&
+        now_ms - start_ms >= static_cast<uint64_t>(timeout_ms)) {
+      g_pending_main_thread_task_scheduler_state.store(
+          kMainThreadTaskSchedulerTimedOut, std::memory_order_release);
+      std::cerr << "  [engine] main-thread "
+                << "setTaskSchedulerBackgroundMode timed out after "
+                << timeout_ms << " ms\n"
+                << std::flush;
+      return true;
     }
     usleep(1000);
   }
 }
 
 void PumpRobloxMainThreadMessagesOnce() {
-  static const bool force_early =
-      IsEnabled("BLOX7_FORCE_EARLY_MAIN_THREAD_MESSAGE_PUMP");
   static const bool pump_disabled =
       !IsEnabled("BLOX7_MAIN_THREAD_MESSAGE_PUMP");
   static const bool trace_pump =
       IsEnabled("BLOX7_TRACE_MAIN_THREAD_PUMP");
-  static const int pump_limit =
-      GetEnvInt("BLOX7_MAIN_THREAD_MESSAGE_PUMP_LIMIT", 0);
-  if (g_main_thread_message_pump_ready.load() == 0 && !force_early) {
+  if (g_main_thread_message_pump_ready.load() == 0) {
     static bool logged_not_ready = false;
     if (!logged_not_ready && trace_pump) {
       logged_not_ready = true;
@@ -656,9 +649,6 @@ void PumpRobloxMainThreadMessagesOnce() {
   }
   static int pump_count = 0;
   ++pump_count;
-  if (pump_limit > 0 && pump_count > pump_limit) {
-    return;
-  }
   if (__builtin_expect(trace_pump, 0)) {
     if (pump_count <= 10 || pump_count % 100 == 0) {
       std::cerr << "  [main] nativeCallMessagesFromMainThread pump #"
@@ -2143,12 +2133,7 @@ void* EngineStartupThread(void* arg) {
             << " shared_vm=" << context->vm << '\n' << std::flush;
   bool attached_to_thread = false;
   JNIEnv* env = nullptr;
-  const bool skip_attach = IsEnabled("BLOX7_ENGINE_SKIP_ATTACH");
-  if (skip_attach) {
-    std::cout << "  [engine] skipping AttachCurrentThread (BLOX7_ENGINE_SKIP_ATTACH)\n"
-              << std::flush;
-    EngineLog("AttachCurrentThread skipped");
-  } else if (context->java_vm) {
+  if (context->java_vm) {
     std::cout << "  [engine] entering AttachCurrentThread\n" << std::flush;
     EngineLog("AttachCurrentThread");
     void* raw_env = nullptr;
@@ -2188,12 +2173,6 @@ void* EngineStartupThread(void* arg) {
             << std::flush;
   EngineLogPtr("reset JNIEnv", env);
 
-  if (blox7::window::IsInitialised() &&
-      IsEnabled("BLOX7_BIND_EGL_ON_STARTUP_THREAD")) {
-    std::cout << "  [engine] binding EGL context on engine thread\n"
-              << std::flush;
-    blox7::window::MakeCurrentOnThread();
-  }
   if (env && context->vm) {
     context->vm->RestoreFunctions();
     env = context->vm->GetJNIEnv();
@@ -2538,14 +2517,6 @@ std::cerr << "  [engine] nativeAppBridgeV2InitWithParams recovered\n"
         << std::flush;
   }
 
-  int init_delay_ms = GetEnvInt("BLOX7_APPBRIDGE_INIT_DELAY_MS", 0);
-  if (init_delay_ms > 0) {
-    std::cout << "  [engine] wait after AppBridge init: " << init_delay_ms
-              << " ms\n"
-              << std::flush;
-    usleep(static_cast<useconds_t>(init_delay_ms) * 1000);
-  }
-
   if (context->run_start_lua_app_dm && context->native_start_lua_app_dm) {
     env = ensure_env();
     std::cout << "  [engine] nativeAppBridgeStartLuaAppDM\n"
@@ -2632,21 +2603,6 @@ std::cerr << "  [engine] nativeAppBridgeV2InitWithParams recovered\n"
 	  }
 
 
-
-  int keepalive_ms = GetEnvInt("BLOX7_KEEPALIVE_MS", 0);
-  if (keepalive_ms > 0) {
-    std::cout << "  [engine] keepalive: " << keepalive_ms << " ms\n"
-              << std::flush;
-    usleep(static_cast<useconds_t>(keepalive_ms) * 1000);
-    std::cout << "  [engine] keepalive returned\n" << std::flush;
-  }
-
-  if (IsEnabled("BLOX7_KEEPALIVE")) {
-    std::cout << "  [engine] keepalive: forever\n" << std::flush;
-    while (true) {
-      sleep(1);
-    }
-  }
 
   if (attached_to_thread) {
     EngineLog("DetachCurrentThread");
@@ -4438,70 +4394,63 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
     }
     EngineStartupContext* startup_context = &startup_context_value;
 
-    if (IsEnabled("BLOX7_ENGINE_INLINE")) {
-      std::cout << "  [engine] starting inline startup path\n" << std::flush;
-      EngineStartupThread(startup_context);
+    std::cout << "  [engine] starting pthread startup path\n" << std::flush;
+    std::cout << "  [engine] creating startup thread\n" << std::flush;
+    blox7::runtime::OwnedPthread startup_thread;
+    const int create_result = startup_thread.Start(
+        &EngineStartupThread, startup_context, GetEngineStackSize());
+    std::cout << "  [engine] startup thread create result=" << create_result
+              << '\n' << std::flush;
+    if (create_result != 0) {
+      std::cerr << "\n[FATAL] Could not create engine startup thread: "
+                << create_result << '\n';
+      return EXIT_FAILURE;
+    }
+
+    const int startup_timeout_ms = StartupThreadTimeoutMs(run_started);
+    if (startup_timeout_ms <= 0) {
+      std::cout << "  [engine] joining startup thread\n" << std::flush;
     } else {
-      std::cout << "  [engine] starting pthread startup path\n" << std::flush;
-      std::cout << "  [engine] creating startup thread\n" << std::flush;
-      blox7::runtime::OwnedPthread startup_thread;
-      const int create_result = startup_thread.Start(
-          &EngineStartupThread, startup_context, GetEngineStackSize());
-      std::cout << "  [engine] startup thread create result=" << create_result
-                << '\n' << std::flush;
-      if (create_result != 0) {
-        std::cerr << "\n[FATAL] Could not create engine startup thread: "
-                  << create_result << '\n';
-        return EXIT_FAILURE;
-      }
+      std::cout << "  [engine] joining startup thread with timeout "
+                << startup_timeout_ms << "ms\n"
+                << std::flush;
+    }
 
-      const int startup_timeout_ms = StartupThreadTimeoutMs(run_started);
-      if (startup_timeout_ms <= 0) {
-        std::cout << "  [engine] joining startup thread\n" << std::flush;
+    const blox7::runtime::OwnedPthreadWaitResult wait_result =
+        startup_thread.WaitFor(startup_timeout_ms > 0 ? startup_timeout_ms
+                                                      : -1,
+                               10, &PumpStartupOwnerThread);
+    if (!wait_result.joined()) {
+      if (wait_result.status ==
+          blox7::runtime::OwnedPthreadWaitStatus::kTimedOut) {
+        std::cerr << "  [engine] startup thread timed out after "
+                  << startup_timeout_ms
+                  << "ms, cancelling and requiring a physical join\n"
+                  << std::flush;
       } else {
-        std::cout << "  [engine] joining startup thread with timeout "
-                  << startup_timeout_ms << "ms\n"
+        std::cerr << "  [engine] startup thread join failed: "
+                  << wait_result.platform_error << '\n'
                   << std::flush;
       }
 
-      const blox7::runtime::OwnedPthreadWaitResult wait_result =
-          startup_thread.WaitFor(startup_timeout_ms > 0 ? startup_timeout_ms
-                                                        : -1,
-                                 10, &PumpStartupOwnerThread);
-      if (!wait_result.joined()) {
-        if (wait_result.status ==
-            blox7::runtime::OwnedPthreadWaitStatus::kTimedOut) {
-          std::cerr << "  [engine] startup thread timed out after "
-                    << startup_timeout_ms
-                    << "ms, cancelling and requiring a physical join\n"
-                    << std::flush;
-        } else {
-          std::cerr << "  [engine] startup thread join failed: "
-                    << wait_result.platform_error << '\n'
-                    << std::flush;
-        }
-
-        const int cancel_join_grace_ms = std::clamp(
-            GetEnvInt("BLOX7_STARTUP_CANCEL_JOIN_GRACE_MS", 5000), 100,
-            60000);
-        const blox7::runtime::OwnedPthreadCancelResult cancel_result =
-            startup_thread.CancelAndJoinFor(
-                cancel_join_grace_ms, 10, &PumpStartupOwnerThread);
-        if (cancel_result.cancel_error != 0) {
-          std::cerr << "  [engine] startup thread cancel failed: "
-                    << cancel_result.cancel_error << '\n'
-                    << std::flush;
-        }
-        std::cerr << "[FATAL] Startup worker did not complete normally; "
-                  << cancel_join_grace_ms << "ms cancel/join grace result: "
-                  << blox7::runtime::OwnedPthreadWaitStatusName(
-                         cancel_result.wait.status)
-                  << " error=" << cancel_result.wait.platform_error
-                  << ". Native rollback is unproven even after a physical "
-                     "join; terminating without RAII unwind\n"
+      const int cancel_join_grace_ms = 5000;
+      const blox7::runtime::OwnedPthreadCancelResult cancel_result =
+          startup_thread.CancelAndJoinFor(
+              cancel_join_grace_ms, 10, &PumpStartupOwnerThread);
+      if (cancel_result.cancel_error != 0) {
+        std::cerr << "  [engine] startup thread cancel failed: "
+                  << cancel_result.cancel_error << '\n'
                   << std::flush;
-        std::_Exit(EXIT_FAILURE);
       }
+      std::cerr << "[FATAL] Startup worker did not complete normally; "
+                << cancel_join_grace_ms << "ms cancel/join grace result: "
+                << blox7::runtime::OwnedPthreadWaitStatusName(
+                       cancel_result.wait.status)
+                << " error=" << cancel_result.wait.platform_error
+                << ". Native rollback is unproven even after a physical "
+                   "join; terminating without RAII unwind\n"
+                << std::flush;
+      std::_Exit(EXIT_FAILURE);
     }
     if (experience_composition != nullptr &&
         dependencies.account_identity().user_id > 0) {
@@ -4771,33 +4720,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
       lifecycle_shutdown_completed = false;
     } else {
       blox7::window::Shutdown();
-    }
-  } else {
-    int keepalive_ms = GetEnvInt("BLOX7_KEEPALIVE_MS", 0);
-    if (keepalive_ms > 0) {
-      std::cout << "  [main] headless keepalive: " << keepalive_ms << " ms\n"
-                << std::flush;
-      if (IsEnabled("BLOX7_MAIN_THREAD_MESSAGE_PUMP") ||
-          IsEnabled("BLOX7_HEADLESS_KEEPALIVE_PUMP")) {
-        int waited_ms = 0;
-        constexpr int kHeadlessKeepalivePumpIntervalMs = 10;
-        while (waited_ms < keepalive_ms) {
-          RunPendingMainThreadTaskSchedulerForeground();
-          PumpRobloxMainThreadMessagesOnce();
-          const int chunk_ms = std::min(kHeadlessKeepalivePumpIntervalMs,
-                                        keepalive_ms - waited_ms);
-          usleep(static_cast<useconds_t>(chunk_ms) * 1000);
-          waited_ms += chunk_ms;
-        }
-      } else {
-        usleep(static_cast<useconds_t>(keepalive_ms) * 1000);
-      }
-      std::cout << "  [main] headless keepalive returned\n" << std::flush;
-    } else if (IsEnabled("BLOX7_KEEPALIVE")) {
-      std::cout << "  [main] headless keepalive: forever\n" << std::flush;
-      while (true) {
-        pause();
-      }
     }
   }
 
