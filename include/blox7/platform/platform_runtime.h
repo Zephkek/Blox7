@@ -16,41 +16,9 @@ enum class WindowSurfaceApi {
   kDirectVulkan,
 };
 
-enum class NativeWindowSystem {
-  kUnknown = 0,
-  kX11,
-  kWayland,
-};
-
-struct WindowOptions {
-  int width = 1280;
-  int height = 720;
-  std::string title = "Roblox";
-  WindowSurfaceApi surface_api = WindowSurfaceApi::kAngleEgl;
-  bool high_pixel_density = false;
-  bool initially_hidden = true;
-
-  bool require_native_window = true;
-};
-
 struct NativeWindowDescriptor {
-  NativeWindowSystem window_system = NativeWindowSystem::kUnknown;
   WindowSurfaceApi surface_api = WindowSurfaceApi::kAngleEgl;
   void* backend_window = nullptr;
-  void* native_display = nullptr;
-  std::uintptr_t native_window = 0;
-  void* native_surface = nullptr;
-  void* native_egl_window = nullptr;
-
-  bool HasPlatformHandle() const {
-    if (window_system == NativeWindowSystem::kX11) {
-      return native_display != nullptr && native_window != 0;
-    }
-    if (window_system == NativeWindowSystem::kWayland) {
-      return native_display != nullptr && native_surface != nullptr;
-    }
-    return false;
-  }
 };
 
 struct QuitEvent {};
@@ -221,21 +189,6 @@ using PlatformEventPayload =
 struct PlatformEvent {
   std::uint64_t timestamp_ns = 0;
   PlatformEventPayload payload = QuitEvent{};
-};
-
-class PlatformRuntime {
- public:
-  virtual ~PlatformRuntime() = default;
-
-  virtual Status Initialize(const WindowOptions& options) = 0;
-  virtual void Shutdown() = 0;
-  virtual bool IsInitialized() const = 0;
-
-  virtual Status PollEvent(PlatformEvent* event, bool* has_event) = 0;
-  virtual Status SetTextInputEnabled(bool enabled) = 0;
-  virtual Status ShowWindow() = 0;
-
-  virtual NativeWindowDescriptor GetNativeWindow() const = 0;
 };
 
 }  // namespace platform
