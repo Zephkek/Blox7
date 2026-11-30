@@ -1,11 +1,12 @@
 #ifndef BLOX7_GRAPHICS_ANDROID_VULKAN_WSI_ADAPTER_H_
 #define BLOX7_GRAPHICS_ANDROID_VULKAN_WSI_ADAPTER_H_
 
+#include <vulkan/vulkan.h>
+
 #include <cstdint>
 #include <string>
 #include <vector>
 
-#include "blox7/graphics/vulkan_abi.h"
 #include "blox7/graphics/sdl_vulkan_wsi.h"
 #include "blox7/status.h"
 
