@@ -40,9 +40,6 @@ target_link_libraries(blox7_audio_sdl PUBLIC
 target_compile_features(blox7_audio_sdl PUBLIC cxx_std_17)
 set_target_properties(blox7_audio_sdl PROPERTIES
   POSITION_INDEPENDENT_CODE ON
-  BUILD_RPATH_USE_ORIGIN TRUE
-  BUILD_RPATH "\$ORIGIN"
-  INSTALL_RPATH "\$ORIGIN"
 )
 add_library(Blox7::AudioSdl ALIAS blox7_audio_sdl)
 
@@ -140,9 +137,6 @@ set_target_properties(blox7_opensles PROPERTIES
   LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
   CXX_VISIBILITY_PRESET hidden
   VISIBILITY_INLINES_HIDDEN YES
-  BUILD_RPATH_USE_ORIGIN TRUE
-  BUILD_RPATH "\$ORIGIN"
-  INSTALL_RPATH "\$ORIGIN"
 )
 target_link_options(blox7_opensles PRIVATE
   "-Wl,-soname,libOpenSLES.so"
