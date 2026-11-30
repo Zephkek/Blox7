@@ -644,10 +644,14 @@ void gles_tex_storage_3d(void (BRIDGE_MS* real)(GLenum, GLsizei, GLenum, GLsizei
   copy_track_storage(target, levels, internal, storage, w, h, d);
 }
 
+static void copy_track_upload(GLenum target, GLint level, GLint x, GLint y, GLint z, GLsizei w, GLsizei h, GLsizei d,
+                              GLenum format, GLenum type, const void* pixels);
+
 void gles_tex_sub_image_3d(void (BRIDGE_MS* real)(GLenum, GLint, GLint, GLint, GLint, GLsizei, GLsizei, GLsizei, GLenum, GLenum,
                                                    const void*),
                            GLenum target, GLint level, GLint x, GLint y, GLint z, GLsizei w, GLsizei h, GLsizei d,
                            GLenum format, GLenum type, const void* pixels) {
+  copy_track_upload(target, level, x, y, z, w, h, d, format, type, pixels);
   if (!tex_stats_enabled() || g_tex_nested) {
     real(target, level, x, y, z, w, h, d, format, type, pixels);
     return;
@@ -836,7 +840,19 @@ struct copy_tex {
   GLenum target;
   GLsizei levels;
   struct copy_image base, *images;
+  int attached;
 };
+
+struct copy_shadow {
+  GLuint name;
+  GLenum format, type;
+  GLsizei w, h, d;
+  size_t size, capacity;
+  unsigned char* data;
+};
+
+static struct copy_shadow g_copy_shadows[8];
+static int g_copy_shadow_count, g_copy_shadow_next, g_copy_internal;
 
 struct copy_side {
   GLuint name;
@@ -864,7 +880,7 @@ static struct copy_tex* copy_entry(GLuint name) {
   if (!name) return NULL;
   if ((g_copy_used + 1) * 2 > g_copy_cap) {
     size_t live = 0, cap = 256;
-    for (size_t i = 0; i < g_copy_cap; i++) live += g_copy_tex[i].target != 0;
+    for (size_t i = 0; i < g_copy_cap; i++) live += g_copy_tex[i].target || g_copy_tex[i].attached;
     while (cap < (live + 1) * 4) cap *= 2;
     struct copy_tex* table = calloc(cap, sizeof *table);
     if (!table) return NULL;
@@ -874,7 +890,7 @@ static struct copy_tex* copy_entry(GLuint name) {
     g_copy_cap = cap;
     g_copy_used = live;
     for (size_t i = 0; i < old_cap; i++)
-      if (old[i].target) g_copy_tex[copy_slot(old[i].name)] = old[i];
+      if (old[i].target || old[i].attached) g_copy_tex[copy_slot(old[i].name)] = old[i];
     free(old);
   }
   struct copy_tex* e = &g_copy_tex[copy_slot(name)];
@@ -892,11 +908,29 @@ static void copy_drop(struct copy_tex* e) {
   e->levels = 0;
 }
 
+static struct copy_shadow* copy_shadow_of(GLuint name) {
+  for (int i = 0; name && g_copy_shadow_count && i < 8; i++)
+    if (g_copy_shadows[i].name == name) return &g_copy_shadows[i];
+  return NULL;
+}
+
+static void copy_shadow_drop(GLuint name) {
+  struct copy_shadow* shadow = copy_shadow_of(name);
+  if (!shadow) return;
+  shadow->name = 0;
+  g_copy_shadow_count--;
+}
+
 static void copy_reset(void) {
   for (size_t i = 0; i < g_copy_cap; i++) free(g_copy_tex[i].images);
   free(g_copy_tex);
   g_copy_tex = NULL;
   g_copy_cap = g_copy_used = 0;
+  for (int i = 0; i < 8; i++) {
+    free(g_copy_shadows[i].data);
+    g_copy_shadows[i] = (struct copy_shadow){0, 0, 0, 0, 0, 0, 0, 0, NULL};
+  }
+  g_copy_shadow_count = g_copy_shadow_next = 0;
 }
 
 static GLsizei copy_half(GLsizei size, GLint shift) { return size >> shift > 1 ? size >> shift : 1; }
@@ -905,6 +939,7 @@ static void copy_track_storage(GLenum target, GLsizei levels, GLenum format, GLe
                                GLsizei d) {
   if (g_tex_nested || !copy_emulating()) return;
   const GLuint name = bound_texture(target);
+  copy_shadow_drop(name);
   GLint immutable = GL_FALSE;
   if (name) glGetTexParameteriv(target, GL_TEXTURE_IMMUTABLE_FORMAT, &immutable);
   struct copy_tex* e = immutable == GL_TRUE ? copy_entry(name) : NULL;
@@ -921,7 +956,9 @@ static void copy_track_image(GLenum target, GLint level, GLenum format, GLenum s
                        ? (int)(target - GL_TEXTURE_CUBE_MAP_POSITIVE_X)
                        : -1;
   const GLenum kind = face < 0 ? target : GL_TEXTURE_CUBE_MAP;
-  struct copy_tex* e = copy_entry(bound_texture(target));
+  const GLuint name = bound_texture(target);
+  copy_shadow_drop(name);
+  struct copy_tex* e = copy_entry(name);
   if (!e || e->levels || (e->target && e->target != kind)) return;
   if (!e->images && (e->images = calloc(kCopyLevels * kCopyFaces, sizeof *e->images)) == NULL) return;
   e->target = kind;
@@ -954,9 +991,96 @@ static void copy_track_mipmap(GLenum target) {
 static void copy_track_delete(GLsizei n, const GLuint* textures) {
   if (!g_copy_cap || !textures) return;
   for (GLsizei i = 0; i < n; i++) {
-    struct copy_tex* e = copy_find(textures[i]);
-    if (e) copy_drop(e);
+    struct copy_tex* e = textures[i] ? &g_copy_tex[copy_slot(textures[i])] : NULL;
+    copy_shadow_drop(textures[i]);
+    if (e && e->name) {
+      copy_drop(e);
+      e->attached = 0;
+    }
   }
+}
+
+static void copy_track_attach(GLuint texture) {
+  if (g_copy_state != kCopyEmulated || g_copy_internal || !texture) return;
+  copy_shadow_drop(texture);
+  struct copy_tex* e = copy_entry(texture);
+  if (e) e->attached = 1;
+}
+
+static GLint copy_texel_bytes(GLenum internal, GLenum format, GLenum type) {
+  if (type != GL_UNSIGNED_BYTE) return 0;
+  if (format == GL_RGBA) return internal == GL_RGBA8 || internal == GL_SRGB8_ALPHA8 ? 4 : 0;
+  if (format == GL_RGB) return internal == GL_RGB8 || internal == GL_SRGB8 ? 3 : 0;
+  if (format == GL_RG) return internal == GL_RG8 ? 2 : 0;
+  return format == GL_RED && internal == GL_R8 ? 1 : 0;
+}
+
+static void copy_track_upload(GLenum target, GLint level, GLint x, GLint y, GLint z, GLsizei w, GLsizei h, GLsizei d,
+                              GLenum format, GLenum type, const void* pixels) {
+  if (g_tex_nested || target != GL_TEXTURE_3D || !copy_emulating()) return;
+  const GLuint name = bound_texture(GL_TEXTURE_3D);
+  copy_shadow_drop(name);
+  const struct copy_tex* e = copy_find(name);
+  if (!e || e->attached || e->target != GL_TEXTURE_3D || level || x || y || z || !pixels) return;
+  const struct copy_image base = e->levels ? e->base : e->images ? e->images[0] : (struct copy_image){0, 0, 0, 0, 0};
+  const GLint texel = copy_texel_bytes(base.format, format, type);
+  const size_t size = (size_t)w * (size_t)h * (size_t)d * (size_t)texel;
+  if (!texel || base.w != w || base.h != h || base.d != d || !size || size > (256u << 10)) return;
+  GLint buffer = 0, alignment = 4, row = 0, height = 0, skip_rows = 0, skip_pixels = 0, skip_images = 0;
+  glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &buffer);
+  glGetIntegerv(GL_UNPACK_ALIGNMENT, &alignment);
+  glGetIntegerv(GL_UNPACK_ROW_LENGTH, &row);
+  glGetIntegerv(GL_UNPACK_IMAGE_HEIGHT, &height);
+  glGetIntegerv(GL_UNPACK_SKIP_ROWS, &skip_rows);
+  glGetIntegerv(GL_UNPACK_SKIP_PIXELS, &skip_pixels);
+  glGetIntegerv(GL_UNPACK_SKIP_IMAGES, &skip_images);
+  if (buffer || row || height || skip_rows || skip_pixels || skip_images || alignment <= 0 ||
+      ((size_t)w * (size_t)texel) % (size_t)alignment)
+    return;
+  struct copy_shadow* shadow = NULL;
+  for (int i = 0; i < 8 && !shadow; i++)
+    if (!g_copy_shadows[i].name) shadow = &g_copy_shadows[i];
+  if (!shadow) {
+    shadow = &g_copy_shadows[g_copy_shadow_next++ & 7];
+    shadow->name = 0;
+    g_copy_shadow_count--;
+  }
+  if (shadow->capacity < size) {
+    unsigned char* data = realloc(shadow->data, size);
+    if (!data) return;
+    shadow->data = data;
+    shadow->capacity = size;
+  }
+  memcpy(shadow->data, pixels, size);
+  shadow->name = name;
+  shadow->format = format;
+  shadow->type = type;
+  shadow->w = w;
+  shadow->h = h;
+  shadow->d = d;
+  shadow->size = size;
+  g_copy_shadow_count++;
+}
+
+static void copy_forward(const struct copy_shadow* shadow, const struct copy_side* s, const struct copy_side* t, GLsizei w,
+                         GLsizei h, GLsizei d) {
+  struct unpack_state u;
+  GLint bound = 0;
+  glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &u.buffer);
+  unpack_tight(&u);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  glPixelStorei(GL_UNPACK_ROW_LENGTH, shadow->w);
+  glPixelStorei(GL_UNPACK_IMAGE_HEIGHT, shadow->h);
+  glPixelStorei(GL_UNPACK_SKIP_PIXELS, s->x);
+  glPixelStorei(GL_UNPACK_SKIP_ROWS, s->y);
+  glPixelStorei(GL_UNPACK_SKIP_IMAGES, s->z);
+  glGetIntegerv(texture_binding(t->target), &bound);
+  glBindTexture(t->target, t->name);
+  g_tex_nested = 1;
+  glTexSubImage3D(t->target, t->level, t->x, t->y, t->z, w, h, d, shadow->format, shadow->type, shadow->data);
+  g_tex_nested = 0;
+  glBindTexture(t->target, (GLuint)bound);
+  unpack_restore(&u);
 }
 
 static int copy_complete(const struct copy_tex* e) {
@@ -1141,9 +1265,22 @@ static void copy_emulated(GLuint src, GLenum src_target, GLint src_level, GLint 
   }
   if (!error && w && h && d) {
     const int same = s.name == t.name && s.target == t.target && s.level == t.level;
-    if ((same ? copy_through(&s, &t, w, h, d) : copy_run(&s, &t, w, h, d)) != GL_FRAMEBUFFER_COMPLETE) {
-      refused = "the driver can't put it in a framebuffer";
-      error = GL_INVALID_OPERATION;
+    const struct copy_shadow* shadow =
+        s.target == GL_TEXTURE_3D && s.level == 0 && s.name != t.name &&
+                (t.target == GL_TEXTURE_3D || t.target == GL_TEXTURE_2D_ARRAY)
+            ? copy_shadow_of(s.name)
+            : NULL;
+    copy_shadow_drop(t.name);
+    if (shadow) {
+      copy_forward(shadow, &s, &t, w, h, d);
+    } else {
+      g_copy_internal = 1;
+      const GLenum status = same ? copy_through(&s, &t, w, h, d) : copy_run(&s, &t, w, h, d);
+      g_copy_internal = 0;
+      if (status != GL_FRAMEBUFFER_COMPLETE) {
+        refused = "the driver can't put it in a framebuffer";
+        error = GL_INVALID_OPERATION;
+      }
     }
   }
   if (refused && logged < 16) {
@@ -1200,6 +1337,31 @@ void gles_generate_mipmap(void (BRIDGE_MS* real)(GLenum), GLenum target) {
   }
   real(target);
   copy_track_mipmap(target);
+}
+
+void gles_framebuffer_texture_layer(void (BRIDGE_MS* real)(GLenum, GLenum, GLuint, GLint, GLint), GLenum target,
+                                    GLenum attachment, GLuint texture, GLint level, GLint layer) {
+  copy_track_attach(texture);
+  real(target, attachment, texture, level, layer);
+}
+
+void gles_framebuffer_texture_3d_oes(void (BRIDGE_MS* real)(GLenum, GLenum, GLenum, GLuint, GLint, GLint), GLenum target,
+                                     GLenum attachment, GLenum textarget, GLuint texture, GLint level, GLint z) {
+  copy_track_attach(texture);
+  real(target, attachment, textarget, texture, level, z);
+}
+
+void gles_bind_image_texture(void (BRIDGE_MS* real)(GLuint, GLuint, GLint, GLboolean, GLint, GLenum, GLenum), GLuint unit,
+                             GLuint texture, GLint level, GLboolean layered, GLint layer, GLenum access, GLenum format) {
+  copy_track_attach(texture);
+  real(unit, texture, level, layered, layer, access, format);
+}
+
+void gles_copy_tex_sub_image_3d(void (BRIDGE_MS* real)(GLenum, GLint, GLint, GLint, GLint, GLint, GLint, GLsizei, GLsizei),
+                                GLenum target, GLint level, GLint x, GLint y, GLint z, GLint src_x, GLint src_y, GLsizei w,
+                                GLsizei h) {
+  if (g_copy_shadow_count) copy_shadow_drop(bound_texture(target));
+  real(target, level, x, y, z, src_x, src_y, w, h);
 }
 
 void gles_delete_textures(void (BRIDGE_MS* real)(GLsizei, const GLuint*), GLsizei n, const GLuint* textures) {

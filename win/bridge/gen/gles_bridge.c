@@ -623,8 +623,9 @@ BRIDGE_EXPORT void glTexSubImage3D(GLenum a0, GLint a1, GLint a2, GLint a3, GLin
   gles_tex_sub_image_3d(p_glTexSubImage3D, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10);
 }
 static void (BRIDGE_MS *p_glCopyTexSubImage3D)(GLenum, GLint, GLint, GLint, GLint, GLint, GLint, GLsizei, GLsizei);
+void gles_copy_tex_sub_image_3d(void (BRIDGE_MS *)(GLenum, GLint, GLint, GLint, GLint, GLint, GLint, GLsizei, GLsizei), GLenum a0, GLint a1, GLint a2, GLint a3, GLint a4, GLint a5, GLint a6, GLsizei a7, GLsizei a8);
 BRIDGE_EXPORT void glCopyTexSubImage3D(GLenum a0, GLint a1, GLint a2, GLint a3, GLint a4, GLint a5, GLint a6, GLsizei a7, GLsizei a8) {
-  p_glCopyTexSubImage3D(a0, a1, a2, a3, a4, a5, a6, a7, a8);
+  gles_copy_tex_sub_image_3d(p_glCopyTexSubImage3D, a0, a1, a2, a3, a4, a5, a6, a7, a8);
 }
 static void (BRIDGE_MS *p_glCompressedTexImage3D)(GLenum, GLint, GLenum, GLsizei, GLsizei, GLsizei, GLint, GLsizei, const void *);
 void gles_compressed_tex_image_3d(void (BRIDGE_MS *)(GLenum, GLint, GLenum, GLsizei, GLsizei, GLsizei, GLint, GLsizei, const void *), GLenum a0, GLint a1, GLenum a2, GLsizei a3, GLsizei a4, GLsizei a5, GLint a6, GLsizei a7, const void * a8);
@@ -710,8 +711,9 @@ BRIDGE_EXPORT void glRenderbufferStorageMultisample(GLenum a0, GLsizei a1, GLenu
   p_glRenderbufferStorageMultisample(a0, a1, a2, a3, a4);
 }
 static void (BRIDGE_MS *p_glFramebufferTextureLayer)(GLenum, GLenum, GLuint, GLint, GLint);
+void gles_framebuffer_texture_layer(void (BRIDGE_MS *)(GLenum, GLenum, GLuint, GLint, GLint), GLenum a0, GLenum a1, GLuint a2, GLint a3, GLint a4);
 BRIDGE_EXPORT void glFramebufferTextureLayer(GLenum a0, GLenum a1, GLuint a2, GLint a3, GLint a4) {
-  p_glFramebufferTextureLayer(a0, a1, a2, a3, a4);
+  gles_framebuffer_texture_layer(p_glFramebufferTextureLayer, a0, a1, a2, a3, a4);
 }
 static void * (BRIDGE_MS *p_glMapBufferRange)(GLenum, GLintptr, GLsizeiptr, GLbitfield);
 void * gles_map_buffer_range(void * (BRIDGE_MS *)(GLenum, GLintptr, GLsizeiptr, GLbitfield), GLenum a0, GLintptr a1, GLsizeiptr a2, GLbitfield a3);
@@ -1256,8 +1258,9 @@ BRIDGE_EXPORT void glGetProgramPipelineInfoLog(GLuint a0, GLsizei a1, GLsizei * 
   p_glGetProgramPipelineInfoLog(a0, a1, a2, a3);
 }
 static void (BRIDGE_MS *p_glBindImageTexture)(GLuint, GLuint, GLint, GLboolean, GLint, GLenum, GLenum);
+void gles_bind_image_texture(void (BRIDGE_MS *)(GLuint, GLuint, GLint, GLboolean, GLint, GLenum, GLenum), GLuint a0, GLuint a1, GLint a2, GLboolean a3, GLint a4, GLenum a5, GLenum a6);
 BRIDGE_EXPORT void glBindImageTexture(GLuint a0, GLuint a1, GLint a2, GLboolean a3, GLint a4, GLenum a5, GLenum a6) {
-  p_glBindImageTexture(a0, a1, a2, a3, a4, a5, a6);
+  gles_bind_image_texture(p_glBindImageTexture, a0, a1, a2, a3, a4, a5, a6);
 }
 static void (BRIDGE_MS *p_glGetBooleani_v)(GLenum, GLuint, GLboolean *);
 BRIDGE_EXPORT void glGetBooleani_v(GLenum a0, GLuint a1, GLboolean * a2) {
@@ -1666,12 +1669,14 @@ BRIDGE_EXPORT void glTexImage3DOES(GLenum a0, GLint a1, GLenum a2, GLsizei a3, G
   gles_tex_image_3d_oes(p_glTexImage3DOES, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9);
 }
 static void (BRIDGE_MS *p_glTexSubImage3DOES)(GLenum, GLint, GLint, GLint, GLint, GLsizei, GLsizei, GLsizei, GLenum, GLenum, const void *);
+void gles_tex_sub_image_3d(void (BRIDGE_MS *)(GLenum, GLint, GLint, GLint, GLint, GLsizei, GLsizei, GLsizei, GLenum, GLenum, const void *), GLenum a0, GLint a1, GLint a2, GLint a3, GLint a4, GLsizei a5, GLsizei a6, GLsizei a7, GLenum a8, GLenum a9, const void * a10);
 BRIDGE_EXPORT void glTexSubImage3DOES(GLenum a0, GLint a1, GLint a2, GLint a3, GLint a4, GLsizei a5, GLsizei a6, GLsizei a7, GLenum a8, GLenum a9, const void * a10) {
-  p_glTexSubImage3DOES(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10);
+  gles_tex_sub_image_3d(p_glTexSubImage3DOES, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10);
 }
 static void (BRIDGE_MS *p_glCopyTexSubImage3DOES)(GLenum, GLint, GLint, GLint, GLint, GLint, GLint, GLsizei, GLsizei);
+void gles_copy_tex_sub_image_3d(void (BRIDGE_MS *)(GLenum, GLint, GLint, GLint, GLint, GLint, GLint, GLsizei, GLsizei), GLenum a0, GLint a1, GLint a2, GLint a3, GLint a4, GLint a5, GLint a6, GLsizei a7, GLsizei a8);
 BRIDGE_EXPORT void glCopyTexSubImage3DOES(GLenum a0, GLint a1, GLint a2, GLint a3, GLint a4, GLint a5, GLint a6, GLsizei a7, GLsizei a8) {
-  p_glCopyTexSubImage3DOES(a0, a1, a2, a3, a4, a5, a6, a7, a8);
+  gles_copy_tex_sub_image_3d(p_glCopyTexSubImage3DOES, a0, a1, a2, a3, a4, a5, a6, a7, a8);
 }
 static void (BRIDGE_MS *p_glCompressedTexImage3DOES)(GLenum, GLint, GLenum, GLsizei, GLsizei, GLsizei, GLint, GLsizei, const void *);
 void gles_compressed_tex_image_3d(void (BRIDGE_MS *)(GLenum, GLint, GLenum, GLsizei, GLsizei, GLsizei, GLint, GLsizei, const void *), GLenum a0, GLint a1, GLenum a2, GLsizei a3, GLsizei a4, GLsizei a5, GLint a6, GLsizei a7, const void * a8);
@@ -1684,8 +1689,9 @@ BRIDGE_EXPORT void glCompressedTexSubImage3DOES(GLenum a0, GLint a1, GLint a2, G
   gles_compressed_tex_sub_image_3d(p_glCompressedTexSubImage3DOES, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10);
 }
 static void (BRIDGE_MS *p_glFramebufferTexture3DOES)(GLenum, GLenum, GLenum, GLuint, GLint, GLint);
+void gles_framebuffer_texture_3d_oes(void (BRIDGE_MS *)(GLenum, GLenum, GLenum, GLuint, GLint, GLint), GLenum a0, GLenum a1, GLenum a2, GLuint a3, GLint a4, GLint a5);
 BRIDGE_EXPORT void glFramebufferTexture3DOES(GLenum a0, GLenum a1, GLenum a2, GLuint a3, GLint a4, GLint a5) {
-  p_glFramebufferTexture3DOES(a0, a1, a2, a3, a4, a5);
+  gles_framebuffer_texture_3d_oes(p_glFramebufferTexture3DOES, a0, a1, a2, a3, a4, a5);
 }
 static void (BRIDGE_MS *p_glTexParameterIivOES)(GLenum, GLenum, const GLint *);
 BRIDGE_EXPORT void glTexParameterIivOES(GLenum a0, GLenum a1, const GLint * a2) {
