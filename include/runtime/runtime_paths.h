@@ -60,7 +60,6 @@ class RuntimePaths {
   std::filesystem::path DefaultAssetPath() const;
   ActivePayloadPaths ResolveActivePayload() const;
 
-  static bool Exists(const std::filesystem::path& path);
   static bool EnsureDirectory(const std::filesystem::path& path,
                               std::error_code* error = nullptr);
 

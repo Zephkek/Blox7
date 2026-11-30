@@ -518,14 +518,6 @@ ActivePayloadPaths RuntimePaths::ResolveActivePayload() const {
   return result;
 }
 
-bool RuntimePaths::Exists(const std::filesystem::path& path) {
-  if (path.empty()) {
-    return false;
-  }
-  std::error_code error;
-  return std::filesystem::exists(path, error) && !error;
-}
-
 bool RuntimePaths::EnsureDirectory(const std::filesystem::path& path,
                                    std::error_code* error) {
   std::error_code local_error;
