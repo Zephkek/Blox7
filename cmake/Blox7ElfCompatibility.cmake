@@ -42,6 +42,4 @@ target_link_libraries(blox7_compat PUBLIC
 target_link_libraries(blox7_compat PRIVATE OpenSSL::Crypto)
 target_compile_features(blox7_compat PUBLIC cxx_std_17)
 
-if(COMMAND blox7_apply_compile_options)
-  blox7_apply_compile_options(blox7_compat)
-endif()
+blox7_apply_compile_options(blox7_compat)

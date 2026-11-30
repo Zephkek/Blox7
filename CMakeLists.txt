@@ -9,7 +9,6 @@
 cmake_minimum_required(VERSION 3.20)
 project(Blox7
   VERSION 1.0.5
-  DESCRIPTION "Android Roblox compatibility runtime for Linux"
   LANGUAGES CXX
 )
 
@@ -397,10 +396,8 @@ target_include_directories(blox7_bionic_abi_exports
   PRIVATE src
 )
 blox7_apply_compile_options(blox7_bionic_abi_exports)
-# our fortify exports share names with glibc's __*_chk, lto folds them into themselves and loops forever
 set_property(SOURCE src/compat/bionic_abi_exports.cc APPEND PROPERTY
   COMPILE_OPTIONS
-    -fno-lto
     -fno-builtin
 )
 target_link_libraries(blox7_bionic_abi_exports PRIVATE
