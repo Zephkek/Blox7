@@ -146,23 +146,10 @@ Status LaunchRobloxWebSurface(
     const std::string& url, const char* transport,
     WebViewHelperExitObserver exit_observer = {},
     std::shared_ptr<WebViewHelperProcess>* process = nullptr) {
-  std::filesystem::path helper;
-  const char* helper_override = std::getenv("BLOX7_WEBVIEW_HELPER");
-  if (helper_override != nullptr && helper_override[0] != '\0') {
-    helper = helper_override;
-  } else {
-    std::error_code error;
-    const std::filesystem::path executable =
-        std::filesystem::read_symlink("/proc/self/exe", error);
-    if (error || executable.empty()) {
-      return Unavailable("could not resolve Blox7 executable directory");
-    }
-    helper = executable.parent_path() / "blox7_webview_helper";
-  }
   std::fprintf(stderr, "  [%s] opening validated Roblox web surface\n",
                transport);
   const WebViewHelperLaunchResult launched =
-      LaunchWebViewHelper(helper, url, std::move(exit_observer));
+      LaunchWebViewHelper(WebViewHelperPath(), url, std::move(exit_observer));
   if (!launched) {
     return Unavailable("could not display Roblox web surface: " +
                        launched.error);

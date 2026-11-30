@@ -105,6 +105,8 @@ struct WebViewHelperExitObserver {
   bool valid() const { return context != nullptr && on_exit != nullptr; }
 };
 
+std::filesystem::path WebViewHelperPath();
+
 WebViewHelperLaunchResult LaunchWebViewHelper(
     const std::filesystem::path& helper, std::string_view url,
     WebViewHelperExitObserver exit_observer = {});

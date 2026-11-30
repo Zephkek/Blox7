@@ -118,18 +118,7 @@ void PromptFirstLaunchSignIn(
     return;
   }
 
-  std::filesystem::path helper;
-  const char* helper_override = std::getenv("BLOX7_WEBVIEW_HELPER");
-  if (helper_override != nullptr && helper_override[0] != '\0') {
-    helper = helper_override;
-  } else {
-    std::error_code error;
-    const std::filesystem::path executable =
-        std::filesystem::read_symlink("/proc/self/exe", error);
-    if (!error && !executable.empty()) {
-      helper = executable.parent_path() / "blox7_webview_helper";
-    }
-  }
+  const std::filesystem::path helper = blox7::runtime::WebViewHelperPath();
   std::error_code exists_error;
   if (helper.empty() || !std::filesystem::exists(helper, exists_error)) {
     return;

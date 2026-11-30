@@ -885,6 +885,12 @@ WindowsHelperStart StartWindowsWebViewHelper(const std::filesystem::path& helper
 
 }  // namespace
 
+std::filesystem::path WebViewHelperPath() {
+  const char* helper = std::getenv("BLOX7_WEBVIEW_HELPER");
+  return helper != nullptr ? std::filesystem::path(helper)
+                           : std::filesystem::path();
+}
+
 WebViewHelperLaunchResult LaunchWebViewHelper(
     const std::filesystem::path& helper, std::string_view url,
     WebViewHelperExitObserver exit_observer) {
