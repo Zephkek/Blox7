@@ -377,7 +377,6 @@ target_link_libraries(blox7_experience_runtime PUBLIC
 )
 blox7_apply_compile_options(blox7_experience_runtime)
 
-# Compatibility exports still used by the old startup path.
 add_library(blox7_bionic_abi_exports STATIC
   src/compat/bionic_abi_exports.cc
 )
@@ -386,10 +385,6 @@ target_include_directories(blox7_bionic_abi_exports
   PRIVATE src
 )
 blox7_apply_compile_options(blox7_bionic_abi_exports)
-set_property(SOURCE src/compat/bionic_abi_exports.cc APPEND PROPERTY
-  COMPILE_OPTIONS
-    -fno-builtin
-)
 target_link_libraries(blox7_bionic_abi_exports PRIVATE
   blox7_window
   Threads::Threads
