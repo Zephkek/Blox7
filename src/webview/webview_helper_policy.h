@@ -30,7 +30,6 @@ struct UriPolicyResult {
   std::string host = "none";
 };
 
-const char* AndroidBridgeSource();
 std::string BuildRobloxAppUserAgentTokens();
 std::string BuildRobloxAndroidUserAgent();
 

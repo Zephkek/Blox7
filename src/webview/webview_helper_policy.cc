@@ -116,33 +116,6 @@ constexpr std::size_t kMaximumHybridIdentifierBytes = 128;
 constexpr std::size_t kMaximumCallbackIdentifierBytes = 1024;
 constexpr char kFallbackRobloxVersion[] = "2.725.1142";
 constexpr char kUserAgentEngine[] = "AppleWebKit/537.36";
-constexpr char kBridgeSource[] = R"JS(
-(() => {
-  "use strict";
-  const handlers = window.webkit && window.webkit.messageHandlers;
-  const handler = handlers && handlers.executeRoblox;
-  if (!handler) {
-    return;
-  }
-  const bridge = {};
-  Object.defineProperty(bridge, "executeRoblox", {
-    value: (query) => handler.postMessage(JSON.parse(query)),
-    enumerable: true,
-    writable: false,
-    configurable: false
-  });
-  try {
-    Object.defineProperty(window, "__globalRobloxAndroidBridge__", {
-      value: bridge,
-      enumerable: true,
-      writable: false,
-      configurable: false
-    });
-  } catch (_) {
-    // A page-defined object is never allowed to replace the native bridge.
-  }
-})();
-)JS";
 
 bool IsSafeVersion(std::string_view version) {
   return !version.empty() && version.size() <= 32 &&
@@ -196,8 +169,6 @@ bool IsRobloxHost(const char* host) {
 }
 
 }  // namespace
-
-const char* AndroidBridgeSource() { return kBridgeSource; }
 
 std::string BuildRobloxAppUserAgentTokens() {
   const char* configured_version = std::getenv("BLOX7_ROBLOX_VERSION");
