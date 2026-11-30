@@ -12,7 +12,6 @@
 #include <string>
 #include <unistd.h>
 #include <utility>
-#include <vector>
 
 #include "compat/guest_abi.h"
 
@@ -288,54 +287,6 @@ bool PublishManagedPayloadBinding(const ManagedPayloadBinding& binding,
 
 }  // namespace
 
-// we used to have another name. moving day, once, so nobody gets signed out
-constexpr char kOldName[] = "mock" "tail";
-
-static std::filesystem::path MoveOldFolder(const std::filesystem::path& base, bool* moved = nullptr) {
-  std::error_code error;
-  const std::filesystem::path old = base / kOldName, fresh = base / "blox7";
-  if (std::filesystem::is_directory(old, error) && !std::filesystem::exists(fresh, error)) {
-    std::filesystem::rename(old, fresh, error);
-    if (moved != nullptr) *moved = !error;
-  }
-  return fresh;
-}
-
-static void RenameOldFiles(const std::filesystem::path& dir) {
-  std::error_code error;
-  std::vector<std::filesystem::path> old;
-  for (const auto& entry : std::filesystem::directory_iterator(dir, error))
-    if (entry.path().filename().string().find(kOldName) != std::string::npos) old.push_back(entry.path());
-  for (const auto& path : old) {
-    std::string name = path.filename().string();
-    name.replace(name.find(kOldName), sizeof kOldName - 1, "blox7");
-    std::filesystem::rename(path, dir / name, error);
-  }
-}
-
-// approvals point at libroblox by full path, so they move too
-static void FixMovedData(const std::filesystem::path& data_root) {
-  std::error_code error;
-  const std::string before = std::string("/") + kOldName + "/payloads/", after = "/blox7/payloads/";
-  for (const auto& entry : std::filesystem::directory_iterator(data_root / "approvals", error)) {
-    if (entry.path().extension() != ".json") continue;
-    std::ifstream in(entry.path(), std::ios::binary);
-    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    in.close();
-    bool moved = false;
-    for (std::size_t at; (at = text.find(before)) != std::string::npos; moved = true)
-      text.replace(at, before.size(), after);
-    if (!moved) continue;
-    const std::filesystem::path temporary = entry.path().string() + ".tmp";
-    std::ofstream(temporary, std::ios::binary | std::ios::trunc) << text;
-    // evidence has to stay read-only or the loader throws it out
-    std::filesystem::permissions(temporary, std::filesystem::perms::owner_read | std::filesystem::perms::group_read |
-                                                std::filesystem::perms::others_read, error);
-    std::filesystem::rename(temporary, entry.path(), error);
-  }
-  for (const auto& dir : {data_root, data_root / "auth", data_root / "android/data"}) RenameOldFiles(dir);
-}
-
 RuntimePaths RuntimePaths::FromEnvironment(
     const Environment& environment, std::filesystem::path working_directory) {
   RuntimePaths paths;
@@ -357,10 +308,9 @@ RuntimePaths RuntimePaths::FromEnvironment(
     paths.config_root_ = environment.GetOr("BLOX7_CONFIG_ROOT", "");
   } else {
     paths.config_root_ =
-        MoveOldFolder(XdgHome(environment, "XDG_CONFIG_HOME", paths.home_ / ".config"));
+        XdgHome(environment, "XDG_CONFIG_HOME", paths.home_ / ".config") / "blox7";
   }
 
-  bool data_moved = false, state_moved = false;
   const std::filesystem::path xdg_data_home =
       XdgHome(environment, "XDG_DATA_HOME", paths.home_ / ".local/share");
   const std::filesystem::path xdg_cache_home =
@@ -370,18 +320,16 @@ RuntimePaths RuntimePaths::FromEnvironment(
   paths.data_root_ =
       environment.HasNonEmpty("BLOX7_DATA_ROOT")
           ? std::filesystem::path(environment.GetOr("BLOX7_DATA_ROOT", ""))
-          : MoveOldFolder(xdg_data_home, &data_moved);
+          : xdg_data_home / "blox7";
   paths.cache_root_ =
       environment.HasNonEmpty("BLOX7_CACHE_ROOT")
           ? std::filesystem::path(environment.GetOr("BLOX7_CACHE_ROOT", ""))
-          : MoveOldFolder(xdg_cache_home);
+          : xdg_cache_home / "blox7";
   paths.state_root_ =
       environment.HasNonEmpty("BLOX7_STATE_ROOT")
           ? std::filesystem::path(environment.GetOr("BLOX7_STATE_ROOT", ""))
-          : MoveOldFolder(xdg_state_home, &state_moved);
+          : xdg_state_home / "blox7";
   paths.auth_root_ = paths.data_root_ / "auth";
-  if (data_moved) FixMovedData(paths.data_root_);
-  if (state_moved) RenameOldFiles(paths.state_root_ / "support");
   paths.payloads_root_ = paths.data_root_ / "payloads";
   paths.logs_root_ = paths.state_root_ / "logs";
   paths.android_runtime_root_ = paths.data_root_ / "android";
