@@ -4,15 +4,9 @@
 
 #include "../studio7/studio7.h"
 
-#ifndef UPDATE_FEED
 #define UPDATE_FEED "https://api.github.com/repos/Zephkek/Blox7/releases/latest"
-#endif
-#ifndef UPDATE_FILES
 #define UPDATE_FILES "https://github.com/Zephkek/Blox7/releases/download/"
-#endif
-#ifndef UPDATE_RETRY_MS
 #define UPDATE_RETRY_MS 15000
-#endif
 
 typedef struct {
     char *data;
