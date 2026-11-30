@@ -104,7 +104,6 @@ struct RobloxTextSink {
 struct RobloxTextEditResult {
   bool handled = false;
   bool dispatched = false;
-  bool session_ended = false;
   Status status = Status::Ok();
 };
 
@@ -116,7 +115,6 @@ struct RobloxTextEditorSnapshot {
   int32_t cursor_utf16 = 0;
   int32_t selection_begin_utf16 = 0;
   int32_t selection_end_utf16 = 0;
-  uint64_t committed_edits = 0;
   uint64_t native_errors = 0;
 };
 

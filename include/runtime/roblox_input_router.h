@@ -128,19 +128,8 @@ struct RobloxInputSnapshot {
   bool active = false;
   bool focused = false;
   RobloxInputViewport viewport;
-  uint64_t mouse_events = 0;
-  uint64_t touch_events = 0;
-  uint64_t keyboard_events = 0;
-  uint64_t ignored_text_events = 0;
-  uint64_t text_events = 0;
   uint64_t text_focus_generation = 0;
   uint64_t native_errors = 0;
-  uint32_t active_mouse_buttons = 0;
-  uint32_t active_touches = 0;
-  uint32_t active_keys = 0;
-  uint64_t gamepad_events = 0;
-  uint32_t detected_gamepads = 0;
-  uint32_t connected_gamepads = 0;
 };
 
 class RobloxInputRouter final {

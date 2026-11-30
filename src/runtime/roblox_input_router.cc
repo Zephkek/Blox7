@@ -341,9 +341,6 @@ Status RobloxInputRouter::Deactivate() {
   }
   snapshot_.active = false;
   snapshot_.focused = false;
-  snapshot_.active_mouse_buttons = 0;
-  snapshot_.active_touches = 0;
-  snapshot_.active_keys = 0;
   return status;
 }
 
@@ -492,9 +489,6 @@ RobloxInputDispatchResult RobloxInputRouter::HandleEvent(
                       RobloxInputEventKind::kText,
                       std::move(text_result.status));
       }
-      if (text_result.dispatched) {
-        ++snapshot_.text_events;
-      }
       return Result(text_result.dispatched
                         ? RobloxInputDispatchState::kDispatched
                         : RobloxInputDispatchState::kStateUpdated,
@@ -524,7 +518,6 @@ RobloxInputDispatchResult RobloxInputRouter::HandleEvent(
     text_result = text_editor_.HandleTextEditing(*editing);
   }
   if (!text_result.handled) {
-    ++snapshot_.ignored_text_events;
     return Result(RobloxInputDispatchState::kIgnoredUnsupported,
                   RobloxInputEventKind::kText,
                   Unsupported("text input has no focused Roblox TextBox"));
@@ -533,9 +526,6 @@ RobloxInputDispatchResult RobloxInputRouter::HandleEvent(
     ++snapshot_.native_errors;
     return Result(RobloxInputDispatchState::kNativeError,
                   RobloxInputEventKind::kText, std::move(text_result.status));
-  }
-  if (text_result.dispatched) {
-    ++snapshot_.text_events;
   }
   return Result(text_result.dispatched
                     ? RobloxInputDispatchState::kDispatched
@@ -635,7 +625,6 @@ RobloxInputDispatchResult RobloxInputRouter::HandleMouseButtonLocked(
     } else if (!event.pressed && active != active_mouse_buttons_.end()) {
       active_mouse_buttons_.erase(active);
     }
-    snapshot_.active_mouse_buttons = active_mouse_buttons_.size();
   }
   return NativeResultLocked(std::move(status),
                             RobloxInputEventKind::kMouseButton);
@@ -719,7 +708,6 @@ RobloxInputDispatchResult RobloxInputRouter::HandleTouchLocked(
       active_touches_.erase(active);
     }
   }
-  snapshot_.active_touches = active_touches_.size();
   return NativeResultLocked(std::move(status), RobloxInputEventKind::kTouch);
 }
 
@@ -746,7 +734,6 @@ RobloxInputDispatchResult RobloxInputRouter::HandleKeyLocked(
     } else if (!event.pressed && active != active_keys_.end()) {
       active_keys_.erase(active);
     }
-    snapshot_.active_keys = active_keys_.size();
   }
   return NativeResultLocked(std::move(status), RobloxInputEventKind::kKeyboard);
 }
@@ -774,9 +761,7 @@ Status RobloxInputRouter::ReleasePressedInputsLocked() {
     }
     Status status =
         sink_.mouse_button(sink_.context, mouse_x_, mouse_y_, false, button);
-    if (status.ok()) {
-      ++snapshot_.mouse_events;
-    } else if (first_error.ok()) {
+    if (!status.ok() && first_error.ok()) {
       first_error = std::move(status);
     }
   }
@@ -791,9 +776,7 @@ Status RobloxInputRouter::ReleasePressedInputsLocked() {
     Status status = sink_.touch(
         sink_.context, touch.pointer_id, touch.x, touch.y, kAndroidTouchUp,
         transform.rounded_guest_width(), transform.rounded_guest_height());
-    if (status.ok()) {
-      ++snapshot_.touch_events;
-    } else if (first_error.ok()) {
+    if (!status.ok() && first_error.ok()) {
       first_error = std::move(status);
     }
   }
@@ -805,16 +788,11 @@ Status RobloxInputRouter::ReleasePressedInputsLocked() {
     }
     Status status = sink_.key(sink_.context, false, key.android.scan_code,
                               key.android.key_code, false);
-    if (status.ok()) {
-      ++snapshot_.keyboard_events;
-    } else if (first_error.ok()) {
+    if (!status.ok() && first_error.ok()) {
       first_error = std::move(status);
     }
   }
   active_keys_.clear();
-  snapshot_.active_mouse_buttons = 0;
-  snapshot_.active_touches = 0;
-  snapshot_.active_keys = 0;
   return first_error;
 }
 
@@ -857,25 +835,6 @@ RobloxInputDispatchResult RobloxInputRouter::NativeResultLocked(
     ++snapshot_.native_errors;
     return Result(RobloxInputDispatchState::kNativeError, kind,
                   std::move(status));
-  }
-  switch (kind) {
-    case RobloxInputEventKind::kMouseMotion:
-    case RobloxInputEventKind::kMouseButton:
-    case RobloxInputEventKind::kMouseWheel:
-      ++snapshot_.mouse_events;
-      break;
-    case RobloxInputEventKind::kTouch:
-      ++snapshot_.touch_events;
-      break;
-    case RobloxInputEventKind::kKeyboard:
-      ++snapshot_.keyboard_events;
-      break;
-    case RobloxInputEventKind::kGamepadButton:
-    case RobloxInputEventKind::kGamepadAxis:
-      ++snapshot_.gamepad_events;
-      break;
-    default:
-      break;
   }
   return Result(RobloxInputDispatchState::kDispatched, kind);
 }

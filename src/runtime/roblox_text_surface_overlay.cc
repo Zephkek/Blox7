@@ -507,11 +507,6 @@ void RobloxTextSurfaceOverlay::ApplyUpdate(
   g_overlay_may_present.store(drawable, std::memory_order_release);
 }
 
-std::uint64_t RobloxTextSurfaceOverlay::revision() {
-  std::lock_guard<std::mutex> lock(mutex_);
-  return state_revision_;
-}
-
 bool RobloxTextSurfaceOverlay::QueryFrame(Blox7TextOverlayFrameInfo* frame) {
   if (frame == nullptr) {
     return false;

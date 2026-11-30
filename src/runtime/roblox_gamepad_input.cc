@@ -144,7 +144,6 @@ RobloxInputDispatchResult RobloxInputRouter::HandleGamepadConnectionLocked(
     }
     status = DisconnectGamepadLocked(*found);
     gamepads_.erase(found);
-    snapshot_.detected_gamepads = gamepads_.size();
   }
   if (event.connected) {
     int32_t device_id = 1;
@@ -164,7 +163,6 @@ RobloxInputDispatchResult RobloxInputRouter::HandleGamepadConnectionLocked(
     gamepad.device_id = device_id;
     gamepad.descriptor = event.descriptor;
     gamepads_.push_back(std::move(gamepad));
-    snapshot_.detected_gamepads = gamepads_.size();
     std::fprintf(stderr,
                  "  [gamepad] detected SDL device %lld: %.160s (type=%d); "
                  "ready for input\n",
@@ -225,7 +223,6 @@ Status RobloxInputRouter::ConnectGamepadLocked(ActiveGamepad& gamepad) {
     return status;
   }
   gamepad.connected = true;
-  ++snapshot_.connected_gamepads;
   std::fprintf(stderr, "  [gamepad] connected to Roblox: device=%d type=%d\n",
                gamepad.device_id, RobloxGamepadType(gamepad.descriptor.family));
   return Status::Ok();
@@ -328,9 +325,6 @@ Status RobloxInputRouter::ReleaseGamepadInputsLocked(ActiveGamepad& gamepad) {
         Status status =
             sink_.gamepad.button(sink_.gamepad.context, gamepad.device_id,
                                  MapSdlGamepadButtonToAndroid(button), false);
-        if (status.ok()) {
-          ++snapshot_.gamepad_events;
-        }
         KeepFirstError(std::move(status), &first_error);
       }
     }
@@ -338,9 +332,6 @@ Status RobloxInputRouter::ReleaseGamepadInputsLocked(ActiveGamepad& gamepad) {
     for (const uint8_t axis : {0, 2, 4, 5}) {
       bool dispatched = false;
       Status status = DispatchGamepadAxesLocked(gamepad, axis, &dispatched);
-      if (status.ok() && dispatched) {
-        ++snapshot_.gamepad_events;
-      }
       KeepFirstError(std::move(status), &first_error);
     }
   }
@@ -358,7 +349,6 @@ Status RobloxInputRouter::DisconnectGamepadLocked(ActiveGamepad& gamepad) {
         sink_.gamepad.disconnect(sink_.gamepad.context, gamepad.device_id),
         &first_error);
     gamepad.connected = false;
-    --snapshot_.connected_gamepads;
     std::fprintf(stderr, "  [gamepad] disconnected from Roblox: device=%d\n",
                  gamepad.device_id);
   }
@@ -371,7 +361,6 @@ Status RobloxInputRouter::DisconnectGamepadsLocked() {
     KeepFirstError(DisconnectGamepadLocked(gamepad), &first_error);
   }
   gamepads_.clear();
-  snapshot_.detected_gamepads = 0;
   return first_error;
 }
 

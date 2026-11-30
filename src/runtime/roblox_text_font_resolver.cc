@@ -117,7 +117,6 @@ RobloxTextFontSelection ResolveRobloxTextFont(
     if (IsRegularFile(candidate)) {
       selection.primary_file = candidate.lexically_normal().string();
       selection.size_scale = mapped->size_scale;
-      selection.exact_mapping = true;
       return selection;
     }
   }

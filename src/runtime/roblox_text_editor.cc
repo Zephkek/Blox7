@@ -228,9 +228,9 @@ std::pair<std::size_t, std::size_t> WordAt(
   return {boundaries[begin], boundaries[end]};
 }
 
-RobloxTextEditResult Result(bool handled, bool dispatched, bool ended,
+RobloxTextEditResult Result(bool handled, bool dispatched,
                             Status status = Status::Ok()) {
-  return {handled, dispatched, ended, std::move(status)};
+  return {handled, dispatched, std::move(status)};
 }
 
 void SecureClear(std::string* text) {
@@ -412,10 +412,10 @@ RobloxTextEditResult RobloxTextEditor::HandleTextInput(
     const platform::TextInputEvent& event) {
   std::lock_guard<std::mutex> lock(mutex_);
   if (!snapshot_.focused) {
-    return Result(false, false, false);
+    return Result(false, false);
   }
   if (event.text.empty()) {
-    return Result(true, false, false);
+    return Result(true, false);
   }
   const std::size_t replace_begin =
       composition_active_ ? composition_begin_byte_ : SelectionBeginLocked();
@@ -425,7 +425,7 @@ RobloxTextEditResult RobloxTextEditor::HandleTextInput(
       event.text.size() >
           kMaximumTextBytes - (text_.size() - (replace_end - replace_begin))) {
     return Result(
-        true, false, false,
+        true, false,
         InvalidArgument("committed text is invalid UTF-8 or too large"));
   }
   if (composition_active_) {
@@ -440,7 +440,7 @@ RobloxTextEditResult RobloxTextEditor::HandleTextEditing(
     const platform::TextEditingEvent& event) {
   std::lock_guard<std::mutex> lock(mutex_);
   if (!snapshot_.focused) {
-    return Result(false, false, false);
+    return Result(false, false);
   }
   return ReplaceCompositionLocked(event);
 }
@@ -449,7 +449,7 @@ RobloxTextEditResult RobloxTextEditor::HandleKey(
     const platform::KeyEvent& event) {
   std::lock_guard<std::mutex> lock(mutex_);
   if (!snapshot_.focused) {
-    return Result(false, false, false);
+    return Result(false, false);
   }
 
   const auto scancode = static_cast<SDL_Scancode>(event.scancode);
@@ -470,20 +470,20 @@ RobloxTextEditResult RobloxTextEditor::HandleKey(
   if (!event.pressed && shortcut_bit != 0 &&
       (active_shortcuts_ & shortcut_bit) != 0) {
     active_shortcuts_ &= ~shortcut_bit;
-    return Result(true, false, false);
+    return Result(true, false);
   }
   if (!edit_key) {
-    return Result(false, false, false);
+    return Result(false, false);
   }
   if (!event.pressed) {
-    return Result(true, false, false);
+    return Result(true, false);
   }
   if (shortcut) {
     active_shortcuts_ |= shortcut_bit;
   }
 
   if (composition_active_) {
-    return Result(true, false, false);
+    return Result(true, false);
   }
 
   if (shortcut_bit == kShortcutSelectAll) {
@@ -524,10 +524,10 @@ RobloxTextEditResult RobloxTextEditor::HandleKey(
       return ReplaceLocked(SelectionBeginLocked(), SelectionEndLocked(), "");
     }
     if (scancode == SDL_SCANCODE_BACKSPACE) {
-      return left == cursor_byte_ ? Result(true, false, false)
+      return left == cursor_byte_ ? Result(true, false)
                                   : ReplaceLocked(left, cursor_byte_, "");
     }
-    return right == cursor_byte_ ? Result(true, false, false)
+    return right == cursor_byte_ ? Result(true, false)
                                  : ReplaceLocked(cursor_byte_, right, "");
   }
   if (scancode == SDL_SCANCODE_BACKSPACE) {
@@ -535,7 +535,7 @@ RobloxTextEditResult RobloxTextEditor::HandleKey(
       return ReplaceLocked(SelectionBeginLocked(), SelectionEndLocked(), "");
     }
     if (current == layout.grapheme_boundaries.begin()) {
-      return Result(true, false, false);
+      return Result(true, false);
     }
     return ReplaceLocked(*(current - 1), cursor_byte_, "");
   }
@@ -545,7 +545,7 @@ RobloxTextEditResult RobloxTextEditor::HandleKey(
     }
     if (current == layout.grapheme_boundaries.end() ||
         current + 1 == layout.grapheme_boundaries.end()) {
-      return Result(true, false, false);
+      return Result(true, false);
     }
     return ReplaceLocked(cursor_byte_, *(current + 1), "");
   }
@@ -589,20 +589,20 @@ RobloxTextEditResult RobloxTextEditor::HandlePointerButton(float x, float y,
   std::lock_guard<std::mutex> lock(mutex_);
   if (!snapshot_.focused) {
     pointer_drag_ = false;
-    return Result(false, false, false);
+    return Result(false, false);
   }
   if (!pressed) {
     const bool dragging = pointer_drag_;
     pointer_drag_ = false;
-    return Result(dragging, false, false);
+    return Result(dragging, false);
   }
   std::size_t byte = 0;
   if (!PointerByteLocked(x, y, false, &byte)) {
-    return Result(false, false, false);
+    return Result(false, false);
   }
   pointer_drag_ = true;
   if (composition_active_) {
-    return Result(true, false, false);
+    return Result(true, false);
   }
   if (clicks >= 3 ||
       (clicks == 2 && IsPasswordInputType(session_.text_input_type))) {
@@ -611,7 +611,7 @@ RobloxTextEditResult RobloxTextEditor::HandlePointerButton(float x, float y,
   if (clicks == 2) {
     const Utf8Layout layout = Layout(text_);
     if (!layout.valid) {
-      return Result(true, false, false);
+      return Result(true, false);
     }
     const auto word = WordAt(text_, layout.grapheme_boundaries, byte);
     return SelectRangeLocked(word.first, word.second);
@@ -622,11 +622,11 @@ RobloxTextEditResult RobloxTextEditor::HandlePointerButton(float x, float y,
 RobloxTextEditResult RobloxTextEditor::HandlePointerMotion(float x, float y) {
   std::lock_guard<std::mutex> lock(mutex_);
   if (!snapshot_.focused || !pointer_drag_ || composition_active_) {
-    return Result(false, false, false);
+    return Result(false, false);
   }
   std::size_t byte = 0;
   if (!PointerByteLocked(x, y, true, &byte)) {
-    return Result(false, false, false);
+    return Result(false, false);
   }
   return MoveCursorLocked(byte, true);
 }
@@ -681,7 +681,6 @@ RobloxTextEditResult RobloxTextEditor::ReplaceLocked(
   }
   if (status.ok()) {
     RememberPendingNativeEchoLocked();
-    ++snapshot_.committed_edits;
     PublishDisplayLocked(RobloxTextDisplayEvent::kUpdate);
   } else {
     ++snapshot_.native_errors;
@@ -689,13 +688,13 @@ RobloxTextEditResult RobloxTextEditor::ReplaceLocked(
     ClearLocked();
   }
   const bool ok = status.ok();
-  return Result(true, ok, !ok, std::move(status));
+  return Result(true, ok, std::move(status));
 }
 
 RobloxTextEditResult RobloxTextEditor::ReplaceCompositionLocked(
     const platform::TextEditingEvent& event) {
   if (!composition_active_ && event.text.empty()) {
-    return Result(true, false, false);
+    return Result(true, false);
   }
   const std::size_t begin =
       composition_active_ ? composition_begin_byte_ : SelectionBeginLocked();
@@ -704,7 +703,7 @@ RobloxTextEditResult RobloxTextEditor::ReplaceCompositionLocked(
   if (!Layout(event.text).valid ||
       event.text.size() > kMaximumTextBytes - (text_.size() - (end - begin))) {
     return Result(
-        true, false, false,
+        true, false,
         InvalidArgument("preedit text is invalid UTF-8 or too large"));
   }
 
@@ -753,7 +752,7 @@ RobloxTextEditResult RobloxTextEditor::ReplaceCompositionLocked(
     ClearLocked();
   }
   const bool ok = status.ok();
-  return Result(true, ok, !ok, std::move(status));
+  return Result(true, ok, std::move(status));
 }
 
 RobloxTextEditResult RobloxTextEditor::MoveCursorLocked(
@@ -766,12 +765,12 @@ RobloxTextEditResult RobloxTextEditor::MoveCursorLocked(
   }
   if (cursor_byte_ == previous_cursor &&
       selection_anchor_byte_ == previous_anchor) {
-    return Result(true, false, false);
+    return Result(true, false);
   }
   UpdateSelectionSnapshotLocked();
   if (cursor_byte_ == previous_cursor) {
     PublishDisplayLocked(RobloxTextDisplayEvent::kUpdate);
-    return Result(true, false, false);
+    return Result(true, false);
   }
   Status status = SyncLocked();
   if (!status.ok()) {
@@ -782,7 +781,7 @@ RobloxTextEditResult RobloxTextEditor::MoveCursorLocked(
     PublishDisplayLocked(RobloxTextDisplayEvent::kUpdate);
   }
   const bool ok = status.ok();
-  return Result(true, ok, !ok, std::move(status));
+  return Result(true, ok, std::move(status));
 }
 
 RobloxTextEditResult RobloxTextEditor::SelectAllLocked() {
@@ -797,7 +796,7 @@ RobloxTextEditResult RobloxTextEditor::SelectRangeLocked(
   cursor_byte_ = cursor_byte;
   if (cursor_byte_ == previous_cursor &&
       selection_anchor_byte_ == previous_anchor) {
-    return Result(true, false, false);
+    return Result(true, false);
   }
   UpdateSelectionSnapshotLocked();
   Status status = Status::Ok();
@@ -813,13 +812,13 @@ RobloxTextEditResult RobloxTextEditor::SelectRangeLocked(
     PublishDisplayLocked(RobloxTextDisplayEvent::kUpdate);
   }
   const bool ok = status.ok();
-  return Result(true, cursor_changed && ok, !ok, std::move(status));
+  return Result(true, cursor_changed && ok, std::move(status));
 }
 
 RobloxTextEditResult RobloxTextEditor::CopySelectionLocked(bool cut) {
   if (!HasSelectionLocked() || clipboard_ == nullptr ||
       IsPasswordInputType(session_.text_input_type)) {
-    return Result(true, false, false);
+    return Result(true, false);
   }
   const std::size_t begin = SelectionBeginLocked();
   const std::size_t end = SelectionEndLocked();
@@ -827,14 +826,14 @@ RobloxTextEditResult RobloxTextEditor::CopySelectionLocked(bool cut) {
   const Status clipboard_status = clipboard_->WriteText(selected);
   SecureClear(&selected);
   if (!clipboard_status.ok() || !cut) {
-    return Result(true, false, false);
+    return Result(true, false);
   }
   return ReplaceLocked(begin, end, "");
 }
 
 RobloxTextEditResult RobloxTextEditor::PasteLocked() {
   if (clipboard_ == nullptr) {
-    return Result(true, false, false);
+    return Result(true, false);
   }
   std::string clipboard_text;
   const Status clipboard_status = clipboard_->ReadText(&clipboard_text);
@@ -846,7 +845,7 @@ RobloxTextEditResult RobloxTextEditor::PasteLocked() {
                      Layout(clipboard_text).valid;
   if (!valid) {
     SecureClear(&clipboard_text);
-    return Result(true, false, false);
+    return Result(true, false);
   }
   RobloxTextEditResult result = ReplaceLocked(begin, end, clipboard_text);
   SecureClear(&clipboard_text);
@@ -858,32 +857,29 @@ RobloxTextEditResult RobloxTextEditor::FinishLocked() {
   if (status.ok()) {
     status = sink_.return_pressed(sink_.context, session_.textbox_handle);
   }
-  bool ended = false;
   if (status.ok() && !session_.manual_focus_release) {
     status = PassLocked(true);
     if (status.ok()) {
       ClearLocked();
-      ended = true;
     }
   }
   if (!status.ok()) {
     ++snapshot_.native_errors;
     sink_.release_focus(sink_.context, session_.textbox_handle);
     ClearLocked();
-    ended = true;
   }
   const bool ok = status.ok();
-  return Result(true, ok, ended, std::move(status));
+  return Result(true, ok, std::move(status));
 }
 
 RobloxTextEditResult RobloxTextEditor::ReleaseLocked() {
   Status status = sink_.release_focus(sink_.context, session_.textbox_handle);
   if (!status.ok()) {
     ++snapshot_.native_errors;
-    return Result(true, false, false, std::move(status));
+    return Result(true, false, std::move(status));
   }
   ClearLocked();
-  return Result(true, true, true);
+  return Result(true, true);
 }
 
 Status RobloxTextEditor::SyncLocked() {

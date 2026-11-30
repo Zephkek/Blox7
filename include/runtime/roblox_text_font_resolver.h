@@ -10,7 +10,6 @@ namespace runtime {
 struct RobloxTextFontSelection {
   std::string primary_file;
   float size_scale = 0.795F;
-  bool exact_mapping = false;
 };
 
 RobloxTextFontSelection ResolveRobloxTextFont(

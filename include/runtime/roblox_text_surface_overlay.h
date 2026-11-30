@@ -30,7 +30,6 @@ class RobloxTextSurfaceOverlay final {
 
   bool QueryFrame(Blox7TextOverlayFrameInfo* frame);
   bool CopyFrame(std::uint64_t revision, void* rgba, std::size_t rgba_capacity);
-  std::uint64_t revision();
   bool HitTest(float x, float y, bool clamp, std::size_t* code_points);
 
  private:
