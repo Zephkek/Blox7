@@ -145,12 +145,9 @@ using NativeNoArgFn = void (*)(JNIEnv*, jclass);
 using NativeDirectNoArgFn = void (*)();
 
 NativeNoArgFn g_native_call_messages_from_main_thread = nullptr;
-NativeNoArgFn g_pending_main_thread_start_lua_app_dm = nullptr;
 jclass g_native_gl_class_for_main_thread = nullptr;
 jnivm::VM* g_vm_for_main_thread_pump = nullptr;
 std::atomic<int> g_main_thread_message_pump_ready{0};
-uint64_t g_pending_main_thread_start_lua_due_ms = 0;
-bool g_pending_main_thread_start_lua_started = false;
 NativeSetTaskSchedulerBackgroundModeFn
     g_pending_main_thread_task_scheduler_background_mode = nullptr;
 jclass g_pending_main_thread_task_scheduler_class = nullptr;
@@ -415,10 +412,7 @@ void ApplyRuntimeDefaults() {
   SetEnvDefault("BLOX7_APP_BRIDGE_APP_START", "1");
   SetEnvDefault("BLOX7_APP_BRIDGE_APP_START_THREAD", "0");
   SetEnvDefault("BLOX7_START_LUA_APP_DM", "1");
-  SetEnvDefault("BLOX7_START_LUA_APP_DM_INLINE", "0");
   SetEnvDefault("BLOX7_START_LUA_APP_DM_THREAD", "0");
-  SetEnvDefault("BLOX7_START_LUA_APP_DM_AFTER_START_APP", "1");
-  SetEnvDefault("BLOX7_START_LUA_APP_DM_DELAY_MS", "500");
   SetEnvDefault("BLOX7_APP_BRIDGE_HEADLESS_INIT_PARAMS", "0");
   SetEnvDefault("BLOX7_CALL_REAL_APP_BRIDGE_INIT", "1");
   SetEnvDefault("BLOX7_CALL_REAL_APP_BRIDGE_INIT_THREAD", "0");
@@ -2552,41 +2546,21 @@ std::cerr << "  [engine] nativeAppBridgeV2InitWithParams recovered\n"
     usleep(static_cast<useconds_t>(init_delay_ms) * 1000);
   }
 
-  if (context->run_start_lua_app_dm && context->native_start_lua_app_dm &&
-      !IsEnabled("BLOX7_START_LUA_APP_DM_AFTER_START_APP")) {
-    int delay_ms = GetEnvInt("BLOX7_START_LUA_APP_DM_DELAY_MS", 1500);
-    if (IsEnabled("BLOX7_START_LUA_APP_DM_INLINE")) {
-      if (delay_ms > 0) {
-        std::cout << "  [engine] nativeAppBridgeStartLuaAppDM wait "
-                  << delay_ms << " ms\n"
-                  << std::flush;
-        usleep(static_cast<useconds_t>(delay_ms) * 1000);
-      }
-      env = ensure_env();
-      std::cout << "  [engine] nativeAppBridgeStartLuaAppDM\n"
-                << std::flush;
-      if (sigsetjmp(g_start_lua_app_dm_jmp_buf, 1) == 0) {
-            g_start_lua_app_dm_recovery_in_progress = kStage6RecoveryInline;
-        context->native_start_lua_app_dm(env, native_gl_class);
-        g_start_lua_app_dm_recovery_in_progress = kStage6RecoveryInactive;
-      } else {
-        g_start_lua_app_dm_recovery_in_progress = kStage6RecoveryInactive;
-        std::cerr << "  [engine] nativeAppBridgeStartLuaAppDM recovered\n"
-                  << std::flush;
-      }
-      std::cout << "  [engine] nativeAppBridgeStartLuaAppDM returned\n"
-                << std::flush;
+  if (context->run_start_lua_app_dm && context->native_start_lua_app_dm) {
+    env = ensure_env();
+    std::cout << "  [engine] nativeAppBridgeStartLuaAppDM\n"
+              << std::flush;
+    if (sigsetjmp(g_start_lua_app_dm_jmp_buf, 1) == 0) {
+          g_start_lua_app_dm_recovery_in_progress = kStage6RecoveryInline;
+      context->native_start_lua_app_dm(env, native_gl_class);
+      g_start_lua_app_dm_recovery_in_progress = kStage6RecoveryInactive;
     } else {
-      g_pending_main_thread_start_lua_app_dm =
-          context->native_start_lua_app_dm;
-      g_pending_main_thread_start_lua_due_ms =
-          MonotonicMillis() + static_cast<uint64_t>(delay_ms);
-      g_pending_main_thread_start_lua_started = false;
-      std::cout
-          << "  [engine] delayed nativeAppBridgeStartLuaAppDM scheduled on "
-          << "main thread\n"
-          << std::flush;
+      g_start_lua_app_dm_recovery_in_progress = kStage6RecoveryInactive;
+      std::cerr << "  [engine] nativeAppBridgeStartLuaAppDM recovered\n"
+                << std::flush;
     }
+    std::cout << "  [engine] nativeAppBridgeStartLuaAppDM returned\n"
+              << std::flush;
   }
 
   if (IsEnabled("BLOX7_ASMA_START_TASK_SCHEDULER_FOREGROUND") &&
@@ -2658,31 +2632,6 @@ std::cerr << "  [engine] nativeAppBridgeV2InitWithParams recovered\n"
 	  }
 
 
-  if (IsEnabled("BLOX7_START_LUA_APP_DM_AFTER_START_APP") &&
-      context->run_start_lua_app_dm && context->native_start_lua_app_dm) {
-    int delay_ms = GetEnvInt("BLOX7_START_LUA_APP_DM_DELAY_MS", 0);
-    if (delay_ms > 0) {
-      std::cout << "  [engine] post-StartApp nativeAppBridgeStartLuaAppDM wait "
-                << delay_ms << " ms\n"
-                << std::flush;
-      usleep(static_cast<useconds_t>(delay_ms) * 1000);
-    }
-    env = ensure_env();
-    std::cout << "  [engine] post-StartApp nativeAppBridgeStartLuaAppDM\n"
-              << std::flush;
-    if (sigsetjmp(g_start_lua_app_dm_jmp_buf, 1) == 0) {
-        g_start_lua_app_dm_recovery_in_progress = kStage6RecoveryInline;
-      context->native_start_lua_app_dm(env, native_gl_class);
-      g_start_lua_app_dm_recovery_in_progress = kStage6RecoveryInactive;
-    } else {
-      g_start_lua_app_dm_recovery_in_progress = kStage6RecoveryInactive;
-      std::cerr
-          << "  [engine] post-StartApp nativeAppBridgeStartLuaAppDM recovered\n"
-          << std::flush;
-    }
-    std::cout << "  [engine] post-StartApp nativeAppBridgeStartLuaAppDM returned\n"
-              << std::flush;
-  }
 
   int keepalive_ms = GetEnvInt("BLOX7_KEEPALIVE_MS", 0);
   if (keepalive_ms > 0) {
@@ -4725,23 +4674,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         break;
       }
       RunPendingMainThreadTaskSchedulerForeground();
-      if (g_pending_main_thread_start_lua_app_dm &&
-          !g_pending_main_thread_start_lua_started &&
-          g_vm_for_main_thread_pump &&
-          g_native_gl_class_for_main_thread &&
-          MonotonicMillis() >= g_pending_main_thread_start_lua_due_ms) {
-        g_pending_main_thread_start_lua_started = true;
-        JNIEnv* env = AttachMainThreadJniEnv();
-        if (env == nullptr) {
-          continue;
-        }
-        std::cout << "  [main] delayed nativeAppBridgeStartLuaAppDM\n"
-                  << std::flush;
-        g_pending_main_thread_start_lua_app_dm(
-            env, g_native_gl_class_for_main_thread);
-        std::cout << "  [main] delayed nativeAppBridgeStartLuaAppDM returned\n"
-                  << std::flush;
-      }
       if (experience_composition != nullptr) {
         const blox7::Status platform_event_status =
             experience_composition->DrainPlatformEvents();

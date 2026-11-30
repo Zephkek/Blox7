@@ -115,9 +115,6 @@ bool ApplySupportedLaunchPolicy(bool interactive, std::string* error) {
       {"BLOX7_POST_CLIENT_SETTINGS", "1"},
       {"BLOX7_STEP_POST_CLIENT_SETTINGS", "1"},
       {"BLOX7_FETCH_CLIENT_SETTINGS", "1"},
-      {"BLOX7_START_LUA_APP_DM_AFTER_START_APP", "0"},
-      {"BLOX7_START_LUA_APP_DM_INLINE", "1"},
-      {"BLOX7_START_LUA_APP_DM_DELAY_MS", "0"},
       {"BLOX7_AUTO_EXIT_AFTER_PRESENT_MS", "0"},
   };
   for (const auto& [name, value] : defaults) {
