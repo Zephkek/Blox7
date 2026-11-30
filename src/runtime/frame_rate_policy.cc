@@ -203,6 +203,15 @@ std::optional<int> RobloxFramerateCapFor(const FrameRatePolicy &policy) {
   return std::nullopt;
 }
 
+std::optional<int> ReadRobloxFramerateCap(const std::filesystem::path &app_data) {
+  const std::filesystem::path settings = BasicSettingsFile(app_data);
+  std::string xml;
+  if (settings.empty() || !ReadFile(settings, &xml)) {
+    return std::nullopt;
+  }
+  return FindCap(xml).value;
+}
+
 bool SyncRobloxFramerateCap(const std::filesystem::path &app_data,
                             const std::filesystem::path &loan_file,
                             std::optional<int> cap, std::string *error) {
@@ -275,6 +284,15 @@ bool MergeFrameRateClientSettingsOverrides(const FrameRatePolicy &policy,
   if (!SetCompatibleValue(&overrides,
                           "FFlagGameBasicSettingsFramerateCap5", "True",
                           error)) {
+    return false;
+  }
+  if (policy.cap_above_scheduler &&
+      (!SetCompatibleValue(&overrides,
+                           "FFlagAutomaticDRSUseStricterTickTarget", "False",
+                           error) ||
+       !SetCompatibleValue(&overrides,
+                           "FFlagAutomaticDRSUseStricterTickTargetForUserCap",
+                           "False", error))) {
     return false;
   }
   if (policy.mode == FrameRateLimitMode::kUnmanaged ||

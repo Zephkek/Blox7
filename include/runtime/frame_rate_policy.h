@@ -24,6 +24,7 @@ struct FrameRatePolicy {
   FrameRateLimitMode mode = FrameRateLimitMode::kUnmanaged;
   int fixed_fps = 0;
   bool held_by_roblox_setting = false;
+  bool cap_above_scheduler = false;
 
   bool valid() const { return mode != FrameRateLimitMode::kInvalid; }
 };
@@ -31,6 +32,8 @@ struct FrameRatePolicy {
 FrameRatePolicy ParseFrameRatePolicy(std::string_view value);
 
 std::optional<int> RobloxFramerateCapFor(const FrameRatePolicy &policy);
+
+std::optional<int> ReadRobloxFramerateCap(const std::filesystem::path &app_data);
 
 bool SyncRobloxFramerateCap(const std::filesystem::path &app_data,
                             const std::filesystem::path &loan_file,

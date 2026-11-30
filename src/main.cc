@@ -760,14 +760,23 @@ int main(int argc, char* argv[]) {
     const std::optional<int> roblox_cap =
         blox7::runtime::RobloxFramerateCapFor(frame_rate);
     std::string frame_rate_error;
+    const std::filesystem::path app_data =
+        paths.android_data_root() / "files" / "appData";
     if (blox7::runtime::SyncRobloxFramerateCap(
-            paths.android_data_root() / "files" / "appData",
-            paths.state_root() / "roblox-framerate-cap", roblox_cap,
+            app_data, paths.state_root() / "roblox-framerate-cap", roblox_cap,
             &frame_rate_error)) {
       frame_rate.held_by_roblox_setting = roblox_cap.has_value();
     } else {
       std::cerr << "  [runtime] Roblox frame-rate setting unchanged: "
                 << frame_rate_error << '\n';
+    }
+    frame_rate.cap_above_scheduler =
+        frame_rate.held_by_roblox_setting ||
+        blox7::runtime::ReadRobloxFramerateCap(app_data).value_or(0) >
+            blox7::runtime::kMaximumSupportedRobloxSchedulerFps;
+    if (frame_rate.cap_above_scheduler) {
+      std::cout << "  [runtime] dynamic resolution follows Roblox's frame-time "
+                   "target, not the frame cap\n";
     }
     if (frame_rate.held_by_roblox_setting) {
       std::cout << "  [runtime] frame-rate cap=" << *roblox_cap
