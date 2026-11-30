@@ -165,18 +165,6 @@ struct EngineStartupContext {
   jnivm::RobloxAuthIdentity account_identity;
   const blox7::runtime::SecureRobloxCredential* roblox_credential;
   const std::string* browser_tracker_cookie;
-  bool run_prepare_jni;
-  bool run_set_asset_path;
-  bool run_global_init;
-  bool run_init_client_settings;
-  bool run_post_client_settings;
-  bool run_app_bridge_app_start;
-  bool run_native_settings;
-  bool run_init_with_params;
-  bool run_start_app_with_params;
-  bool run_native_fragment_start;
-  bool run_display_refresh_rate;
-  bool run_start_lua_app_dm;
   NativeGameGlobalInitFn native_global_init;
   NativeInitClientSettingsFn native_init_client_settings;
   NativePostClientSettingsFn native_post_client_settings;
@@ -329,10 +317,6 @@ bool TraceAllEnabled() {
   return IsEnabled("BLOX7_TRACE_ALL") || IsEnabled("BLOX7_FULL_TRACE");
 }
 
-bool VerboseOutputEnabled() {
-  return IsEnabled("BLOX7_VERBOSE") || TraceAllEnabled();
-}
-
 bool LibRobloxConstructorTraceEnabled() {
   return IsEnabled("BLOX7_TRACE_LIBROBLOX_CONSTRUCTORS") ||
          TraceAllEnabled();
@@ -391,15 +375,6 @@ void* OpenRealGlesLibrary() {
   }
   std::cerr << "  [gles] real libGLESv2 not found; using Blox7 GLES shim\n";
   return nullptr;
-}
-
-void ApplyRuntimeDefaults() {
-  // the apk starts the app bridge before v2 init, otherwise sign-in challenges never call back
-  SetEnvDefault("BLOX7_APP_BRIDGE_APP_START", "1");
-  SetEnvDefault("BLOX7_ASMA_START_TASK_SCHEDULER_FOREGROUND", "1");
-  SetEnvDefault("BLOX7_NATIVE_FRAGMENT_START", "1");
-  SetEnvDefault("BLOX7_PASS_CURRENT_DISPLAY_REFRESH_RATE", "1");
-  SetEnvDefault("BLOX7_PASS_SUPPORTED_REFRESH_RATES", "1");
 }
 
 bool ShouldRunStartupStep(const char* step_env, bool default_value) {
@@ -896,14 +871,6 @@ void EngineLogPtr(const char* name, const void* ptr) {
               << std::hex << reinterpret_cast<uintptr_t>(ptr) << std::dec
               << '\n';
   }
-}
-
-void PrintStepDecision(const char* name, bool enabled) {
-  if (!VerboseOutputEnabled()) {
-    return;
-  }
-  std::cout << "  [engine] " << (enabled ? "run  " : "skip ") << name << '\n'
-            << std::flush;
 }
 
 blox7::compat::HostAbiExperimentResult g_host_abi_install_result;
@@ -1887,10 +1854,6 @@ void* EngineStartupThread(void* arg) {
   }
   std::cout << "  [engine] EngineStartupThread entered, context=" << context
             << "\n" << std::flush;
-  std::cout << "  [engine] context flags: prepare=" << context->run_prepare_jni
-            << " setAsset=" << context->run_set_asset_path
-            << " initWithParams=" << context->run_init_with_params << '\n'
-            << std::flush;
 
   EngineLog("thread entered");
   EngineLogPtr("context", context);
@@ -1946,20 +1909,6 @@ void* EngineStartupThread(void* arg) {
   }
   EngineLogPtr("JNIEnv", env);
   EngineLogPtr("JNIEnv.functions", env ? env->functions : nullptr);
-
-  if (!context->run_prepare_jni) {
-    EngineLog("JNI prep disabled");
-    if (attached_to_thread) {
-      EngineLog("DetachCurrentThread");
-      jint detach_result = context->java_vm->DetachCurrentThread();
-      if (detach_result != JNI_OK) {
-        std::cerr << "  [engine] DetachCurrentThread failed: " << detach_result
-                  << '\n' << std::flush;
-      }
-      attached_to_thread = false;
-    }
-    return nullptr;
-  }
 
   EngineLog("FindClass NativeGLInterface");
   jclass native_gl_class =
@@ -2018,106 +1967,91 @@ void* EngineStartupThread(void* arg) {
                                                  account_identity);
   EngineLog("NewStringUTF returned");
 
-  if (context->run_set_asset_path) {
-    env = ensure_env();
-    std::cout << "  [engine] nativeSetAssetPath\n" << std::flush;
-    if (EngineTraceEnabled()) {
-      std::cerr << "  [engine] nativeSetAssetPath env=" << (void*)env
-                << " class=" << (void*)startup_activity_class
-                << " path=" << asset_path_value << '\n'
-                << std::flush;
-    }
-    context->native_set_asset_path(env, startup_activity_class, asset_path);
-    std::cout << "  [engine] nativeSetAssetPath returned\n" << std::flush;
+  env = ensure_env();
+  std::cout << "  [engine] nativeSetAssetPath\n" << std::flush;
+  if (EngineTraceEnabled()) {
+    std::cerr << "  [engine] nativeSetAssetPath env=" << (void*)env
+              << " class=" << (void*)startup_activity_class
+              << " path=" << asset_path_value << '\n'
+              << std::flush;
   }
+  context->native_set_asset_path(env, startup_activity_class, asset_path);
+  std::cout << "  [engine] nativeSetAssetPath returned\n" << std::flush;
 
-  if (context->run_native_settings) {
-    env = ensure_env();
-    std::cout << "  [engine] NativeSettings directories\n" << std::flush;
+  env = ensure_env();
+  std::cout << "  [engine] NativeSettings directories\n" << std::flush;
+  ConfigureNativeSettings(env, native_settings_class, context);
+  ConfigureLocalStorage(env, context);
+  if (context->native_base_url_protocol_init != nullptr) {
+    jclass base_url_protocol_class =
+        env->FindClass("com/roblox/universalapp/linking/JNIBaseUrlProtocol");
+    std::cout << "  [engine] JNIBaseUrlProtocol.init\n" << std::flush;
+    context->native_base_url_protocol_init(env, base_url_protocol_class,
+                                           game_activity);
+    std::cout << "  [engine] JNIBaseUrlProtocol.init returned\n"
+              << std::flush;
+  }
+  std::cout << "  [engine] NativeSettings directories returned\n"
+            << std::flush;
+
+  env = ensure_env();
+  std::cout << "  [engine] nativeGameGlobalInit\n" << std::flush;
+  if (sigsetjmp(g_game_global_init_jmp_buf, 1) == 0) {
+    g_game_global_init_recovery_in_progress = 1;
+    context->native_global_init(env, native_gl_class);
+    g_game_global_init_recovery_in_progress = 0;
+  } else {
+    g_game_global_init_recovery_in_progress = 0;
+    const char msg[] = "  [engine] nativeGameGlobalInit recovered\n";
+    write(2, msg, sizeof(msg) - 1);
+  }
+  const char msg[] = "  [engine] nativeGameGlobalInit returned\n";
+  write(1, msg, sizeof(msg) - 1);
+
+  env = ensure_env();
+  std::cout << "  [engine] nativeUpdateAdapterInit\n" << std::flush;
+  context->native_update_adapter_init(env, native_gl_class);
+  std::cout << "  [engine] nativeUpdateAdapterInit returned\n" << std::flush;
+
+  env = ensure_env();
+  std::cout << "  [engine] nativeInitClientSettings\n" << std::flush;
+  if (sigsetjmp(g_init_client_settings_jmp_buf, 1) == 0) {
+    g_init_client_settings_recovery_in_progress = 1;
+    const jint settings_result = context->native_init_client_settings(
+        env, native_gl_class, client_settings, client_settings_overrides,
+        client_settings_group);
+    g_init_client_settings_recovery_in_progress = 0;
+    std::cout << "  [engine] nativeInitClientSettings returned "
+              << settings_result << " via classic\n"
+              << std::flush;
+    std::cout << "  [engine] reapplying NativeSettings after "
+              << "nativeInitClientSettings\n"
+              << std::flush;
     ConfigureNativeSettings(env, native_settings_class, context);
-    ConfigureLocalStorage(env, context);
-    if (context->native_base_url_protocol_init != nullptr) {
-      jclass base_url_protocol_class =
-          env->FindClass("com/roblox/universalapp/linking/JNIBaseUrlProtocol");
-      std::cout << "  [engine] JNIBaseUrlProtocol.init\n" << std::flush;
-      context->native_base_url_protocol_init(env, base_url_protocol_class,
-                                             game_activity);
-      std::cout << "  [engine] JNIBaseUrlProtocol.init returned\n"
-                << std::flush;
-    }
-    std::cout << "  [engine] NativeSettings directories returned\n"
+  } else {
+    g_init_client_settings_recovery_in_progress = 0;
+    std::cerr << "  [engine] nativeInitClientSettings recovered\n" << std::flush;
+  }
+
+  env = ensure_env();
+  std::cout << "  [engine] nativePostClientSettingsLoadedInitialization3\n"
+            << std::flush;
+  if (sigsetjmp(g_post_client_settings_jmp_buf, 1) == 0) {
+    g_post_client_settings_recovery_in_progress = 1;
+    jobject application_exit_info_list = BuildApplicationExitInfoList(env);
+    context->native_post_client_settings(env, native_gl_class,
+                                         application_exit_info_list);
+    g_post_client_settings_recovery_in_progress = 0;
+  } else {
+    g_post_client_settings_recovery_in_progress = 0;
+    std::cerr << "  [engine] nativePostClientSettingsLoadedInitialization3 recovered\n"
               << std::flush;
   }
+  std::cout
+      << "  [engine] nativePostClientSettingsLoadedInitialization3 returned\n"
+      << std::flush;
 
-  if (context->run_global_init) {
-    env = ensure_env();
-    std::cout << "  [engine] nativeGameGlobalInit\n" << std::flush;
-    if (sigsetjmp(g_game_global_init_jmp_buf, 1) == 0) {
-      g_game_global_init_recovery_in_progress = 1;
-      context->native_global_init(env, native_gl_class);
-      g_game_global_init_recovery_in_progress = 0;
-    } else {
-      g_game_global_init_recovery_in_progress = 0;
-      const char msg[] = "  [engine] nativeGameGlobalInit recovered\n";
-      write(2, msg, sizeof(msg) - 1);
-    }
-    const char msg[] = "  [engine] nativeGameGlobalInit returned\n";
-    write(1, msg, sizeof(msg) - 1);
-  }
-
-  if (context->native_update_adapter_init) {
-    env = ensure_env();
-    std::cout << "  [engine] nativeUpdateAdapterInit\n" << std::flush;
-    context->native_update_adapter_init(env, native_gl_class);
-    std::cout << "  [engine] nativeUpdateAdapterInit returned\n" << std::flush;
-  }
-
-  if (context->run_init_client_settings) {
-    env = ensure_env();
-    std::cout << "  [engine] nativeInitClientSettings\n" << std::flush;
-    if (sigsetjmp(g_init_client_settings_jmp_buf, 1) == 0) {
-      g_init_client_settings_recovery_in_progress = 1;
-      const jint settings_result = context->native_init_client_settings(
-          env, native_gl_class, client_settings, client_settings_overrides,
-          client_settings_group);
-      g_init_client_settings_recovery_in_progress = 0;
-      std::cout << "  [engine] nativeInitClientSettings returned "
-                << settings_result << " via classic\n"
-                << std::flush;
-      if (context->run_native_settings) {
-        std::cout << "  [engine] reapplying NativeSettings after "
-                  << "nativeInitClientSettings\n"
-                  << std::flush;
-        ConfigureNativeSettings(env, native_settings_class, context);
-      }
-    } else {
-      g_init_client_settings_recovery_in_progress = 0;
-      std::cerr << "  [engine] nativeInitClientSettings recovered\n" << std::flush;
-    }
-  }
-
-  if (context->run_post_client_settings) {
-    env = ensure_env();
-    std::cout << "  [engine] nativePostClientSettingsLoadedInitialization3\n"
-              << std::flush;
-    if (sigsetjmp(g_post_client_settings_jmp_buf, 1) == 0) {
-      g_post_client_settings_recovery_in_progress = 1;
-      jobject application_exit_info_list = BuildApplicationExitInfoList(env);
-      context->native_post_client_settings(env, native_gl_class,
-                                           application_exit_info_list);
-      g_post_client_settings_recovery_in_progress = 0;
-    } else {
-      g_post_client_settings_recovery_in_progress = 0;
-      std::cerr << "  [engine] nativePostClientSettingsLoadedInitialization3 recovered\n"
-                << std::flush;
-    }
-    std::cout
-        << "  [engine] nativePostClientSettingsLoadedInitialization3 returned\n"
-        << std::flush;
-  }
-
-  if (context->run_app_bridge_app_start &&
-      context->native_app_bridge_app_start) {
+  if (context->native_app_bridge_app_start) {
     env = ensure_env();
     if (context->native_set_is_first_install) {
       std::cout << "  [engine] NativeAppBridgeInterface.setIsFirstInstall\n"
@@ -2136,32 +2070,29 @@ void* EngineStartupThread(void* arg) {
               << std::flush;
   }
 
-  if (context->run_init_with_params) {
-    env = ensure_env();
-    std::cout << "  [engine] nativeAppBridgeV2InitWithParams\n" << std::flush;
-    jobject init_params = BuildAppBridgeInitParams(env);
-    if (sigsetjmp(g_init_with_params_jmp_buf, 1) == 0) {
-      g_init_with_params_recovery_in_progress = 1;
-      context->native_init_with_params(env, native_gl_class, init_params);
-      g_init_with_params_recovery_in_progress = 0;
-    } else {
-      std::cerr << "  [engine] nativeAppBridgeV2InitWithParams recovered\n"
-                << std::flush;
-      std::cout << "  [engine] app bridge params staged\n" << std::flush;
-    }
-    std::cout << "  [engine] nativeAppBridgeV2InitWithParams returned\n"
+  env = ensure_env();
+  std::cout << "  [engine] nativeAppBridgeV2InitWithParams\n" << std::flush;
+  jobject init_params = BuildAppBridgeInitParams(env);
+  if (sigsetjmp(g_init_with_params_jmp_buf, 1) == 0) {
+    g_init_with_params_recovery_in_progress = 1;
+    context->native_init_with_params(env, native_gl_class, init_params);
+    g_init_with_params_recovery_in_progress = 0;
+  } else {
+    std::cerr << "  [engine] nativeAppBridgeV2InitWithParams recovered\n"
               << std::flush;
-    g_native_gl_class_for_main_thread =
-        static_cast<jclass>(env->NewGlobalRef(native_gl_class));
-    g_main_thread_message_pump_ready.store(1);
-    if (IsEnabled("BLOX7_TRACE_MAIN_THREAD_PUMP")) {
-      std::cerr << "  [engine] nativeCallMessagesFromMainThread pump ready\n"
-                << std::flush;
-    }
+    std::cout << "  [engine] app bridge params staged\n" << std::flush;
+  }
+  std::cout << "  [engine] nativeAppBridgeV2InitWithParams returned\n"
+            << std::flush;
+  g_native_gl_class_for_main_thread =
+      static_cast<jclass>(env->NewGlobalRef(native_gl_class));
+  g_main_thread_message_pump_ready.store(1);
+  if (IsEnabled("BLOX7_TRACE_MAIN_THREAD_PUMP")) {
+    std::cerr << "  [engine] nativeCallMessagesFromMainThread pump ready\n"
+              << std::flush;
   }
 
-  if (context->run_native_fragment_start &&
-      context->native_on_fragment_start) {
+  if (context->native_on_fragment_start) {
     env = ensure_env();
     std::cout << "  [engine] NativeGLInterface.nativeOnFragmentStart\n"
               << std::flush;
@@ -2172,7 +2103,7 @@ void* EngineStartupThread(void* arg) {
 
   const blox7::platform::DisplayRefreshCapabilities display_refresh =
       blox7::window::GetDisplayRefreshCapabilities();
-  if (context->run_display_refresh_rate && display_refresh.valid() &&
+  if (display_refresh.valid() &&
       context->native_pass_current_display_refresh_rate) {
     env = ensure_env();
     std::cout << "  [engine] NativeGLInterface.nativePassCurrentDisplayRefreshRate "
@@ -2185,9 +2116,8 @@ void* EngineStartupThread(void* arg) {
         << std::flush;
   }
 
-  if (context->run_display_refresh_rate && display_refresh.valid() &&
-      context->native_pass_supported_refresh_rates &&
-      IsEnabled("BLOX7_PASS_SUPPORTED_REFRESH_RATES")) {
+  if (display_refresh.valid() &&
+      context->native_pass_supported_refresh_rates) {
     env = ensure_env();
     std::cout << "  [engine] NativeGLInterface.nativePassSupportedRefreshRates"
               << " count=" << display_refresh.supported_hz.size() << '\n'
@@ -2206,25 +2136,22 @@ void* EngineStartupThread(void* arg) {
         << std::flush;
   }
 
-  if (context->run_start_lua_app_dm && context->native_start_lua_app_dm) {
-    env = ensure_env();
-    std::cout << "  [engine] nativeAppBridgeStartLuaAppDM\n"
-              << std::flush;
-    if (sigsetjmp(g_start_lua_app_dm_jmp_buf, 1) == 0) {
-          g_start_lua_app_dm_recovery_in_progress = kStage6RecoveryInline;
-      context->native_start_lua_app_dm(env, native_gl_class);
-      g_start_lua_app_dm_recovery_in_progress = kStage6RecoveryInactive;
-    } else {
-      g_start_lua_app_dm_recovery_in_progress = kStage6RecoveryInactive;
-      std::cerr << "  [engine] nativeAppBridgeStartLuaAppDM recovered\n"
-                << std::flush;
-    }
-    std::cout << "  [engine] nativeAppBridgeStartLuaAppDM returned\n"
+  env = ensure_env();
+  std::cout << "  [engine] nativeAppBridgeStartLuaAppDM\n"
+            << std::flush;
+  if (sigsetjmp(g_start_lua_app_dm_jmp_buf, 1) == 0) {
+    g_start_lua_app_dm_recovery_in_progress = kStage6RecoveryInline;
+    context->native_start_lua_app_dm(env, native_gl_class);
+    g_start_lua_app_dm_recovery_in_progress = kStage6RecoveryInactive;
+  } else {
+    g_start_lua_app_dm_recovery_in_progress = kStage6RecoveryInactive;
+    std::cerr << "  [engine] nativeAppBridgeStartLuaAppDM recovered\n"
               << std::flush;
   }
+  std::cout << "  [engine] nativeAppBridgeStartLuaAppDM returned\n"
+            << std::flush;
 
-  if (IsEnabled("BLOX7_ASMA_START_TASK_SCHEDULER_FOREGROUND") &&
-      context->native_set_task_scheduler_background_mode) {
+  if (context->native_set_task_scheduler_background_mode) {
     env = ensure_env();
     if (!RunTaskSchedulerForegroundOnMainThread(
             context->native_set_task_scheduler_background_mode,
@@ -2235,37 +2162,29 @@ void* EngineStartupThread(void* arg) {
     }
   }
 
-	  if (context->run_start_app_with_params) {
-	    env = ensure_env();
-	    std::cout << "  [engine] nativeAppBridgeV2StartAppWithParams\n"
-	              << std::flush;
-    volatile sig_atomic_t start_app_recovered = 0;
-    if (sigsetjmp(g_start_app_with_params_jmp_buf, 1) == 0) {
-          g_start_app_with_params_recovery_in_progress =
-          kStage6RecoveryInline;
-      context->native_start_app_with_params(env, native_gl_class,
-                                            start_app_params);
-      g_start_app_with_params_recovery_in_progress =
-          kStage6RecoveryInactive;
-    } else {
-      start_app_recovered = 1;
-      g_start_app_with_params_recovery_in_progress =
-          kStage6RecoveryInactive;
-      std::cerr <<
-          "  [engine] nativeAppBridgeV2StartAppWithParams recovered\n"
-                  << std::flush;
-    }
-    std::cout << "  [engine] nativeAppBridgeV2StartAppWithParams returned\n"
+  env = ensure_env();
+  std::cout << "  [engine] nativeAppBridgeV2StartAppWithParams\n"
+            << std::flush;
+  volatile sig_atomic_t start_app_recovered = 0;
+  if (sigsetjmp(g_start_app_with_params_jmp_buf, 1) == 0) {
+    g_start_app_with_params_recovery_in_progress = kStage6RecoveryInline;
+    context->native_start_app_with_params(env, native_gl_class,
+                                          start_app_params);
+    g_start_app_with_params_recovery_in_progress = kStage6RecoveryInactive;
+  } else {
+    start_app_recovered = 1;
+    g_start_app_with_params_recovery_in_progress = kStage6RecoveryInactive;
+    std::cerr << "  [engine] nativeAppBridgeV2StartAppWithParams recovered\n"
               << std::flush;
-	    if (start_app_recovered) {
-	      std::cerr
-	          << "  [engine] startup path cannot continue after start_app recovery\n"
-	          << std::flush;
-	      pthread_exit(nullptr);
-	    }
-	  }
-
-
+  }
+  std::cout << "  [engine] nativeAppBridgeV2StartAppWithParams returned\n"
+            << std::flush;
+  if (start_app_recovered) {
+    std::cerr
+        << "  [engine] startup path cannot continue after start_app recovery\n"
+        << std::flush;
+    pthread_exit(nullptr);
+  }
 
   if (attached_to_thread) {
     EngineLog("DetachCurrentThread");
@@ -2291,7 +2210,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
             << "======================================================\n"
             << std::flush;
 
-  ApplyRuntimeDefaults();
   const blox7::runtime::ProcessEnvironment process_environment;
   const blox7::runtime::RuntimeConfig runtime_config =
       blox7::runtime::RuntimeConfig::FromEnvironment(process_environment);
@@ -3643,50 +3561,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
       return EXIT_FAILURE;
     }
 
-    std::cout << "  [compat] skipped fixed-offset Stage 6 patch set\n"
-              << std::flush;
-    const bool run_set_asset_path = true;
-    const bool run_global_init = true;
-    const bool run_init_client_settings = true;
-    const bool run_post_client_settings = true;
-    const bool run_app_bridge_app_start =
-        IsEnabled("BLOX7_APP_BRIDGE_APP_START") &&
-        native_app_bridge_app_start != nullptr;
-    const bool run_init_with_params = true;
-    const bool run_native_fragment_start =
-        IsEnabled("BLOX7_NATIVE_FRAGMENT_START") &&
-        native_on_fragment_start != nullptr;
-    const bool run_display_refresh_rate =
-        IsEnabled("BLOX7_PASS_CURRENT_DISPLAY_REFRESH_RATE") &&
-        (native_pass_current_display_refresh_rate != nullptr ||
-         native_pass_supported_refresh_rates != nullptr);
-    const bool run_start_app_with_params = true;
-    const bool run_start_lua_app_dm = true;
-    const bool run_native_settings = true;
-    const bool run_prepare_jni = true;
-
-    PrintStepDecision("prepare JNI args", run_prepare_jni);
-    PrintStepDecision("nativeSetAssetPath", run_set_asset_path);
-    PrintStepDecision("nativeGameGlobalInit", run_global_init);
-    PrintStepDecision("nativeInitClientSettings", run_init_client_settings);
-    PrintStepDecision("nativePostClientSettingsLoadedInitialization3",
-                      run_post_client_settings);
-    PrintStepDecision("NativeSettings directories", run_native_settings);
-    PrintStepDecision("nativeAppBridgeV2InitWithParams", run_init_with_params);
-    PrintStepDecision("nativeAppBridgeAppStart", run_app_bridge_app_start);
-    PrintStepDecision("NativeGLInterface.nativeOnFragmentStart",
-                      run_native_fragment_start);
-    PrintStepDecision("NativeGLInterface.nativePassCurrentDisplayRefreshRate",
-                      run_display_refresh_rate);
-    PrintStepDecision("nativeAppBridgeStartLuaAppDM", run_start_lua_app_dm);
-    PrintStepDecision("nativeAppBridgeV2StartAppWithParams",
-                      run_start_app_with_params);
-    std::cout << "  [engine] startup decisions resolved. "
-              << "run_prepare_jni=" << (run_prepare_jni ? 1 : 0) << '\n'
-              << "  run_init_with_params=" << (run_init_with_params ? 1 : 0)
-              << " run_start_app_with_params="
-              << (run_start_app_with_params ? 1 : 0) << '\n' << std::flush;
-
     if (experience_game_symbols != nullptr) {
       blox7::runtime::RobloxExperienceMessageBusSymbols message_bus_symbols;
       message_bus_symbols.get_launch_id =
@@ -3764,18 +3638,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         dependencies.account_identity(),
         &dependencies.roblox_credential(),
         &dependencies.browser_tracker_cookie(),
-        run_prepare_jni,
-        run_set_asset_path,
-        run_global_init,
-        run_init_client_settings,
-        run_post_client_settings,
-        run_app_bridge_app_start,
-        run_native_settings,
-        run_init_with_params,
-        run_start_app_with_params,
-        run_native_fragment_start,
-        run_display_refresh_rate,
-        run_start_lua_app_dm,
         native_global_init,
         native_init_client_settings,
         native_post_client_settings,
