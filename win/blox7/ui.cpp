@@ -2492,7 +2492,10 @@ HWND create_window(Canvas& canvas, const wchar_t* klass, const wchar_t* title, D
   int x = area.left + (area.right - area.left - fw) / 2, y = area.top + (area.bottom - area.top - fh) / 2;
   if (owner) {
     RECT work;
-    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+    MONITORINFO info{};
+    info.cbSize = sizeof info;
+    if (GetMonitorInfoW(MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST), &info)) work = info.rcWork;
+    else SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
     x = std::clamp(x, static_cast<int>(work.left), std::max(static_cast<int>(work.left), static_cast<int>(work.right) - fw));
     y = std::clamp(y, static_cast<int>(work.top), std::max(static_cast<int>(work.top), static_cast<int>(work.bottom) - fh));
   }
