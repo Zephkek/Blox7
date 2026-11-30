@@ -1259,8 +1259,6 @@ std::string ResolveClientSettingsJson() {
       GetEnvString("BLOX7_CLIENT_SETTINGS_JSON", "");
   options.explicit_file =
       GetEnvString("BLOX7_CLIENT_SETTINGS_JSON_FILE", "");
-  options.use_bundled = IsEnabled("BLOX7_USE_BUNDLED_CLIENT_SETTINGS");
-  options.fetch = IsEnabled("BLOX7_FETCH_CLIENT_SETTINGS");
   options.auto_update =
       !IsDisabled("BLOX7_CLIENT_SETTINGS_AUTO_UPDATE");
   options.application =
@@ -1285,11 +1283,6 @@ std::string ResolveClientSettingsJson() {
     case ClientSettingsSource::kExplicitFile:
       std::cout << "  [settings] using explicit client settings file "
                 << options.explicit_file << " bytes=" << result.json.size()
-                << '\n';
-      break;
-    case ClientSettingsSource::kBundledFile:
-      std::cout << "  [settings] using bundled client settings "
-                << options.bundled_file << " bytes=" << result.json.size()
                 << '\n';
       break;
     case ClientSettingsSource::kDownloaded:

@@ -14,7 +14,6 @@ namespace services {
 enum class ClientSettingsSource {
   kExplicitJson,
   kExplicitFile,
-  kBundledFile,
   kDownloaded,
   kCache,
   kEmptyDefaults,
@@ -23,12 +22,9 @@ enum class ClientSettingsSource {
 struct ClientSettingsOptions {
   std::string explicit_json;
   std::filesystem::path explicit_file;
-  std::filesystem::path bundled_file = "rbx_bin/client_settings_android.json";
   std::filesystem::path cache_file;
   std::string application = "GoogleAndroidApp";
   std::string url;
-  bool use_bundled = false;
-  bool fetch = false;
   bool auto_update = true;
 };
 
