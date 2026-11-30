@@ -51,15 +51,7 @@ bool ApplyInstalledResourceDefaults(std::string* error) {
   std::filesystem::path runtime_directory = executable.parent_path();
   const std::filesystem::path library_directory = BLOX7_INSTALL_LIBDIR;
   std::filesystem::path prefix = runtime_directory.parent_path();
-  if (runtime_directory.filename() == "blox7") {
-    for (auto component = library_directory.end();
-         component != library_directory.begin();) {
-      if (prefix.filename() != *--component) {
-        return true;
-      }
-      prefix = prefix.parent_path();
-    }
-  } else if (runtime_directory.filename() == "bin") {
+  if (runtime_directory.filename() == "bin") {
     runtime_directory = prefix / library_directory / "blox7";
   } else {
     return true;
@@ -76,7 +68,6 @@ bool ApplyInstalledResourceDefaults(std::string* error) {
   }
 
   const std::vector<std::pair<const char*, std::filesystem::path>> defaults = {
-      {"BLOX7_PROJECT_ROOT", data_directory},
       {"BLOX7_COMPATIBILITY_MANIFEST",
        metadata_directory / "roblox_compatibility.json"},
       {"BLOX7_UPDATE_COMPATIBILITY_PATH",
@@ -85,8 +76,6 @@ bool ApplyInstalledResourceDefaults(std::string* error) {
        metadata_directory / "roblox_signing_certificates.json"},
       {"BLOX7_UPDATE_DOWNLOAD_SOURCES_PATH",
        metadata_directory / "roblox_download_sources.json"},
-      {"BLOX7_BOOTSTRAP_SOURCES_PATH",
-       metadata_directory / "roblox_bootstrap_sources.json"},
       {"BLOX7_UPDATE_CANARY_BIN", executable},
       {"BLOX7_UPDATE_HELPER", update_helper},
       {"BLOX7_RUNTIME_LIBRARY_DIR", runtime_directory},
@@ -103,12 +92,6 @@ bool ApplyInstalledResourceDefaults(std::string* error) {
 }  // namespace
 
 bool ApplySupportedLaunchPolicy(bool interactive, std::string* error) {
-  const char* packaged_manifest =
-      std::getenv("BLOX7_PACKAGED_COMPATIBILITY_MANIFEST");
-  if (packaged_manifest != nullptr && packaged_manifest[0] != '\0' &&
-      !SetDefault("BLOX7_COMPATIBILITY_MANIFEST", packaged_manifest, error)) {
-    return false;
-  }
   if (!ApplyInstalledResourceDefaults(error)) {
     return false;
   }
@@ -118,7 +101,6 @@ bool ApplySupportedLaunchPolicy(bool interactive, std::string* error) {
 
   const std::vector<std::pair<const char*, std::string>> defaults = {
       {"BLOX7_ALLOW_NO_COOKIE_LUA_APP", "1"},
-      {"BLOX7_VALIDATE_ROBLOX_COOKIE", "0"},
       {"BLOX7_ENGINE_DETACH", "0"},
       {"BLOX7_CALL_REAL_APP_BRIDGE_INIT", "1"},
       {"BLOX7_CALL_REAL_APP_BRIDGE_INIT_THREAD", "0"},
@@ -127,7 +109,6 @@ bool ApplySupportedLaunchPolicy(bool interactive, std::string* error) {
       {"BLOX7_STARTUP_THREAD_TIMEOUT_MS", "120000"},
       {"BLOX7_CALL_REAL_APP_BRIDGE_START", "1"},
       {"BLOX7_STEP_START_APP_WITH_PARAMS", "1"},
-      {"BLOX7_UPDATE_SURFACE_APP_AFTER_START_APP", "1"},
       {"BLOX7_CALL_REAL_APP_BRIDGE_UPDATE_SURFACE", "1"},
       {"BLOX7_START_LUA_APP_DM", "1"},
       {"BLOX7_STEP_START_LUA_APP_DM", "1"},
@@ -138,7 +119,6 @@ bool ApplySupportedLaunchPolicy(bool interactive, std::string* error) {
       {"BLOX7_START_LUA_APP_DM_INLINE", "1"},
       {"BLOX7_START_LUA_APP_DM_DELAY_MS", "0"},
       {"BLOX7_START_GAME_WITH_PARAM", "0"},
-      {"BLOX7_RESUME_GAME_WITH_PLATFORM_PARAMS_AFTER_START_GAME", "0"},
       {"BLOX7_SEND_APP_READY", "0"},
       {"BLOX7_SEND_GAME_LOADED", "0"},
       {"BLOX7_AUTO_EXIT_AFTER_PRESENT_MS", "0"},

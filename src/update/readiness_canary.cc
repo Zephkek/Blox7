@@ -387,7 +387,6 @@ CanaryResult RunReadinessCanary(const CanaryOptions& options) {
                          "BLOX7_ISOLATED_CANARY=1",
                          "BLOX7_ALLOW_NO_COOKIE_LUA_APP=1",
                          "BLOX7_SKIP_FIRST_LAUNCH_LOGIN=1",
-                         "BLOX7_VALIDATE_ROBLOX_COOKIE=0",
                          "BLOX7_IGNORE_WINDOW_CLOSE=1",
                          "BLOX7_DISABLE_SUPPORT_BUNDLE=1",
                          "BLOX7_ENGINE_TRACE=1",
