@@ -30,7 +30,6 @@ bool AllPresent(Functions... functions) {
 void ResolveStartupSymbols(const RobloxSymbolLookup& lookup,
                            RobloxCapabilityRequirements requirements,
                            RobloxStartupSymbols* symbols,
-                           RobloxStartupCapabilityFlags* flags,
                            std::vector<std::string>* missing_symbols) {
   ResolveRequired(lookup, "JNI_OnLoad", &symbols->jni_on_load, missing_symbols);
   ResolveRequired(
@@ -84,20 +83,10 @@ void ResolveStartupSymbols(const RobloxSymbolLookup& lookup,
           lookup,
           "Java_com_roblox_engine_jni_NativeGLInterface_"
           "nativeAppBridgeV2UpdateSurfaceGameWithPlatformParams");
-
-  flags->has_surface_app =
-      symbols->app_bridge_v2_update_surface_app_with_platform_params != nullptr;
-  flags->has_message_pump = symbols->call_messages_from_main_thread != nullptr;
-  flags->has_start_game =
-      symbols->app_bridge_v2_start_game_with_param != nullptr;
-  flags->has_surface_game =
-      symbols->app_bridge_v2_update_surface_game_with_platform_params !=
-      nullptr;
 }
 
 void ResolveInputSymbols(const RobloxSymbolLookup& lookup,
-                         RobloxInputSymbols* symbols,
-                         RobloxInputCapabilityFlags* flags) {
+                         RobloxInputSymbols* symbols) {
   symbols->gamepad_axis_event = ResolveTyped<NativeGamepadAxisEventFn>(
       lookup,
       "Java_com_roblox_engine_jni_NativeInputInterface_"
@@ -248,43 +237,11 @@ void ResolveInputSymbols(const RobloxSymbolLookup& lookup,
       AllPresent(symbols->gamepad_connect_event_with_gamepad_type,
                  symbols->set_gamepad_supported_key_with_gamepad_type,
                  symbols->set_gamepad_supported_motion_with_gamepad_type);
-  if (has_modern_gamepad_api) {
-    flags->gamepad_api = RobloxGamepadApi::kWithGamepadType;
-  } else {
+  if (!has_modern_gamepad_api) {
     symbols->gamepad_connect_event_with_gamepad_type = nullptr;
     symbols->set_gamepad_supported_key_with_gamepad_type = nullptr;
     symbols->set_gamepad_supported_motion_with_gamepad_type = nullptr;
-    flags->gamepad_api = RobloxGamepadApi::kUnsupported;
   }
-
-  flags->has_gamepad_events =
-      has_modern_gamepad_api &&
-      AllPresent(symbols->gamepad_axis_event, symbols->gamepad_button_event,
-                 symbols->gamepad_disconnect_event);
-  flags->has_mouse =
-      AllPresent(symbols->get_main_window_is_mouse_locked_center,
-                 symbols->pass_mouse_button, symbols->pass_mouse_move,
-                 symbols->pass_mouse_pan, symbols->pass_mouse_pinch,
-                 symbols->pass_mouse_wheel);
-  flags->has_touch = symbols->pass_input != nullptr;
-  flags->has_hardware_keyboard = symbols->pass_key_event != nullptr;
-  flags->has_text_input = AllPresent(
-      symbols->sync_textbox_text_and_cursor_position2,
-      symbols->get_text_box_info, symbols->pass_text,
-      symbols->return_pressed_from_on_screen_keyboard, symbols->release_focus);
-  flags->has_gestures = AllPresent(
-      symbols->pass_long_press_gesture, symbols->pass_pan_gesture_multitouch,
-      symbols->pass_pan_gesture_with_velocity, symbols->pass_pinch_gesture,
-      symbols->pass_rotate_gesture, symbols->pass_swipe_gesture,
-      symbols->pass_tap_gesture);
-  flags->has_sensors = AllPresent(
-      symbols->pass_accelerometer_change, symbols->pass_gravity_change,
-      symbols->pass_gyroscope_change, symbols->set_accelerometer_enabled,
-      symbols->set_gyroscope_enabled);
-  flags->has_tv_remote = AllPresent(
-      symbols->set_tv_remote_supported_key, symbols->tv_remote_button_event,
-      symbols->tv_remote_connect_event, symbols->tv_remote_disconnect_event);
-  flags->has_screen_orientation = symbols->update_screen_orientation != nullptr;
 }
 
 }  // namespace
@@ -307,10 +264,8 @@ RobloxCapabilityResolution ResolveRobloxCapabilities(
   }
 
   ResolveStartupSymbols(lookup, requirements, &resolution.capabilities_.startup,
-                        &resolution.capabilities_.startup_flags,
                         &resolution.missing_required_symbols_);
-  ResolveInputSymbols(lookup, &resolution.capabilities_.input,
-                      &resolution.capabilities_.input_flags);
+  ResolveInputSymbols(lookup, &resolution.capabilities_.input);
 
   resolution.status_ =
       resolution.missing_required_symbols_.empty()

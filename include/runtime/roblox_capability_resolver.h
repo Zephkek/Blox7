@@ -66,13 +66,6 @@ struct RobloxStartupSymbols {
       app_bridge_v2_update_surface_game_with_platform_params = nullptr;
 };
 
-struct RobloxStartupCapabilityFlags {
-  bool has_surface_app = false;
-  bool has_message_pump = false;
-  bool has_start_game = false;
-  bool has_surface_game = false;
-};
-
 using NativeGamepadAxisEventFn = void (*)(JNIEnv*, jclass, jint, jint, jfloat,
                                           jfloat, jfloat);
 using NativeGamepadButtonEventFn = void (*)(JNIEnv*, jclass, jint, jint, jint);
@@ -165,32 +158,9 @@ struct RobloxInputSymbols {
   NativeUpdateScreenOrientationFn update_screen_orientation = nullptr;
 };
 
-enum class RobloxGamepadApi {
-  kUnsupported,
-  kWithGamepadType,
-};
-
-struct RobloxInputCapabilityFlags {
-  RobloxGamepadApi gamepad_api = RobloxGamepadApi::kUnsupported;
-  bool has_gamepad_events = false;
-  bool has_mouse = false;
-  bool has_touch = false;
-  bool has_hardware_keyboard = false;
-  bool has_text_input = false;
-  bool has_gestures = false;
-  bool has_sensors = false;
-  bool has_tv_remote = false;
-  bool has_screen_orientation = false;
-
-  bool has_legacy_gamepad_api = false;
-  bool has_ptf_gamepad_api = false;
-};
-
 struct RobloxCapabilities {
   RobloxStartupSymbols startup;
-  RobloxStartupCapabilityFlags startup_flags;
   RobloxInputSymbols input;
-  RobloxInputCapabilityFlags input_flags;
 };
 
 enum class RobloxCapabilityResolutionStatus {
