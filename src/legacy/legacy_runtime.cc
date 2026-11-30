@@ -1626,11 +1626,6 @@ bool LibRobloxConstructorIndexSkipped(size_t index) {
                                    index);
 }
 
-bool LibRobloxConstructorIndexAllowed(size_t index) {
-  return EnvIndexRangeListContains("BLOX7_ALLOW_LIBROBLOX_CTOR_INDEX_RANGES",
-                                   index);
-}
-
 
 static size_t g_current_ctor_index = 0;
 static std::vector<uintptr_t> g_original_ctors;
@@ -1639,39 +1634,10 @@ static size_t g_libroblox_ctor_start_index = 0;
 static size_t g_libroblox_ctor_end_index = 0;
 static size_t g_libroblox_ctor_executed_count = 0;
 static size_t g_libroblox_ctor_skipped_range_count = 0;
-static size_t g_libroblox_ctor_skipped_default_count = 0;
 static size_t g_libroblox_ctor_skipped_index_count = 0;
 static size_t g_libroblox_ctor_skipped_env_count = 0;
 
 
-
-bool LibRobloxConstructorDefaultQuarantineEnabled() {
-  if (g_allow_host_constructor_replay.load(std::memory_order_acquire)) {
-    return false;
-  }
-  if (!IsEnabled("BLOX7_RUN_LIBROBLOX_CTORS")) {
-    return false;
-  }
-  if (IsDisabled("BLOX7_QUARANTINE_LIBROBLOX_UNSAFE_CTORS")) {
-    return false;
-  }
-  const char* policy = std::getenv("BLOX7_LIBROBLOX_CTOR_POLICY");
-  if (policy != nullptr && (std::strcmp(policy, "all") == 0 ||
-                            std::strcmp(policy, "unsafe") == 0)) {
-    return false;
-  }
-  return true;
-}
-
-bool LibRobloxConstructorDefaultQuarantineSkipped(size_t index) {
-  if (!LibRobloxConstructorDefaultQuarantineEnabled()) {
-    return false;
-  }
-  if (index == 0 || LibRobloxConstructorIndexAllowed(index)) {
-    return false;
-  }
-  return true;
-}
 
 size_t GetCtorIndexEnv(const char* name, size_t default_value,
                        size_t max_value) {
@@ -1689,7 +1655,6 @@ void MaybePrintLibRobloxConstructorSummary(size_t idx) {
   std::cout << "  [ctor] Summary: executed="
             << g_libroblox_ctor_executed_count
             << " skipped_by_range=" << g_libroblox_ctor_skipped_range_count
-            << " skipped_by_default=" << g_libroblox_ctor_skipped_default_count
             << " skipped_by_index=" << g_libroblox_ctor_skipped_index_count
             << " skipped_by_env=" << g_libroblox_ctor_skipped_env_count
             << '\n'
@@ -1736,16 +1701,6 @@ extern "C" void Blox7ConstructorWrapper() {
       std::cout << "  [ctor] [" << idx << "] Skipped by typed "
                 << (use_native_mimalloc ? "native Mimalloc" : "host bridge")
                 << " run ranges.\n"
-                << std::flush;
-    }
-    MaybePrintLibRobloxConstructorSummary(idx);
-    return;
-  }
-  if (LibRobloxConstructorDefaultQuarantineSkipped(idx)) {
-    ++g_libroblox_ctor_skipped_default_count;
-    if (trace_constructor) {
-      std::cout << "  [ctor] [" << idx
-                << "] Skipped by default unsafe ctor quarantine.\n"
                 << std::flush;
     }
     MaybePrintLibRobloxConstructorSummary(idx);
@@ -1823,11 +1778,6 @@ extern "C" void blox7_before_soinfo_constructors(const char* realpath,
     return;
   }
 
-  const char* skip_ctors = std::getenv("BLOX7_SKIP_LIBROBLOX_CTORS");
-  const bool force_run_ctors = (skip_ctors != nullptr && std::strcmp(skip_ctors, "0") == 0) ||
-                               IsEnabled("BLOX7_RUN_LIBROBLOX_CTORS");
-  const bool want_light_wrap =
-      IsEnabled("BLOX7_WRAP_LIBROBLOX_CTORS") || force_run_ctors;
   const bool use_native_mimalloc =
       g_host_abi_install_attempted &&
       g_host_abi_install_result.uses_native_mimalloc;
@@ -1857,7 +1807,7 @@ extern "C" void blox7_before_soinfo_constructors(const char* realpath,
       HostAbiExperimentRequested() &&
       host_abi != nullptr && host_abi->init_array_offset != 0 &&
       has_selected_constructor_ranges;
-  if (!(want_light_wrap && have_init_array)) {
+  if (!have_init_array) {
     std::cout << "  [compat] leaving libroblox constructors untouched for "
                  "this Build-ID profile\n"
               << std::flush;
@@ -1867,28 +1817,18 @@ extern "C" void blox7_before_soinfo_constructors(const char* realpath,
   g_current_ctor_index = 0;
   g_libroblox_ctor_executed_count = 0;
   g_libroblox_ctor_skipped_range_count = 0;
-  g_libroblox_ctor_skipped_default_count = 0;
   g_libroblox_ctor_skipped_index_count = 0;
   g_libroblox_ctor_skipped_env_count = 0;
 
-  size_t kCtorCount = 0;
-  uintptr_t init_array_offset = 0;
-  if (have_init_array) {
-    init_array_offset = host_abi->init_array_offset;
-    kCtorCount = host_abi->init_array_count;
-  }
+  size_t kCtorCount = host_abi->init_array_count;
+  uintptr_t init_array_offset = host_abi->init_array_offset;
   const size_t profile_ctor_start =
-      have_init_array
-          ? (use_native_mimalloc
-                 ? host_abi->NativeMimallocConstructorRangeBegin()
-                 : host_abi->ConstructorRangeBegin())
-          : 0;
+      use_native_mimalloc ? host_abi->NativeMimallocConstructorRangeBegin()
+                          : host_abi->ConstructorRangeBegin();
   const size_t profile_ctor_end =
-      have_init_array
-          ? (use_native_mimalloc
-                 ? host_abi->NativeMimallocConstructorRangeEndExclusive()
-                 : host_abi->ConstructorRangeEndExclusive())
-          : kCtorCount;
+      use_native_mimalloc
+          ? host_abi->NativeMimallocConstructorRangeEndExclusive()
+          : host_abi->ConstructorRangeEndExclusive();
   g_libroblox_ctor_start_index = std::max(
       profile_ctor_start,
       GetCtorIndexEnv("BLOX7_LIBROBLOX_CTOR_START_INDEX",
@@ -1943,16 +1883,6 @@ extern "C" void blox7_before_soinfo_constructors(const char* realpath,
                  "host allocator bridges are disabled\n"
               << std::flush;
   }
-  if (LibRobloxConstructorDefaultQuarantineEnabled()) {
-    std::cout
-        << "  [ctor] Default unsafe ctor quarantine enabled: only index 0 "
-           "runs unless BLOX7_ALLOW_LIBROBLOX_CTOR_INDEX_RANGES allows more\n"
-        << std::flush;
-  } else {
-    std::cout << "  [ctor] Default unsafe ctor quarantine disabled\n"
-              << std::flush;
-  }
-
 }
 
 extern "C" bool blox7_should_skip_soinfo_constructors(const char* realpath) {
@@ -1971,40 +1901,9 @@ extern "C" bool blox7_should_skip_soinfo_constructors(const char* realpath) {
     return true;
   }
 
-  const char* skip_constructors = std::getenv("BLOX7_SKIP_LIBROBLOX_CTORS");
-  if (skip_constructors != nullptr) {
-    if (std::strcmp(skip_constructors, "0") == 0) {
-      std::cout << "  [compat] running libroblox static constructors "
-                   "(BLOX7_SKIP_LIBROBLOX_CTORS=0)\n"
-                << std::flush;
-      return false;
-    }
-    std::cout << "  [compat] skipping libroblox static constructors "
-                 "(BLOX7_SKIP_LIBROBLOX_CTORS)\n"
-              << std::flush;
-    return true;
-  }
-
-  const char* run_constructors = std::getenv("BLOX7_RUN_LIBROBLOX_CTORS");
-  if (run_constructors != nullptr && std::strcmp(run_constructors, "0") != 0) {
-    std::cout << "  [compat] running libroblox static constructors "
-                 "(BLOX7_RUN_LIBROBLOX_CTORS)\n"
-              << std::flush;
-    return false;
-  }
-
-  if (typed_replay_allowed) {
-    std::cout
-        << "  [compat] skipping libroblox static constructors for host load "
-           "(set BLOX7_SKIP_LIBROBLOX_CTORS=0 to force native .init_array)\n"
-        << std::flush;
-    return true;
-  }
-
-  std::cout << "  [patch] skipping libroblox static constructors"
-            << " (set BLOX7_RUN_LIBROBLOX_CTORS=1 to enable)\n"
+  std::cout << "  [compat] running libroblox static constructors\n"
             << std::flush;
-  return true;
+  return false;
 }
 
 

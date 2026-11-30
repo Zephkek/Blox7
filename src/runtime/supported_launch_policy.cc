@@ -122,7 +122,6 @@ bool ApplySupportedLaunchPolicy(bool interactive, std::string* error) {
       {"BLOX7_ENGINE_DETACH", "0"},
       {"BLOX7_CALL_REAL_APP_BRIDGE_INIT", "1"},
       {"BLOX7_CALL_REAL_APP_BRIDGE_INIT_THREAD", "0"},
-      {"BLOX7_SKIP_LIBROBLOX_CTORS", "0"},
       {"BLOX7_HOST_JNI_SINGLETON_SEED", "0"},
       {"BLOX7_INIT_CLIENT_SETTINGS", "1"},
       {"BLOX7_HEADLESS", "0"},
