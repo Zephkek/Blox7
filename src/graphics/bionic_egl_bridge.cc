@@ -10,7 +10,6 @@ namespace blox7::graphics {
 namespace {
 
 constexpr const char *kEglExportNames[] = {
-    "eglBindAPI",
     "eglChooseConfig",
     "eglCreateContext",
     "eglCreatePbufferSurface",
@@ -19,14 +18,11 @@ constexpr const char *kEglExportNames[] = {
     "eglDestroySurface",
     "eglGetConfigAttrib",
     "eglGetCurrentContext",
-    "eglGetCurrentDisplay",
-    "eglGetCurrentSurface",
     "eglGetDisplay",
     "eglGetError",
     "eglGetProcAddress",
     "eglInitialize",
     "eglMakeCurrent",
-    "eglQueryString",
     "eglQuerySurface",
     "eglSwapBuffers",
     "eglSwapInterval",

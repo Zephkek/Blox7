@@ -9,7 +9,6 @@
 
 using EGLBoolean = uint32_t;
 using EGLint = int32_t;
-using EGLenum = uint32_t;
 using EGLDisplay = void*;
 using EGLConfig = void*;
 using EGLContext = void*;
@@ -42,12 +41,9 @@ constexpr EGLint kEglRenderableType = 0x3040;
 constexpr EGLint kEglOpenGles2Bit = 0x0004;
 constexpr EGLint kEglWidth = 0x3057;
 constexpr EGLint kEglHeight = 0x3056;
-constexpr EGLenum kEglOpenGlesApi = 0x30a0;
 
 std::atomic<int> g_swap_call_count{0};
 thread_local EGLContext g_current_context = nullptr;
-thread_local EGLSurface g_current_draw_surface = nullptr;
-thread_local EGLSurface g_current_read_surface = nullptr;
 thread_local EGLint g_last_error = kEglSuccess;
 
 bool TraceEnabled() {
@@ -214,15 +210,6 @@ EGLBoolean eglInitialize(EGLDisplay display, EGLint* major, EGLint* minor) {
   return kEglTrue;
 }
 
-EGLBoolean eglBindAPI(EGLenum api) {
-  if (api != kEglOpenGlesApi) {
-    SetError(kEglBadAttribute);
-    return kEglFalse;
-  }
-  SetError(kEglSuccess);
-  return kEglTrue;
-}
-
 EGLBoolean eglChooseConfig(EGLDisplay display, const EGLint*,
                            EGLConfig* configs, EGLint config_size,
                            EGLint* num_config) {
@@ -346,8 +333,6 @@ EGLBoolean eglMakeCurrent(EGLDisplay display, EGLSurface draw,
       return kEglFalse;
     }
     g_current_context = nullptr;
-    g_current_draw_surface = nullptr;
-    g_current_read_surface = nullptr;
     SetError(kEglSuccess);
     return kEglTrue;
   }
@@ -367,22 +352,12 @@ EGLBoolean eglMakeCurrent(EGLDisplay display, EGLSurface draw,
     }
   }
   g_current_context = context;
-  g_current_draw_surface = draw;
-  g_current_read_surface = read;
   SetError(kEglSuccess);
   return kEglTrue;
 }
 
 EGLContext eglGetCurrentContext() {
   return g_current_context;
-}
-
-EGLSurface eglGetCurrentSurface(EGLint readdraw) {
-  return readdraw == 0x3055 ? g_current_read_surface : g_current_draw_surface;
-}
-
-EGLDisplay eglGetCurrentDisplay() {
-  return g_current_context != nullptr ? ActiveDisplay() : nullptr;
 }
 
 EGLBoolean eglSwapBuffers(EGLDisplay display, EGLSurface surface) {
@@ -442,26 +417,6 @@ EGLBoolean eglQuerySurface(EGLDisplay display, EGLSurface surface,
   return kEglTrue;
 }
 
-const char* eglQueryString(EGLDisplay display, EGLint name) {
-  if (!IsActiveDisplay(display)) {
-    SetError(kEglBadDisplay);
-    return nullptr;
-  }
-  SetError(kEglSuccess);
-  switch (name) {
-    case 0x3053:
-      return "1.5 Blox7";
-    case 0x3054:
-      return "Blox7";
-    case 0x3055:
-      return "EGL_KHR_create_context EGL_KHR_surfaceless_context";
-    case 0x308d:
-      return "OpenGL_ES";
-    default:
-      return "";
-  }
-}
-
 EGLBoolean eglDestroyContext(EGLDisplay display, EGLContext context) {
   if (!IsActiveDisplay(display) || context == nullptr ||
       context != ActiveContext()) {
@@ -505,7 +460,6 @@ __eglMustCastFP eglGetProcAddress(const char* procname) {
   }
 #define EGL_PROC(name) \
   if (std::strcmp(procname, #name) == 0) return reinterpret_cast<__eglMustCastFP>(name)
-  EGL_PROC(eglBindAPI);
   EGL_PROC(eglChooseConfig);
   EGL_PROC(eglCreateContext);
   EGL_PROC(eglCreatePbufferSurface);
@@ -514,13 +468,10 @@ __eglMustCastFP eglGetProcAddress(const char* procname) {
   EGL_PROC(eglDestroySurface);
   EGL_PROC(eglGetConfigAttrib);
   EGL_PROC(eglGetCurrentContext);
-  EGL_PROC(eglGetCurrentDisplay);
-  EGL_PROC(eglGetCurrentSurface);
   EGL_PROC(eglGetDisplay);
   EGL_PROC(eglGetError);
   EGL_PROC(eglInitialize);
   EGL_PROC(eglMakeCurrent);
-  EGL_PROC(eglQueryString);
   EGL_PROC(eglQuerySurface);
   EGL_PROC(eglSwapBuffers);
   EGL_PROC(eglSwapInterval);
