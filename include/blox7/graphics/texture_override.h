@@ -36,7 +36,6 @@ class TextureOverrides {
   static TextureOverrides FromEnvironment();
 
   bool enabled() const { return !override_dir_.empty() || !dump_dir_.empty(); }
-  bool dumping() const { return !dump_dir_.empty(); }
 
   std::shared_ptr<const RgbaImage> Lookup(std::uint64_t hash);
   void Dump(std::uint64_t hash, std::uint32_t width, std::uint32_t height,
