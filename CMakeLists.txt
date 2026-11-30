@@ -243,7 +243,6 @@ add_library(blox7_runtime STATIC
   src/runtime/runtime_paths.cc
   src/runtime/session_log.cc
   src/runtime/single_instance_lock.cc
-  src/runtime/startup_state_machine.cc
   src/runtime/supported_launch_policy.cc
   src/runtime/support_bundle.cc
   src/runtime/texture_memory_policy.cc
