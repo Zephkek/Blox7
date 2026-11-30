@@ -106,7 +106,6 @@ volatile uintptr_t g_libroblox_base = 0;
 volatile uintptr_t g_game_activity_native_handle = 0;
 jobject g_saved_game_activity = nullptr;
 extern "C" void* blox7_gameactivity_on_trim_memory_native;
-volatile sig_atomic_t g_jni_onload_soft_timeout = 0;
 thread_local sigjmp_buf g_init_with_params_jmp_buf;
 thread_local volatile sig_atomic_t g_init_with_params_recovery_in_progress = 0;
 thread_local sigjmp_buf g_start_app_with_params_jmp_buf;
@@ -242,36 +241,6 @@ constexpr int kMainThreadTaskSchedulerPending = 1;
 constexpr int kMainThreadTaskSchedulerRunning = 2;
 constexpr int kMainThreadTaskSchedulerComplete = 3;
 constexpr int kMainThreadTaskSchedulerTimedOut = 4;
-
-struct JniOnLoadAsyncContext {
-  JniOnLoadFn fn;
-  jint result = JNI_ERR;
-  jnivm::VM* vm;
-};
-
-void* RunJniOnLoadWorker(void* arg) {
-  auto* context = static_cast<JniOnLoadAsyncContext*>(arg);
-  if (context == nullptr || context->vm == nullptr) {
-    return nullptr;
-  }
-  auto context_class = context->vm->RegisterClass("android/content/Context");
-  auto activity_class =
-      context->vm->RegisterClass("com/roblox/client/RobloxActivity");
-  auto lifecycle_callbacks_class = context->vm->RegisterClass(
-      "com/roblox/universalapp/activitylifecyclecallbacks/"
-      "JNIActivityLifecycleCallbacks");
-  auto settings_class = context->vm->RegisterClass("rbx/JNIRobloxSettings");
-  settings_class->RegisterMethod(
-      "nativeInitClientSettings", "()V",
-      [](JNIEnv*, jobject) {
-        std::cout << "  [JNI callback] nativeInitClientSettings invoked\n";
-      });
-  static_cast<void>(context_class);
-  static_cast<void>(activity_class);
-  static_cast<void>(lifecycle_callbacks_class);
-  context->result = context->fn(context->vm->GetJavaVM(), nullptr);
-  return nullptr;
-}
 
 struct EngineStartupContext {
   jnivm::VM* vm;
@@ -4894,62 +4863,10 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
   }
 
   JavaVM* raw_vm = jni_vm->GetJavaVM();
-  int jni_timeout_ms =
-      GetEnvInt("BLOX7_JNI_ONLOAD_TIMEOUT_MS", 3000);
-  bool soft_timeout_enabled = IsEnabled("BLOX7_JNI_ONLOAD_SOFT_TIMEOUT");
-  bool soft_timeout_forced =
-      IsEnabled("BLOX7_JNI_ONLOAD_SOFT_TIMEOUT_FORCE");
   g_stage6_jni_env =
       reinterpret_cast<uintptr_t>(jni_vm->GetJNIEnv());
-  if (soft_timeout_enabled && !soft_timeout_forced) {
-    std::cerr
-        << "  [jvm] JNI_OnLoad soft timeout disabled in safe mode (set "
-        << "BLOX7_JNI_ONLOAD_SOFT_TIMEOUT_FORCE=1 to enable).\n"
-        << std::flush;
-  }
-  g_jni_onload_soft_timeout = soft_timeout_enabled && soft_timeout_forced;
 
-  jint jni_version = JNI_ERR;
-  if (jni_timeout_ms > 0 && g_jni_onload_soft_timeout != 0) {
-    std::cout << "  [jvm] JNI_OnLoad soft timeout watcher armed: "
-              << jni_timeout_ms << "ms\n"
-              << std::flush;
-    JniOnLoadAsyncContext async_context{jni_onload, JNI_ERR, jni_vm.get()};
-    blox7::runtime::OwnedPthread onload_thread;
-    const int create_result =
-        onload_thread.Start(&RunJniOnLoadWorker, &async_context, 0);
-    if (create_result != 0) {
-      std::cout << "  [jvm] JNI_OnLoad worker thread creation failed: "
-                << create_result << "\n"
-                << std::flush;
-      jni_version = jni_onload(raw_vm, nullptr);
-    } else {
-      const blox7::runtime::OwnedPthreadWaitResult wait_result =
-          onload_thread.WaitFor(jni_timeout_ms, 10);
-      if (wait_result.joined()) {
-        jni_version = async_context.result;
-      } else {
-        std::cerr << "  [jvm] JNI_OnLoad soft timeout exceeded; cancelling "
-                     "without allowing runtime unwind\n"
-                  << std::flush;
-        const int cancel_join_grace_ms = std::clamp(
-            GetEnvInt("BLOX7_JNI_ONLOAD_CANCEL_JOIN_GRACE_MS", 5000), 100,
-            60000);
-        const blox7::runtime::OwnedPthreadCancelResult cancel_result =
-            onload_thread.CancelAndJoinFor(cancel_join_grace_ms, 10);
-        std::cerr << "[FATAL] JNI_OnLoad did not complete before its timeout; "
-                  << "cancel=" << cancel_result.cancel_error << " join="
-                  << blox7::runtime::OwnedPthreadWaitStatusName(
-                         cancel_result.wait.status)
-                  << " error=" << cancel_result.wait.platform_error
-                  << "; terminating without RAII unwind\n"
-                  << std::flush;
-        std::_Exit(EXIT_FAILURE);
-      }
-    }
-  } else {
-    jni_version = jni_onload(raw_vm, nullptr);
-  }
+  const jint jni_version = jni_onload(raw_vm, nullptr);
 
   std::cout << "  JNI_OnLoad returned. Requested JNI version: 0x"
             << std::hex << std::setw(8) << std::setfill('0') << jni_version
