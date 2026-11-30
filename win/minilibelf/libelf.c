@@ -27,7 +27,7 @@ struct Elf {
 static __thread int g_error;
 
 enum { E_NONE, E_NOMEM, E_IO, E_FORMAT, E_RANGE, E_NOT64 };
-enum { IMAGE_BORROWED, IMAGE_MALLOC, IMAGE_VIEW };
+enum { IMAGE_MALLOC, IMAGE_VIEW };
 
 static void* fail(int e) {
   g_error = e;
@@ -104,8 +104,6 @@ Elf* elf_begin(int fd, Elf_Cmd cmd, Elf* ref) {
   return e;
 }
 
-Elf* elf_memory(char* image, size_t size) { return open_image(image, size, IMAGE_BORROWED); }
-
 int elf_end(Elf* e) {
   if (!e) return 0;
   if (e->owns_image == IMAGE_VIEW) munmap(e->image, e->size);
@@ -131,13 +129,6 @@ Elf_Scn* elf_getscn(Elf* e, size_t index) {
   if (!e || !e->ehdr || index >= e->shnum) return fail(E_RANGE);
   return &e->scns[index];
 }
-
-Elf_Scn* elf_nextscn(Elf* e, Elf_Scn* scn) {
-  size_t next = scn ? scn->index + 1 : 1;
-  return e && e->ehdr && next < e->shnum ? &e->scns[next] : NULL;
-}
-
-size_t elf_ndxscn(Elf_Scn* scn) { return scn ? scn->index : SHN_UNDEF; }
 
 GElf_Shdr* gelf_getshdr(Elf_Scn* scn, GElf_Shdr* out) {
   if (!scn) return fail(E_RANGE);
@@ -174,8 +165,6 @@ Elf_Data* elf_getdata(Elf_Scn* scn, Elf_Data* data) {
   }
   return d;
 }
-
-Elf_Data* elf_rawdata(Elf_Scn* scn, Elf_Data* data) { return elf_getdata(scn, data); }
 
 char* elf_strptr(Elf* e, size_t section, size_t offset) {
   if (!e || !e->ehdr || section >= e->shnum) return fail(E_RANGE);
@@ -216,12 +205,6 @@ GElf_Sym* gelf_getsym(Elf_Data* d, int index, GElf_Sym* out) {
   return out;
 }
 
-GElf_Dyn* gelf_getdyn(Elf_Data* d, int index, GElf_Dyn* out) {
-  if (!d || index < 0 || (size_t)(index + 1) * sizeof(Elf64_Dyn) > d->d_size) return fail(E_RANGE);
-  memcpy(out, (const char*)d->d_buf + (size_t)index * sizeof(Elf64_Dyn), sizeof(Elf64_Dyn));
-  return out;
-}
-
 size_t gelf_getnote(Elf_Data* d, size_t offset, GElf_Nhdr* note, size_t* name_offset, size_t* desc_offset) {
   if (!d || offset + sizeof(Elf64_Nhdr) > d->d_size) return 0;
   memcpy(note, (const char*)d->d_buf + offset, sizeof(Elf64_Nhdr));
@@ -232,18 +215,6 @@ size_t gelf_getnote(Elf_Data* d, size_t offset, GElf_Nhdr* note, size_t* name_of
   *name_offset = name;
   *desc_offset = desc;
   return next;
-}
-
-char* elf_rawfile(Elf* e, size_t* size) {
-  if (!e) return NULL;
-  if (size) *size = e->size;
-  return e->image;
-}
-
-int elf_errno(void) {
-  int e = g_error;
-  g_error = 0;
-  return e;
 }
 
 const char* elf_errmsg(int error) {

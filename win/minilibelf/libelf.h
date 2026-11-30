@@ -33,20 +33,14 @@ typedef struct {
 
 unsigned int elf_version(unsigned int version);
 Elf* elf_begin(int fd, Elf_Cmd cmd, Elf* ref);
-Elf* elf_memory(char* image, size_t size);
 int elf_end(Elf* elf);
 Elf_Kind elf_kind(Elf* elf);
 Elf_Scn* elf_getscn(Elf* elf, size_t index);
-Elf_Scn* elf_nextscn(Elf* elf, Elf_Scn* scn);
-size_t elf_ndxscn(Elf_Scn* scn);
 Elf_Data* elf_getdata(Elf_Scn* scn, Elf_Data* data);
-Elf_Data* elf_rawdata(Elf_Scn* scn, Elf_Data* data);
 char* elf_strptr(Elf* elf, size_t section, size_t offset);
 int elf_getshdrnum(Elf* elf, size_t* count);
 int elf_getshdrstrndx(Elf* elf, size_t* index);
 int elf_getphdrnum(Elf* elf, size_t* count);
-char* elf_rawfile(Elf* elf, size_t* size);
-int elf_errno(void);
 const char* elf_errmsg(int error);
 
 #ifdef __cplusplus
