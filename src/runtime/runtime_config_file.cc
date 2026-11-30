@@ -733,8 +733,6 @@ bool ExportRuntimeConfigEnvironment(const RuntimeConfig& config,
       SetEnvironmentValue("BLOX7_DEVICE_CLASS",
                           std::string(DeviceClassName(device.device_class)),
                           error) &&
-      SetEnvironmentValue("BLOX7_DEVICE_PLATFORM_NAME",
-                          std::string(device.platform_name), error) &&
       SetEnvironmentValue("BLOX7_DEVICE_NAME",
                           std::string(device.display_name), error) &&
       SetEnvironmentValue("BLOX7_DEVICE_MANUFACTURER",
@@ -749,21 +747,6 @@ bool ExportRuntimeConfigEnvironment(const RuntimeConfig& config,
                           error) &&
       SetEnvironmentValue("BLOX7_DEVICE_SOC_MODEL",
                           std::string(device.soc_model), error) &&
-      SetEnvironmentValue("BLOX7_DEVICE_DISPLAY_WIDTH",
-                          std::to_string(device.display_width), error) &&
-      SetEnvironmentValue("BLOX7_DEVICE_DISPLAY_HEIGHT",
-                          std::to_string(device.display_height), error) &&
-      SetEnvironmentValue("BLOX7_DEVICE_XDPI",
-                          std::to_string(device.xdpi), error) &&
-      SetEnvironmentValue("BLOX7_DEVICE_YDPI",
-                          std::to_string(device.ydpi), error) &&
-      SetEnvironmentValue("BLOX7_DEVICE_WIDTH_DP",
-                          std::to_string(device.width_dp), error) &&
-      SetEnvironmentValue("BLOX7_DEVICE_HEIGHT_DP",
-                          std::to_string(device.height_dp), error) &&
-      SetEnvironmentValue("BLOX7_DEVICE_TOTAL_MEMORY_MB",
-                          std::to_string(device.total_memory_mb), error) &&
-      SetEnvironmentValue("BLOX7_DEVICE_RELEASE", device.release, error) &&
       SetEnvironmentValue("ROBLOX_LIB_PATH",
                           config.roblox_library_path().string(), error) &&
       SetEnvironmentValue("BLOX7_GRAPHICS_BACKEND",
@@ -792,35 +775,11 @@ bool ExportRuntimeConfigEnvironment(const RuntimeConfig& config,
                           FrameRateValue(config.frame_rate()), error) &&
       SetEnvironmentValue("BLOX7_VSYNC", config.vsync_mode(), error) &&
       SetEnvironmentValue("BLOX7_PRESENT_MODE", config.present_mode(), error) &&
-      SetEnvironmentValue(
-          "BLOX7_MULTITHREADED_RENDERING",
-          config.performance().multithreaded_rendering ? "1" : "0", error) &&
-      SetEnvironmentValue("BLOX7_PHYSICS_WORKER_MODE",
-                          std::string(PhysicsWorkerModeName(
-                              config.performance().physics_worker_mode)),
-                          error) &&
-      SetEnvironmentValue("BLOX7_MEMORY_LIMIT_MB",
-                          std::to_string(config.performance().memory_limit_mb),
-                          error) &&
       SetEnvironmentValue("BLOX7_AUDIO_OUTPUT_DEVICE",
                           config.audio_output_device(), error) &&
       SetEnvironmentValue("BLOX7_AUDIO_INPUT_DEVICE",
                           config.audio_input_device(), error);
   if (!base_exported) {
-    return false;
-  }
-  if (!SetEnvironmentValue("BLOX7_FLEASION_ENABLED",
-                           config.fleasion_enabled() ? "1" : "0", error) ||
-      !SetEnvironmentValue("BLOX7_FLEASION_PROXY_MODE",
-                           config.fleasion_proxy_mode(), error) ||
-      !SetEnvironmentValue("BLOX7_FLEASION_PROXY_PORT",
-                           std::to_string(config.fleasion_proxy_port()), error))
-    return false;
-  if (config.fleasion_ca_certificate()) {
-    if (!SetEnvironmentValue("BLOX7_FLEASION_CA_CERTIFICATE",
-                             config.fleasion_ca_certificate()->string(), error))
-      return false;
-  } else if (!UnsetEnvironmentValue("BLOX7_FLEASION_CA_CERTIFICATE", error)) {
     return false;
   }
   if (config.ca_bundle().has_value()) {
