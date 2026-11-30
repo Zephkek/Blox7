@@ -1131,28 +1131,12 @@ blox7::runtime::RuntimePaths CurrentRuntimePaths() {
   return blox7::runtime::RuntimePaths::FromEnvironment(environment);
 }
 
-std::string SoberDataRoot() {
-  return CurrentRuntimePaths().sober_data_root().string();
-}
-
-std::string SoberCacheRoot() {
-  return CurrentRuntimePaths().sober_cache_root().string();
-}
-
 std::string Blox7CacheRoot() {
   return CurrentRuntimePaths().cache_root().string();
 }
 
 std::string Blox7ConfigRoot() {
   return CurrentRuntimePaths().config_root().string();
-}
-
-std::string DefaultSoberAwarePath(const char* sober_path,
-                                  const char* fallback_path) {
-  return CurrentRuntimePaths()
-      .DefaultSoberAwarePath(sober_path ? sober_path : "",
-                             fallback_path ? fallback_path : "")
-      .string();
 }
 
 std::string DefaultAssetPath() {
@@ -2764,34 +2748,20 @@ void ConfigureNativeSettings(JNIEnv* env, jclass settings_class,
     return;
   }
 
-  const std::string sober_data_root = SoberDataRoot();
-  const std::string sober_cache_root = SoberCacheRoot();
   std::string data_dir = GetEnvStringDefaultPath(
-      "BLOX7_ANDROID_DATA_DIR",
-      DefaultSoberAwarePath(sober_data_root.c_str(),
-                            "/data/user/0/com.roblox.client"));
+      "BLOX7_ANDROID_DATA_DIR", "/data/user/0/com.roblox.client");
   std::string files_dir = GetEnvStringDefaultPath(
-      "BLOX7_ANDROID_FILES_DIR",
-      DefaultSoberAwarePath((sober_data_root + "/files").c_str(),
-                            "/data/user/0/com.roblox.client/files"));
+      "BLOX7_ANDROID_FILES_DIR", "/data/user/0/com.roblox.client/files");
   std::string settings_cache_dir = GetEnvStringDefaultPath(
-      "BLOX7_ANDROID_SETTINGS_CACHE_DIR",
-      DefaultSoberAwarePath(sober_cache_root.c_str(),
-                            "/data/user/0/com.roblox.client"));
+      "BLOX7_ANDROID_SETTINGS_CACHE_DIR", "/data/user/0/com.roblox.client");
   std::string cache_dir = GetEnvStringDefaultPath(
-      "BLOX7_ANDROID_CACHE_DIR",
-      DefaultSoberAwarePath((sober_cache_root + "/cache").c_str(),
-                            "/data/user/0/com.roblox.client/cache"));
+      "BLOX7_ANDROID_CACHE_DIR", "/data/user/0/com.roblox.client/cache");
   std::string external_base = GetEnvStringDefaultPath(
       "BLOX7_ANDROID_EXTERNAL_BASE_DIR",
-      DefaultSoberAwarePath((sober_data_root + "/sdcard/Android/data/"
-                             "com.roblox.client")
-                                .c_str(),
-                            "/sdcard/Android/data/com.roblox.client"));
+      "/sdcard/Android/data/com.roblox.client");
   std::string external_dir = GetEnvStringDefaultPath(
       "BLOX7_ANDROID_EXTERNAL_DIR",
-      DefaultSoberAwarePath((external_base + "/files").c_str(),
-                            "/sdcard/Android/data/com.roblox.client/files"));
+      "/sdcard/Android/data/com.roblox.client/files");
   std::string preferences_file = GetEnvString("BLOX7_ANDROID_PREFERENCES_FILE",
                                               "prefs");
   std::string default_policy_file = GetEnvString(
@@ -3114,20 +3084,12 @@ void ConfigureLocalStorage(JNIEnv* env, const EngineStartupContext* context) {
   if (!env || !context) {
     return;
   }
-  const std::string sober_data_root = SoberDataRoot();
-  const std::string sober_cache_root = SoberCacheRoot();
   std::string data_dir = GetEnvStringDefaultPath(
-      "BLOX7_ANDROID_DATA_DIR",
-      DefaultSoberAwarePath(sober_data_root.c_str(),
-                            "/data/user/0/com.roblox.client"));
+      "BLOX7_ANDROID_DATA_DIR", "/data/user/0/com.roblox.client");
   std::string files_dir = GetEnvStringDefaultPath(
-      "BLOX7_ANDROID_FILES_DIR",
-      DefaultSoberAwarePath((sober_data_root + "/files").c_str(),
-                            "/data/user/0/com.roblox.client/files"));
+      "BLOX7_ANDROID_FILES_DIR", "/data/user/0/com.roblox.client/files");
   std::string cache_dir = GetEnvStringDefaultPath(
-      "BLOX7_ANDROID_CACHE_DIR",
-      DefaultSoberAwarePath((sober_cache_root + "/cache").c_str(),
-                            "/data/user/0/com.roblox.client/cache"));
+      "BLOX7_ANDROID_CACHE_DIR", "/data/user/0/com.roblox.client/cache");
   EnsureAndroidDirectory(files_dir + "/appData");
   EnsureAndroidDirectory(files_dir + "/appData/LocalStorage");
   EnsureAndroidDirectory(files_dir + "/appData/OTAPatchBackups");

@@ -70,20 +70,9 @@ bool IsReplaceableFont(const std::filesystem::path& path) {
          name != "robloxemoji.ttf" && name != "twemojimozilla.ttf";
 }
 
-bool IsEnabled(const char* name) {
-  const char* value = std::getenv(name);
-  return value != nullptr && value[0] != '\0' && value[0] != '0';
-}
-
 const char* GetEnvNonEmpty(const char* name) {
   const char* value = std::getenv(name);
   return value != nullptr && value[0] != '\0' ? value : nullptr;
-}
-
-std::string HomePath(const char* suffix) {
-  const char* home = std::getenv("HOME");
-  return std::string(home && home[0] != '\0' ? home : "/root") +
-         (suffix ? suffix : "");
 }
 
 std::string RuntimeRoot() {
@@ -95,9 +84,6 @@ std::string RuntimeRoot() {
 }
 
 std::string DefaultDataRoot() {
-  if (IsEnabled("BLOX7_USE_REAL_SOBER_PATHS")) {
-    return HomePath("/.var/app/org.vinegarhq.Sober/data/sober");
-  }
   return RuntimeRoot() + "/data";
 }
 
