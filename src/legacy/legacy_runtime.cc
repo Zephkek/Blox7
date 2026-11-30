@@ -168,7 +168,6 @@ struct EngineStartupContext {
   jnivm::RobloxAuthIdentity account_identity;
   const blox7::runtime::SecureRobloxCredential* roblox_credential;
   const std::string* browser_tracker_cookie;
-  blox7::runtime::RobloxGameSessionRuntime* game_session_runtime;
   bool run_prepare_jni;
   bool run_set_asset_path;
   bool call_real_set_asset_path;
@@ -421,12 +420,10 @@ void ApplyRuntimeDefaults() {
   SetEnvDefault("BLOX7_START_LUA_APP_DM_AFTER_START_APP", "1");
   SetEnvDefault("BLOX7_START_LUA_APP_DM_DELAY_MS", "500");
   SetEnvDefault("BLOX7_APP_BRIDGE_HEADLESS_INIT_PARAMS", "0");
-  SetEnvDefault("BLOX7_PLACE_ID", "0");
   SetEnvDefault("BLOX7_CALL_REAL_APP_BRIDGE_INIT", "1");
   SetEnvDefault("BLOX7_CALL_REAL_APP_BRIDGE_INIT_THREAD", "0");
   SetEnvDefault("BLOX7_APP_BRIDGE_INIT_THREAD_TIMEOUT_MS", "1500");
   SetEnvDefault("BLOX7_CALL_REAL_APP_BRIDGE_START", "1");
-  SetEnvDefault("BLOX7_START_GAME_WITH_PARAM", "0");
   SetEnvDefault("BLOX7_SET_APP_BRIDGE_NOTIFICATION_LISTENER", "1");
   SetEnvDefault("BLOX7_CALL_REAL_APP_BRIDGE_START_THREAD", "0");
   SetEnvDefault("BLOX7_ASMA_START_TASK_SCHEDULER_FOREGROUND", "1");
@@ -434,8 +431,6 @@ void ApplyRuntimeDefaults() {
   SetEnvDefault("BLOX7_NATIVE_FRAGMENT_START", "1");
   SetEnvDefault("BLOX7_PASS_CURRENT_DISPLAY_REFRESH_RATE", "1");
   SetEnvDefault("BLOX7_PASS_SUPPORTED_REFRESH_RATES", "1");
-  SetEnvDefault("BLOX7_PASS_ACTIVITY_TO_GAME_SURFACE_PARAMS", "0");
-  SetEnvDefault("BLOX7_SYNC_START_APP_WITH_GAME", "1");
   SetEnvDefault("BLOX7_SEND_APP_READY_THREAD", "0");
   SetEnvDefault("BLOX7_SEND_GAME_LOADED_THREAD", "0");
   SetEnvDefault("BLOX7_CALL_REAL_APP_BRIDGE_UPDATE_SURFACE", "0");
@@ -473,20 +468,6 @@ int GetEnvInt(const char* name, int default_value) {
     return default_value;
   }
   return static_cast<int>(parsed);
-}
-
-
-jlong GetEnvLong(const char* name, jlong default_value) {
-  const char* value = CachedGetenv(name);
-  if (value == nullptr || value[0] == '\0') {
-    return default_value;
-  }
-  char* end = nullptr;
-  long long parsed = std::strtoll(value, &end, 10);
-  if (end == value) {
-    return default_value;
-  }
-  return static_cast<jlong>(parsed);
 }
 
 uint64_t MonotonicMillis() {
@@ -1456,16 +1437,6 @@ void SetStringField(JNIEnv* env, jobject object, const char* name,
                  env->NewStringUTF(value ? value : ""));
 }
 
-void SetJStringField(JNIEnv* env, jobject object, const char* name,
-                    jstring value) {
-  if (!env || !object || !name) {
-    return;
-  }
-  jclass object_class = env->GetObjectClass(object);
-  jfieldID field_id = env->GetFieldID(object_class, name, "Ljava/lang/String;");
-  env->SetObjectField(object, field_id, value);
-}
-
 void SetIntField(JNIEnv* env, jobject object, const char* name, jint value) {
   if (!env || !object || !name) {
     return;
@@ -1841,117 +1812,6 @@ jobject BuildStartAppParams(JNIEnv* env, jstring app_params,
   SetBooleanField(env, params, "isHeadless", headless);
   SetBooleanField(env, params, "isFirstInstall", JNI_FALSE);
   SetBooleanField(env, params, "isLowMemoryDevice", JNI_FALSE);
-  return params;
-}
-
-jobject BuildStartGameParams(JNIEnv* env, jobject platform_params,
-                            jobject device_params, jobject surface,
-                            jobject vr_context, const char* launch_data_env,
-                            const jnivm::RobloxAuthIdentity& identity) {
-  std::cout << "  [engine] BuildStartGameParams begin\n" << std::flush;
-  if (!env) {
-    std::cerr << "  [engine] BuildStartGameParams: env is null\n" << std::flush;
-    return nullptr;
-  }
-  jclass start_game_params_class =
-      env->FindClass("com/roblox/engine/jni/autovalue/StartGameParams");
-  if (!start_game_params_class) {
-    std::cerr << "  [engine] BuildStartGameParams: StartGameParams class not found\n"
-              << std::flush;
-    return nullptr;
-  }
-  const jlong place_id = GetEnvLong("BLOX7_PLACE_ID", 0);
-  const jlong join_target_user_id =
-      GetEnvLong("BLOX7_GAME_JOIN_USER_ID", 0);
-  const jlong conversation_id =
-      GetEnvLong("BLOX7_GAME_CONVERSATION_ID", 0);
-  const jlong referred_by_player_id =
-      GetEnvLong("BLOX7_REFERRED_BY_PLAYER_ID", 0);
-  const jint join_request_type =
-      GetEnvInt("BLOX7_GAME_JOIN_REQUEST_TYPE", -1);
-  const std::string access_code_value =
-      GetEnvString("BLOX7_GAME_ACCESS_CODE", "");
-  const std::string link_code_value =
-      GetEnvString("BLOX7_GAME_LINK_CODE", "");
-  const std::string reserved_server_access_code_value =
-      GetEnvString("BLOX7_GAME_RESERVED_SERVER_ACCESS_CODE", "");
-  const std::string call_id_value = GetEnvString("BLOX7_GAME_CALL_ID", "");
-  const std::string event_id_value = GetEnvString("BLOX7_GAME_EVENT_ID", "");
-  const std::string join_attempt_id_value =
-      GetEnvString("BLOX7_GAME_JOIN_ATTEMPT_ID", "");
-  const std::string join_attempt_origin_value =
-      GetEnvString("BLOX7_GAME_JOIN_ATTEMPT_ORIGIN", "");
-  const std::string iso_context_value =
-      GetEnvString("BLOX7_GAME_ISO_CONTEXT", "");
-  const std::string& username_value = identity.username;
-  const std::string launch_data_value =
-      GetEnvString(launch_data_env != nullptr ? launch_data_env
-                                              : "BLOX7_GAME_PARAMS_JSON",
-                   "");
-  const std::string game_id_value =
-      GetEnvString("BLOX7_GAME_ID", "");
-  const std::string referral_page_value =
-      GetEnvString("BLOX7_REFERRAL_PAGE", "");
-  const std::string game_join_context_value =
-      GetEnvString("BLOX7_GAME_JOIN_CONTEXT", "");
-  if (EngineTraceEnabled()) {
-    std::cout << "  [engine] StartGame params: place_id=" << place_id
-              << " join_target_user_id=" << join_target_user_id
-              << " game_id=" << game_id_value
-              << " join_request_type=" << join_request_type << '\n'
-              << std::flush;
-  }
-
-  const jstring access_code = env->NewStringUTF(access_code_value.c_str());
-  const jstring link_code = env->NewStringUTF(link_code_value.c_str());
-  const jstring reserved_server_access_code =
-      env->NewStringUTF(reserved_server_access_code_value.c_str());
-  const jstring call_id = env->NewStringUTF(call_id_value.c_str());
-  const jstring event_id = env->NewStringUTF(event_id_value.c_str());
-  const jstring join_attempt_id = env->NewStringUTF(join_attempt_id_value.c_str());
-  const jstring join_attempt_origin =
-      env->NewStringUTF(join_attempt_origin_value.c_str());
-  const jstring iso_context = env->NewStringUTF(iso_context_value.c_str());
-  jstring username = env->NewStringUTF(username_value.c_str());
-  jstring launch_data = env->NewStringUTF(launch_data_value.c_str());
-  jstring game_id = env->NewStringUTF(game_id_value.c_str());
-  jstring referral_page = env->NewStringUTF(referral_page_value.c_str());
-  jstring game_join_context = env->NewStringUTF(game_join_context_value.c_str());
-
-  jobject params = NewObject(env, "com/roblox/engine/jni/autovalue/StartGameParams");
-  if (!params) {
-    return nullptr;
-  }
-
-  SetObjectField(env, params, "surface", "Landroid/view/Surface;", surface);
-  SetObjectField(env, params, "platformParams",
-                 "Lcom/roblox/engine/jni/model/PlatformParams;",
-                 platform_params);
-  SetObjectField(env, params, "deviceParams",
-                 "Lcom/roblox/engine/jni/model/DeviceParams;",
-                 nullptr);
-  SetLongField(env, params, "placeId", place_id);
-  SetLongField(env, params, "userId", join_target_user_id);
-  SetJStringField(env, params, "accessCode", access_code);
-  SetJStringField(env, params, "callId", call_id);
-  SetJStringField(env, params, "linkCode", link_code);
-  SetJStringField(env, params, "reservedServerAccessCode",
-                  reserved_server_access_code);
-  SetLongField(env, params, "conversationId", conversation_id);
-  SetIntField(env, params, "joinRequestType", join_request_type);
-  SetJStringField(env, params, "gameId", game_id);
-  SetBooleanField(env, params, "isUnder13", JNI_FALSE);
-  SetJStringField(env, params, "username", username);
-  SetJStringField(env, params, "referralPage", referral_page);
-  SetJStringField(env, params, "launchData", launch_data);
-  SetJStringField(env, params, "gameJoinContext", game_join_context);
-  SetJStringField(env, params, "eventId", event_id);
-  SetJStringField(env, params, "joinAttemptId", join_attempt_id);
-  SetJStringField(env, params, "joinAttemptOrigin", join_attempt_origin);
-  SetJStringField(env, params, "isoContext", iso_context);
-  SetLongField(env, params, "referredByPlayerId", referred_by_player_id);
-  SetObjectField(env, params, "vrContext", "Landroid/app/Activity;", vr_context);
-
   return params;
 }
 
@@ -2432,21 +2292,12 @@ void* EngineStartupThread(void* arg) {
   }
   jobject surface = BuildMockSurface(env);
   jobject game_activity = NewObject(env, "com/roblox/client/startup/MainGameActivity");
-  jobject game_surface_activity =
-      IsEnabled("BLOX7_PASS_ACTIVITY_TO_GAME_SURFACE_PARAMS")
-          ? game_activity
-          : nullptr;
   jobject app_bridge_notification_listener =
       NewObject(env,
                 "com/roblox/engine/jni/OnAppBridgeNotificationListener");
   jobject platform_params = BuildPlatformParams(env, surface, is_headless);
-  jobject device_params = BuildDeviceParams(env);
   const jnivm::RobloxAuthIdentity& account_identity =
       context->account_identity;
-  jobject start_game_params =
-      BuildStartGameParams(env, platform_params, device_params, surface,
-                           game_activity, "BLOX7_GAME_PARAMS_JSON",
-                           account_identity);
   jobject start_app_params = BuildStartAppParams(env, app_params, platform_params,
                                                  surface, is_headless,
                                                  launch_mode, account_identity);
@@ -2759,12 +2610,6 @@ std::cerr << "  [engine] nativeAppBridgeV2InitWithParams recovered\n"
       (HasEnvValue("BLOX7_CALL_REAL_APP_BRIDGE_START")
            ? IsEnabled("BLOX7_CALL_REAL_APP_BRIDGE_START")
            : context->call_real_start_app_with_params);
-  const bool effective_start_game_with_params =
-      IsEnabled("BLOX7_START_GAME_WITH_PARAM") &&
-      context->game_session_runtime != nullptr;
-  const bool force_inline_start_app_with_params =
-      effective_start_game_with_params &&
-      IsEnabled("BLOX7_SYNC_START_APP_WITH_GAME");
   if (context->run_start_app_with_params != effective_run_start_app_with_params ||
       context->call_real_start_app_with_params !=
           effective_call_real_start_app_with_params) {
@@ -2784,11 +2629,6 @@ std::cerr << "  [engine] nativeAppBridgeV2InitWithParams recovered\n"
 	              << std::flush;
     volatile sig_atomic_t start_app_recovered = 0;
     if (effective_call_real_start_app_with_params) {
-      if (force_inline_start_app_with_params) {
-        std::cout << "  [engine] forcing inline StartAppWithParams because "
-                     "StartGameWithParam is enabled\n"
-                  << std::flush;
-      }
       if (sigsetjmp(g_start_app_with_params_jmp_buf, 1) == 0) {
             g_start_app_with_params_recovery_in_progress =
             kStage6RecoveryInline;
@@ -2841,59 +2681,6 @@ std::cerr << "  [engine] nativeAppBridgeV2InitWithParams recovered\n"
           << std::flush;
     }
     std::cout << "  [engine] post-StartApp nativeAppBridgeStartLuaAppDM returned\n"
-              << std::flush;
-  }
-
-  if (context->game_session_runtime != nullptr) {
-    env = ensure_env();
-    blox7::runtime::GameSessionPrincipal principal;
-    principal.kind = context->account_identity.user_id > 0
-                         ? blox7::runtime::GameSessionPrincipalKind::
-                               kAuthenticated
-                         : blox7::runtime::GameSessionPrincipalKind::
-                               kLocalGuest;
-    principal.generation = 1;
-    principal.principal_id = context->account_identity.user_id > 0
-                                 ? std::to_string(
-                                       context->account_identity.user_id)
-                                 : std::string();
-    principal.base_url = "https://www.roblox.com/";
-    std::string launch_parameters =
-        GetEnvString("BLOX7_GAME_PARAMS_JSON", "{}");
-    if (launch_parameters.empty()) {
-      launch_parameters = "{}";
-    }
-    blox7::runtime::GameJoinRequest request{
-        1, GetEnvLong("BLOX7_PLACE_ID", 0), std::move(launch_parameters)};
-    const blox7::window::WindowSurfaceSnapshot window_surface =
-        blox7::window::GetWindowSurfaceSnapshot();
-    if (!window_surface.available) {
-      std::cerr << "  [game-session] initial typed window surface is "
-                   "unavailable\n";
-      return nullptr;
-    }
-    blox7::runtime::GameSurface game_surface{
-        window_surface.generation, window_surface.native_window,
-        window_surface.width, window_surface.height, window_surface.dpi_scale};
-    blox7::runtime::RobloxGameSessionBinding binding{
-        {native_gl_class, surface, platform_params, game_surface_activity,
-         start_game_params},
-        principal,
-        request,
-        game_surface};
-    const blox7::Status status =
-        context->game_session_runtime->InitializeAndStart(
-            binding, std::move(principal), std::move(request), game_surface);
-    if (!status.ok()) {
-      std::cerr << "  [game-session] typed lifecycle startup failed: "
-                << status.message() << '\n'
-                << std::flush;
-      return nullptr;
-    }
-    std::cout << "  [game-session] typed lifecycle startup completed: "
-              << blox7::runtime::GameSessionStateName(
-                     context->game_session_runtime->Snapshot().state)
-              << '\n'
               << std::flush;
   }
 
@@ -4139,16 +3926,10 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
                 << std::flush;
     }
   }
-  std::unique_ptr<blox7::runtime::RobloxGameSessionRuntime>
-      game_session_runtime;
   std::unique_ptr<blox7::runtime::RobloxGameSessionSymbols>
       experience_game_symbols;
   std::shared_ptr<blox7::runtime::RobloxExperienceComposition>
       experience_composition;
-  std::unique_ptr<blox7::runtime::RobloxPermissionsBridge>
-      eager_permissions_bridge;
-  std::unique_ptr<blox7::runtime::RobloxCallProtocolBridge>
-      eager_call_protocol_bridge;
   std::shared_ptr<ExperienceLifecycleTarget> experience_lifecycle_target;
   std::shared_ptr<blox7::runtime::RobloxWindowInputRuntime>
       window_input_runtime;
@@ -4196,30 +3977,11 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         }
         return EXIT_FAILURE;
       }
-      if (IsEnabled("BLOX7_START_GAME_WITH_PARAM")) {
-        blox7::runtime::JniEnvironmentProvider environment{
-            raw_vm, jni_vm.get(), &RestoreGameSessionJniEnvironment};
-        blox7::runtime::RobloxGameSurfaceJniConfig surface_config;
-        surface_config.asset_folder_path = DefaultAssetPath();
-        surface_config.dpi_scale =
-            blox7::window::GetWindowViewportSnapshot().dpi_scale;
-        surface_config.is_touch_device = input_capabilities.touch_enabled;
-        surface_config.is_mouse_device = input_capabilities.mouse_enabled;
-        surface_config.is_keyboard_device =
-            input_capabilities.keyboard_enabled;
-        game_session_runtime =
-            std::make_unique<blox7::runtime::RobloxGameSessionRuntime>(
-                environment, *game_resolution.symbols(),
-                std::move(surface_config));
-        std::cout << "  [game-session] eager typed GAME symbols ready\n"
-                  << std::flush;
-      } else {
-        experience_game_symbols =
-            std::make_unique<blox7::runtime::RobloxGameSessionSymbols>(
-                *game_resolution.symbols());
-        std::cout << "  [experience] dynamic GAME symbols ready\n"
-                  << std::flush;
-      }
+      experience_game_symbols =
+          std::make_unique<blox7::runtime::RobloxGameSessionSymbols>(
+              *game_resolution.symbols());
+      std::cout << "  [experience] dynamic GAME symbols ready\n"
+                << std::flush;
     }
 
     NativeGameGlobalInitFn native_global_init =
@@ -4593,73 +4355,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
               << " run_start_app_with_params="
               << (run_start_app_with_params ? 1 : 0) << '\n' << std::flush;
 
-    if (game_session_runtime != nullptr) {
-      blox7::runtime::JniEnvironmentProvider environment{
-          raw_vm, jni_vm.get(), &RestoreGameSessionJniEnvironment};
-      JNIEnv* env = nullptr;
-      auto status = environment.Acquire(&env);
-      if (!status.ok()) {
-        std::cerr << "[FATAL] GAME protocol JNI environment unavailable\n";
-        return EXIT_FAILURE;
-      }
-      const auto symbols = blox7::runtime::ResolveRobloxPlatformWebSymbols(
-          roblox_handle,
-          reinterpret_cast<blox7::runtime::SubscribeExperienceLaunchRawFn>(
-              linker::ResolveSymbol(roblox_handle,
-                                    "Java_com_roblox_universalapp_messagebus_"
-                                    "MessageBus_doSubscribeRaw")),
-          reinterpret_cast<blox7::runtime::DeleteMessageBusConnectionFn>(
-              linker::ResolveSymbol(roblox_handle,
-                                    "Java_com_roblox_universalapp_messagebus_"
-                                    "Connection_deleteSharedPtr")));
-      jclass bus_class =
-          env->FindClass("com/roblox/universalapp/messagebus/MessageBus");
-      jmethodID singleton =
-          bus_class ? env->GetStaticMethodID(
-                          bus_class, "f",
-                          "()Lcom/roblox/universalapp/messagebus/MessageBus;")
-                    : nullptr;
-      jobject bus = singleton
-                        ? env->CallStaticObjectMethod(bus_class, singleton)
-                        : nullptr;
-      if (bus_class)
-        env->DeleteLocalRef(bus_class);
-      if (!bus || env->ExceptionCheck()) {
-        if (env->ExceptionCheck())
-          env->ExceptionClear();
-        if (bus)
-          env->DeleteLocalRef(bus);
-        std::cerr << "[FATAL] GAME platform MessageBus is unavailable\n";
-        return EXIT_FAILURE;
-      }
-      const blox7::runtime::RobloxMessageBusObjects objects{
-          bus,
-          jni_vm.get(),
-          &CreateExperienceRawCallback,
-          &ClearExperienceRawCallback,
-          &CreateAsyncMessageBusRequestHandler,
-          &ClearAsyncMessageBusRequestHandler};
-      eager_permissions_bridge =
-          std::make_unique<blox7::runtime::RobloxPermissionsBridge>(
-              environment, symbols.permissions, objects,
-              runtime_config.microphone_enabled());
-      eager_call_protocol_bridge =
-          std::make_unique<blox7::runtime::RobloxCallProtocolBridge>(
-              environment, symbols.permissions, objects);
-      status = eager_permissions_bridge->Initialize();
-      if (status.ok())
-        status = eager_call_protocol_bridge->Initialize();
-      env->DeleteLocalRef(bus);
-      if (!status.ok()) {
-        std::cerr << "[FATAL] GAME platform protocols did not initialize: "
-                  << status.message() << '\n';
-        return EXIT_FAILURE;
-      }
-      std::cout << "  [platform] direct GAME PermissionsProtocol and "
-                   "CallProtocol ready\n"
-                << std::flush;
-    }
-
     if (experience_game_symbols != nullptr) {
       blox7::runtime::RobloxExperienceMessageBusSymbols message_bus_symbols;
       message_bus_symbols.get_launch_id =
@@ -4737,7 +4432,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         dependencies.account_identity(),
         &dependencies.roblox_credential(),
         &dependencies.browser_tracker_cookie(),
-        game_session_runtime.get(),
         run_prepare_jni,
         run_set_asset_path,
         call_real_set_asset_path,
@@ -4788,18 +4482,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         native_pass_supported_refresh_rates,
         native_pass_current_display_refresh_rate,
         native_start_lua_app_dm};
-    if (game_session_runtime != nullptr) {
-      if (!game_present_observer.Register(
-              &blox7::runtime::RobloxGameSessionRuntime::
-                  SuccessfulPresentCallback,
-              game_session_runtime.get())) {
-        std::cerr << "[FATAL] Could not register the GAME host present "
-                     "observer\n";
-        return EXIT_FAILURE;
-      }
-      std::cout << "  [game-session] host present observer registered\n"
-                << std::flush;
-    }
     if (IsEnabled("BLOX7_ENGINE_DETACH")) {
       std::cerr << "[FATAL] Detached startup workers are unsupported because "
                    "their runtime ownership cannot be proven\n";
@@ -4872,12 +4554,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         std::_Exit(EXIT_FAILURE);
       }
     }
-    if (game_session_runtime != nullptr &&
-        !game_session_runtime->startup_status().ok()) {
-      std::cerr << "[FATAL] Typed GAME lifecycle did not start: "
-                << game_session_runtime->startup_status().message() << '\n';
-      return EXIT_FAILURE;
-    }
     if (experience_composition != nullptr &&
         dependencies.account_identity().user_id > 0) {
       const blox7::window::WindowSurfaceSnapshot window_surface =
@@ -4949,14 +4625,8 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
     std::cout << "  [main] entering SDL event loop (close the window to quit)\n"
               << std::flush;
     std::unique_ptr<blox7::window::WindowGameSurfaceBridge> surface_bridge;
-    if (game_session_runtime != nullptr) {
-      surface_bridge =
-          std::make_unique<blox7::window::WindowGameSurfaceBridge>(
-              blox7::window::MakeWindowGameSurfaceEventSource(),
-              blox7::window::MakeWindowGameSurfaceConsumer(
-                  game_session_runtime.get()));
-    } else if (experience_composition != nullptr &&
-               experience_composition->subscribed()) {
+    if (experience_composition != nullptr &&
+        experience_composition->subscribed()) {
       blox7::window::WindowGameSurfaceConsumer experience_consumer{
           experience_composition.get(), &ExperienceSurfaceCreated,
           &ExperienceSurfaceChanged, &ExperienceSurfaceDestroyed};
@@ -5106,14 +4776,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
       input_shutdown_completed = window_input_runtime->Shutdown().ok() &&
                                  input_shutdown_completed;
     }
-    if (eager_call_protocol_bridge != nullptr) {
-      (void)eager_call_protocol_bridge->Shutdown();
-      eager_call_protocol_bridge.reset();
-    }
-    if (eager_permissions_bridge != nullptr) {
-      (void)eager_permissions_bridge->Shutdown();
-      eager_permissions_bridge.reset();
-    }
     bool experience_destroyed_app = false;
     if (experience_composition != nullptr) {
       jni_vm->ClearRobloxExperienceLifecycleCallbacks();
@@ -5133,18 +4795,7 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
                   << experience_shutdown.message() << '\n';
       }
     }
-    if (game_session_runtime != nullptr) {
-      const blox7::runtime::GameSessionUpdateResult shutdown_result =
-          game_session_runtime->Shutdown();
-      lifecycle_shutdown_completed =
-          shutdown_result.ok() &&
-          shutdown_result.state == blox7::runtime::GameSessionState::kStopped;
-      std::cout << "  [main] Roblox lifecycle shutdown: "
-                << blox7::runtime::GameSessionStateName(shutdown_result.state)
-                << " (" << shutdown_result.message << ")\n"
-                << std::flush;
-      game_present_observer.Reset();
-    } else if (!experience_destroyed_app) {
+    if (!experience_destroyed_app) {
       const blox7::runtime::RobloxSymbolLookup lifecycle_lookup(
           &ResolveRobloxCapabilitySymbol, &roblox_handle);
       const blox7::runtime::RobloxAppLifecycleResolution

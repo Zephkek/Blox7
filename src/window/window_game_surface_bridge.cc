@@ -2,7 +2,6 @@
 
 #include <utility>
 
-#include "runtime/roblox_game_session_native_adapter.h"
 #include "window/window.h"
 
 namespace blox7 {
@@ -17,37 +16,11 @@ Status FailedPrecondition(std::string message) {
   return Status::Error(StatusCode::kFailedPrecondition, std::move(message));
 }
 
-runtime::GameSessionUpdateResult RuntimeCreated(void* context,
-                                                uint64_t generation) {
-  return static_cast<runtime::RobloxGameSessionRuntime*>(context)
-      ->SurfaceCreated(generation);
-}
-
-runtime::GameSessionUpdateResult RuntimeChanged(void* context,
-                                                runtime::GameSurface surface) {
-  return static_cast<runtime::RobloxGameSessionRuntime*>(context)
-      ->RebindSurface(surface);
-}
-
-runtime::GameSessionUpdateResult RuntimeDestroyed(void* context,
-                                                  uint64_t generation) {
-  return static_cast<runtime::RobloxGameSessionRuntime*>(context)
-      ->SurfaceDestroyed(generation);
-}
-
 bool PollProductionWindowSurfaceEvent(void*, WindowSurfaceEvent* event) {
   return PollWindowSurfaceEvent(event);
 }
 
 }  // namespace
-
-WindowGameSurfaceConsumer MakeWindowGameSurfaceConsumer(
-    runtime::RobloxGameSessionRuntime* runtime) {
-  if (runtime == nullptr) {
-    return {};
-  }
-  return {runtime, &RuntimeCreated, &RuntimeChanged, &RuntimeDestroyed};
-}
 
 WindowGameSurfaceEventSource MakeWindowGameSurfaceEventSource() {
   return {nullptr, &PollProductionWindowSurfaceEvent};

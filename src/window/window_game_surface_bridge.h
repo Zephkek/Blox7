@@ -9,10 +9,6 @@
 #include "window/window_surface_lifecycle.h"
 
 namespace blox7 {
-namespace runtime {
-class RobloxGameSessionRuntime;
-}  // namespace runtime
-
 namespace window {
 
 using PollWindowGameSurfaceEventFn = bool (*)(
@@ -44,8 +40,6 @@ struct WindowGameSurfaceConsumer {
   }
 };
 
-WindowGameSurfaceConsumer MakeWindowGameSurfaceConsumer(
-    runtime::RobloxGameSessionRuntime* runtime);
 WindowGameSurfaceEventSource MakeWindowGameSurfaceEventSource();
 
 struct WindowGameSurfaceBridgeSnapshot {
