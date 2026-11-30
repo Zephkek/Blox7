@@ -50,7 +50,6 @@
 #include "runtime/runtime_paths.h"
 #include "runtime/session_log.h"
 #include "runtime/single_instance_lock.h"
-#include "runtime/support_bundle.h"
 #include "runtime/supported_launch_policy.h"
 #include "runtime/webview_helper_launcher.h"
 #include "services/auth_service.h"
@@ -280,9 +279,6 @@ int main(int argc, char* argv[]) {
   blox7::runtime::ScrubCommandLineLaunchArguments(&command_line.options,
                                                      argc, argv);
   blox7::runtime::SessionLog session_log;
-  blox7::runtime::FailureSupportBundleGuard support_bundle_guard(
-      environment, paths,
-      command_line.options.mode == blox7::runtime::CommandMode::kRun);
   std::optional<blox7::runtime::SingleInstanceLock> instance_lock;
   ExternalLaunchBrokerScope external_launch_broker;
   blox7::runtime::ExternalLaunchBrokerOptions broker_options;
@@ -305,7 +301,6 @@ int main(int argc, char* argv[]) {
                 broker_options, *external_launch_request);
         if (forward_status.ok()) {
           std::cout << "  [launch] sent website join to running Blox7\n";
-          support_bundle_guard.SetExitCode(EXIT_SUCCESS);
           return EXIT_SUCCESS;
         }
         std::cerr << "[FATAL] Cannot send website join to running Blox7: "
@@ -966,19 +961,14 @@ int main(int argc, char* argv[]) {
               << launch_broker_shutdown_status.message() << '\n';
     runtime_status = EXIT_FAILURE;
   }
-  support_bundle_guard.SetExitCode(runtime_status);
   output_device_bridge.Shutdown();
   fullscreen_bridge.Shutdown();
   memory_limit_watchdog.Stop();
   if (runtime_status == EXIT_SUCCESS &&
       command_line.options.mode == blox7::runtime::CommandMode::kRun) {
-    support_bundle_guard.Disarm();
     std::cout.flush();
     std::cerr.flush();
     std::_Exit(EXIT_SUCCESS);
-  }
-  if (runtime_status == EXIT_SUCCESS) {
-    support_bundle_guard.Disarm();
   }
   return runtime_status;
 }

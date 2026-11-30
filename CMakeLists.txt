@@ -229,7 +229,6 @@ add_library(blox7_runtime STATIC
   src/runtime/session_log.cc
   src/runtime/single_instance_lock.cc
   src/runtime/supported_launch_policy.cc
-  src/runtime/support_bundle.cc
   src/runtime/texture_memory_policy.cc
 )
 add_library(Blox7::Runtime ALIAS blox7_runtime)
