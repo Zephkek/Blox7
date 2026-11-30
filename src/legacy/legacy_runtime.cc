@@ -27,7 +27,6 @@
 #include <sys/mman.h>
 #include <sys/time.h>
 #include <time.h>
-#include <ucontext.h>
 #include <elf.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -107,11 +106,7 @@ volatile uintptr_t g_libroblox_base = 0;
 volatile uintptr_t g_game_activity_native_handle = 0;
 jobject g_saved_game_activity = nullptr;
 extern "C" void* blox7_gameactivity_on_trim_memory_native;
-volatile sig_atomic_t g_jni_onload_in_progress = 0;
-volatile sig_atomic_t g_jni_onload_timings_printed = 0;
 volatile sig_atomic_t g_jni_onload_soft_timeout = 0;
-volatile sig_atomic_t g_jni_onload_jmp_armed = 0;
-thread_local sigjmp_buf g_jni_onload_jmp_buf;
 thread_local sigjmp_buf g_init_with_params_jmp_buf;
 thread_local volatile sig_atomic_t g_init_with_params_recovery_in_progress = 0;
 thread_local sigjmp_buf g_start_app_with_params_jmp_buf;
@@ -162,8 +157,6 @@ thread_local volatile sig_atomic_t
 constexpr sig_atomic_t kStage6RecoveryInactive = 0;
 constexpr sig_atomic_t kStage6RecoveryInline = 1;
 
-void PrintBacktraceNoSig(const char* prefix);
-void PrintContextBacktrace(ucontext_t* ucontext, const char* prefix);
 
 using JniOnLoadFn = jint (*)(JavaVM*, void*);
 using NativeGameGlobalInitFn = void (*)(JNIEnv*, jclass);
@@ -1118,78 +1111,6 @@ void PrintStage(int stage, const char* description) {
 }
 
 
-bool IsUnsafeSoftTimeoutModule(void* rip) {
-  Dl_info dlinfo;
-  if (rip == nullptr || dladdr(rip, &dlinfo) == 0 || dlinfo.dli_fname == nullptr) {
-    return true;
-  }
-  const char* module = dlinfo.dli_fname;
-  return std::strstr(module, "libc.so") != nullptr ||
-         std::strstr(module, "libpthread.so") != nullptr ||
-         std::strstr(module, "ld-linux") != nullptr ||
-         std::strstr(module, "libstdc++") != nullptr ||
-         std::strstr(module, "libgcc_s") != nullptr;
-}
-
-void JniOnLoadTimeoutAlarm(int, siginfo_t* info, void* context) {
-  static_cast<void>(info);
-  auto* uc = static_cast<ucontext_t*>(context);
-#if defined(__x86_64__)
-  auto rip = uc ? static_cast<uintptr_t>(uc->uc_mcontext.gregs[REG_RIP]) : 0;
-  auto rsp = uc ? static_cast<uintptr_t>(uc->uc_mcontext.gregs[REG_RSP]) : 0;
-  auto rbp = uc ? static_cast<uintptr_t>(uc->uc_mcontext.gregs[REG_RBP]) : 0;
-  auto rax = uc ? static_cast<uintptr_t>(uc->uc_mcontext.gregs[REG_RAX]) : 0;
-  const char* regs_format =
-      "  [timeout] RIP=0x%016llx RSP=0x%016llx RBP=0x%016llx "
-      "RAX=0x%016llx\n";
-#elif defined(__aarch64__)
-  auto rip = uc ? static_cast<uintptr_t>(uc->uc_mcontext.pc) : 0;
-  auto rsp = uc ? static_cast<uintptr_t>(uc->uc_mcontext.sp) : 0;
-  auto rbp = uc ? static_cast<uintptr_t>(uc->uc_mcontext.regs[29]) : 0;
-  auto rax = uc ? static_cast<uintptr_t>(uc->uc_mcontext.regs[0]) : 0;
-  const char* regs_format =
-      "  [timeout] PC=0x%016llx SP=0x%016llx FP=0x%016llx "
-      "X0=0x%016llx\n";
-#else
-  uintptr_t rip = 0, rsp = 0, rbp = 0, rax = 0;
-  const char* regs_format =
-      "  [timeout] PC=0x%016llx SP=0x%016llx FP=0x%016llx "
-      "X0=0x%016llx\n";
-#endif
-  char regs_msg[192];
-  int len = std::snprintf(
-      regs_msg, sizeof(regs_msg), regs_format,
-      static_cast<unsigned long long>(rip), static_cast<unsigned long long>(rsp),
-      static_cast<unsigned long long>(rbp), static_cast<unsigned long long>(rax));
-  write(2, regs_msg, static_cast<size_t>(len));
-
-  if (g_jni_onload_in_progress == 0 || g_jni_onload_timings_printed != 0) {
-    return;
-  }
-  g_jni_onload_timings_printed = 1;
-
-  const char prefix[] =
-      "  [timeout] JNI_OnLoad still in progress; stack snapshot:\n";
-  write(2, prefix, sizeof(prefix) - 1);
-  PrintContextBacktrace(uc, "    ");
-  PrintBacktraceNoSig("    ");
-  if (g_jni_onload_soft_timeout != 0 && g_jni_onload_jmp_armed != 0 &&
-      !IsUnsafeSoftTimeoutModule(reinterpret_cast<void*>(rip))) {
-    g_jni_onload_jmp_armed = 0;
-    g_jni_onload_in_progress = 0;
-    siglongjmp(g_jni_onload_jmp_buf, 1);
-    return;
-  }
-  if (g_jni_onload_soft_timeout != 0 && g_jni_onload_jmp_armed != 0) {
-    const char skip_msg[] =
-        "  [timeout] soft timeout skipped for unsafe module; waiting\n";
-    write(2, skip_msg, sizeof(skip_msg) - 1);
-    return;
-  }
-  _exit(124);
-}
-
-
 bool EngineTraceEnabled() {
   return IsEnabled("BLOX7_ENGINE_TRACE");
 }
@@ -1276,14 +1197,6 @@ bool InitializeActiveHostAbiThread() {
     return false;
   }
   return blox7::compat::InitializeHostAbiThread(g_libroblox_base, *profile);
-}
-
-
-void PrintBacktraceNoSig(const char* prefix) { (void)prefix; }
-
-void PrintContextBacktrace(ucontext_t* ucontext, const char* prefix) {
-  (void)ucontext;
-  (void)prefix;
 }
 
 extern "C" int blox7_recover_stack_chk_fail() {
@@ -5035,28 +4948,7 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
       }
     }
   } else {
-    const bool alarm_watchdog = false;
-    if (alarm_watchdog) {
-      g_jni_onload_in_progress = 1;
-      g_jni_onload_timings_printed = 0;
-      std::cout << "  [jvm] JNI_OnLoad timeout watchdog armed: "
-                << jni_timeout_ms << "ms\n"
-                << std::flush;
-      struct sigaction action;
-      action.sa_sigaction = JniOnLoadTimeoutAlarm;
-      action.sa_flags = SA_SIGINFO | SA_RESETHAND;
-      sigemptyset(&action.sa_mask);
-      sigaction(SIGALRM, &action, nullptr);
-      alarm((jni_timeout_ms + 999) / 1000);
-    }
-
     jni_version = jni_onload(raw_vm, nullptr);
-
-    if (alarm_watchdog) {
-      g_jni_onload_in_progress = 0;
-      g_jni_onload_jmp_armed = 0;
-      alarm(0);
-    }
   }
 
   std::cout << "  JNI_OnLoad returned. Requested JNI version: 0x"
