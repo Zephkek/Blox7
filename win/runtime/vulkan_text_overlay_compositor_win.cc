@@ -82,11 +82,7 @@ std::vector<std::uint32_t> ReadSpirv(const std::string& path) {
 std::int64_t FileStamp(const std::string& path) {
   struct stat info {};
   if (path.empty() || stat(path.c_str(), &info) != 0) return 0;
-#ifdef __BIONIC__
   return static_cast<std::int64_t>(info.st_mtim.tv_sec) * 1000000000 + info.st_mtim.tv_nsec + info.st_size;
-#else
-  return static_cast<std::int64_t>(info.st_mtime) * 1000000000 + info.st_size;
-#endif
 }
 
 #define POST_DEVICE_FUNCTIONS(X)                                                                               \
@@ -482,13 +478,11 @@ VulkanTextOverlayCompositor::VulkanTextOverlayCompositor() {
 
 VulkanTextOverlayCompositor::~VulkanTextOverlayCompositor() { delete impl_; }
 
-bool VulkanTextOverlayCompositor::RegisterDevice(VkInstance instance, VkPhysicalDevice physical_device, VkDevice device,
-                                                 std::uint32_t, const char* const*, std::uint32_t,
-                                                 std::uint32_t graphics_queue_family, std::uint32_t,
-                                                 const VkPhysicalDeviceFeatures2*,
+void VulkanTextOverlayCompositor::RegisterDevice(VkInstance instance, VkPhysicalDevice physical_device, VkDevice device,
+                                                 std::uint32_t graphics_queue_family,
                                                  PFN_vkGetInstanceProcAddr get_instance_proc_addr,
                                                  PFN_vkGetDeviceProcAddr get_device_proc_addr) {
-  if (impl_ == nullptr || get_device_proc_addr == nullptr || get_instance_proc_addr == nullptr) return true;
+  if (impl_ == nullptr || get_device_proc_addr == nullptr || get_instance_proc_addr == nullptr) return;
   Device d;
   d.handle = device;
   d.family = graphics_queue_family;
@@ -502,7 +496,7 @@ bool VulkanTextOverlayCompositor::RegisterDevice(VkInstance instance, VkPhysical
       get_instance_proc_addr(instance, "vkGetPhysicalDeviceMemoryProperties"));
   if (!loaded || memory_properties == nullptr) {
     std::fprintf(stderr, "  [post-fx] device functions missing, effects off\n");
-    return true;
+    return;
   }
   memory_properties(physical_device, &d.memory);
 
@@ -538,7 +532,7 @@ bool VulkanTextOverlayCompositor::RegisterDevice(VkInstance instance, VkPhysical
       d.f.vkCreateShaderModule(device, &vertex_info, nullptr, &d.vertex) != VK_SUCCESS) {
     std::fprintf(stderr, "  [post-fx] cannot create the effects pipeline objects, effects off\n");
     Impl::DestroyDevice(d);
-    return true;
+    return;
   }
   if (!impl_->custom.empty() && d.f.vkCreateShaderModule(device, &custom_info, nullptr, &d.fragment) != VK_SUCCESS) {
     std::fprintf(stderr, "  [post-fx] the driver refused the custom shader, using the built-in effects\n");
@@ -547,11 +541,10 @@ bool VulkanTextOverlayCompositor::RegisterDevice(VkInstance instance, VkPhysical
   if (!d.fragment && d.f.vkCreateShaderModule(device, &fragment_info, nullptr, &d.fragment) != VK_SUCCESS) {
     std::fprintf(stderr, "  [post-fx] cannot create the effects pipeline objects, effects off\n");
     Impl::DestroyDevice(d);
-    return true;
+    return;
   }
   std::lock_guard<std::mutex> lock(impl_->mutex);
   impl_->devices[device] = d;
-  return true;
 }
 
 void VulkanTextOverlayCompositor::DestroyDevice(VkDevice device) {
@@ -575,11 +568,10 @@ void VulkanTextOverlayCompositor::DestroyDevice(VkDevice device) {
   impl_->devices.erase(found);
 }
 
-bool VulkanTextOverlayCompositor::RegisterQueue(VkDevice device, VkQueue queue, std::uint32_t queue_family, std::uint32_t) {
-  if (impl_ == nullptr) return false;
+void VulkanTextOverlayCompositor::RegisterQueue(VkDevice device, VkQueue queue, std::uint32_t queue_family) {
+  if (impl_ == nullptr) return;
   std::lock_guard<std::mutex> lock(impl_->mutex);
   impl_->queues[queue] = {device, queue_family};
-  return true;
 }
 
 bool VulkanTextOverlayCompositor::RegisterSwapchain(VkDevice device, VkSwapchainKHR swapchain,
@@ -623,30 +615,6 @@ void VulkanTextOverlayCompositor::DestroySwapchain(VkDevice device, VkSwapchainK
   if (chain == impl_->chains.end() || found == impl_->devices.end()) return;
   Impl::DestroyChain(found->second, chain->second);
   impl_->chains.erase(chain);
-}
-
-VkResult VulkanTextOverlayCompositor::QueueSubmit(VkQueue queue, std::uint32_t submit_count, const VkSubmitInfo* submits,
-                                                  VkFence fence, PFN_vkQueueSubmit fallback) {
-  return fallback ? fallback(queue, submit_count, submits, fence) : VK_ERROR_INITIALIZATION_FAILED;
-}
-
-VkResult VulkanTextOverlayCompositor::QueueSubmit2(VkQueue queue, std::uint32_t submit_count, const VkSubmitInfo2* submits,
-                                                   VkFence fence, PFN_vkQueueSubmit2 fallback) {
-  return fallback ? fallback(queue, submit_count, submits, fence) : VK_ERROR_INITIALIZATION_FAILED;
-}
-
-VkResult VulkanTextOverlayCompositor::QueueBindSparse(VkQueue queue, std::uint32_t bind_info_count,
-                                                      const VkBindSparseInfo* bind_info, VkFence fence,
-                                                      PFN_vkQueueBindSparse fallback) {
-  return fallback ? fallback(queue, bind_info_count, bind_info, fence) : VK_ERROR_INITIALIZATION_FAILED;
-}
-
-VkResult VulkanTextOverlayCompositor::QueueWaitIdle(VkQueue queue, PFN_vkQueueWaitIdle fallback) {
-  return fallback ? fallback(queue) : VK_ERROR_INITIALIZATION_FAILED;
-}
-
-VkResult VulkanTextOverlayCompositor::DeviceWaitIdle(VkDevice device, PFN_vkDeviceWaitIdle fallback) {
-  return fallback ? fallback(device) : VK_ERROR_INITIALIZATION_FAILED;
 }
 
 VkResult VulkanTextOverlayCompositor::QueuePresent(VkQueue queue, const VkPresentInfoKHR* present_info,

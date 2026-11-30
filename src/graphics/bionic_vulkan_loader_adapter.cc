@@ -1299,63 +1299,6 @@ const VkBaseInStructure* FindFeature(const void* chain, VkStructureType type) {
   return nullptr;
 }
 
-struct EnabledDeviceFeatures {
-  VkPhysicalDeviceFeatures2 root{};
-  VkPhysicalDeviceVulkan11Features vulkan11{};
-  VkPhysicalDeviceVulkan12Features vulkan12{};
-
-  EnabledDeviceFeatures() {
-    root.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-    vulkan11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
-    vulkan12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
-    root.pNext = &vulkan11;
-    vulkan11.pNext = &vulkan12;
-  }
-};
-
-EnabledDeviceFeatures InspectEnabledFeatures(
-    const VkDeviceCreateInfo& create_info) {
-  EnabledDeviceFeatures enabled;
-  if (create_info.pEnabledFeatures != nullptr) {
-    enabled.root.features = *create_info.pEnabledFeatures;
-  }
-  if (const auto* features2 =
-          reinterpret_cast<const VkPhysicalDeviceFeatures2*>(FindFeature(
-              create_info.pNext, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2));
-      features2 != nullptr) {
-    enabled.root.features = features2->features;
-  }
-
-  bool timeline = false;
-  bool host_query_reset = false;
-  if (const auto* vulkan12 =
-          reinterpret_cast<const VkPhysicalDeviceVulkan12Features*>(FindFeature(
-              create_info.pNext,
-              VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES));
-      vulkan12 != nullptr) {
-    timeline = vulkan12->timelineSemaphore == VK_TRUE;
-    host_query_reset = vulkan12->hostQueryReset == VK_TRUE;
-  }
-  if (const auto* timeline_features = reinterpret_cast<
-          const VkPhysicalDeviceTimelineSemaphoreFeatures*>(FindFeature(
-          create_info.pNext,
-          VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES));
-      timeline_features != nullptr) {
-    timeline = timeline_features->timelineSemaphore == VK_TRUE;
-  }
-  if (const auto* host_query_features =
-          reinterpret_cast<const VkPhysicalDeviceHostQueryResetFeatures*>(
-              FindFeature(
-                  create_info.pNext,
-                  VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_HOST_QUERY_RESET_FEATURES));
-      host_query_features != nullptr) {
-    host_query_reset = host_query_features->hostQueryReset == VK_TRUE;
-  }
-  enabled.vulkan12.timelineSemaphore = timeline;
-  enabled.vulkan12.hostQueryReset = host_query_reset;
-  return enabled;
-}
-
 bool ShouldLogNegativeVulkanResult(VkResult result, std::uint64_t* occurrence) {
   static std::atomic<std::uint64_t> device_lost_count{0};
   static std::atomic<std::uint64_t> other_error_count{0};
@@ -2400,7 +2343,6 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(
         static_cast<std::uint32_t>(host_queues.size());
     host_info.pQueueCreateInfos = host_queues.data();
   }
-  EnabledDeviceFeatures enabled = InspectEnabledFeatures(*create_info);
   const bool etc2_emulated = State().etc2.PhysicalDeviceNeedsEmulation(
       physical_device, reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures>(
                            HostInstanceProc(instance,
@@ -2420,7 +2362,6 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(
   VkBool32 requested_features2_etc2 = VK_FALSE;
   VkBool32 requested_features2_bc = VK_FALSE;
   if (etc2_emulated) {
-    enabled.root.features.textureCompressionETC2 = VK_FALSE;
     if (create_info->pEnabledFeatures != nullptr) {
       host_enabled_features = *create_info->pEnabledFeatures;
       host_enabled_features.textureCompressionETC2 = VK_FALSE;
@@ -2443,9 +2384,6 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(
       host_info.pEnabledFeatures = &host_enabled_features;
     }
   }
-  enabled.root.pNext = &enabled.vulkan11;
-  enabled.vulkan11.pNext = &enabled.vulkan12;
-  enabled.vulkan12.pNext = nullptr;
 
   std::string key;
   if (KeepVulkanObjects() && allocator == nullptr) {
@@ -2522,7 +2460,6 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(
       queue_families.data(), static_cast<std::uint32_t>(queue_families.size()),
       etc2_bc);
   std::uint32_t graphics_family = UINT32_MAX;
-  std::uint32_t graphics_count = 0;
   for (std::uint32_t index = 0; index < create_info->queueCreateInfoCount;
        ++index) {
     const VkDeviceQueueCreateInfo& queue_info =
@@ -2534,23 +2471,14 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(
       continue;
     }
     graphics_family = queue_info.queueFamilyIndex;
-    graphics_count = 1;
     break;
   }
 
-  const bool compositor_ready = true;
-  const bool registered =
-      compositor_ready && graphics_family != UINT32_MAX &&
-      State().text_overlay.RegisterDevice(
-          instance, physical_device, *device, VK_API_VERSION_1_2,
-          create_info->ppEnabledExtensionNames,
-          create_info->enabledExtensionCount, graphics_family, graphics_count,
-          &enabled.root, host_get_instance_proc_addr,
-          host_get_device_proc_addr);
-  if (!registered) {
-    std::fprintf(stderr,
-                 "  [vulkan] same-surface text compositor unavailable for "
-                 "this VkDevice\n");
+  if (graphics_family != UINT32_MAX) {
+    State().text_overlay.RegisterDevice(instance, physical_device, *device,
+                                        graphics_family,
+                                        host_get_instance_proc_addr,
+                                        host_get_device_proc_addr);
   }
   return result;
 }
@@ -2634,8 +2562,7 @@ VKAPI_ATTR void VKAPI_CALL vkGetDeviceQueue(VkDevice device,
     RegisterHostQueueBinding(device, *queue);
     State().capture.RegisterQueue(device, *queue, queue_family_index);
     State().etc2.RegisterQueue(device, *queue, queue_family_index);
-    (void)State().text_overlay.RegisterQueue(device, *queue, queue_family_index,
-                                             queue_index);
+    State().text_overlay.RegisterQueue(device, *queue, queue_family_index);
   }
 }
 
@@ -2651,8 +2578,8 @@ VKAPI_ATTR void VKAPI_CALL vkGetDeviceQueue2(
     RegisterHostQueueBinding(device, *queue);
     State().capture.RegisterQueue(device, *queue, queue_info->queueFamilyIndex);
     State().etc2.RegisterQueue(device, *queue, queue_info->queueFamilyIndex);
-    (void)State().text_overlay.RegisterQueue(
-        device, *queue, queue_info->queueFamilyIndex, queue_info->queueIndex);
+    State().text_overlay.RegisterQueue(device, *queue,
+                                       queue_info->queueFamilyIndex);
   }
 }
 
@@ -3212,10 +3139,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit(
     }
   }
   const VkResult result = NoteQueueResult(
-      queue,
-      State().text_overlay.QueueSubmit(queue, submit_count, submits, fence,
-                                       host_submit),
-      true);
+      queue, host_submit(queue, submit_count, submits, fence), true);
   observation.SetResult(result);
   return result;
 }
@@ -3238,10 +3162,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit2(
   }
   PrepareEtc2Submit2(queue, submit_count, submits);
   const VkResult result = NoteQueueResult(
-      queue,
-      State().text_overlay.QueueSubmit2(queue, submit_count, submits, fence,
-                                        host_submit),
-      true);
+      queue, host_submit(queue, submit_count, submits, fence), true);
   observation.SetResult(result);
   return result;
 }
@@ -3264,11 +3185,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit2KHR(
   }
   PrepareEtc2Submit2(queue, submit_count, submits);
   const VkResult result = NoteQueueResult(
-      queue,
-      State().text_overlay.QueueSubmit2(
-          queue, submit_count, submits, fence,
-          reinterpret_cast<PFN_vkQueueSubmit2>(host_submit)),
-      true);
+      queue, host_submit(queue, submit_count, submits, fence), true);
   observation.SetResult(result);
   return result;
 }
@@ -3290,10 +3207,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkQueueBindSparse(
     return signaled;
   }
   const VkResult result = NoteQueueResult(
-      queue,
-      State().text_overlay.QueueBindSparse(queue, bind_info_count, bind_info,
-                                           fence, host_bind),
-      false);
+      queue, host_bind(queue, bind_info_count, bind_info, fence), false);
   observation.SetResult(result);
   return result;
 }
@@ -3306,8 +3220,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkQueueWaitIdle(VkQueue queue) {
     observation.SetResult(VK_ERROR_INITIALIZATION_FAILED);
     return VK_ERROR_INITIALIZATION_FAILED;
   }
-  const VkResult result = NoteQueueResult(
-      queue, State().text_overlay.QueueWaitIdle(queue, host_wait), false);
+  const VkResult result = NoteQueueResult(queue, host_wait(queue), false);
   observation.SetResult(result);
   return result;
 }
@@ -3337,7 +3250,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkDeviceWaitIdle(VkDevice device) {
     if (one_at_a_time != nullptr) {
       serial = std::unique_lock<std::mutex>(*one_at_a_time);
     }
-    waited = State().text_overlay.DeviceWaitIdle(device, host_wait);
+    waited = host_wait(device);
   }
   const VkResult result = NoteDeviceResult(device, waited, false);
   observation.SetResult(result);
