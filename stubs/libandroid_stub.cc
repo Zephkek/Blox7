@@ -25,7 +25,6 @@
 #include <new>
 #include <string>
 #include <sys/epoll.h>
-#include <sys/eventfd.h>
 #include <unordered_map>
 #include <vector>
 
@@ -435,24 +434,6 @@ off_t AAsset_getLength(AAsset* asset) {
   return asset == nullptr ? 0 : static_cast<off_t>(asset->data.size());
 }
 
-off_t AAsset_getLength64(AAsset* asset) { return AAsset_getLength(asset); }
-
-off_t AAsset_getRemainingLength(AAsset* asset) {
-  if (asset == nullptr || !EnsureLoaded(asset) ||
-      asset->offset > asset->data.size()) {
-    return 0;
-  }
-  if (AssetTraceEnabled() && asset->path.find("shader") != std::string::npos) {
-    std::fprintf(stderr, "[asset] getRemainingLength %s -> %zu bytes\n",
-                 asset->path.c_str(), asset->data.size() - asset->offset);
-  }
-  return static_cast<off_t>(asset->data.size() - asset->offset);
-}
-
-off_t AAsset_getRemainingLength64(AAsset* asset) {
-  return AAsset_getRemainingLength(asset);
-}
-
 off_t AAsset_seek(AAsset* asset, off_t offset, int whence) {
   if (asset == nullptr || !EnsureLoaded(asset)) {
     return -1;
@@ -481,10 +462,6 @@ off_t AAsset_seek(AAsset* asset, off_t offset, int whence) {
                  asset->offset);
   }
   return static_cast<off_t>(asset->offset);
-}
-
-off_t AAsset_seek64(AAsset* asset, off_t offset, int whence) {
-  return AAsset_seek(asset, offset, whence);
 }
 
 int AAsset_openFileDescriptor(AAsset* asset, off_t* outStart,
@@ -523,11 +500,6 @@ int AAsset_openFileDescriptor(AAsset* asset, off_t* outStart,
                  static_cast<size_t>(descriptor_length));
   }
   return fd;
-}
-
-int AAsset_openFileDescriptor64(AAsset* asset, off_t* outStart,
-                                off_t* outLength) {
-  return AAsset_openFileDescriptor(asset, outStart, outLength);
 }
 
 AAssetManager* AAssetManager_fromJava(void*, void*) {
@@ -581,12 +553,10 @@ int32_t AConfiguration_getNavHidden(AConfiguration*) {
 
 namespace {
 
-constexpr int kPollWake = -1;
 constexpr int kPollCallback = -2;
 constexpr int kPollTimeout = -3;
 constexpr int kPollError = -4;
 constexpr int kPrepareAllowNonCallbacks = 1 << 0;
-constexpr uint64_t kWakeToken = 0;
 
 using LooperCallback = int (*)(int, int, void*);
 
@@ -606,45 +576,22 @@ struct LooperResponse {
 
 struct ALooper {
   explicit ALooper(int requested_opts)
-      : opts(requested_opts),
-        allow_non_callbacks(
+      : allow_non_callbacks(
             (requested_opts & kPrepareAllowNonCallbacks) != 0),
-        epoll_fd(::epoll_create1(EPOLL_CLOEXEC)),
-        wake_fd(::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC)) {
-    if (epoll_fd < 0 || wake_fd < 0) {
-      if (epoll_fd >= 0) ::close(epoll_fd);
-      if (wake_fd >= 0) ::close(wake_fd);
-      epoll_fd = -1;
-      wake_fd = -1;
-      return;
-    }
-    epoll_event event{};
-    event.events = EPOLLIN;
-    event.data.u64 = kWakeToken;
-    if (::epoll_ctl(epoll_fd, EPOLL_CTL_ADD, wake_fd, &event) != 0) {
-      ::close(epoll_fd);
-      ::close(wake_fd);
-      epoll_fd = -1;
-      wake_fd = -1;
-    }
-  }
+        epoll_fd(::epoll_create1(EPOLL_CLOEXEC)) {}
 
   ~ALooper() {
     if (epoll_fd >= 0) ::close(epoll_fd);
-    if (wake_fd >= 0) ::close(wake_fd);
   }
 
   ALooper(const ALooper&) = delete;
   ALooper& operator=(const ALooper&) = delete;
 
-  bool valid() const { return epoll_fd >= 0 && wake_fd >= 0; }
+  bool valid() const { return epoll_fd >= 0; }
 
-  const int opts;
   const bool allow_non_callbacks;
   int epoll_fd = -1;
-  int wake_fd = -1;
   std::atomic<uint32_t> refs{1};
-  std::atomic<bool> polling{false};
   std::mutex mutex;
   std::unordered_map<int, uint64_t> token_by_fd;
   std::unordered_map<uint64_t, LooperRegistration> registrations_by_token;
@@ -690,12 +637,8 @@ int AndroidEventsFromEpoll(uint32_t events) {
 uint64_t NextRegistrationTokenLocked(ALooper* looper) {
   for (;;) {
     const uint64_t token = looper->next_token++;
-    if (looper->next_token == kWakeToken) {
-      looper->next_token = 1;
-    }
-    if (token != kWakeToken &&
-        looper->registrations_by_token.find(token) ==
-            looper->registrations_by_token.end()) {
+    if (looper->registrations_by_token.find(token) ==
+        looper->registrations_by_token.end()) {
       return token;
     }
   }
@@ -886,20 +829,6 @@ int ALooper_removeFd(ALooper* looper, int fd) {
   return RemoveFdLocked(looper, fd, 0);
 }
 
-void ALooper_wake(ALooper* looper) {
-  if (looper == nullptr || looper->wake_fd < 0) return;
-  const uint64_t value = 1;
-  ssize_t written;
-  do {
-    written = ::write(looper->wake_fd, &value, sizeof(value));
-  } while (written < 0 && errno == EINTR);
-}
-
-bool ALooper_isPolling(ALooper* looper) {
-  return looper != nullptr &&
-         looper->polling.load(std::memory_order_acquire);
-}
-
 int ALooper_pollOnce(int timeout_ms, int* out_fd, int* out_events,
                      void** out_data) {
   ClearPollOutputs(out_fd, out_events, out_data);
@@ -934,12 +863,10 @@ int ALooper_pollOnce(int timeout_ms, int* out_fd, int* out_events,
       max_events = static_cast<int>(looper->epoll_scratch.size());
     }
 
-    looper->polling.store(true, std::memory_order_release);
     const int ready = ::epoll_wait(looper->epoll_fd,
                                    looper->epoll_scratch.data(), max_events,
                                    wait_timeout);
     const int wait_errno = errno;
-    looper->polling.store(false, std::memory_order_release);
 
     if (ready == 0) return kPollTimeout;
     if (ready < 0) {
@@ -951,23 +878,8 @@ int ALooper_pollOnce(int timeout_ms, int* out_fd, int* out_events,
       continue;
     }
 
-    bool had_wake = false;
     std::vector<LooperResponse> responses;
     responses.reserve(static_cast<std::size_t>(ready));
-
-    for (int i = 0; i < ready; ++i) {
-      const epoll_event& event =
-          looper->epoll_scratch[static_cast<std::size_t>(i)];
-      if (event.data.u64 != kWakeToken) {
-        continue;
-      }
-      uint64_t value = 0;
-      ssize_t read_result;
-      do {
-        read_result = ::read(looper->wake_fd, &value, sizeof(value));
-      } while (read_result < 0 && errno == EINTR);
-      had_wake = true;
-    }
 
     {
       std::scoped_lock lock(looper->mutex);
@@ -975,9 +887,6 @@ int ALooper_pollOnce(int timeout_ms, int* out_fd, int* out_events,
         const epoll_event& event =
             looper->epoll_scratch[static_cast<std::size_t>(i)];
         const uint64_t token = event.data.u64;
-        if (token == kWakeToken) {
-          continue;
-        }
         const auto registration_it =
             looper->registrations_by_token.find(token);
         if (registration_it == looper->registrations_by_token.end()) {
@@ -1014,20 +923,8 @@ int ALooper_pollOnce(int timeout_ms, int* out_fd, int* out_events,
     }
 
     if (invoked_callback) return kPollCallback;
-    if (had_wake) return kPollWake;
 
     wait_timeout = RemainingPollTimeout(timeout_ms, deadline);
-  }
-}
-
-int ALooper_pollAll(int timeout_ms, int* out_fd, int* out_events,
-                    void** out_data) {
-  int current_timeout = timeout_ms;
-  for (;;) {
-    const int result =
-        ALooper_pollOnce(current_timeout, out_fd, out_events, out_data);
-    if (result != kPollCallback) return result;
-    current_timeout = 0;
   }
 }
 
