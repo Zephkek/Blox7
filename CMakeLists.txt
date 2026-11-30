@@ -308,11 +308,6 @@ target_link_libraries(blox7_linker PUBLIC
   blox7_bionic_abi_exports
 )
 blox7_apply_compile_options(blox7_linker)
-# The Bionic linker expects IPLT boundaries that host executables do not have.
-target_link_options(blox7_linker INTERFACE
-  -Wl,--defsym=__rela_iplt_start=0
-  -Wl,--defsym=__rela_iplt_end=0
-)
 
 add_library(libc_shim STATIC
   src/libc_shim/libc_shim.cc
