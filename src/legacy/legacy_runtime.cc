@@ -13,7 +13,6 @@
 #include <iomanip>
 #include <iostream>
 #include <csignal>
-#include <netdb.h>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -24,10 +23,8 @@
 #include <signal.h>
 #include <string>
 #include <string_view>
-#include <arpa/inet.h>
 #include <sys/stat.h>
 #include <sys/mman.h>
-#include <sys/socket.h>
 #include <sys/time.h>
 #include <time.h>
 #include <ucontext.h>
@@ -510,7 +507,6 @@ void EnableFullTraceIfRequested() {
       "BLOX7_ENGINE_TRACE",
       "BLOX7_JNI_VM_TRACE",
       "BLOX7_JNI_STRING_TRACE",
-      "BLOX7_DNS_TRACE",
       "BLOX7_GL_TRACE",
       "BLOX7_EGL_TRACE",
       "BLOX7_WINDOW_TRACE",
@@ -904,116 +900,6 @@ bool HasEnvValue(const char* name) {
   return value != nullptr && value[0] != '\0';
 }
 
-struct BionicAddrInfo {
-  int ai_flags;
-  int ai_family;
-  int ai_socktype;
-  int ai_protocol;
-  socklen_t ai_addrlen;
-  char* ai_canonname;
-  struct sockaddr* ai_addr;
-  BionicAddrInfo* ai_next;
-};
-
-static_assert(sizeof(BionicAddrInfo) == 48,
-              "unexpected bionic addrinfo size");
-
-bool DnsTraceEnabled() {
-  return IsEnabled("BLOX7_DNS_TRACE");
-}
-
-addrinfo HostHintsFromBionic(const BionicAddrInfo* hints) {
-  addrinfo host_hints{};
-  if (!hints) {
-    return host_hints;
-  }
-  host_hints.ai_flags = hints->ai_flags;
-  host_hints.ai_family = hints->ai_family;
-  host_hints.ai_socktype = hints->ai_socktype;
-  host_hints.ai_protocol = hints->ai_protocol;
-  return host_hints;
-}
-
-BionicAddrInfo* BionicAddrInfoFromHost(const addrinfo* host) {
-  BionicAddrInfo* head = nullptr;
-  BionicAddrInfo* tail = nullptr;
-  for (const addrinfo* current = host; current; current = current->ai_next) {
-    auto* node =
-        static_cast<BionicAddrInfo*>(std::calloc(1, sizeof(BionicAddrInfo)));
-    if (!node) {
-      break;
-    }
-    node->ai_flags = current->ai_flags;
-    node->ai_family = current->ai_family;
-    node->ai_socktype = current->ai_socktype;
-    node->ai_protocol = current->ai_protocol;
-    node->ai_addrlen = current->ai_addrlen;
-    if (current->ai_canonname) {
-      node->ai_canonname = ::strdup(current->ai_canonname);
-    }
-    if (current->ai_addr && current->ai_addrlen > 0) {
-      node->ai_addr = static_cast<sockaddr*>(std::malloc(current->ai_addrlen));
-      if (node->ai_addr) {
-        std::memcpy(node->ai_addr, current->ai_addr, current->ai_addrlen);
-      }
-    }
-    if (!head) {
-      head = node;
-    } else {
-      tail->ai_next = node;
-    }
-    tail = node;
-  }
-  return head;
-}
-
-extern "C" int blox7_getaddrinfo(const char* node, const char* service,
-                                    const BionicAddrInfo* hints,
-                                    BionicAddrInfo** result) {
-  if (!result) {
-    return EAI_FAIL;
-  }
-  *result = nullptr;
-  addrinfo host_hints = HostHintsFromBionic(hints);
-  addrinfo* host_result = nullptr;
-  int rc = ::getaddrinfo(node, service, hints ? &host_hints : nullptr,
-                         &host_result);
-  if (DnsTraceEnabled()) {
-    std::cout << "  [dns] getaddrinfo node=" << (node ? node : "(null)")
-              << " service=" << (service ? service : "(null)")
-              << " family=" << (hints ? hints->ai_family : 0)
-              << " socktype=" << (hints ? hints->ai_socktype : 0)
-              << " rc=" << rc
-              << " message=" << (rc == 0 ? "ok" : ::gai_strerror(rc))
-              << '\n';
-  }
-  if (rc != 0) {
-    return rc;
-  }
-  *result = BionicAddrInfoFromHost(host_result);
-  ::freeaddrinfo(host_result);
-  return *result ? 0 : EAI_MEMORY;
-}
-
-extern "C" void blox7_freeaddrinfo(BionicAddrInfo* info) {
-  while (info) {
-    BionicAddrInfo* next = info->ai_next;
-    std::free(info->ai_canonname);
-    std::free(info->ai_addr);
-    std::free(info);
-    info = next;
-  }
-}
-
-extern "C" hostent* blox7_gethostbyname(const char* name) {
-  hostent* result = ::gethostbyname(name);
-  if (DnsTraceEnabled()) {
-    std::cout << "  [dns] gethostbyname name=" << (name ? name : "(null)")
-              << " result=" << reinterpret_cast<void*>(result) << '\n';
-  }
-  return result;
-}
-
 extern "C" int blox7_mprotect(void* addr, size_t len, int prot) {
   if (addr == nullptr || len == 0) {
     errno = EINVAL;
@@ -1039,15 +925,6 @@ extern "C" int blox7_mprotect(void* addr, size_t len, int prot) {
   }
   return ::mprotect(reinterpret_cast<void*>(page_start),
                     static_cast<size_t>(page_end - page_start), prot);
-}
-
-void RegisterBionicDnsWrappers() {
-  linker::RegisterSymbol("getaddrinfo",
-                         reinterpret_cast<void*>(blox7_getaddrinfo));
-  linker::RegisterSymbol("freeaddrinfo",
-                         reinterpret_cast<void*>(blox7_freeaddrinfo));
-  linker::RegisterSymbol("gethostbyname",
-                         reinterpret_cast<void*>(blox7_gethostbyname));
 }
 
 void RegisterBionicPathWrappers() {
@@ -5001,7 +4878,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
     std::cout << "  [vulkan] registered exact Android loader adapter exports: "
               << vulkan_exports << '\n';
   }
-  RegisterBionicDnsWrappers();
   RegisterBionicPathWrappers();
   linker::RegisterSymbol("mprotect", reinterpret_cast<void*>(blox7_mprotect));
   linker::RegisterSymbol("__system_property_get",
