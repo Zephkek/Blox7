@@ -369,7 +369,6 @@ int main(int argc, char* argv[]) {
       std::cerr << "  [session] automatic logging unavailable: "
                 << session_log.error() << '\n';
     }
-    blox7::runtime::InstallCpuLimitDiagnostics();
     blox7::runtime::LogProcessDiagnostics(
         blox7::runtime::ProcessDiagnosticStage::kStartup);
   }

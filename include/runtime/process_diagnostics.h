@@ -5,7 +5,6 @@ namespace blox7::runtime {
 
 enum class ProcessDiagnosticStage { kStartup, kNativeRuntime, kShutdown };
 
-void InstallCpuLimitDiagnostics();
 void LogProcessDiagnostics(ProcessDiagnosticStage stage);
 
 }  // namespace blox7::runtime
