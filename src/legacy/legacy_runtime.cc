@@ -132,8 +132,6 @@ thread_local const char* g_native_settings_recovery_name = nullptr;
 thread_local sigjmp_buf g_app_bridge_app_start_jmp_buf;
 thread_local volatile sig_atomic_t g_app_bridge_app_start_recovery_in_progress =
     0;
-thread_local sigjmp_buf g_activity_lifecycle_jmp_buf;
-thread_local volatile sig_atomic_t g_activity_lifecycle_recovery_in_progress = 0;
 thread_local sigjmp_buf g_update_screen_orientation_jmp_buf;
 thread_local volatile sig_atomic_t
     g_update_screen_orientation_recovery_in_progress = 0;
@@ -169,7 +167,6 @@ using NativeAppBridgeAppStartFn = void (*)(JNIEnv*, jclass, jstring, jstring,
                                            jstring);
 using NativeSetIsFirstInstallFn = void (*)(JNIEnv*, jclass, jboolean);
 using NativeAppBridgeObjectParamsFn = void (*)(JNIEnv*, jclass, jobject);
-using NativeAppBridgeSetInitParamsFn = void (*)(JNIEnv*, jclass, jobject);
 using NativeUpdateSurfaceAppFn = void (*)(JNIEnv*, jclass, jobject, jobject);
 using NativeUpdateAppUiSizesFn = void (*)(JNIEnv*, jclass, jint, jint, jint,
                                           jint, jint);
@@ -193,21 +190,8 @@ using NativeSetHttpClientProxyFn = void (*)(JNIEnv*, jclass, jstring, jlong);
 using NativeInitStorageManagerFn = void (*)(JNIEnv*, jobject, jobject, jstring,
                                             jstring);
 using NativeSetPlatformImplFn = jobject (*)(JNIEnv*, jclass, jobject);
-using NativeActivityLifecycleStringFn = void (*)(JNIEnv*, jobject, jstring);
 using NativeNoArgFn = void (*)(JNIEnv*, jclass);
 using NativeDirectNoArgFn = void (*)();
-
-struct NativeActivityLifecycleCallbacks {
-  NativeActivityLifecycleStringFn on_pre_created;
-  NativeActivityLifecycleStringFn on_created;
-  NativeActivityLifecycleStringFn on_post_created;
-  NativeActivityLifecycleStringFn on_pre_started;
-  NativeActivityLifecycleStringFn on_started;
-  NativeActivityLifecycleStringFn on_post_started;
-  NativeActivityLifecycleStringFn on_pre_resumed;
-  NativeActivityLifecycleStringFn on_resumed;
-  NativeActivityLifecycleStringFn on_post_resumed;
-};
 
 NativeNoArgFn g_native_call_messages_from_main_thread = nullptr;
 NativeNoArgFn g_pending_main_thread_start_lua_app_dm = nullptr;
@@ -242,7 +226,6 @@ struct EngineStartupContext {
   bool run_post_client_settings;
   bool run_app_bridge_app_start;
   bool run_native_settings;
-  bool run_set_init_params;
   bool run_init_with_params;
   bool call_real_init_with_params;
   bool run_update_screen_orientation;
@@ -250,7 +233,6 @@ struct EngineStartupContext {
   bool call_real_update_surface_app;
   bool run_start_app_with_params;
   bool call_real_start_app_with_params;
-  bool run_activity_lifecycle;
   bool run_app_lifecycle_active;
   bool run_native_fragment_start;
   bool run_display_refresh_rate;
@@ -287,8 +269,6 @@ struct EngineStartupContext {
   NativeObjectInitFn native_init_asset_manager;
   NativeInitStorageManagerFn native_init_storage_manager;
   NativeSetPlatformImplFn native_local_storage_set_platform_impl;
-  NativeAppBridgeSetInitParamsFn native_set_init_params;
-  NativeNoArgFn native_retry_init;
   NativeAppBridgeObjectParamsFn native_init_with_params;
   NativeNoArgFn native_update_adapter_init;
   NativeUpdateScreenOrientationFn native_update_screen_orientation;
@@ -300,7 +280,6 @@ struct EngineStartupContext {
   NativeSendAppReadyFn native_send_app_ready;
   NativeSendGameLoadedFn native_send_game_loaded;
   NativeSetStringParamFn native_set_asset_path;
-  NativeActivityLifecycleCallbacks activity_lifecycle_callbacks;
   NativeNoArgFn native_app_lifecycle_set_active;
   NativeNoArgFn native_on_fragment_start;
   NativePassSupportedRefreshRatesFn native_pass_supported_refresh_rates;
@@ -2967,30 +2946,6 @@ void* EngineStartupThread(void* arg) {
     }
   }
 
-  if (context->run_set_init_params) {
-    env = ensure_env();
-    if (!context->run_native_settings && context->native_set_device_info &&
-        ShouldRunStartupStep("BLOX7_NATIVE_SET_DEVICE_INFO", true)) {
-      std::cout << "  [engine] NativeSettings deviceInfo\n" << std::flush;
-      jobject device_params = BuildDeviceParams(env);
-      context->native_set_device_info(env, native_settings_class,
-                                      device_params);
-      std::cout << "  [engine] NativeSettings deviceInfo returned\n"
-                << std::flush;
-    }
-    std::cout << "  [engine] nativeAppBridgeSetInitParams\n" << std::flush;
-    jobject init_params =
-        BuildAppBridgeInitParams(env, is_headless);
-    context->native_set_init_params(env, startup_activity_class, init_params);
-    std::cout << "  [engine] nativeAppBridgeSetInitParams returned\n"
-              << std::flush;
-    if (context->native_retry_init && IsEnabled("BLOX7_RETRY_INIT")) {
-      std::cout << "  [engine] nativeRetryInit\n" << std::flush;
-      context->native_retry_init(env, startup_activity_class);
-      std::cout << "  [engine] nativeRetryInit returned\n" << std::flush;
-    }
-  }
-
   if (!context->run_app_bridge_app_start &&
       IsEnabled("BLOX7_SET_APP_BRIDGE_NOTIFICATION_LISTENER") &&
       native_gl_java_class && app_bridge_notification_listener) {
@@ -3076,74 +3031,6 @@ std::cerr << "  [engine] nativeAppBridgeV2InitWithParams recovered\n"
       std::cerr << "  [engine] nativeCallMessagesFromMainThread pump ready\n"
                 << std::flush;
     }
-  }
-
-  if (context->run_activity_lifecycle) {
-    env = ensure_env();
-    if (context->vm != nullptr) {
-      context->vm->RestoreFunctions();
-      env = context->vm->GetJNIEnv();
-    }
-    jobject lifecycle_callbacks =
-        NewObject(env,
-                  "com/roblox/universalapp/activitylifecyclecallbacks/"
-                  "JNIActivityLifecycleCallbacks");
-    const char* activity_name_env =
-        std::getenv("BLOX7_ACTIVITY_LIFECYCLE_ACTIVITY_NAME");
-    const char* activity_name =
-        activity_name_env != nullptr && activity_name_env[0] != '\0'
-            ? activity_name_env
-            : "MainGameActivity";
-    jstring activity_name_string = env->NewStringUTF(activity_name);
-    std::cout << "  [engine] activity lifecycle for " << activity_name << '\n'
-              << std::flush;
-    auto invoke_lifecycle_callback =
-        [&](const char* label, NativeActivityLifecycleStringFn callback) {
-          if (callback == nullptr) {
-            return;
-          }
-          std::cout << "  [engine] JNIActivityLifecycleCallbacks." << label
-                    << '\n'
-                    << std::flush;
-          if (sigsetjmp(g_activity_lifecycle_jmp_buf, 1) == 0) {
-            g_activity_lifecycle_recovery_in_progress = 1;
-            callback(env, lifecycle_callbacks, activity_name_string);
-            g_activity_lifecycle_recovery_in_progress = 0;
-            std::cout << "  [engine] JNIActivityLifecycleCallbacks." << label
-                      << " returned\n"
-                      << std::flush;
-          } else {
-            g_activity_lifecycle_recovery_in_progress = 0;
-            std::cerr << "  [engine] JNIActivityLifecycleCallbacks." << label
-                      << " recovered from crash\n"
-                      << std::flush;
-          }
-        };
-    invoke_lifecycle_callback(
-        "nativeOnPreCreated",
-        context->activity_lifecycle_callbacks.on_pre_created);
-    invoke_lifecycle_callback(
-        "nativeOnCreated", context->activity_lifecycle_callbacks.on_created);
-    invoke_lifecycle_callback(
-        "nativeOnPostCreated",
-        context->activity_lifecycle_callbacks.on_post_created);
-    invoke_lifecycle_callback(
-        "nativeOnPreStarted",
-        context->activity_lifecycle_callbacks.on_pre_started);
-    invoke_lifecycle_callback(
-        "nativeOnStarted", context->activity_lifecycle_callbacks.on_started);
-    invoke_lifecycle_callback(
-        "nativeOnPostStarted",
-        context->activity_lifecycle_callbacks.on_post_started);
-    invoke_lifecycle_callback(
-        "nativeOnPreResumed",
-        context->activity_lifecycle_callbacks.on_pre_resumed);
-    invoke_lifecycle_callback(
-        "nativeOnResumed", context->activity_lifecycle_callbacks.on_resumed);
-    invoke_lifecycle_callback(
-        "nativeOnPostResumed",
-        context->activity_lifecycle_callbacks.on_post_resumed);
-    std::cout << "  [engine] activity lifecycle returned\n" << std::flush;
   }
 
   if (context->run_app_lifecycle_active &&
@@ -5025,16 +4912,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
             roblox_handle,
             "Java_com_roblox_protocols_localstorageplatforminterface_"
             "generated_ILocalStorageHandlerCore_setPlatformImpl"));
-    auto* native_set_init_params =
-        reinterpret_cast<NativeAppBridgeSetInitParamsFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_client_startup_MainGameActivity_"
-            "nativeAppBridgeSetInitParams"));
-    auto* native_retry_init =
-        reinterpret_cast<NativeNoArgFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_client_startup_MainGameActivity_"
-            "nativeRetryInit"));
     auto* native_update_screen_orientation =
         reinterpret_cast<NativeUpdateScreenOrientationFn>(linker::ResolveSymbol(
             roblox_handle,
@@ -5082,26 +4959,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
             roblox_handle,
             "Java_com_roblox_client_startup_MainGameActivity_"
             "nativeSetAssetPath"));
-    auto resolve_activity_lifecycle =
-        [&](const char* method_name) -> NativeActivityLifecycleStringFn {
-      std::string symbol =
-          "Java_com_roblox_universalapp_activitylifecyclecallbacks_"
-          "JNIActivityLifecycleCallbacks_";
-      symbol += method_name;
-      return reinterpret_cast<NativeActivityLifecycleStringFn>(
-          linker::ResolveSymbol(roblox_handle, symbol.c_str()));
-    };
-    NativeActivityLifecycleCallbacks activity_lifecycle_callbacks = {
-        resolve_activity_lifecycle("nativeOnPreCreated"),
-        resolve_activity_lifecycle("nativeOnCreated"),
-        resolve_activity_lifecycle("nativeOnPostCreated"),
-        resolve_activity_lifecycle("nativeOnPreStarted"),
-        resolve_activity_lifecycle("nativeOnStarted"),
-        resolve_activity_lifecycle("nativeOnPostStarted"),
-        resolve_activity_lifecycle("nativeOnPreResumed"),
-        resolve_activity_lifecycle("nativeOnResumed"),
-        resolve_activity_lifecycle("nativeOnPostResumed"),
-    };
     auto* native_app_lifecycle_set_active =
         reinterpret_cast<NativeNoArgFn>(linker::ResolveSymbol(
             roblox_handle,
@@ -5190,46 +5047,8 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
               << reinterpret_cast<const void*>(
                      native_local_storage_set_platform_impl)
               << '\n'
-              << "    native_retry_init="
-              << reinterpret_cast<const void*>(native_retry_init) << '\n'
               << "    native_set_asset_path="
               << reinterpret_cast<const void*>(native_set_asset_path) << '\n'
-              << "    activity_on_pre_created="
-              << reinterpret_cast<const void*>(
-                     activity_lifecycle_callbacks.on_pre_created)
-              << '\n'
-              << "    activity_on_created="
-              << reinterpret_cast<const void*>(
-                     activity_lifecycle_callbacks.on_created)
-              << '\n'
-              << "    activity_on_post_created="
-              << reinterpret_cast<const void*>(
-                     activity_lifecycle_callbacks.on_post_created)
-              << '\n'
-              << "    activity_on_pre_started="
-              << reinterpret_cast<const void*>(
-                     activity_lifecycle_callbacks.on_pre_started)
-              << '\n'
-              << "    activity_on_started="
-              << reinterpret_cast<const void*>(
-                     activity_lifecycle_callbacks.on_started)
-              << '\n'
-              << "    activity_on_post_started="
-              << reinterpret_cast<const void*>(
-                     activity_lifecycle_callbacks.on_post_started)
-              << '\n'
-              << "    activity_on_pre_resumed="
-              << reinterpret_cast<const void*>(
-                     activity_lifecycle_callbacks.on_pre_resumed)
-              << '\n'
-              << "    activity_on_resumed="
-              << reinterpret_cast<const void*>(
-                     activity_lifecycle_callbacks.on_resumed)
-              << '\n'
-              << "    activity_on_post_resumed="
-              << reinterpret_cast<const void*>(
-                     activity_lifecycle_callbacks.on_post_resumed)
-              << '\n'
               << "    native_app_lifecycle_set_active="
               << reinterpret_cast<const void*>(native_app_lifecycle_set_active)
               << '\n'
@@ -5245,10 +5064,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
                      native_pass_current_display_refresh_rate)
               << '\n'
               << std::flush;
-    void* message_bus_publish_response_raw = linker::ResolveSymbol(
-        roblox_handle,
-        "Java_com_roblox_universalapp_messagebus_MessageBus_"
-        "publishProtocolMethodResponseRaw");
 
     if ((native_init_client_settings == nullptr &&
          native_init_client_settings_signed == nullptr &&
@@ -5267,13 +5082,8 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         native_set_http_client_proxy == nullptr ||
         native_init_fast_log == nullptr ||
         native_set_multiple_cookies == nullptr ||
-        native_set_platform_headers_with_idfa == nullptr ||
         native_init_storage_manager == nullptr ||
-        native_set_init_params == nullptr || native_set_asset_path == nullptr ||
-        activity_lifecycle_callbacks.on_created == nullptr ||
-        activity_lifecycle_callbacks.on_started == nullptr ||
-        activity_lifecycle_callbacks.on_resumed == nullptr ||
-        message_bus_publish_response_raw == nullptr) {
+        native_set_asset_path == nullptr) {
       std::cerr << "\n[FATAL] One or more NativeGL startup symbols were not "
                 << "found.\n";
       return EXIT_FAILURE;
@@ -5318,12 +5128,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
     const bool call_real_update_surface_app =
         run_update_surface_app &&
         IsEnabled("BLOX7_CALL_REAL_APP_BRIDGE_UPDATE_SURFACE");
-    const bool run_activity_lifecycle =
-        ShouldRunStartupStep("BLOX7_STEP_ACTIVITY_LIFECYCLE",
-                             IsEnabled("BLOX7_ACTIVITY_LIFECYCLE"));
-    const bool run_set_init_params =
-        ShouldRunStartupStep("BLOX7_STEP_SET_INIT_PARAMS",
-                             IsEnabled("BLOX7_SET_INIT_PARAMS"));
     const bool run_app_lifecycle_active =
         ShouldRunStartupStep("BLOX7_STEP_APP_LIFECYCLE_ACTIVE",
                              has_window && IsEnabled("BLOX7_APP_LIFECYCLE_ACTIVE"));
@@ -5357,10 +5161,8 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
                                      run_post_client_settings ||
                                      run_app_bridge_app_start ||
                                      run_native_settings ||
-                                     run_set_init_params ||
                                      run_init_with_params ||
                                      run_update_screen_orientation ||
-                                     run_activity_lifecycle ||
                                      run_app_lifecycle_active ||
                                      run_native_fragment_start ||
                                      run_display_refresh_rate ||
@@ -5375,11 +5177,9 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
     PrintStepDecision("nativePostClientSettingsLoadedInitialization3",
                       run_post_client_settings);
     PrintStepDecision("NativeSettings directories", run_native_settings);
-    PrintStepDecision("nativeAppBridgeSetInitParams", run_set_init_params);
     PrintStepDecision("nativeAppBridgeV2InitWithParams", run_init_with_params);
     PrintStepDecision("nativeUpdateScreenOrientation",
                       run_update_screen_orientation);
-    PrintStepDecision("activity lifecycle", run_activity_lifecycle);
     PrintStepDecision("nativeAppBridgeAppStart", run_app_bridge_app_start);
     PrintStepDecision("JNIAppLifecycleNativeAdapter.setActive",
                       run_app_lifecycle_active);
@@ -5567,7 +5367,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         run_post_client_settings,
         run_app_bridge_app_start,
         run_native_settings,
-        run_set_init_params,
         run_init_with_params,
         call_real_init_with_params,
         run_update_screen_orientation,
@@ -5575,7 +5374,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         call_real_update_surface_app,
         run_start_app_with_params,
         call_real_start_app_with_params,
-        run_activity_lifecycle,
         run_app_lifecycle_active,
         run_native_fragment_start,
         run_display_refresh_rate,
@@ -5611,8 +5409,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         native_init_asset_manager,
         native_init_storage_manager,
         native_local_storage_set_platform_impl,
-        native_set_init_params,
-        native_retry_init,
         native_init_with_params,
         native_update_adapter_init,
         native_update_screen_orientation,
@@ -5623,7 +5419,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         native_send_app_ready,
         native_send_game_loaded,
         native_set_asset_path,
-        activity_lifecycle_callbacks,
         native_app_lifecycle_set_active,
         native_on_fragment_start,
         native_pass_supported_refresh_rates,
