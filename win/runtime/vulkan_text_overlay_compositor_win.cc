@@ -21,10 +21,10 @@ namespace graphics {
 namespace {
 
 struct Effects {
-  float sharpen = 0, vibrance = 0, saturation = 1, contrast = 1, brightness = 0, gamma = 1;
+  float sharpen = 0, vibrance = 0, contrast = 1, brightness = 0;
   bool fxaa = false;
   bool on() const {
-    return sharpen > 0 || vibrance != 0 || saturation != 1 || contrast != 1 || brightness != 0 || gamma != 1 || fxaa;
+    return sharpen > 0 || vibrance != 0 || contrast != 1 || brightness != 0 || fxaa;
   }
 };
 
@@ -43,10 +43,8 @@ Effects ReadEffects() {
       const float number = std::strtof(item.c_str() + eq + 1, nullptr);
       if (key == "sharpen") fx.sharpen = std::clamp(number, 0.0f, 1.0f);
       else if (key == "vibrance") fx.vibrance = std::clamp(number, -1.0f, 1.0f);
-      else if (key == "saturation") fx.saturation = std::clamp(number, 0.0f, 2.0f);
       else if (key == "contrast") fx.contrast = std::clamp(number, 0.5f, 1.5f);
       else if (key == "brightness") fx.brightness = std::clamp(number, -0.25f, 0.25f);
-      else if (key == "gamma") fx.gamma = std::clamp(number, 0.5f, 2.0f);
       else if (key == "fxaa") fx.fxaa = number > 0.5f;
     }
     at = end + 1;
@@ -406,7 +404,7 @@ struct VulkanTextOverlayCompositor::Impl {
     f.vkCmdSetScissor(cmd, 0, 1, &scissor);
     f.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, d.layout, 0, 1, &frame.set, 0, nullptr);
     const Push push{{1.0f / static_cast<float>(chain.extent.width), 1.0f / static_cast<float>(chain.extent.height)},
-                    fx.sharpen, fx.vibrance, fx.saturation, fx.contrast, fx.brightness, fx.gamma, fx.fxaa ? 1.0f : 0.0f};
+                    fx.sharpen, fx.vibrance, 1.0f, fx.contrast, fx.brightness, 1.0f, fx.fxaa ? 1.0f : 0.0f};
     f.vkCmdPushConstants(cmd, d.layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, &push);
     f.vkCmdDraw(cmd, 3, 1, 0, 0);
     f.vkCmdEndRenderPass(cmd);
@@ -599,10 +597,9 @@ bool VulkanTextOverlayCompositor::RegisterSwapchain(VkDevice device, VkSwapchain
   }
   const Effects& fx = impl_->fx;
   std::fprintf(stderr,
-               "  [post-fx] on for %ux%u: sharpen=%.2f vibrance=%.2f saturation=%.2f contrast=%.2f brightness=%.2f "
-               "gamma=%.2f\n",
-               create_info.imageExtent.width, create_info.imageExtent.height, fx.sharpen, fx.vibrance, fx.saturation,
-               fx.contrast, fx.brightness, fx.gamma);
+               "  [post-fx] on for %ux%u: sharpen=%.2f vibrance=%.2f contrast=%.2f brightness=%.2f\n",
+               create_info.imageExtent.width, create_info.imageExtent.height, fx.sharpen, fx.vibrance, fx.contrast,
+               fx.brightness);
   impl_->chains[swapchain] = std::move(chain);
   return true;
 }
