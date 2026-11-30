@@ -23,8 +23,7 @@ class SdlVulkanWsi final {
   SdlVulkanWsi(const SdlVulkanWsi&) = delete;
   SdlVulkanWsi& operator=(const SdlVulkanWsi&) = delete;
 
-  Status Initialize(const platform::NativeWindowDescriptor& window,
-                    const std::string& vulkan_loader_path = std::string());
+  Status Initialize(const platform::NativeWindowDescriptor& window);
   void Shutdown();
   bool IsInitialized() const { return initialized_; }
 

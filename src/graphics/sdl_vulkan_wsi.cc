@@ -21,8 +21,7 @@ Status SdlVulkanError(const char* operation) {
 
 SdlVulkanWsi::~SdlVulkanWsi() { Shutdown(); }
 
-Status SdlVulkanWsi::Initialize(const platform::NativeWindowDescriptor& window,
-                                const std::string& vulkan_loader_path) {
+Status SdlVulkanWsi::Initialize(const platform::NativeWindowDescriptor& window) {
   if (initialized_) {
     return Status::Error(StatusCode::kFailedPrecondition,
                          "SDL Vulkan WSI is already initialized");
@@ -34,9 +33,7 @@ Status SdlVulkanWsi::Initialize(const platform::NativeWindowDescriptor& window,
         "SDL Vulkan WSI requires a real SDL_WINDOW_VULKAN window");
   }
 
-  const char* loader =
-      vulkan_loader_path.empty() ? nullptr : vulkan_loader_path.c_str();
-  if (!SDL_Vulkan_LoadLibrary(loader)) {
+  if (!SDL_Vulkan_LoadLibrary(nullptr)) {
     return SdlVulkanError("SDL_Vulkan_LoadLibrary");
   }
 
