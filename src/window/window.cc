@@ -1212,7 +1212,6 @@ bool ReleaseCurrentOnThread() {
   return true;
 }
 
-bool IsInitialised() { return g_state.initialised; }
 bool HasPresentedFrame() { return g_real_swap_count.load() > 0; }
 
 void RecordFirstPresentTime(int present_count) {

@@ -480,10 +480,6 @@ void RunPendingMainThreadTaskSchedulerForeground() {
 bool RunTaskSchedulerForegroundOnMainThread(
     NativeSetTaskSchedulerBackgroundModeFn native_set_task_scheduler_background_mode,
     jclass native_gl_class) {
-  if (IsDisabled("BLOX7_TASK_SCHEDULER_FOREGROUND_ON_MAIN_THREAD") ||
-      !blox7::window::IsInitialised()) {
-    return false;
-  }
   if (native_set_task_scheduler_background_mode == nullptr ||
       native_gl_class == nullptr) {
     return false;
@@ -3560,76 +3556,74 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
     return EXIT_FAILURE;
   }
 
-  if (experience_game_symbols != nullptr) {
-    blox7::runtime::RobloxExperienceMessageBusSymbols message_bus_symbols;
-    message_bus_symbols.get_launch_id =
-        reinterpret_cast<blox7::runtime::GetExperienceLaunchIdFn>(
-            linker::ResolveSymbol(roblox_handle,
-                                  "Java_com_roblox_universalapp_experience_"
-                                  "JNIExperienceProtocol_getLaunchId"));
-    message_bus_symbols.subscribe_raw =
-        reinterpret_cast<blox7::runtime::SubscribeExperienceLaunchRawFn>(
-            linker::ResolveSymbol(
-                roblox_handle,
-                "Java_com_roblox_universalapp_messagebus_MessageBus_"
-                "doSubscribeRaw"));
-    message_bus_symbols.delete_connection =
-        reinterpret_cast<blox7::runtime::DeleteMessageBusConnectionFn>(
-            linker::ResolveSymbol(
-                roblox_handle,
-                "Java_com_roblox_universalapp_messagebus_Connection_"
-                "deleteSharedPtr"));
-    const blox7::runtime::RobloxPlatformWebSymbols platform_web_symbols =
-        blox7::runtime::ResolveRobloxPlatformWebSymbols(
-            roblox_handle, message_bus_symbols.subscribe_raw,
-            message_bus_symbols.delete_connection);
-    blox7::runtime::RobloxExperienceJniFactory jni_factory{
-        jni_vm.get(),
-        &CreateExperienceRawCallback,
-        &ClearExperienceRawCallback,
-        &CreateMessageBusRequestHandler,
-        &ClearMessageBusRequestHandler,
-        &CreateBrowserServiceMemStorageCallback,
-        &ClearBrowserServiceMemStorageCallback,
-        &blox7::runtime::SetJnivmPlatformWebCallbacks,
-        &blox7::runtime::ClearJnivmPlatformWebCallbacks,
-        &CreateAsyncMessageBusRequestHandler,
-        &ClearAsyncMessageBusRequestHandler};
-    blox7::runtime::RobloxFreshLaunchPresentBoundary present_boundary{
-        &game_present_observer, &RegisterFreshGamePresentObserver,
-        &ClearFreshGamePresentObserver};
-    blox7::runtime::RobloxGameSurfaceJniConfig surface_config;
-    surface_config.asset_folder_path = DefaultAssetPath();
-    surface_config.dpi_scale =
-        blox7::window::GetWindowViewportSnapshot().dpi_scale;
-    surface_config.is_touch_device = input_capabilities.touch_enabled;
-    surface_config.is_mouse_device = input_capabilities.mouse_enabled;
-    surface_config.is_keyboard_device = input_capabilities.keyboard_enabled;
-    blox7::runtime::JniEnvironmentProvider environment{
-        raw_vm, jni_vm.get(), &RestoreGameSessionJniEnvironment};
-    experience_composition =
-        std::make_shared<blox7::runtime::RobloxExperienceComposition>(
-            environment, message_bus_symbols, platform_web_symbols.web_view,
-            platform_web_symbols.browser_service,
-            platform_web_symbols.permissions, *experience_game_symbols,
-            jni_factory, present_boundary, std::move(surface_config),
-            &dependencies.roblox_credential(),
-            blox7::runtime::RobloxExperienceSurfaceProvider{},
-            dependencies.clear_persisted_web_view_cookie(),
-            runtime_config.microphone_enabled(),
-            platform_web_symbols.account);
-    const blox7::Status platform_protocol_status =
-        experience_composition->InitializePlatformProtocols();
-    if (!platform_protocol_status.ok()) {
-      std::cerr << "[FATAL] Roblox platform protocols did not initialize: "
-                << platform_protocol_status.message() << '\n';
-      return EXIT_FAILURE;
-    }
-    std::cout
-        << "  [platform] WebView, BrowserService and Permissions protocols "
-           "initialized before native bootstrap\n"
-        << std::flush;
+  blox7::runtime::RobloxExperienceMessageBusSymbols message_bus_symbols;
+  message_bus_symbols.get_launch_id =
+      reinterpret_cast<blox7::runtime::GetExperienceLaunchIdFn>(
+          linker::ResolveSymbol(roblox_handle,
+                                "Java_com_roblox_universalapp_experience_"
+                                "JNIExperienceProtocol_getLaunchId"));
+  message_bus_symbols.subscribe_raw =
+      reinterpret_cast<blox7::runtime::SubscribeExperienceLaunchRawFn>(
+          linker::ResolveSymbol(
+              roblox_handle,
+              "Java_com_roblox_universalapp_messagebus_MessageBus_"
+              "doSubscribeRaw"));
+  message_bus_symbols.delete_connection =
+      reinterpret_cast<blox7::runtime::DeleteMessageBusConnectionFn>(
+          linker::ResolveSymbol(
+              roblox_handle,
+              "Java_com_roblox_universalapp_messagebus_Connection_"
+              "deleteSharedPtr"));
+  const blox7::runtime::RobloxPlatformWebSymbols platform_web_symbols =
+      blox7::runtime::ResolveRobloxPlatformWebSymbols(
+          roblox_handle, message_bus_symbols.subscribe_raw,
+          message_bus_symbols.delete_connection);
+  blox7::runtime::RobloxExperienceJniFactory jni_factory{
+      jni_vm.get(),
+      &CreateExperienceRawCallback,
+      &ClearExperienceRawCallback,
+      &CreateMessageBusRequestHandler,
+      &ClearMessageBusRequestHandler,
+      &CreateBrowserServiceMemStorageCallback,
+      &ClearBrowserServiceMemStorageCallback,
+      &blox7::runtime::SetJnivmPlatformWebCallbacks,
+      &blox7::runtime::ClearJnivmPlatformWebCallbacks,
+      &CreateAsyncMessageBusRequestHandler,
+      &ClearAsyncMessageBusRequestHandler};
+  blox7::runtime::RobloxFreshLaunchPresentBoundary present_boundary{
+      &game_present_observer, &RegisterFreshGamePresentObserver,
+      &ClearFreshGamePresentObserver};
+  blox7::runtime::RobloxGameSurfaceJniConfig surface_config;
+  surface_config.asset_folder_path = DefaultAssetPath();
+  surface_config.dpi_scale =
+      blox7::window::GetWindowViewportSnapshot().dpi_scale;
+  surface_config.is_touch_device = input_capabilities.touch_enabled;
+  surface_config.is_mouse_device = input_capabilities.mouse_enabled;
+  surface_config.is_keyboard_device = input_capabilities.keyboard_enabled;
+  blox7::runtime::JniEnvironmentProvider environment{
+      raw_vm, jni_vm.get(), &RestoreGameSessionJniEnvironment};
+  experience_composition =
+      std::make_shared<blox7::runtime::RobloxExperienceComposition>(
+          environment, message_bus_symbols, platform_web_symbols.web_view,
+          platform_web_symbols.browser_service,
+          platform_web_symbols.permissions, *experience_game_symbols,
+          jni_factory, present_boundary, std::move(surface_config),
+          &dependencies.roblox_credential(),
+          blox7::runtime::RobloxExperienceSurfaceProvider{},
+          dependencies.clear_persisted_web_view_cookie(),
+          runtime_config.microphone_enabled(),
+          platform_web_symbols.account);
+  const blox7::Status platform_protocol_status =
+      experience_composition->InitializePlatformProtocols();
+  if (!platform_protocol_status.ok()) {
+    std::cerr << "[FATAL] Roblox platform protocols did not initialize: "
+              << platform_protocol_status.message() << '\n';
+    return EXIT_FAILURE;
   }
+  std::cout
+      << "  [platform] WebView, BrowserService and Permissions protocols "
+         "initialized before native bootstrap\n"
+      << std::flush;
 
   EngineStartupContext startup_context_value = {
       jni_vm.get(),
@@ -3730,8 +3724,7 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
               << std::flush;
     std::_Exit(EXIT_FAILURE);
   }
-  if (experience_composition != nullptr &&
-      dependencies.account_identity().user_id > 0) {
+  if (dependencies.account_identity().user_id > 0) {
     const blox7::window::WindowSurfaceSnapshot window_surface =
         blox7::window::GetWindowSurfaceSnapshot();
     blox7::runtime::RobloxLuaAppExperienceReadiness readiness;
@@ -3759,31 +3752,29 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         jnivm::RobloxExperienceLifecycleCallbacks{&NotifyLuaAppDidReturn});
     std::cout << "  [experience] subscribed to dynamic launch requests\n"
               << std::flush;
-  } else if (experience_composition != nullptr) {
+  } else {
     std::cout << "  [experience] dynamic launch subscription awaits an "
                  "authenticated identity\n"
               << std::flush;
   }
-  if (blox7::window::IsInitialised()) {
-    blox7::runtime::JniEnvironmentProvider input_environment{
-        raw_vm, jni_vm.get(), &RestoreGameSessionJniEnvironment};
-    window_input_runtime =
-        std::make_shared<blox7::runtime::RobloxWindowInputRuntime>(
-            input_environment, roblox_capabilities.input);
-    const blox7::Status input_status = window_input_runtime->Initialize();
-    if (!input_status.ok()) {
-      std::cerr << "[FATAL] Typed production input did not initialize: "
-                << input_status.message() << '\n';
-      return EXIT_FAILURE;
-    }
-    const blox7::Status text_input_status =
-        blox7::runtime::RobloxTextInputJniBridge::Create(
-            jni_vm.get(), window_input_runtime, &text_input_bridge);
-    if (!text_input_status.ok()) {
-      std::cerr << "[FATAL] Typed Roblox text input did not initialize: "
-                << text_input_status.message() << '\n';
-      return EXIT_FAILURE;
-    }
+  blox7::runtime::JniEnvironmentProvider input_environment{
+      raw_vm, jni_vm.get(), &RestoreGameSessionJniEnvironment};
+  window_input_runtime =
+      std::make_shared<blox7::runtime::RobloxWindowInputRuntime>(
+          input_environment, roblox_capabilities.input);
+  const blox7::Status input_status = window_input_runtime->Initialize();
+  if (!input_status.ok()) {
+    std::cerr << "[FATAL] Typed production input did not initialize: "
+              << input_status.message() << '\n';
+    return EXIT_FAILURE;
+  }
+  const blox7::Status text_input_status =
+      blox7::runtime::RobloxTextInputJniBridge::Create(
+          jni_vm.get(), window_input_runtime, &text_input_bridge);
+  if (!text_input_status.ok()) {
+    std::cerr << "[FATAL] Typed Roblox text input did not initialize: "
+              << text_input_status.message() << '\n';
+    return EXIT_FAILURE;
   }
   std::cout << "  [engine] legacy startup call sequence returned\n"
             << std::flush;
@@ -3792,212 +3783,195 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
             << "  Bootstrap sequence returned; validating readiness.\n"
             << "======================================================\n";
 
-  bool real_frame_presented = false;
   bool lifecycle_shutdown_completed = false;
   bool game_surface_events_completed = true;
-  bool input_shutdown_completed = window_input_runtime == nullptr;
-  if (blox7::window::IsInitialised()) {
-    std::cout << "  [main] entering SDL event loop (close the window to quit)\n"
-              << std::flush;
-    std::unique_ptr<blox7::window::WindowGameSurfaceBridge> surface_bridge;
-    if (experience_composition != nullptr &&
-        experience_composition->subscribed()) {
-      blox7::window::WindowGameSurfaceConsumer experience_consumer{
-          experience_composition.get(), &ExperienceSurfaceCreated,
-          &ExperienceSurfaceChanged, &ExperienceSurfaceDestroyed};
-      surface_bridge =
-          std::make_unique<blox7::window::WindowGameSurfaceBridge>(
-              blox7::window::MakeWindowGameSurfaceEventSource(),
-              experience_consumer);
+  std::cout << "  [main] entering SDL event loop (close the window to quit)\n"
+            << std::flush;
+  std::unique_ptr<blox7::window::WindowGameSurfaceBridge> surface_bridge;
+  if (experience_composition->subscribed()) {
+    blox7::window::WindowGameSurfaceConsumer experience_consumer{
+        experience_composition.get(), &ExperienceSurfaceCreated,
+        &ExperienceSurfaceChanged, &ExperienceSurfaceDestroyed};
+    surface_bridge =
+        std::make_unique<blox7::window::WindowGameSurfaceBridge>(
+            blox7::window::MakeWindowGameSurfaceEventSource(),
+            experience_consumer);
+  }
+  const auto drain_game_surface_events = [&]() {
+    if (surface_bridge == nullptr) {
+      return true;
     }
-    const auto drain_game_surface_events = [&]() {
-      if (surface_bridge == nullptr) {
-        return true;
+    const blox7::window::WindowGameSurfaceDrainResult result =
+        surface_bridge->Drain();
+    if (!result.ok()) {
+      std::cerr << "[FATAL] Typed GAME surface bridge rejected an event: "
+                << result.status.message() << '\n';
+      return false;
+    }
+    if (result.drained_events != 0) {
+      const blox7::window::WindowGameSurfaceBridgeSnapshot snapshot =
+          surface_bridge->Snapshot();
+      std::cout << "  [game-session] typed window surface events committed="
+                << result.drained_events
+                << " last_generation=" << snapshot.last_generation << '\n'
+                << std::flush;
+    }
+    return true;
+  };
+  // before sign-in nothing resizes roblox's LuaApp, so we do
+  const auto rebind_guest_lua_app_surface = [&]() {
+    if (surface_bridge != nullptr ||
+        g_native_gl_class_for_main_thread == nullptr ||
+        experience_composition->subscribed()) {
+      return;
+    }
+    blox7::window::WindowSurfaceEvent event;
+    blox7::window::WindowSurfaceEvent latest;
+    bool changed = false;
+    while (blox7::window::PollWindowSurfaceEvent(&event)) {
+      if (event.type == blox7::window::WindowSurfaceEventType::kChanged &&
+          event.surface.width != 0 && event.surface.height != 0) {
+        latest = event;
+        changed = true;
       }
-      const blox7::window::WindowGameSurfaceDrainResult result =
-          surface_bridge->Drain();
-      if (!result.ok()) {
-        std::cerr << "[FATAL] Typed GAME surface bridge rejected an event: "
-                  << result.status.message() << '\n';
-        return false;
-      }
-      if (result.drained_events != 0) {
-        const blox7::window::WindowGameSurfaceBridgeSnapshot snapshot =
-            surface_bridge->Snapshot();
-        std::cout << "  [game-session] typed window surface events committed="
-                  << result.drained_events
-                  << " last_generation=" << snapshot.last_generation << '\n'
-                  << std::flush;
-      }
-      return true;
-    };
-    // before sign-in nothing resizes roblox's LuaApp, so we do
-    const auto rebind_guest_lua_app_surface = [&]() {
-      if (surface_bridge != nullptr || lua_app_surface_update == nullptr ||
-          g_native_gl_class_for_main_thread == nullptr ||
-          (experience_composition != nullptr &&
-           experience_composition->subscribed())) {
-        return;
-      }
-      blox7::window::WindowSurfaceEvent event;
-      blox7::window::WindowSurfaceEvent latest;
-      bool changed = false;
-      while (blox7::window::PollWindowSurfaceEvent(&event)) {
-        if (event.type == blox7::window::WindowSurfaceEventType::kChanged &&
-            event.surface.width != 0 && event.surface.height != 0) {
-          latest = event;
-          changed = true;
-        }
-      }
-      if (!changed) return;
-      JNIEnv* env = AttachMainThreadJniEnv();
-      if (env == nullptr) return;
-      jobject surface = BuildMockSurface(env);
-      jobject platform_params =
-          surface != nullptr ? BuildPlatformParams(env, surface) : nullptr;
-      if (platform_params != nullptr) {
-        lua_app_surface_update(env, g_native_gl_class_for_main_thread, surface,
-                               platform_params);
-        std::fprintf(stderr,
-                     "  [surface] LuaApp resize before sign-in pixels=%ux%u t=%.3f\n",
-                     latest.surface.width, latest.surface.height,
-                     SDL_GetTicksNS() / 1e9);
-      }
-      if (platform_params != nullptr) env->DeleteLocalRef(platform_params);
-      if (surface != nullptr) env->DeleteLocalRef(surface);
-    };
-    // window drags trap PumpEvents in a modal loop, this keeps roblox ticking meanwhile
-    struct LiveResizeTick {
-      std::function<bool()> run;
-      bool failed = false;
-    } live_resize_tick;
-    live_resize_tick.run = [&]() {
-      (void)blox7::window::PumpEvents();
-      if (!drain_game_surface_events()) return false;
-      rebind_guest_lua_app_surface();
-      if (experience_composition != nullptr &&
-          !experience_composition->DrainPlatformEvents().ok()) {
-        return false;
-      }
-      PumpRobloxMainThreadMessagesOnce();
-      return true;
-    };
-    blox7::window::SetLiveResizeTick(
-        [](void* context) {
-          auto* tick = static_cast<LiveResizeTick*>(context);
-          if (!tick->failed && !tick->run()) tick->failed = true;
-        },
-        &live_resize_tick);
-    while (true) {
-      const bool keep_window_open = blox7::window::PumpEvents();
-      game_surface_events_completed = drain_game_surface_events();
-      rebind_guest_lua_app_surface();
-      if (live_resize_tick.failed) {
-        std::cerr << "[FATAL] Roblox surface update failed during a window resize\n";
+    }
+    if (!changed) return;
+    JNIEnv* env = AttachMainThreadJniEnv();
+    if (env == nullptr) return;
+    jobject surface = BuildMockSurface(env);
+    jobject platform_params =
+        surface != nullptr ? BuildPlatformParams(env, surface) : nullptr;
+    if (platform_params != nullptr) {
+      lua_app_surface_update(env, g_native_gl_class_for_main_thread, surface,
+                             platform_params);
+      std::fprintf(stderr,
+                   "  [surface] LuaApp resize before sign-in pixels=%ux%u t=%.3f\n",
+                   latest.surface.width, latest.surface.height,
+                   SDL_GetTicksNS() / 1e9);
+    }
+    if (platform_params != nullptr) env->DeleteLocalRef(platform_params);
+    if (surface != nullptr) env->DeleteLocalRef(surface);
+  };
+  // window drags trap PumpEvents in a modal loop, this keeps roblox ticking meanwhile
+  struct LiveResizeTick {
+    std::function<bool()> run;
+    bool failed = false;
+  } live_resize_tick;
+  live_resize_tick.run = [&]() {
+    (void)blox7::window::PumpEvents();
+    if (!drain_game_surface_events()) return false;
+    rebind_guest_lua_app_surface();
+    if (!experience_composition->DrainPlatformEvents().ok()) {
+      return false;
+    }
+    PumpRobloxMainThreadMessagesOnce();
+    return true;
+  };
+  blox7::window::SetLiveResizeTick(
+      [](void* context) {
+        auto* tick = static_cast<LiveResizeTick*>(context);
+        if (!tick->failed && !tick->run()) tick->failed = true;
+      },
+      &live_resize_tick);
+  while (true) {
+    const bool keep_window_open = blox7::window::PumpEvents();
+    game_surface_events_completed = drain_game_surface_events();
+    rebind_guest_lua_app_surface();
+    if (live_resize_tick.failed) {
+      std::cerr << "[FATAL] Roblox surface update failed during a window resize\n";
+      game_surface_events_completed = false;
+    }
+    if (!game_surface_events_completed || !keep_window_open) {
+      break;
+    }
+    RunPendingMainThreadTaskSchedulerForeground();
+    const blox7::Status platform_event_status =
+        experience_composition->DrainPlatformEvents();
+    if (!platform_event_status.ok()) {
+      std::cerr << "[FATAL] Roblox platform event delivery failed: "
+                << platform_event_status.message() << '\n';
+      game_surface_events_completed = false;
+      break;
+    }
+    PumpRobloxMainThreadMessagesOnce();
+    if (experience_composition->subscribed()) {
+      const blox7::Status launch_status =
+          experience_composition->DrainLaunchRequests();
+      if (!launch_status.ok()) {
+        std::cerr << "[FATAL] Dynamic experience launch failed: "
+                  << launch_status.message() << '\n';
         game_surface_events_completed = false;
-      }
-      if (!game_surface_events_completed || !keep_window_open) {
         break;
       }
-      RunPendingMainThreadTaskSchedulerForeground();
-      if (experience_composition != nullptr) {
-        const blox7::Status platform_event_status =
-            experience_composition->DrainPlatformEvents();
-        if (!platform_event_status.ok()) {
-          std::cerr << "[FATAL] Roblox platform event delivery failed: "
-                    << platform_event_status.message() << '\n';
-          game_surface_events_completed = false;
-          break;
-        }
-      }
-      PumpRobloxMainThreadMessagesOnce();
-      if (experience_composition != nullptr &&
-          experience_composition->subscribed()) {
-        const blox7::Status launch_status =
-            experience_composition->DrainLaunchRequests();
-        if (!launch_status.ok()) {
-          std::cerr << "[FATAL] Dynamic experience launch failed: "
-                    << launch_status.message() << '\n';
-          game_surface_events_completed = false;
-          break;
-        }
-      }
-      blox7::window::PaceInputPump();
     }
-    blox7::window::SetLiveResizeTick(nullptr, nullptr);
-    std::cout << "  [main] window closed, shutting down\n" << std::flush;
-    real_frame_presented = blox7::window::HasPresentedFrame();
-    if (text_input_bridge != nullptr) {
-      input_shutdown_completed = text_input_bridge->Shutdown().ok();
-    }
-    if (window_input_runtime != nullptr) {
-      input_shutdown_completed = window_input_runtime->Shutdown().ok() &&
-                                 input_shutdown_completed;
-    }
-    bool experience_destroyed_app = false;
-    if (experience_composition != nullptr) {
-      jni_vm->ClearRobloxExperienceLifecycleCallbacks();
-      experience_lifecycle_target.reset();
-      const blox7::runtime::GameSessionSnapshot snapshot =
-          experience_composition->Snapshot();
-      experience_destroyed_app =
-          snapshot.game_running || snapshot.game_paused ||
-          snapshot.game_present_pending;
-      const blox7::Status experience_shutdown =
-          experience_composition->Shutdown();
-      if (experience_destroyed_app) {
-        lifecycle_shutdown_completed = experience_shutdown.ok();
-      }
-      if (!experience_shutdown.ok()) {
-        std::cerr << "  [main] ExperienceProtocol shutdown failed: "
-                  << experience_shutdown.message() << '\n';
-      }
-    }
-    if (!experience_destroyed_app) {
-      const blox7::runtime::RobloxSymbolLookup lifecycle_lookup(
-          &ResolveRobloxCapabilitySymbol, &roblox_handle);
-      const blox7::runtime::RobloxAppLifecycleResolution
-          lifecycle_resolution =
-              blox7::runtime::ResolveRobloxAppLifecycleSymbols(
-                  lifecycle_lookup);
-      if (lifecycle_resolution.ok()) {
-        JNIEnv* shutdown_env = AttachMainThreadJniEnv();
-        blox7::runtime::RobloxAppLifecycle lifecycle(
-            *lifecycle_resolution.symbols());
-        const blox7::runtime::RobloxAppShutdownResult shutdown_result =
-            lifecycle.Shutdown(shutdown_env,
-                               g_native_gl_class_for_main_thread);
-        lifecycle_shutdown_completed = shutdown_result.ok();
-        std::cout << "  [main] Roblox lifecycle shutdown: "
-                  << blox7::runtime::RobloxAppShutdownStatusName(
-                         shutdown_result.status)
-                  << " (" << shutdown_result.message << ")\n"
-                  << std::flush;
-      } else {
-        std::cerr << "  [main] Roblox lifecycle resolution failed: "
-                  << blox7::runtime::RobloxAppLifecycleResolutionStatusName(
-                         lifecycle_resolution.status())
-                  << '\n'
-                  << std::flush;
-      }
-    }
-    if (lifecycle_shutdown_completed) {
-      using ReleaseKeptVulkanObjectsFn = void (*)();
-      if (const auto release_kept_vulkan_objects =
-              reinterpret_cast<ReleaseKeptVulkanObjectsFn>(::dlsym(
-                  RTLD_DEFAULT, "blox7_vulkan_release_kept_objects"))) {
-        release_kept_vulkan_objects();
-      }
-    }
-    const blox7::Status audio_shutdown_status =
-        dependencies.ShutdownBeforePlatform();
-    if (!audio_shutdown_status.ok()) {
-      std::cerr << "  [main] audio shutdown blocked SDL teardown: "
-                << audio_shutdown_status.message() << '\n';
-      lifecycle_shutdown_completed = false;
+    blox7::window::PaceInputPump();
+  }
+  blox7::window::SetLiveResizeTick(nullptr, nullptr);
+  std::cout << "  [main] window closed, shutting down\n" << std::flush;
+  const bool real_frame_presented = blox7::window::HasPresentedFrame();
+  const bool text_input_shut_down = text_input_bridge->Shutdown().ok();
+  const bool input_shutdown_completed =
+      window_input_runtime->Shutdown().ok() && text_input_shut_down;
+  jni_vm->ClearRobloxExperienceLifecycleCallbacks();
+  experience_lifecycle_target.reset();
+  const blox7::runtime::GameSessionSnapshot snapshot =
+      experience_composition->Snapshot();
+  const bool experience_destroyed_app =
+      snapshot.game_running || snapshot.game_paused ||
+      snapshot.game_present_pending;
+  const blox7::Status experience_shutdown =
+      experience_composition->Shutdown();
+  if (experience_destroyed_app) {
+    lifecycle_shutdown_completed = experience_shutdown.ok();
+  }
+  if (!experience_shutdown.ok()) {
+    std::cerr << "  [main] ExperienceProtocol shutdown failed: "
+              << experience_shutdown.message() << '\n';
+  }
+  if (!experience_destroyed_app) {
+    const blox7::runtime::RobloxSymbolLookup lifecycle_lookup(
+        &ResolveRobloxCapabilitySymbol, &roblox_handle);
+    const blox7::runtime::RobloxAppLifecycleResolution
+        lifecycle_resolution =
+            blox7::runtime::ResolveRobloxAppLifecycleSymbols(
+                lifecycle_lookup);
+    if (lifecycle_resolution.ok()) {
+      JNIEnv* shutdown_env = AttachMainThreadJniEnv();
+      blox7::runtime::RobloxAppLifecycle lifecycle(
+          *lifecycle_resolution.symbols());
+      const blox7::runtime::RobloxAppShutdownResult shutdown_result =
+          lifecycle.Shutdown(shutdown_env,
+                             g_native_gl_class_for_main_thread);
+      lifecycle_shutdown_completed = shutdown_result.ok();
+      std::cout << "  [main] Roblox lifecycle shutdown: "
+                << blox7::runtime::RobloxAppShutdownStatusName(
+                       shutdown_result.status)
+                << " (" << shutdown_result.message << ")\n"
+                << std::flush;
     } else {
-      blox7::window::Shutdown();
+      std::cerr << "  [main] Roblox lifecycle resolution failed: "
+                << blox7::runtime::RobloxAppLifecycleResolutionStatusName(
+                       lifecycle_resolution.status())
+                << '\n'
+                << std::flush;
     }
+  }
+  if (lifecycle_shutdown_completed) {
+    using ReleaseKeptVulkanObjectsFn = void (*)();
+    if (const auto release_kept_vulkan_objects =
+            reinterpret_cast<ReleaseKeptVulkanObjectsFn>(::dlsym(
+                RTLD_DEFAULT, "blox7_vulkan_release_kept_objects"))) {
+      release_kept_vulkan_objects();
+    }
+  }
+  const blox7::Status audio_shutdown_status =
+      dependencies.ShutdownBeforePlatform();
+  if (!audio_shutdown_status.ok()) {
+    std::cerr << "  [main] audio shutdown blocked SDL teardown: "
+              << audio_shutdown_status.message() << '\n';
+    lifecycle_shutdown_completed = false;
+  } else {
+    blox7::window::Shutdown();
   }
 
   if (!build_profile.default_allowed) {

@@ -123,8 +123,6 @@ bool ReleaseCurrentOnThread();
 
 void Shutdown();
 
-bool IsInitialised();
-
 int GetWidth();
 int GetHeight();
 
