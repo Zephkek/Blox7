@@ -18,8 +18,8 @@ void AppendFailure(std::string* aggregate, std::string_view provider,
 
 ProviderDownloadResult ApkProvider::DownloadVerified(
     const ProviderVersion& version, const std::filesystem::path& directory,
-    int progress_fd, const ArchiveValidator& validate) const {
-  auto result = DownloadExact(version, directory, progress_fd);
+    const ArchiveValidator& validate) const {
+  auto result = DownloadExact(version, directory);
   if (result && validate) result.error = validate(result);
   if (!result && result.error.empty())
     result.error = "provider returned no APK archives";
@@ -57,13 +57,13 @@ ProviderVersion ProviderChain::CheckLatest() const {
 
 ProviderDownloadResult ProviderChain::DownloadExact(
     const ProviderVersion& version,
-    const std::filesystem::path& output_directory, int progress_fd) const {
-  return DownloadVerified(version, output_directory, progress_fd, {});
+    const std::filesystem::path& output_directory) const {
+  return DownloadVerified(version, output_directory, {});
 }
 
 ProviderDownloadResult ProviderChain::DownloadVerified(
     const ProviderVersion& version,
-    const std::filesystem::path& output_directory, int progress_fd,
+    const std::filesystem::path& output_directory,
     const ArchiveValidator& validate) const {
   ProviderDownloadResult result;
   if (providers_.empty()) {
@@ -73,7 +73,7 @@ ProviderDownloadResult ProviderChain::DownloadVerified(
   std::string failures;
   for (const std::unique_ptr<ApkProvider>& provider : providers_) {
     ProviderDownloadResult downloaded = provider->DownloadVerified(
-        version, output_directory / provider->name(), progress_fd, validate);
+        version, output_directory / provider->name(), validate);
     if (downloaded) return downloaded;
     AppendFailure(&failures, provider->name(), downloaded.error);
   }

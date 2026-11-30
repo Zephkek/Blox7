@@ -211,13 +211,13 @@ ProviderVersion ApkPureProvider::CheckLatest() const {
 
 ProviderDownloadResult ApkPureProvider::DownloadExact(
     const ProviderVersion& version,
-    const std::filesystem::path& output_directory, int progress_fd) const {
-  return DownloadVerified(version, output_directory, progress_fd, {});
+    const std::filesystem::path& output_directory) const {
+  return DownloadVerified(version, output_directory, {});
 }
 
 ProviderDownloadResult ApkPureProvider::DownloadVerified(
     const ProviderVersion& version,
-    const std::filesystem::path& output_directory, int progress_fd,
+    const std::filesystem::path& output_directory,
     const ArchiveValidator& validate) const {
   ProviderDownloadResult result;
   result.source = std::string(name());
@@ -277,7 +277,7 @@ ProviderDownloadResult ApkPureProvider::DownloadVerified(
       return false;
     };
     if (ZipMagic(destination) && accept()) return result;
-    const auto downloaded = DownloadFile(request, destination, progress_fd);
+    const auto downloaded = DownloadFile(request, destination);
     if (!downloaded || !ZipMagic(destination)) {
       std::filesystem::remove(destination, filesystem_error);
       result.error = downloaded ? "APKPure response is not a ZIP archive"

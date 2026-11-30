@@ -3,13 +3,11 @@
 #include <curl/curl.h>
 #include <fcntl.h>
 #include <sys/file.h>
-#include <sys/socket.h>
 #include <unistd.h>
 
 #include <array>
 #include <cerrno>
 #include <charconv>
-#include <chrono>
 #include <cstring>
 #include <ctime>
 #include <limits>
@@ -100,60 +98,6 @@ void Sleep(long milliseconds) {
                            (milliseconds % 1000) * 1000000L};
   while (nanosleep(&delay, &delay) != 0 && errno == EINTR) {
   }
-}
-
-void PublishMessage(int descriptor, const std::string& message) {
-  if (descriptor < 0) return;
-  const std::string packet = "P" + message;
-  (void)send(descriptor, packet.data(), packet.size(), MSG_NOSIGNAL);
-}
-
-constexpr curl_off_t kMebibyte = 1024 * 1024;
-
-struct TransferProgress {
-  int descriptor = -1;
-  curl_off_t resumed_bytes = 0;
-  std::chrono::steady_clock::time_point reported_at{};
-  curl_off_t reported_bytes = 0;
-  bool started = false;
-};
-
-std::string Rate(curl_off_t bytes, std::chrono::milliseconds elapsed) {
-  if (elapsed.count() <= 0) return {};
-  const curl_off_t per_second = bytes * 1000 / elapsed.count();
-  if (per_second < kMebibyte) {
-    return " at " + std::to_string(per_second / 1024) + " KiB/s";
-  }
-  const curl_off_t tenths = per_second * 10 / kMebibyte;
-  return " at " + std::to_string(tenths / 10) + "." +
-         std::to_string(tenths % 10) + " MiB/s";
-}
-
-int ReportTransferProgress(void* opaque, curl_off_t expected, curl_off_t now,
-                           curl_off_t, curl_off_t) {
-  auto* progress = static_cast<TransferProgress*>(opaque);
-  if (progress == nullptr || progress->descriptor < 0) return 0;
-  const auto moment = std::chrono::steady_clock::now();
-  const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-      moment - progress->reported_at);
-  if (progress->started && elapsed < std::chrono::seconds(1)) return 0;
-  const curl_off_t received = progress->resumed_bytes + now;
-  const curl_off_t total =
-      expected > 0 ? progress->resumed_bytes + expected : 0;
-  std::string message =
-      "Downloading Roblox... " + std::to_string(received / kMebibyte) + " MiB";
-  if (total > 0) {
-    message += " / " + std::to_string(total / kMebibyte) + " MiB (" +
-               std::to_string(received * 100 / total) + "%)";
-  }
-  if (progress->started && received > progress->reported_bytes) {
-    message += Rate(received - progress->reported_bytes, elapsed);
-  }
-  progress->started = true;
-  progress->reported_at = moment;
-  progress->reported_bytes = received;
-  PublishMessage(progress->descriptor, message);
-  return 0;
 }
 
 struct BytesWriter {
@@ -459,7 +403,7 @@ HttpBytesResult DownloadBytesAttempt(const HttpTransferRequest& request,
 
 HttpDownloadResult DownloadFileAttempt(const HttpTransferRequest& request,
                                        const std::filesystem::path& temporary,
-                                       int progress_fd, bool* retryable) {
+                                       bool* retryable) {
   HttpDownloadResult result;
   std::error_code filesystem_error;
   const std::filesystem::path state_path = temporary.string() + ".json";
@@ -479,9 +423,6 @@ HttpDownloadResult DownloadFileAttempt(const HttpTransferRequest& request,
     existing = 0;
     etag.clear();
   }
-  TransferProgress progress;
-  progress.descriptor = progress_fd;
-  progress.resumed_bytes = static_cast<curl_off_t>(existing);
   std::string current = request.url;
   for (int redirect = 0; redirect <= request.maximum_redirects; ++redirect) {
     const bool resuming = existing > 0;
@@ -538,11 +479,7 @@ HttpDownloadResult DownloadFileAttempt(const HttpTransferRequest& request,
     curl_easy_setopt(handle.get(), CURLOPT_HEADERDATA, &response);
     curl_easy_setopt(handle.get(), CURLOPT_WRITEFUNCTION, WriteFileBytes);
     curl_easy_setopt(handle.get(), CURLOPT_WRITEDATA, &writer);
-    curl_easy_setopt(handle.get(), CURLOPT_NOPROGRESS,
-                     progress_fd < 0 ? 1L : 0L);
-    curl_easy_setopt(handle.get(), CURLOPT_XFERINFOFUNCTION,
-                     ReportTransferProgress);
-    curl_easy_setopt(handle.get(), CURLOPT_XFERINFODATA, &progress);
+    curl_easy_setopt(handle.get(), CURLOPT_NOPROGRESS, 1L);
     if (resuming) {
       curl_easy_setopt(handle.get(), CURLOPT_RANGE,
                        (std::to_string(existing) + "-").c_str());
@@ -676,8 +613,7 @@ HttpBytesResult DownloadBytes(const HttpTransferRequest& request) {
 }
 
 HttpDownloadResult DownloadFile(const HttpTransferRequest& request,
-                                const std::filesystem::path& destination,
-                                int progress_fd) {
+                                const std::filesystem::path& destination) {
   HttpDownloadResult result;
   if (request.maximum_bytes == 0 ||
       !IsTrustedHttpsUrl(request.url, request.allowed_hosts, &result.error)) {
@@ -713,7 +649,7 @@ HttpDownloadResult DownloadFile(const HttpTransferRequest& request,
       request.maximum_attempts > 0 ? request.maximum_attempts : 1;
   for (int attempt = 1;; ++attempt) {
     bool retryable = false;
-    result = DownloadFileAttempt(request, temporary, progress_fd, &retryable);
+    result = DownloadFileAttempt(request, temporary, &retryable);
     if (result) break;
     if (!retryable || attempt >= attempts) {
       if (!retryable) {
@@ -722,7 +658,6 @@ HttpDownloadResult DownloadFile(const HttpTransferRequest& request,
       }
       return result;
     }
-    PublishMessage(progress_fd, "Retrying Roblox download...");
     Sleep(request.retry_delay_ms * attempt);
   }
   std::filesystem::rename(temporary, destination, filesystem_error);

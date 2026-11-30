@@ -23,8 +23,7 @@ class GitHubReleasesProvider final : public ApkProvider {
 
   ProviderDownloadResult DownloadExact(
       const ProviderVersion& version,
-      const std::filesystem::path& output_directory,
-      int progress_fd = -1) const override;
+      const std::filesystem::path& output_directory) const override;
 
  private:
   std::string repository_;

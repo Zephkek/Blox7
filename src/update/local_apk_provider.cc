@@ -111,8 +111,7 @@ ProviderVersion LocalApkProvider::CheckLatest() const {
 }
 
 ProviderDownloadResult LocalApkProvider::DownloadExact(
-    const ProviderVersion& version, const std::filesystem::path&,
-    int) const {
+    const ProviderVersion& version, const std::filesystem::path&) const {
   ProviderDownloadResult result;
   result.source = std::string(name());
   const std::vector<LocalApk> apks = ScanDirectory(directory_, &result.error);

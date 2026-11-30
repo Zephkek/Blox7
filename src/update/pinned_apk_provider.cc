@@ -119,8 +119,8 @@ ProviderVersion PinnedApkProvider::CheckLatest() const {
 }
 
 ProviderDownloadResult PinnedApkProvider::DownloadExact(
-    const ProviderVersion& version, const std::filesystem::path& directory,
-    int progress_fd) const {
+    const ProviderVersion& version,
+    const std::filesystem::path& directory) const {
   ProviderDownloadResult result;
   result.source = name();
   const auto source = LoadPinnedApkSource(manifest_, version, compat::kGuestAbi);
@@ -142,7 +142,7 @@ ProviderDownloadResult PinnedApkProvider::DownloadExact(
       request.allowed_hosts = kDownloadHosts;
       request.maximum_bytes = archive.size;
       request.transfer_timeout_ms = 0;
-      const auto downloaded = DownloadFile(request, destination, progress_fd);
+      const auto downloaded = DownloadFile(request, destination);
       if (!downloaded) {
         result.error = downloaded.error;
         return result;

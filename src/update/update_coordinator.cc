@@ -2,7 +2,6 @@
 
 #include <fcntl.h>
 #include <sys/file.h>
-#include <sys/socket.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -68,12 +67,6 @@ class UpdateLock final {
  private:
   int descriptor_ = -1;
 };
-
-void Progress(int descriptor, std::string_view message) {
-  if (descriptor < 0) return;
-  const std::string packet = "P" + std::string(message);
-  (void)send(descriptor, packet.data(), packet.size(), MSG_NOSIGNAL);
-}
 
 bool TraceFlagEnabled(const char* name) {
   const char* value = std::getenv(name);
@@ -286,12 +279,10 @@ ProviderChain BuildProviderChain(const UpdateConfig& config, const std::filesyst
 Candidate DownloadCandidate(const ApkProvider* provider, PayloadStore* store,
                             const ExpectedPayloadIdentity& identity,
                             bool exact_supported, const UpdatePaths& paths,
-                            const std::filesystem::path& workspace,
-                            int progress_fd) {
+                            const std::filesystem::path& workspace) {
   Candidate result;
   result.identity = identity;
   result.exact_supported = exact_supported;
-  Progress(progress_fd, "Downloading Roblox...");
   StageTimer download_timer("download-and-verify");
   const std::filesystem::path download_directory =
       paths.cache_root / "downloads/native-updater/archives" /
@@ -301,9 +292,8 @@ Candidate DownloadCandidate(const ApkProvider* provider, PayloadStore* store,
   std::size_t preparation = 0;
   const ProviderDownloadResult downloaded = provider->DownloadVerified(
       ProviderVersion{identity.version_name, identity.version_code, {}},
-      download_directory, progress_fd,
+      download_directory,
       [&](const ProviderDownloadResult& archives) {
-        Progress(progress_fd, "Verifying Roblox...");
         prepared = PreparePayloadFromArchives(
             archives.archives, identity, paths.signing_trust_manifest,
             workspace / ("prepare-" + std::to_string(++preparation)),
@@ -386,7 +376,7 @@ ReferenceProfile ResolveReference(
     const UpdatePaths& paths, const PayloadStoreResult& installed,
     const std::vector<SupportedPayloadProfile>& profiles,
     const ApkProvider* provider, PayloadStore* store,
-    const std::filesystem::path& workspace, int progress_fd) {
+    const std::filesystem::path& workspace) {
   ReferenceProfile result;
   if (installed && !installed.host_abi_profile.empty()) {
     std::error_code filesystem_error;
@@ -437,7 +427,7 @@ ReferenceProfile ResolveReference(
   }
   Candidate downloaded =
       DownloadCandidate(provider, store, ExactPayloadIdentity(reference), true,
-                        paths, workspace / "reference", progress_fd);
+                        paths, workspace / "reference");
   if (!downloaded) {
     result.error = "cannot obtain HostAbi derivation reference " +
                    reference.version_name + ": " + downloaded.error;
@@ -462,7 +452,6 @@ UpdateResult RunUnsafeLatest(
   }
 
   const ProviderChain provider = BuildProviderChain(config, paths.download_sources_manifest);
-  Progress(request.progress_fd, "Checking latest Roblox...");
   const ProviderVersion latest = [&] {
     StageTimer timer("check-latest");
     return provider.CheckLatest();
@@ -494,8 +483,7 @@ UpdateResult RunUnsafeLatest(
   Candidate candidate = FindStagedCandidate(paths, identity, exact.has_value());
   if (!candidate) {
     candidate = DownloadCandidate(&provider, store, identity, exact.has_value(),
-                                  paths, workspace / "candidate",
-                                  request.progress_fd);
+                                  paths, workspace / "candidate");
   }
   if (!candidate) {
     result.error = "cannot prepare latest Roblox for unsafe launch: " +
@@ -506,8 +494,7 @@ UpdateResult RunUnsafeLatest(
 
   if (!candidate.exact_supported) {
     const ReferenceProfile reference = ResolveReference(
-        paths, installed, profiles, &provider, store, workspace,
-        request.progress_fd);
+        paths, installed, profiles, &provider, store, workspace);
     if (!reference) {
       result.error = "cannot prepare latest Roblox for unsafe launch: " +
                      reference.error;
@@ -521,7 +508,6 @@ UpdateResult RunUnsafeLatest(
         reference.compatibility_manifests;
     derivation.candidate_payload_directory = candidate.staged.payload_directory;
     derivation.output_directory = workspace / "derived";
-    Progress(request.progress_fd, "Deriving latest Roblox compatibility...");
     const HostAbiDerivationResult derived = [&] {
       StageTimer timer("derive-host-abi");
       return DeriveHostAbiProfile(derivation);
@@ -545,7 +531,6 @@ UpdateResult RunUnsafeLatest(
                                       ? paths.compatibility_manifest
                                       : candidate.compatibility;
   launch.host_abi_profile = candidate.profile;
-  Progress(request.progress_fd, "Launching unapproved latest Roblox...");
   const UnsafeLatestRunResult launched = RunUnsafeLatestCandidate(launch);
   result.payload_id = candidate.staged.payload_id;
   if (!launched) {
@@ -562,15 +547,10 @@ UpdateResult RunUnsafeLatest(
 
 bool RunCandidateCanaries(const UpdatePaths& paths, const Candidate& candidate,
                           CanaryGraphicsBackend graphics_backend,
-                          int progress_fd,
                           std::array<std::filesystem::path, 2>* logs,
                           std::string* error) {
   const std::size_t runs = candidate.exact_supported ? 1 : 2;
   for (std::size_t index = 0; index < runs; ++index) {
-    Progress(progress_fd, candidate.exact_supported
-                              ? "Testing Roblox..."
-                              : "Testing latest Roblox (" +
-                                    std::to_string(index + 1) + "/2)...");
     CanaryOptions canary;
     canary.runtime_binary = paths.runtime_launcher.empty()
                                 ? paths.runtime_binary
@@ -606,11 +586,9 @@ PayloadStoreResult PromoteCandidate(const UpdatePaths& paths,
                                     PayloadStore* store, std::string* error) {
   std::array<std::filesystem::path, 2> logs;
   if (!RunCandidateCanaries(paths, candidate,
-                            request.canary_graphics_backend,
-                            request.progress_fd, &logs, error)) {
+                            request.canary_graphics_backend, &logs, error)) {
     return {};
   }
-  Progress(request.progress_fd, "Installing Roblox...");
   StageTimer promote_timer("promote");
   PayloadStoreResult promoted =
       candidate.exact_supported
@@ -794,7 +772,6 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
   std::optional<ProviderVersion> latest_version;
   if (request.startup_preflight) state["metadata_status"] = "deferred";
   if (!request.startup_preflight) {
-    Progress(request.progress_fd, "Checking Roblox...");
     const ProviderVersion latest = [&] {
       StageTimer timer("check-latest");
       return provider.CheckLatest();
@@ -894,8 +871,7 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
         save_phase("downloading");
         candidate = DownloadCandidate(
             &provider, &store, plan.identity, plan.exact_supported, paths,
-            workspace / ("candidate-" + std::to_string(attempt)),
-            request.progress_fd);
+            workspace / ("candidate-" + std::to_string(attempt)));
       }
     }
     if (!candidate) {
@@ -925,7 +901,7 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
     if (!candidate.exact_supported && candidate.profile.empty()) {
       const ReferenceProfile reference =
           ResolveReference(paths, installed, catalog.profiles, &provider,
-                           &store, workspace, request.progress_fd);
+                           &store, workspace);
       if (!reference) {
         candidate_error = reference.error;
       } else {
@@ -938,8 +914,6 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
             candidate.staged.payload_directory;
         derivation.output_directory =
             workspace / ("derived-" + std::to_string(attempt));
-        Progress(request.progress_fd,
-                 "Checking latest Roblox compatibility...");
         const HostAbiDerivationResult derived = [&] {
           StageTimer timer("derive-host-abi");
           return DeriveHostAbiProfile(derivation);

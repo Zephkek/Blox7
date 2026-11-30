@@ -221,8 +221,7 @@ std::vector<std::string> ChildEnvironment(const RuntimePaths& paths) {
       };
   std::vector<std::string> child_environment;
   for (char** entry = environ; entry != nullptr && *entry != nullptr; ++entry) {
-    if (!IsOverriddenEnvironmentEntry(*entry, overrides) &&
-        !IsEnvironmentEntry(*entry, "BLOX7_UPDATE_PROGRESS_FD")) {
+    if (!IsOverriddenEnvironmentEntry(*entry, overrides)) {
       child_environment.emplace_back(*entry);
     }
   }

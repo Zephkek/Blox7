@@ -185,7 +185,7 @@ ProviderVersion GitHubReleasesProvider::CheckLatest() const {
 
 ProviderDownloadResult GitHubReleasesProvider::DownloadExact(
     const ProviderVersion& version,
-    const std::filesystem::path& output_directory, int progress_fd) const {
+    const std::filesystem::path& output_directory) const {
   ProviderDownloadResult result;
   result.source = std::string(name());
   if (!version || !VersionName(version.version_name)) {
@@ -229,7 +229,7 @@ ProviderDownloadResult GitHubReleasesProvider::DownloadExact(
     request.maximum_bytes = kMaximumArchiveBytes;
     request.transfer_timeout_ms = 0;
     const HttpDownloadResult downloaded =
-        DownloadFile(request, destination, progress_fd);
+        DownloadFile(request, destination);
     if (!downloaded || !HasWholeAsset(destination, *asset)) {
       std::filesystem::remove(destination, filesystem_error);
       result.error = downloaded ? asset->name + " from GitHub is incomplete"

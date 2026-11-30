@@ -34,7 +34,6 @@ struct UpdateRequest {
   bool force_run_latest = false;
   CanaryGraphicsBackend canary_graphics_backend =
       CanaryGraphicsBackend::kDirectVulkan;
-  int progress_fd = -1;
 };
 
 struct UpdateResult {

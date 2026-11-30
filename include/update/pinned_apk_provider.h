@@ -37,8 +37,8 @@ class PinnedApkProvider final : public ApkProvider {
   bool HasVersionDiscovery() const override { return false; }
   ProviderVersion CheckLatest() const override;
   ProviderDownloadResult DownloadExact(
-      const ProviderVersion& version, const std::filesystem::path& directory,
-      int progress_fd) const override;
+      const ProviderVersion& version,
+      const std::filesystem::path& directory) const override;
 
  private:
   std::filesystem::path manifest_;

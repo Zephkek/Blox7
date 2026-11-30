@@ -41,8 +41,7 @@ struct HttpDownloadResult {
 HttpBytesResult DownloadBytes(const HttpTransferRequest& request);
 
 HttpDownloadResult DownloadFile(const HttpTransferRequest& request,
-                                const std::filesystem::path& destination,
-                                int progress_fd = -1);
+                                const std::filesystem::path& destination);
 
 bool IsTrustedHttpsUrl(std::string_view url,
                        const std::vector<std::string>& allowed_hosts,

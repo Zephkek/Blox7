@@ -43,11 +43,11 @@ class ApkProvider {
 
   virtual ProviderDownloadResult DownloadExact(
       const ProviderVersion& version,
-      const std::filesystem::path& output_directory, int progress_fd) const = 0;
+      const std::filesystem::path& output_directory) const = 0;
 
   virtual ProviderDownloadResult DownloadVerified(
       const ProviderVersion& version,
-      const std::filesystem::path& output_directory, int progress_fd,
+      const std::filesystem::path& output_directory,
       const ArchiveValidator& validate) const;
 };
 
@@ -60,11 +60,10 @@ class ProviderChain final : public ApkProvider {
   ProviderVersion CheckLatest() const override;
   ProviderDownloadResult DownloadExact(
       const ProviderVersion& version,
-      const std::filesystem::path& output_directory,
-      int progress_fd) const override;
+      const std::filesystem::path& output_directory) const override;
   ProviderDownloadResult DownloadVerified(
       const ProviderVersion& version,
-      const std::filesystem::path& output_directory, int progress_fd,
+      const std::filesystem::path& output_directory,
       const ArchiveValidator& validate) const override;
 
  private:

@@ -1,7 +1,6 @@
 #include <unistd.h>
 
 #include <array>
-#include <charconv>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -166,18 +165,6 @@ blox7::update::UpdatePaths ResolvePaths() {
   return paths;
 }
 
-int ProgressDescriptor() {
-  const auto value = Environment("BLOX7_UPDATE_PROGRESS_FD");
-  if (!value.has_value()) return -1;
-  int descriptor = -1;
-  const auto parsed =
-      std::from_chars(value->data(), value->data() + value->size(), descriptor);
-  return parsed.ec == std::errc() &&
-                 parsed.ptr == value->data() + value->size() && descriptor >= 0
-             ? descriptor
-             : -1;
-}
-
 void Usage(std::ostream& output) {
   output << "Usage: blox7_updater COMMAND [OPTIONS]\n\n"
             "Commands:\n"
@@ -247,7 +234,6 @@ int main(int argc, char** argv) {
     return 2;
   }
   blox7::update::UpdateRequest request;
-  request.progress_fd = ProgressDescriptor();
   const std::string graphics_backend =
       Environment("BLOX7_GRAPHICS_BACKEND").value_or("direct-vulkan");
   if (!blox7::update::ParseCanaryGraphicsBackend(

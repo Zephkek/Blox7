@@ -25,11 +25,10 @@ class ApkPureProvider final : public ApkProvider {
 
   ProviderDownloadResult DownloadExact(
       const ProviderVersion& version,
-      const std::filesystem::path& output_directory,
-      int progress_fd = -1) const override;
+      const std::filesystem::path& output_directory) const override;
   ProviderDownloadResult DownloadVerified(
       const ProviderVersion& version,
-      const std::filesystem::path& output_directory, int progress_fd,
+      const std::filesystem::path& output_directory,
       const ArchiveValidator& validate) const override;
 };
 
