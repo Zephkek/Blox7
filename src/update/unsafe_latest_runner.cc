@@ -18,7 +18,7 @@ extern char** environ;
 namespace blox7::update {
 namespace {
 
-constexpr std::array<std::string_view, 10> kOverriddenVariables = {
+constexpr std::array<std::string_view, 9> kOverriddenVariables = {
     "ROBLOX_LIB_PATH",
     "BLOX7_ASSET_ROOT",
     "BLOX7_ASSET_PATH",
@@ -28,7 +28,6 @@ constexpr std::array<std::string_view, 10> kOverriddenVariables = {
     "BLOX7_ALLOW_CANDIDATE_HOST_ABI",
     "BLOX7_HOST_ABI_APPROVAL_RECEIPT",
     "BLOX7_SKIP_UPDATE_CHECK",
-    "BLOX7_UNSAFE_LATEST",
 };
 
 bool IsEnvironmentEntry(std::string_view entry, std::string_view name) {
@@ -84,7 +83,6 @@ std::vector<std::string> BuildEnvironment(
   add("BLOX7_ASSET_PATH", options.payload_directory / "assets/content");
   add("BLOX7_COMPATIBILITY_MANIFEST", options.compatibility_manifest);
   result.push_back("BLOX7_SKIP_UPDATE_CHECK=1");
-  result.push_back("BLOX7_UNSAFE_LATEST=1");
   if (!options.host_abi_profile.empty()) {
     add("BLOX7_HOST_ABI_PROFILE_FILE", options.host_abi_profile);
     result.push_back("BLOX7_HOST_ABI_CANARY=1");
