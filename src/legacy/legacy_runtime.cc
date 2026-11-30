@@ -174,9 +174,7 @@ struct EngineStartupContext {
   bool run_app_bridge_app_start;
   bool run_native_settings;
   bool run_init_with_params;
-  bool call_real_init_with_params;
   bool run_start_app_with_params;
-  bool call_real_start_app_with_params;
   bool run_native_fragment_start;
   bool run_display_refresh_rate;
   bool run_start_lua_app_dm;
@@ -2382,19 +2380,15 @@ void* EngineStartupThread(void* arg) {
   if (context->run_init_with_params) {
     env = ensure_env();
     std::cout << "  [engine] nativeAppBridgeV2InitWithParams\n" << std::flush;
-    if (context->call_real_init_with_params) {
-      jobject init_params =
-          BuildAppBridgeInitParams(env, app_bridge_init_headless);
-      if (sigsetjmp(g_init_with_params_jmp_buf, 1) == 0) {
-        g_init_with_params_recovery_in_progress = 1;
-        context->native_init_with_params(env, native_gl_class, init_params);
-        g_init_with_params_recovery_in_progress = 0;
-      } else {
-std::cerr << "  [engine] nativeAppBridgeV2InitWithParams recovered\n"
-                  << std::flush;
-        std::cout << "  [engine] app bridge params staged\n" << std::flush;
-      }
+    jobject init_params =
+        BuildAppBridgeInitParams(env, app_bridge_init_headless);
+    if (sigsetjmp(g_init_with_params_jmp_buf, 1) == 0) {
+      g_init_with_params_recovery_in_progress = 1;
+      context->native_init_with_params(env, native_gl_class, init_params);
+      g_init_with_params_recovery_in_progress = 0;
     } else {
+      std::cerr << "  [engine] nativeAppBridgeV2InitWithParams recovered\n"
+                << std::flush;
       std::cout << "  [engine] app bridge params staged\n" << std::flush;
     }
     std::cout << "  [engine] nativeAppBridgeV2InitWithParams returned\n"
@@ -2486,24 +2480,20 @@ std::cerr << "  [engine] nativeAppBridgeV2InitWithParams recovered\n"
 	    std::cout << "  [engine] nativeAppBridgeV2StartAppWithParams\n"
 	              << std::flush;
     volatile sig_atomic_t start_app_recovered = 0;
-    if (context->call_real_start_app_with_params) {
-      if (sigsetjmp(g_start_app_with_params_jmp_buf, 1) == 0) {
-            g_start_app_with_params_recovery_in_progress =
-            kStage6RecoveryInline;
-        context->native_start_app_with_params(env, native_gl_class,
-                                              start_app_params);
-        g_start_app_with_params_recovery_in_progress =
-            kStage6RecoveryInactive;
-      } else {
-        start_app_recovered = 1;
-        g_start_app_with_params_recovery_in_progress =
-            kStage6RecoveryInactive;
-        std::cerr <<
-            "  [engine] nativeAppBridgeV2StartAppWithParams recovered\n"
-                    << std::flush;
-      }
+    if (sigsetjmp(g_start_app_with_params_jmp_buf, 1) == 0) {
+          g_start_app_with_params_recovery_in_progress =
+          kStage6RecoveryInline;
+      context->native_start_app_with_params(env, native_gl_class,
+                                            start_app_params);
+      g_start_app_with_params_recovery_in_progress =
+          kStage6RecoveryInactive;
     } else {
-      std::cout << "  [engine] app bridge marked started\n" << std::flush;
+      start_app_recovered = 1;
+      g_start_app_with_params_recovery_in_progress =
+          kStage6RecoveryInactive;
+      std::cerr <<
+          "  [engine] nativeAppBridgeV2StartAppWithParams recovered\n"
+                  << std::flush;
     }
     std::cout << "  [engine] nativeAppBridgeV2StartAppWithParams returned\n"
               << std::flush;
@@ -4009,8 +3999,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         ShouldRunStartupStep("BLOX7_STEP_SET_ASSET_PATH", true);
     const bool requested_init_with_params =
         ShouldRunStartupStep("BLOX7_STEP_INIT_WITH_PARAMS", true);
-    const bool requested_start_app_with_params =
-        ShouldRunStartupStep("BLOX7_STEP_START_APP_WITH_PARAMS", true);
     const bool run_set_asset_path = requested_set_asset_path;
     const bool call_real_set_asset_path =
         run_set_asset_path &&
@@ -4019,19 +4007,13 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         ShouldRunStartupStep("BLOX7_STEP_GAME_GLOBAL_INIT",
                              !IsDisabled("BLOX7_GAME_GLOBAL_INIT"));
     const bool run_init_client_settings =
-        ShouldRunStartupStep("BLOX7_STEP_INIT_CLIENT_SETTINGS",
-                             !IsDisabled("BLOX7_INIT_CLIENT_SETTINGS"));
-    const bool run_post_client_settings =
-        ShouldRunStartupStep("BLOX7_STEP_POST_CLIENT_SETTINGS",
-                             IsEnabled("BLOX7_POST_CLIENT_SETTINGS"));
+        ShouldRunStartupStep("BLOX7_STEP_INIT_CLIENT_SETTINGS", true);
+    const bool run_post_client_settings = true;
     const bool run_app_bridge_app_start =
         ShouldRunStartupStep("BLOX7_STEP_APP_BRIDGE_APP_START",
                              IsEnabled("BLOX7_APP_BRIDGE_APP_START")) &&
         native_app_bridge_app_start != nullptr;
     const bool run_init_with_params = requested_init_with_params;
-    const bool call_real_init_with_params =
-        run_init_with_params &&
-        !IsDisabled("BLOX7_CALL_REAL_APP_BRIDGE_INIT");
     const bool run_native_fragment_start =
         ShouldRunStartupStep("BLOX7_STEP_NATIVE_FRAGMENT_START",
                              has_window &&
@@ -4044,13 +4026,8 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
                 IsEnabled("BLOX7_PASS_CURRENT_DISPLAY_REFRESH_RATE")) &&
         (native_pass_current_display_refresh_rate != nullptr ||
          native_pass_supported_refresh_rates != nullptr);
-    const bool run_start_app_with_params = requested_start_app_with_params;
-    const bool call_real_start_app_with_params =
-        run_start_app_with_params &&
-        IsEnabled("BLOX7_CALL_REAL_APP_BRIDGE_START");
-    const bool run_start_lua_app_dm =
-        ShouldRunStartupStep("BLOX7_STEP_START_LUA_APP_DM",
-                             IsEnabled("BLOX7_START_LUA_APP_DM"));
+    const bool run_start_app_with_params = true;
+    const bool run_start_lua_app_dm = true;
     const bool run_native_settings =
         ShouldRunStartupStep("BLOX7_STEP_NATIVE_SETTINGS",
                              run_init_with_params ||
@@ -4087,14 +4064,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
     if (run_set_asset_path && !call_real_set_asset_path) {
       PrintNativeBypass("nativeSetAssetPath",
                         "BLOX7_CALL_REAL_NATIVE_SET_ASSET_PATH");
-    }
-    if (run_init_with_params && !call_real_init_with_params) {
-      PrintNativeBypass("nativeAppBridgeV2InitWithParams",
-                        "BLOX7_CALL_REAL_APP_BRIDGE_INIT");
-    }
-    if (run_start_app_with_params && !call_real_start_app_with_params) {
-      PrintNativeBypass("nativeAppBridgeV2StartAppWithParams",
-                        "BLOX7_CALL_REAL_APP_BRIDGE_START");
     }
     std::cout << "  [engine] startup decisions resolved. "
               << "run_prepare_jni=" << (run_prepare_jni ? 1 : 0) << '\n'
@@ -4188,9 +4157,7 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         run_app_bridge_app_start,
         run_native_settings,
         run_init_with_params,
-        call_real_init_with_params,
         run_start_app_with_params,
-        call_real_start_app_with_params,
         run_native_fragment_start,
         run_display_refresh_rate,
         run_start_lua_app_dm,
