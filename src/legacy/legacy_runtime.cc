@@ -261,8 +261,6 @@ constexpr int kMainThreadTaskSchedulerRunning = 2;
 constexpr int kMainThreadTaskSchedulerComplete = 3;
 constexpr int kMainThreadTaskSchedulerTimedOut = 4;
 
-void PublishCurrentJniEnv(JNIEnv* env);
-
 struct JniOnLoadAsyncContext {
   JniOnLoadFn fn;
   jint result = JNI_ERR;
@@ -289,7 +287,6 @@ void* RunJniOnLoadWorker(void* arg) {
   static_cast<void>(context_class);
   static_cast<void>(activity_class);
   static_cast<void>(lifecycle_callbacks_class);
-  PublishCurrentJniEnv(context->vm->GetJNIEnv());
   context->result = context->fn(context->vm->GetJavaVM(), nullptr);
   return nullptr;
 }
@@ -748,7 +745,6 @@ JNIEnv* AttachMainThreadJniEnv() {
     env = g_vm_for_main_thread_pump->GetJNIEnv();
   }
   g_vm_for_main_thread_pump->RestoreFunctions();
-  PublishCurrentJniEnv(env);
   return env;
 }
 
@@ -1389,15 +1385,6 @@ void JniOnLoadTimeoutAlarm(int, siginfo_t* info, void* context) {
   _exit(124);
 }
 
-
-void PublishCurrentJniEnv(JNIEnv* env) {
-  using SetCurrentJniEnvFn = void (*)(void*);
-  auto* set_current_jni_env = reinterpret_cast<SetCurrentJniEnvFn>(
-      ::dlsym(RTLD_DEFAULT, "blox7_set_current_jni_env"));
-  if (set_current_jni_env) {
-    set_current_jni_env(env);
-  }
-}
 
 bool EngineTraceEnabled() {
   return IsEnabled("BLOX7_ENGINE_TRACE");
@@ -3261,8 +3248,6 @@ void* EngineStartupThread(void* arg) {
   std::cout << "  [engine] native allocator TLS initialized\n"
             << std::flush;
   EngineLogPtr("reset JNIEnv", env);
-  EngineLog("PublishCurrentJniEnv");
-  PublishCurrentJniEnv(env);
 
   if (blox7::window::IsInitialised() &&
       IsEnabled("BLOX7_BIND_EGL_ON_STARTUP_THREAD")) {
@@ -3819,7 +3804,6 @@ std::cerr << "  [engine] nativeAppBridgeV2InitWithParams recovered\n"
     if (context->vm != nullptr) {
       context->vm->RestoreFunctions();
       env = context->vm->GetJNIEnv();
-      PublishCurrentJniEnv(env);
     }
     jobject lifecycle_callbacks =
         NewObject(env,
@@ -5467,7 +5451,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
   }
 
   JavaVM* raw_vm = jni_vm->GetJavaVM();
-  PublishCurrentJniEnv(jni_vm->GetJNIEnv());
   int jni_timeout_ms =
       GetEnvInt("BLOX7_JNI_ONLOAD_TIMEOUT_MS", 3000);
   bool soft_timeout_enabled = IsEnabled("BLOX7_JNI_ONLOAD_SOFT_TIMEOUT");

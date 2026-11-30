@@ -39,9 +39,6 @@ inline constexpr std::uint32_t kBlox7BionicAttrFlagDetached = 0x1;
 
 extern "C" {
 
-void blox7_set_current_jni_env(void* env);
-void* blox7_get_current_jni_env();
-
 [[noreturn]] void blox7_abort();
 
 extern void* blox7_gameactivity_on_start_native;

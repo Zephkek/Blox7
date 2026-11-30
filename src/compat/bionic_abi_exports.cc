@@ -23,7 +23,6 @@
 #include "window/window.h"
 
 volatile uintptr_t g_blox7_abort_libroblox_base = 0;
-std::atomic<void*> g_current_jni_env_for_publish{nullptr};
 
 namespace {
 
@@ -58,13 +57,6 @@ void* blox7_egl_surface() { return blox7::window::GetEGLSurface(); }
 void* blox7_egl_context() { return blox7::window::GetEGLContext(); }
 void* blox7_egl_config() { return blox7::window::GetEGLConfig(); }
 void* blox7_native_window() { return blox7::window::GetNativeWindow(); }
-__attribute__((visibility("default"))) void blox7_set_current_jni_env(
-    void* env) {
-  g_current_jni_env_for_publish.store(env, std::memory_order_release);
-}
-__attribute__((visibility("default"))) void* blox7_get_current_jni_env() {
-  return g_current_jni_env_for_publish.load(std::memory_order_acquire);
-}
 __attribute__((noreturn)) void blox7_abort() {
   uintptr_t caller = reinterpret_cast<uintptr_t>(__builtin_return_address(0));
   uintptr_t rax = 0;
