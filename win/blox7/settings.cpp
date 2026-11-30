@@ -819,7 +819,6 @@ Settings load_settings(const Paths& paths) {
   s.present_mode = pick("graphics", "present_mode", s.present_mode);
   s.worker_mode = pick("performance", "physics_worker_mode", s.worker_mode);
   s.threaded_rendering = flag("performance", "multithreaded_rendering", s.threaded_rendering);
-  s.high_dpi = flag("window", "high_dpi", s.high_dpi);
   const int ui_scale = _wtoi(pick("window", "ui_scale", L"auto").c_str());
   s.ui_scale = ui_scale >= 100 && ui_scale <= 400 ? ui_scale : 0;
   const int width = _wtoi(pick("window", "width", L"0").c_str());
@@ -917,7 +916,6 @@ std::wstring save_settings(const Paths& paths, const Settings& s) {
   config = yaml_set(config, "performance", "multithreaded_rendering", s.threaded_rendering ? "true" : "false");
   config = yaml_set(config, "window", "width", std::to_string(s.width));
   config = yaml_set(config, "window", "height", std::to_string(s.height));
-  config = yaml_set(config, "window", "high_dpi", s.high_dpi ? "true" : "false");
   config = yaml_set(config, "window", "ui_scale", s.ui_scale > 0 ? std::to_string(s.ui_scale) : "auto");
   std::string profile;
   if (const Phone* phone = find_phone(s.device)) {
