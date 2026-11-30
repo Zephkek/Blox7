@@ -119,10 +119,7 @@ SensitiveString VisibleTextWindow(
 std::vector<std::string> ResolveFontFiles(
     const RobloxTextFontSelection& selection) {
   std::vector<std::string> files;
-  const char* configured = std::getenv("BLOX7_TEXT_FONT");
-  if (configured != nullptr && configured[0] != '\0') {
-    files.emplace_back(configured);
-  } else if (!selection.primary_file.empty()) {
+  if (!selection.primary_file.empty()) {
     files.push_back(selection.primary_file);
   }
   static const char* const kWindowsFonts[] = {
