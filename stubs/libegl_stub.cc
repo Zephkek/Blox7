@@ -44,10 +44,6 @@ constexpr EGLint kEglWidth = 0x3057;
 constexpr EGLint kEglHeight = 0x3056;
 constexpr EGLenum kEglOpenGlesApi = 0x30a0;
 
-int g_display_handle;
-int g_config_handle;
-int g_context_handle;
-int g_surface_handle;
 std::atomic<int> g_swap_call_count{0};
 thread_local EGLContext g_current_context = nullptr;
 thread_local EGLSurface g_current_draw_surface = nullptr;
@@ -62,14 +58,6 @@ bool TraceEnabled() {
   return enabled;
 }
 
-bool TestGraphicsStubsEnabled() {
-  static const bool enabled = [] {
-    const char* value = std::getenv("BLOX7_ENABLE_TEST_GRAPHICS_STUBS");
-    return value != nullptr && std::strcmp(value, "1") == 0;
-  }();
-  return enabled;
-}
-
 template <typename Fn>
 Fn ResolveCached(Fn* slot, const char* name) {
   Fn fn = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
@@ -81,22 +69,6 @@ Fn ResolveCached(Fn* slot, const char* name) {
     }
   }
   return fn;
-}
-
-EGLDisplay FallbackDisplay() {
-  return &g_display_handle;
-}
-
-EGLConfig FallbackConfig() {
-  return &g_config_handle;
-}
-
-EGLContext FallbackContext() {
-  return &g_context_handle;
-}
-
-EGLSurface FallbackSurface() {
-  return &g_surface_handle;
 }
 
 EGLDisplay WindowDisplay() {
@@ -170,31 +142,19 @@ int WindowHeight() {
 }
 
 EGLDisplay ActiveDisplay() {
-  EGLDisplay display = WindowDisplay();
-  return display != nullptr
-             ? display
-             : (TestGraphicsStubsEnabled() ? FallbackDisplay() : nullptr);
+  return WindowDisplay();
 }
 
 EGLConfig ActiveConfig() {
-  EGLConfig config = WindowConfig();
-  return config != nullptr
-             ? config
-             : (TestGraphicsStubsEnabled() ? FallbackConfig() : nullptr);
+  return WindowConfig();
 }
 
 EGLContext ActiveContext() {
-  EGLContext context = WindowContext();
-  return context != nullptr
-             ? context
-             : (TestGraphicsStubsEnabled() ? FallbackContext() : nullptr);
+  return WindowContext();
 }
 
 EGLSurface ActiveSurface() {
-  EGLSurface surface = WindowSurface();
-  return surface != nullptr
-             ? surface
-             : (TestGraphicsStubsEnabled() ? FallbackSurface() : nullptr);
+  return WindowSurface();
 }
 
 bool IsActiveDisplay(EGLDisplay display) {
@@ -347,12 +307,8 @@ EGLSurface eglCreatePbufferSurface(EGLDisplay display, EGLConfig config,
     SetError(kEglBadDisplay);
     return nullptr;
   }
-  if (!TestGraphicsStubsEnabled()) {
-    SetError(kEglNotInitialized);
-    return nullptr;
-  }
-  SetError(kEglSuccess);
-  return FallbackSurface();
+  SetError(kEglNotInitialized);
+  return nullptr;
 }
 
 EGLContext eglCreateContext(EGLDisplay display, EGLConfig config,
@@ -458,10 +414,6 @@ EGLBoolean eglSwapInterval(EGLDisplay display, EGLint interval) {
   if (!IsActiveDisplay(display) || g_current_context == nullptr) {
     SetError(kEglBadDisplay);
     return kEglFalse;
-  }
-  if (TestGraphicsStubsEnabled() && WindowContext() == nullptr) {
-    SetError(kEglSuccess);
-    return kEglTrue;
   }
   using Fn = bool (*)(int);
   static Fn cached_fn = nullptr;

@@ -1,6 +1,5 @@
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <cstring>
 
 using GLbitfield = uint32_t;
@@ -18,59 +17,16 @@ namespace {
 
 constexpr GLenum kGlNoError = 0;
 constexpr GLenum kGlInvalidOperation = 0x0502;
-constexpr GLenum kGlVendor = 0x1f00;
-constexpr GLenum kGlRenderer = 0x1f01;
-constexpr GLenum kGlVersion = 0x1f02;
-constexpr GLenum kGlExtensions = 0x1f03;
-constexpr GLenum kGlShadingLanguageVersion = 0x8b8c;
-constexpr GLenum kGlFramebufferComplete = 0x8cd5;
 constexpr GLenum kGlFramebufferUnsupported = 0x8cdd;
-constexpr GLenum kGlCompileStatus = 0x8b81;
-constexpr GLenum kGlLinkStatus = 0x8b82;
-constexpr GLenum kGlInfoLogLength = 0x8b84;
-constexpr GLenum kGlMaxTextureSize = 0x0d33;
-constexpr GLenum kGlMaxTextureImageUnits = 0x8872;
-constexpr GLenum kGlMaxVertexAttribs = 0x8869;
-constexpr GLenum kGlMaxVaryingVectors = 0x8dfc;
-constexpr GLenum kGlMaxVertexUniformVectors = 0x8dfb;
-constexpr GLenum kGlMaxFragmentUniformVectors = 0x8dfd;
-constexpr GLenum kGlViewport = 0x0ba2;
 
-GLuint g_next_object = 1;
 thread_local GLenum g_last_error = kGlNoError;
-thread_local GLint g_viewport[4] = {0, 0, 1280, 720};
-
-bool TestGraphicsStubsEnabled() {
-  const char* value = std::getenv("BLOX7_ENABLE_TEST_GRAPHICS_STUBS");
-  return value != nullptr && std::strcmp(value, "1") == 0;
-}
-
-bool RequireTestGraphicsStub() {
-  if (TestGraphicsStubsEnabled()) {
-    return true;
-  }
-  g_last_error = kGlInvalidOperation;
-  return false;
-}
-
-GLuint NextObject() {
-  if (!RequireTestGraphicsStub()) {
-    return 0;
-  }
-  return g_next_object++;
-}
 
 void FillObjects(GLsizei n, GLuint* objects) {
   if (objects == nullptr || n <= 0) {
     return;
   }
-  if (!RequireTestGraphicsStub()) {
-    std::memset(objects, 0, static_cast<size_t>(n) * sizeof(*objects));
-    return;
-  }
-  for (GLsizei i = 0; i < n; ++i) {
-    objects[i] = NextObject();
-  }
+  g_last_error = kGlInvalidOperation;
+  std::memset(objects, 0, static_cast<size_t>(n) * sizeof(*objects));
 }
 
 void CopyString(const char* source, GLsizei buf_size, GLsizei* length,
@@ -95,26 +51,9 @@ void CopyString(const char* source, GLsizei buf_size, GLsizei* length,
 
 extern "C" {
 
-const uint8_t* glGetString(GLenum name) {
-  if (!RequireTestGraphicsStub()) {
-    return nullptr;
-  }
-  switch (name) {
-    case kGlVendor:
-      return reinterpret_cast<const uint8_t*>("Blox7");
-    case kGlRenderer:
-      return reinterpret_cast<const uint8_t*>("Blox7 GLES shim");
-    case kGlVersion:
-      return reinterpret_cast<const uint8_t*>("OpenGL ES 3.0 Blox7");
-    case kGlShadingLanguageVersion:
-      return reinterpret_cast<const uint8_t*>("OpenGL ES GLSL ES 3.00");
-    case kGlExtensions:
-      return reinterpret_cast<const uint8_t*>(
-          "GL_OES_element_index_uint GL_OES_rgb8_rgba8 "
-          "GL_EXT_texture_filter_anisotropic");
-    default:
-      return reinterpret_cast<const uint8_t*>("");
-  }
+const uint8_t* glGetString(GLenum) {
+  g_last_error = kGlInvalidOperation;
+  return nullptr;
 }
 
 GLenum glGetError() {
@@ -123,36 +62,12 @@ GLenum glGetError() {
   return error;
 }
 
-void glGetIntegerv(GLenum pname, GLint* data) {
+void glGetIntegerv(GLenum, GLint* data) {
   if (data == nullptr) {
     return;
   }
-  if (!RequireTestGraphicsStub()) {
-    *data = 0;
-    return;
-  }
-  switch (pname) {
-    case kGlMaxTextureSize:
-      *data = 4096;
-      break;
-    case kGlMaxTextureImageUnits:
-      *data = 16;
-      break;
-    case kGlMaxVertexAttribs:
-      *data = 16;
-      break;
-    case kGlMaxVaryingVectors:
-    case kGlMaxVertexUniformVectors:
-    case kGlMaxFragmentUniformVectors:
-      *data = 128;
-      break;
-    case kGlViewport:
-      std::memcpy(data, g_viewport, sizeof(g_viewport));
-      break;
-    default:
-      *data = 1;
-      break;
-  }
+  g_last_error = kGlInvalidOperation;
+  *data = 0;
 }
 
 void glGenTextures(GLsizei n, GLuint* textures) { FillObjects(n, textures); }
@@ -164,272 +79,234 @@ void glGenRenderbuffers(GLsizei n, GLuint* renderbuffers) {
   FillObjects(n, renderbuffers);
 }
 
-GLuint glCreateShader(GLenum) { return NextObject(); }
-GLuint glCreateProgram() { return NextObject(); }
-
-void glGetShaderiv(GLuint, GLenum pname, GLint* params) {
-  if (params == nullptr) {
-    return;
-  }
-  if (!RequireTestGraphicsStub()) {
-    *params = 0;
-    return;
-  }
-  if (pname == kGlCompileStatus) {
-    *params = 1;
-  } else if (pname == kGlInfoLogLength) {
-    *params = 1;
-  } else {
-    *params = 1;
-  }
+GLuint glCreateShader(GLenum) {
+  g_last_error = kGlInvalidOperation;
+  return 0;
+}
+GLuint glCreateProgram() {
+  g_last_error = kGlInvalidOperation;
+  return 0;
 }
 
-void glGetProgramiv(GLuint, GLenum pname, GLint* params) {
+void glGetShaderiv(GLuint, GLenum, GLint* params) {
   if (params == nullptr) {
     return;
   }
-  if (!RequireTestGraphicsStub()) {
-    *params = 0;
+  g_last_error = kGlInvalidOperation;
+  *params = 0;
+}
+
+void glGetProgramiv(GLuint, GLenum, GLint* params) {
+  if (params == nullptr) {
     return;
   }
-  if (pname == kGlLinkStatus) {
-    *params = 1;
-  } else if (pname == kGlInfoLogLength) {
-    *params = 1;
-  } else {
-    *params = 1;
-  }
+  g_last_error = kGlInvalidOperation;
+  *params = 0;
 }
 
 void glGetShaderInfoLog(GLuint, GLsizei buf_size, GLsizei* length,
                         GLchar* info_log) {
-  if (!RequireTestGraphicsStub()) {
-    CopyString("real GLES backend unavailable", buf_size, length, info_log);
-    return;
-  }
-  CopyString("", buf_size, length, info_log);
+  g_last_error = kGlInvalidOperation;
+  CopyString("real GLES backend unavailable", buf_size, length, info_log);
 }
 
 void glGetProgramInfoLog(GLuint, GLsizei buf_size, GLsizei* length,
                          GLchar* info_log) {
-  if (!RequireTestGraphicsStub()) {
-    CopyString("real GLES backend unavailable", buf_size, length, info_log);
-    return;
-  }
-  CopyString("", buf_size, length, info_log);
+  g_last_error = kGlInvalidOperation;
+  CopyString("real GLES backend unavailable", buf_size, length, info_log);
 }
 
 void glGetActiveUniform(GLuint, GLuint, GLsizei buf_size,
                         GLsizei* length, GLint* size, GLenum* type,
                         GLchar* name) {
-  if (!RequireTestGraphicsStub()) {
-    if (size != nullptr) {
-      *size = 0;
-    }
-    if (type != nullptr) {
-      *type = 0;
-    }
-    CopyString("", buf_size, length, name);
-    return;
-  }
+  g_last_error = kGlInvalidOperation;
   if (size != nullptr) {
-    *size = 1;
+    *size = 0;
   }
   if (type != nullptr) {
-    *type = 0x1406;
+    *type = 0;
   }
   CopyString("", buf_size, length, name);
 }
 
 GLint glGetUniformLocation(GLuint, const GLchar*) {
-  return RequireTestGraphicsStub() ? 0 : -1;
+  g_last_error = kGlInvalidOperation;
+  return -1;
 }
 
 GLenum glCheckFramebufferStatus(GLenum) {
-  return RequireTestGraphicsStub() ? kGlFramebufferComplete
-                                   : kGlFramebufferUnsupported;
+  g_last_error = kGlInvalidOperation;
+  return kGlFramebufferUnsupported;
 }
 
-void glViewport(GLint x, GLint y, GLsizei width, GLsizei height) {
-  if (!RequireTestGraphicsStub()) {
-    return;
-  }
-  g_viewport[0] = x;
-  g_viewport[1] = y;
-  g_viewport[2] = width;
-  g_viewport[3] = height;
+void glViewport(GLint, GLint, GLsizei, GLsizei) {
+  g_last_error = kGlInvalidOperation;
 }
 
-void glActiveTexture(GLenum) { RequireTestGraphicsStub(); }
+void glActiveTexture(GLenum) { g_last_error = kGlInvalidOperation; }
 void glAttachShader(GLuint, GLuint) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
 void glBindAttribLocation(GLuint, GLuint,
                           const GLchar*) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
 void glBindBuffer(GLenum, GLuint) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
 void glBindFramebuffer(GLenum, GLuint) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
 void glBindRenderbuffer(GLenum, GLuint) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
 void glBindTexture(GLenum, GLuint) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
 void glBlendFunc(GLenum, GLenum) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
 void glBlendFuncSeparate(GLenum, GLenum,
                          GLenum, GLenum) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
 void glBufferData(GLenum, GLsizeiptr, const void*,
                   GLenum) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
 void glBufferSubData(GLenum, GLintptr,
                      GLsizeiptr, const void*) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
-void glClear(GLbitfield) { RequireTestGraphicsStub(); }
+void glClear(GLbitfield) { g_last_error = kGlInvalidOperation; }
 void glClearColor(GLfloat, GLfloat, GLfloat,
                   GLfloat) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
-void glClearDepthf(GLfloat) { RequireTestGraphicsStub(); }
-void glClearStencil(GLint) { RequireTestGraphicsStub(); }
+void glClearDepthf(GLfloat) { g_last_error = kGlInvalidOperation; }
+void glClearStencil(GLint) { g_last_error = kGlInvalidOperation; }
 void glColorMask(GLboolean, GLboolean, GLboolean,
                  GLboolean) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
-void glCompileShader(GLuint) { RequireTestGraphicsStub(); }
+void glCompileShader(GLuint) { g_last_error = kGlInvalidOperation; }
 void glCompressedTexImage2D(GLenum, GLint,
                             GLenum, GLsizei,
                             GLsizei, GLint,
                             GLsizei, const void*) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
 void glCompressedTexSubImage2D(GLenum, GLint,
                                GLint, GLint,
                                GLsizei, GLsizei,
                                GLenum, GLsizei,
                                const void*) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
 void glCopyTexSubImage2D(GLenum, GLint, GLint,
                          GLint, GLint, GLint,
                          GLsizei, GLsizei) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
-void glCullFace(GLenum) { RequireTestGraphicsStub(); }
+void glCullFace(GLenum) { g_last_error = kGlInvalidOperation; }
 void glDeleteBuffers(GLsizei, const GLuint*) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
 void glDeleteFramebuffers(GLsizei, const GLuint*) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
-void glDeleteProgram(GLuint) { RequireTestGraphicsStub(); }
+void glDeleteProgram(GLuint) { g_last_error = kGlInvalidOperation; }
 void glDeleteRenderbuffers(GLsizei, const GLuint*) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
-void glDeleteShader(GLuint) { RequireTestGraphicsStub(); }
+void glDeleteShader(GLuint) { g_last_error = kGlInvalidOperation; }
 void glDeleteTextures(GLsizei, const GLuint*) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
-void glDepthFunc(GLenum) { RequireTestGraphicsStub(); }
-void glDepthMask(GLboolean) { RequireTestGraphicsStub(); }
-void glDisable(GLenum) { RequireTestGraphicsStub(); }
-void glDisableVertexAttribArray(GLuint) { RequireTestGraphicsStub(); }
+void glDepthFunc(GLenum) { g_last_error = kGlInvalidOperation; }
+void glDepthMask(GLboolean) { g_last_error = kGlInvalidOperation; }
+void glDisable(GLenum) { g_last_error = kGlInvalidOperation; }
+void glDisableVertexAttribArray(GLuint) { g_last_error = kGlInvalidOperation; }
 void glDrawArrays(GLenum, GLint, GLsizei) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
 void glDrawElements(GLenum, GLsizei, GLenum,
                     const void*) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
-void glEnable(GLenum) { RequireTestGraphicsStub(); }
-void glEnableVertexAttribArray(GLuint) { RequireTestGraphicsStub(); }
+void glEnable(GLenum) { g_last_error = kGlInvalidOperation; }
+void glEnableVertexAttribArray(GLuint) { g_last_error = kGlInvalidOperation; }
 void glFramebufferRenderbuffer(GLenum, GLenum,
                                GLenum,
                                GLuint) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
 void glFramebufferTexture2D(GLenum, GLenum,
                             GLenum, GLuint,
                             GLint) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
-void glGenerateMipmap(GLenum) { RequireTestGraphicsStub(); }
-void glLinkProgram(GLuint) { RequireTestGraphicsStub(); }
+void glGenerateMipmap(GLenum) { g_last_error = kGlInvalidOperation; }
+void glLinkProgram(GLuint) { g_last_error = kGlInvalidOperation; }
 void glPixelStorei(GLenum, GLint) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
 void glPolygonOffset(GLfloat, GLfloat) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
-void glReadPixels(GLint, GLint, GLsizei width, GLsizei height,
-                  GLenum, GLenum, void* pixels) {
-  if (!RequireTestGraphicsStub()) {
-    return;
-  }
-  if (pixels != nullptr && width > 0 && height > 0) {
-    std::memset(pixels, 0,
-                static_cast<size_t>(width) * static_cast<size_t>(height) * 4u);
-  }
+void glReadPixels(GLint, GLint, GLsizei, GLsizei,
+                  GLenum, GLenum, void*) {
+  g_last_error = kGlInvalidOperation;
 }
-void glReleaseShaderCompiler() { RequireTestGraphicsStub(); }
+void glReleaseShaderCompiler() { g_last_error = kGlInvalidOperation; }
 void glRenderbufferStorage(GLenum, GLenum,
                            GLsizei, GLsizei) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
 void glScissor(GLint, GLint, GLsizei,
                GLsizei) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
 void glShaderSource(GLuint, GLsizei,
                     const GLchar* const*, const GLint*) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
 void glStencilFunc(GLenum, GLint, GLuint) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
-void glStencilMask(GLuint) { RequireTestGraphicsStub(); }
+void glStencilMask(GLuint) { g_last_error = kGlInvalidOperation; }
 void glStencilOp(GLenum, GLenum, GLenum) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
 void glTexImage2D(GLenum, GLint, GLint,
                   GLsizei, GLsizei, GLint,
                   GLenum, GLenum, const void*) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
 void glTexParameterf(GLenum, GLenum, GLfloat) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
 void glTexParameterfv(GLenum, GLenum,
                       const GLfloat*) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
 void glTexParameteri(GLenum, GLenum, GLint) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
 void glTexSubImage2D(GLenum, GLint, GLint,
                      GLint, GLsizei, GLsizei,
                      GLenum, GLenum,
                      const void*) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
 void glUniform1i(GLint, GLint) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
-void glUseProgram(GLuint) { RequireTestGraphicsStub(); }
+void glUseProgram(GLuint) { g_last_error = kGlInvalidOperation; }
 void glVertexAttribPointer(GLuint, GLint, GLenum,
                            GLboolean, GLsizei,
                            const void*) {
-  RequireTestGraphicsStub();
+  g_last_error = kGlInvalidOperation;
 }
 
 }  // extern "C"

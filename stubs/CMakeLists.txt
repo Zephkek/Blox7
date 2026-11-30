@@ -125,13 +125,11 @@ target_sources(stub_mediandk PRIVATE ${CMAKE_SOURCE_DIR}/win/media/media_foundat
 add_library(stub_openmax SHARED libopensl_stub.cc)
 configure_stub(stub_openmax "libOpenMAXAL.so")
 
-# Fake EGL handles require BLOX7_ENABLE_TEST_GRAPHICS_STUBS=1.
 add_library(stub_egl SHARED libegl_stub.cc)
 configure_stub(stub_egl "libEGL.so")
 target_include_directories(stub_egl PRIVATE ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(stub_egl PRIVATE dl)
 
-# Production uses ANGLE or the system GLES library.
 add_library(stub_glesv2 SHARED libgles_stub.cc)
 configure_stub(stub_glesv2 "libGLESv2.so")
 target_link_libraries(stub_glesv2 PRIVATE dl)
