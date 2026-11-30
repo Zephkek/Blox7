@@ -1661,8 +1661,9 @@ BRIDGE_EXPORT void glPatchParameteriOES(GLenum a0, GLint a1) {
   p_glPatchParameteriOES(a0, a1);
 }
 static void (BRIDGE_MS *p_glTexImage3DOES)(GLenum, GLint, GLenum, GLsizei, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *);
+void gles_tex_image_3d_oes(void (BRIDGE_MS *)(GLenum, GLint, GLenum, GLsizei, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *), GLenum a0, GLint a1, GLenum a2, GLsizei a3, GLsizei a4, GLsizei a5, GLint a6, GLenum a7, GLenum a8, const void * a9);
 BRIDGE_EXPORT void glTexImage3DOES(GLenum a0, GLint a1, GLenum a2, GLsizei a3, GLsizei a4, GLsizei a5, GLint a6, GLenum a7, GLenum a8, const void * a9) {
-  p_glTexImage3DOES(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9);
+  gles_tex_image_3d_oes(p_glTexImage3DOES, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9);
 }
 static void (BRIDGE_MS *p_glTexSubImage3DOES)(GLenum, GLint, GLint, GLint, GLint, GLsizei, GLsizei, GLsizei, GLenum, GLenum, const void *);
 BRIDGE_EXPORT void glTexSubImage3DOES(GLenum a0, GLint a1, GLint a2, GLint a3, GLint a4, GLsizei a5, GLsizei a6, GLsizei a7, GLenum a8, GLenum a9, const void * a10) {
@@ -1673,12 +1674,14 @@ BRIDGE_EXPORT void glCopyTexSubImage3DOES(GLenum a0, GLint a1, GLint a2, GLint a
   p_glCopyTexSubImage3DOES(a0, a1, a2, a3, a4, a5, a6, a7, a8);
 }
 static void (BRIDGE_MS *p_glCompressedTexImage3DOES)(GLenum, GLint, GLenum, GLsizei, GLsizei, GLsizei, GLint, GLsizei, const void *);
+void gles_compressed_tex_image_3d(void (BRIDGE_MS *)(GLenum, GLint, GLenum, GLsizei, GLsizei, GLsizei, GLint, GLsizei, const void *), GLenum a0, GLint a1, GLenum a2, GLsizei a3, GLsizei a4, GLsizei a5, GLint a6, GLsizei a7, const void * a8);
 BRIDGE_EXPORT void glCompressedTexImage3DOES(GLenum a0, GLint a1, GLenum a2, GLsizei a3, GLsizei a4, GLsizei a5, GLint a6, GLsizei a7, const void * a8) {
-  p_glCompressedTexImage3DOES(a0, a1, a2, a3, a4, a5, a6, a7, a8);
+  gles_compressed_tex_image_3d(p_glCompressedTexImage3DOES, a0, a1, a2, a3, a4, a5, a6, a7, a8);
 }
 static void (BRIDGE_MS *p_glCompressedTexSubImage3DOES)(GLenum, GLint, GLint, GLint, GLint, GLsizei, GLsizei, GLsizei, GLenum, GLsizei, const void *);
+void gles_compressed_tex_sub_image_3d(void (BRIDGE_MS *)(GLenum, GLint, GLint, GLint, GLint, GLsizei, GLsizei, GLsizei, GLenum, GLsizei, const void *), GLenum a0, GLint a1, GLint a2, GLint a3, GLint a4, GLsizei a5, GLsizei a6, GLsizei a7, GLenum a8, GLsizei a9, const void * a10);
 BRIDGE_EXPORT void glCompressedTexSubImage3DOES(GLenum a0, GLint a1, GLint a2, GLint a3, GLint a4, GLsizei a5, GLsizei a6, GLsizei a7, GLenum a8, GLsizei a9, const void * a10) {
-  p_glCompressedTexSubImage3DOES(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10);
+  gles_compressed_tex_sub_image_3d(p_glCompressedTexSubImage3DOES, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10);
 }
 static void (BRIDGE_MS *p_glFramebufferTexture3DOES)(GLenum, GLenum, GLenum, GLuint, GLint, GLint);
 BRIDGE_EXPORT void glFramebufferTexture3DOES(GLenum a0, GLenum a1, GLenum a2, GLuint a3, GLint a4, GLint a5) {
@@ -2540,12 +2543,14 @@ BRIDGE_EXPORT void glTexStorage1DEXT(GLenum a0, GLsizei a1, GLenum a2, GLsizei a
   p_glTexStorage1DEXT(a0, a1, a2, a3);
 }
 static void (BRIDGE_MS *p_glTexStorage2DEXT)(GLenum, GLsizei, GLenum, GLsizei, GLsizei);
+void gles_tex_storage_2d(void (BRIDGE_MS *)(GLenum, GLsizei, GLenum, GLsizei, GLsizei), GLenum a0, GLsizei a1, GLenum a2, GLsizei a3, GLsizei a4);
 BRIDGE_EXPORT void glTexStorage2DEXT(GLenum a0, GLsizei a1, GLenum a2, GLsizei a3, GLsizei a4) {
-  p_glTexStorage2DEXT(a0, a1, a2, a3, a4);
+  gles_tex_storage_2d(p_glTexStorage2DEXT, a0, a1, a2, a3, a4);
 }
 static void (BRIDGE_MS *p_glTexStorage3DEXT)(GLenum, GLsizei, GLenum, GLsizei, GLsizei, GLsizei);
+void gles_tex_storage_3d(void (BRIDGE_MS *)(GLenum, GLsizei, GLenum, GLsizei, GLsizei, GLsizei), GLenum a0, GLsizei a1, GLenum a2, GLsizei a3, GLsizei a4, GLsizei a5);
 BRIDGE_EXPORT void glTexStorage3DEXT(GLenum a0, GLsizei a1, GLenum a2, GLsizei a3, GLsizei a4, GLsizei a5) {
-  p_glTexStorage3DEXT(a0, a1, a2, a3, a4, a5);
+  gles_tex_storage_3d(p_glTexStorage3DEXT, a0, a1, a2, a3, a4, a5);
 }
 static void (BRIDGE_MS *p_glTextureStorage1DEXT)(GLuint, GLenum, GLsizei, GLenum, GLsizei);
 BRIDGE_EXPORT void glTextureStorage1DEXT(GLuint a0, GLenum a1, GLsizei a2, GLenum a3, GLsizei a4) {
