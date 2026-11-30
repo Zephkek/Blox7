@@ -826,9 +826,7 @@ int main(int argc, char* argv[]) {
     blox7::runtime::AuthRuntimeComposition composition =
         blox7::runtime::ComposeAuthRuntime(environment, paths, auth_service,
                                               http_client);
-    if (!external_launch_request.has_value() &&
-        command_line.options.window_mode !=
-            blox7::runtime::WindowMode::kHeadless) {
+    if (!external_launch_request.has_value()) {
       PromptFirstLaunchSignIn(environment, paths, auth_service, http_client,
                               &composition);
     }

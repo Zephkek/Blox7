@@ -173,7 +173,6 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
       "device.touch",
       "device.mouse",
       "device.keyboard",
-      "runtime.headless",
       "runtime.roblox_library",
       "appearance.theme",
       "graphics.backend",
@@ -284,14 +283,6 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
       }
       (*environment)[std::string(variable)] = parsed ? "on" : "off";
     }
-  }
-  if (const auto headless = value("runtime.headless"); headless.has_value()) {
-    bool parsed = false;
-    if (!ParseBoolean(*headless, &parsed)) {
-      *error = "runtime.headless must be true or false";
-      return false;
-    }
-    (*environment)["BLOX7_HEADLESS"] = parsed ? "1" : "0";
   }
   if (const auto library = value("runtime.roblox_library");
       library.has_value()) {

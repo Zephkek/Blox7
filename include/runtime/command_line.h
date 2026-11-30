@@ -14,7 +14,6 @@ enum class CommandMode {
 
 enum class WindowMode {
   kUnspecified,
-  kHeadless,
   kWindowed,
 };
 

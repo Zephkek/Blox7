@@ -66,8 +66,6 @@ CommandLineParseResult ParseCommandLine(int argc, const char* const argv[]) {
                            &result.error)) {
         return result;
       }
-    } else if (argument == "--headless") {
-      result.options.window_mode = WindowMode::kHeadless;
     } else if (argument == "--windowed") {
       result.options.window_mode = WindowMode::kWindowed;
     } else if (argument == "--graphics") {
@@ -177,9 +175,6 @@ bool ApplyCommandLineEnvironment(const CommandLineOptions& options,
                       error)) {
     return false;
   }
-  if (options.window_mode == WindowMode::kHeadless) {
-    return SetEnvironment("BLOX7_HEADLESS", "1", error);
-  }
   if (options.window_mode == WindowMode::kWindowed) {
     return SetEnvironment("BLOX7_HEADLESS", "0", error);
   }
@@ -197,7 +192,6 @@ std::string CommandLineUsage(const std::string& program_name) {
       << "Options:\n"
       << "  --roblox-lib <path>      Development override for a specific "
       << compat::kGuestAbi << " libroblox.so\n"
-      << "  --headless               Run without creating an SDL window\n"
       << "  --windowed               Force windowed startup (default)\n"
       << "  --graphics <backend>     direct-vulkan | opengl "
          "(default: direct-vulkan)\n"

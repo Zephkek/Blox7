@@ -47,8 +47,6 @@ device: mobile-s22-ultra
 #   keyboard: false
 
 runtime:
-  # Boolean (default: false): start without a visible SDL window.
-  headless: false
   # String (optional): use a specific x86_64 libroblox.so instead of the
   # active verified payload.
   # roblox_library: /absolute/path/to/libroblox.so
@@ -224,6 +222,7 @@ constexpr OldSetting kOldSettings[] = {
     {"window", "high_dpi"},
     {"updates", "source"},
     {"updates", "launch_after_update"},
+    {"runtime", "headless"},
 };
 
 std::string_view WithoutCarriageReturn(std::string_view line) {
