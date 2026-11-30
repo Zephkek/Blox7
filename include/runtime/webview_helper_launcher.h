@@ -24,8 +24,6 @@ inline constexpr std::size_t kMaximumWebViewHybridEventBytes = 64 * 1024;
 inline constexpr std::size_t kMaximumWebViewEventPacketBytes =
     kMaximumWebViewHybridEventBytes + 12;
 
-inline constexpr int kWebViewHelperControlDescriptor = 198;
-
 enum class WebViewHelperControlOperation : unsigned char {
   kLoadUrl = 1,
   kSetTitle = 2,

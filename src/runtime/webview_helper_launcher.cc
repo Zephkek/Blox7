@@ -11,7 +11,6 @@
 #include <pthread.h>
 #include <signal.h>
 #include <spawn.h>
-#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -39,13 +38,6 @@ extern char **environ;
 extern "C" int __w32_win32_path(const char* path, char* out, size_t capacity);
 extern "C" void* blox7_native_window();
 
-#if __ANDROID_API__ < 30
-extern "C" int memfd_create(const char* name, unsigned flags);
-#ifndef MFD_CLOEXEC
-#define MFD_CLOEXEC 1U
-#endif
-#endif
-
 namespace blox7 {
 namespace runtime {
 
@@ -55,7 +47,6 @@ struct WebViewHelperProcess::State {
   int control_descriptor = -1;
   std::deque<WebViewHelperEvent> pending_events;
   std::string receive_buffer;
-  bool tcp = false;
   bool ready = false;
 
   ~State() {
@@ -88,9 +79,6 @@ WebViewHelperProcess::WebViewHelperProcess(std::shared_ptr<State> state)
 bool WebViewHelperProcess::running() const {
   if (state_ == nullptr) {
     return false;
-  }
-  if (!state_->tcp) {
-    return process_id() > 0;
   }
   std::lock_guard<std::mutex> lock(state_->control_mutex);
   if (state_->control_descriptor < 0 ||
@@ -214,21 +202,6 @@ bool ExtractFrame(std::string *buffer, std::string *frame) {
 
 ssize_t ReceivePacket(WebViewHelperProcess::State *state,
                       std::string *packet) {
-  if (!state->tcp) {
-    packet->assign(kMaximumWebViewEventPacketBytes, '\0');
-    const ssize_t count = recv(state->control_descriptor, packet->data(),
-                               packet->size(), MSG_DONTWAIT | MSG_TRUNC);
-    if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-      return -1;
-    }
-    if (count < 0) {
-      return -2;
-    }
-    if (count > 0 && static_cast<std::size_t>(count) <= packet->size()) {
-      packet->resize(static_cast<std::size_t>(count));
-    }
-    return count;
-  }
   while (true) {
     if (ExtractFrame(&state->receive_buffer, packet)) {
       return static_cast<ssize_t>(packet->size());
@@ -350,38 +323,29 @@ bool SendControlCommand(
     std::lock_guard<std::mutex> lock(state->control_mutex);
     if (state->child.load(std::memory_order_acquire) > 0 &&
         state->control_descriptor >= 0) {
-      if (state->tcp) {
-        const std::string framed = FramePacket(packet);
-        std::size_t offset = 0;
-        sent = true;
-        while (offset < framed.size()) {
-          const ssize_t count =
-              send(state->control_descriptor, framed.data() + offset,
-                   framed.size() - offset, MSG_NOSIGNAL);
-          if (count < 0 && errno == EINTR) {
-            continue;
-          }
-          if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-            pollfd writable = {state->control_descriptor, POLLOUT, 0};
-            if (poll(&writable, 1, 1000) <= 0) {
-              sent = false;
-              break;
-            }
-            continue;
-          }
-          if (count <= 0) {
+      const std::string framed = FramePacket(packet);
+      std::size_t offset = 0;
+      sent = true;
+      while (offset < framed.size()) {
+        const ssize_t count =
+            send(state->control_descriptor, framed.data() + offset,
+                 framed.size() - offset, MSG_NOSIGNAL);
+        if (count < 0 && errno == EINTR) {
+          continue;
+        }
+        if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+          pollfd writable = {state->control_descriptor, POLLOUT, 0};
+          if (poll(&writable, 1, 1000) <= 0) {
             sent = false;
             break;
           }
-          offset += static_cast<std::size_t>(count);
+          continue;
         }
-      } else {
-        ssize_t count = -1;
-        do {
-          count = send(state->control_descriptor, packet.data(), packet.size(),
-                       MSG_DONTWAIT | MSG_NOSIGNAL | MSG_EOR);
-        } while (count < 0 && errno == EINTR);
-        sent = count == static_cast<ssize_t>(packet.size());
+        if (count <= 0) {
+          sent = false;
+          break;
+        }
+        offset += static_cast<std::size_t>(count);
       }
     }
   }
@@ -760,17 +724,7 @@ bool WebViewHelperProcess::RequestClose() const {
   if (child <= 0) {
     return true;
   }
-  if (SendControlCommand(state_, WebViewHelperControlOperation::kClose, {})) {
-    return true;
-  }
-  if (state_->tcp) {
-    return false;
-  }
-  const pid_t current_child = process_id();
-  if (current_child <= 0) {
-    return true;
-  }
-  return kill(current_child, SIGTERM) == 0 || errno == ESRCH;
+  return SendControlCommand(state_, WebViewHelperControlOperation::kClose, {});
 }
 
 namespace {
@@ -916,7 +870,6 @@ WindowsHelperStart StartWindowsWebViewHelper(const std::filesystem::path& helper
   fcntl(connection, F_SETFL, flags | O_NONBLOCK);
 
   auto process_state = std::make_shared<WebViewHelperProcess::State>();
-  process_state->tcp = true;
   process_state->control_descriptor = connection;
   process_state->receive_buffer = std::move(pending);
   process_state->child.store(child, std::memory_order_release);
