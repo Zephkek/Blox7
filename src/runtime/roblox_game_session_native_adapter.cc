@@ -822,8 +822,7 @@ GameSessionUpdateResult RobloxGameSessionRuntime::RecordPresent(
   const uint64_t generation = snapshot.pending_surface_generation != 0
                                   ? snapshot.pending_surface_generation
                                   : snapshot.active_surface_generation;
-  return coordinator_.RecordGamePresent(
-      {generation, frame_serial, GamePresentBackend::kVulkan, true});
+  return coordinator_.RecordGamePresent({generation, frame_serial});
 }
 
 GameSessionUpdateResult RobloxGameSessionRuntime::SurfaceCreated(

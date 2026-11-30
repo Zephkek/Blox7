@@ -45,8 +45,8 @@ bool GameSessionCapabilities::complete() const {
 }
 
 GameSessionCoordinator::GameSessionCoordinator(
-    GameSessionCapabilities capabilities, GameSessionRequirements requirements)
-    : capabilities_(std::move(capabilities)), requirements_(requirements) {}
+    GameSessionCapabilities capabilities)
+    : capabilities_(std::move(capabilities)) {}
 
 GameSessionUpdateResult GameSessionCoordinator::SetPrincipal(
     GameSessionPrincipal principal) {
@@ -367,9 +367,8 @@ GameSessionUpdateResult GameSessionCoordinator::RecordGamePresent(
   std::lock_guard<std::mutex> lock(mutex_);
   if (!IsPresentShapeValidLocked(evidence)) {
     return RejectLocked(
-        InvalidArgument(
-            "present must succeed with a serial and required backend"),
-        "malformed or unsupported game present evidence");
+        InvalidArgument("present must have a serial and a surface generation"),
+        "malformed game present evidence");
   }
 
   const bool matches_pending =
@@ -644,12 +643,7 @@ bool GameSessionCoordinator::IsForwardTerminalLocked() const {
 
 bool GameSessionCoordinator::IsPresentShapeValidLocked(
     const GamePresentEvidence& evidence) const {
-  return evidence.present_succeeded && evidence.frame_serial != 0 &&
-         evidence.surface_generation != 0 &&
-         evidence.backend != GamePresentBackend::kUnknown &&
-         (requirements_.required_present_backend ==
-              GamePresentBackend::kUnknown ||
-          evidence.backend == requirements_.required_present_backend);
+  return evidence.frame_serial != 0 && evidence.surface_generation != 0;
 }
 
 void GameSessionCoordinator::PromotePendingSurfaceLocked() {

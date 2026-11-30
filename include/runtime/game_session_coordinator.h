@@ -36,17 +36,9 @@ struct GameSurface {
   float dpi_scale = 0.0f;
 };
 
-enum class GamePresentBackend {
-  kUnknown,
-  kVulkan,
-  kOpenGlEs,
-};
-
 struct GamePresentEvidence {
   uint64_t surface_generation = 0;
   uint64_t frame_serial = 0;
-  GamePresentBackend backend = GamePresentBackend::kUnknown;
-  bool present_succeeded = false;
 };
 
 using SetGameForegroundFn = Status (*)(void* context);
@@ -72,10 +64,6 @@ struct GameSessionCapabilities {
   ShutdownGameRuntimeFn shutdown_runtime = nullptr;
 
   bool complete() const;
-};
-
-struct GameSessionRequirements {
-  GamePresentBackend required_present_backend = GamePresentBackend::kVulkan;
 };
 
 enum class GameSessionState {
@@ -144,8 +132,7 @@ struct GameSessionSnapshot {
 
 class GameSessionCoordinator final {
  public:
-  explicit GameSessionCoordinator(GameSessionCapabilities capabilities,
-                                  GameSessionRequirements requirements = {});
+  explicit GameSessionCoordinator(GameSessionCapabilities capabilities);
 
   GameSessionCoordinator(const GameSessionCoordinator&) = delete;
   GameSessionCoordinator& operator=(const GameSessionCoordinator&) = delete;
@@ -194,7 +181,6 @@ class GameSessionCoordinator final {
   mutable std::mutex operation_mutex_;
   mutable std::mutex mutex_;
   const GameSessionCapabilities capabilities_;
-  const GameSessionRequirements requirements_;
 
   GameSessionState state_ = GameSessionState::kCreated;
   uint64_t revision_ = 0;
