@@ -751,13 +751,6 @@ PayloadStoreResult PayloadStore::PromoteProbation(
   return result;
 }
 
-PayloadStoreResult PayloadStore::Import(
-    const std::filesystem::path& prepared_payload) {
-  PayloadStoreResult staged = Stage(prepared_payload);
-  if (!staged) return staged;
-  return Promote(staged.payload_id);
-}
-
 PayloadStoreResult PayloadStore::VerifyCurrent() {
   PayloadStoreResult result;
   StoreLock lock(root_, &result.error);

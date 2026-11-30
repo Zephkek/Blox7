@@ -46,7 +46,6 @@ class PayloadStore final {
       const std::filesystem::path& candidate_profile,
       const std::filesystem::path& candidate_compatibility,
       const std::array<std::filesystem::path, 2>& canary_logs);
-  PayloadStoreResult Import(const std::filesystem::path& prepared_payload);
   PayloadStoreResult InspectCurrent() const;
   PayloadStoreResult VerifyCurrent();
   PayloadStoreResult Rollback();
