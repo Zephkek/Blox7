@@ -217,8 +217,6 @@ struct EngineStartupContext {
   bool run_native_settings;
   bool run_init_with_params;
   bool call_real_init_with_params;
-  bool run_update_surface_app;
-  bool call_real_update_surface_app;
   bool run_start_app_with_params;
   bool call_real_start_app_with_params;
   bool run_app_lifecycle_active;
@@ -260,7 +258,6 @@ struct EngineStartupContext {
   NativeNoArgFn native_update_adapter_init;
   NativeSetTaskSchedulerBackgroundModeFn
       native_set_task_scheduler_background_mode;
-  NativeUpdateSurfaceAppFn native_update_surface_app;
   NativeAppBridgeObjectParamsFn native_start_app_with_params;
   NativeSendAppReadyFn native_send_app_ready;
   NativeSendGameLoadedFn native_send_game_loaded;
@@ -490,7 +487,6 @@ void ApplyRuntimeDefaults() {
   SetEnvDefault("BLOX7_SEND_APP_READY_THREAD", "0");
   SetEnvDefault("BLOX7_SEND_GAME_LOADED", "0");
   SetEnvDefault("BLOX7_SEND_GAME_LOADED_THREAD", "0");
-  SetEnvDefault("BLOX7_STEP_UPDATE_SURFACE_APP", "0");
   SetEnvDefault("BLOX7_CALL_REAL_APP_BRIDGE_UPDATE_SURFACE", "0");
   SetEnvDefault("BLOX7_CALL_REAL_APP_BRIDGE_UPDATE_SURFACE_THREAD", "0");
   SetEnvDefault("BLOX7_NATIVE_SET_USER_ID", "0");
@@ -3093,23 +3089,6 @@ std::cerr << "  [engine] nativeAppBridgeV2InitWithParams recovered\n"
     }
   }
 
-	  if (context->run_update_surface_app) {
-	    env = ensure_env();
-	    std::cout << "  [engine] nativeAppBridgeV2UpdateSurfaceAppWithPlatformParams\n"
-	              << std::flush;
-      if (context->call_real_update_surface_app) {
-        context->native_update_surface_app(env, native_gl_class, surface,
-                                           platform_params);
-        std::cout
-            << "  [engine] nativeAppBridgeV2UpdateSurfaceAppWithPlatformParams returned\n"
-            << std::flush;
-      } else {
-        std::cout
-            << "  [engine] nativeAppBridgeV2UpdateSurfaceAppWithPlatformParams bypassed\n"
-            << std::flush;
-      }
-	  }
-
   if (IsEnabled("BLOX7_ASMA_START_TASK_SCHEDULER_FOREGROUND") &&
       context->native_set_task_scheduler_background_mode) {
     env = ensure_env();
@@ -5020,12 +4999,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
     const bool call_real_init_with_params =
         run_init_with_params &&
         !IsDisabled("BLOX7_CALL_REAL_APP_BRIDGE_INIT");
-    const bool run_update_surface_app =
-        ShouldRunStartupStep("BLOX7_STEP_UPDATE_SURFACE_APP",
-                             IsEnabled("BLOX7_UPDATE_SURFACE_APP"));
-    const bool call_real_update_surface_app =
-        run_update_surface_app &&
-        IsEnabled("BLOX7_CALL_REAL_APP_BRIDGE_UPDATE_SURFACE");
     const bool run_app_lifecycle_active =
         ShouldRunStartupStep("BLOX7_STEP_APP_LIFECYCLE_ACTIVE",
                              has_window && IsEnabled("BLOX7_APP_LIFECYCLE_ACTIVE"));
@@ -5063,7 +5036,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
                                      run_app_lifecycle_active ||
                                      run_native_fragment_start ||
                                      run_display_refresh_rate ||
-                                     run_update_surface_app ||
                                      run_start_app_with_params ||
                                      run_start_lua_app_dm);
 
@@ -5083,8 +5055,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
     PrintStepDecision("NativeGLInterface.nativePassCurrentDisplayRefreshRate",
                       run_display_refresh_rate);
     PrintStepDecision("nativeAppBridgeStartLuaAppDM", run_start_lua_app_dm);
-    PrintStepDecision("nativeAppBridgeV2UpdateSurfaceAppWithPlatformParams",
-                      run_update_surface_app);
     PrintStepDecision("nativeAppBridgeV2StartAppWithParams",
                       run_start_app_with_params);
     if (run_set_asset_path && !call_real_set_asset_path) {
@@ -5094,10 +5064,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
     if (run_init_with_params && !call_real_init_with_params) {
       PrintNativeBypass("nativeAppBridgeV2InitWithParams",
                         "BLOX7_CALL_REAL_APP_BRIDGE_INIT");
-    }
-    if (run_update_surface_app && !call_real_update_surface_app) {
-      PrintNativeBypass("nativeAppBridgeV2UpdateSurfaceAppWithPlatformParams",
-                        "BLOX7_CALL_REAL_APP_BRIDGE_UPDATE_SURFACE");
     }
     if (run_start_app_with_params && !call_real_start_app_with_params) {
       PrintNativeBypass("nativeAppBridgeV2StartAppWithParams",
@@ -5264,8 +5230,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         run_native_settings,
         run_init_with_params,
         call_real_init_with_params,
-        run_update_surface_app,
-        call_real_update_surface_app,
         run_start_app_with_params,
         call_real_start_app_with_params,
         run_app_lifecycle_active,
@@ -5305,7 +5269,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         native_init_with_params,
         native_update_adapter_init,
         native_set_task_scheduler_background_mode,
-        native_update_surface_app,
         native_start_app_with_params,
         native_send_app_ready,
         native_send_game_loaded,
