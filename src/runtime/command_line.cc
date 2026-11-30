@@ -97,26 +97,6 @@ CommandLineParseResult ParseCommandLine(int argc, const char* const argv[]) {
       }
       result.options.launch_request_json = launch_request.canonical_json;
       result.options.launch_argument_index = index;
-    } else if (argument == "--launch-request-json") {
-      if (!result.options.launch_request_json.empty()) {
-        result.error = "duplicate controlled launch request";
-        return result;
-      }
-      std::string document;
-      if (!ReadOptionValue(argc, argv, &index, argument, &document,
-                           &result.error)) {
-        return result;
-      }
-      RobloxExperienceLaunchRequest launch_request;
-      const Status launch_status =
-          ParseRobloxExperienceLaunchJson(document, &launch_request);
-      if (!launch_status.ok()) {
-        result.error = "invalid controlled launch request";
-        return result;
-      }
-      result.options.raw_launch_argument = std::move(document);
-      result.options.launch_request_json = launch_request.canonical_json;
-      result.options.launch_argument_index = index;
     } else if (!argument.empty() && argument.front() != '-' &&
                result.options.launch_request_json.empty()) {
       RobloxExperienceLaunchRequest launch_request;
