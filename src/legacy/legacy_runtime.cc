@@ -109,10 +109,6 @@ thread_local sigjmp_buf g_start_app_with_params_jmp_buf;
 thread_local volatile sig_atomic_t g_start_app_with_params_recovery_in_progress = 0;
 thread_local sigjmp_buf g_start_lua_app_dm_jmp_buf;
 thread_local volatile sig_atomic_t g_start_lua_app_dm_recovery_in_progress = 0;
-thread_local sigjmp_buf g_send_app_ready_jmp_buf;
-thread_local volatile sig_atomic_t g_send_app_ready_recovery_in_progress = 0;
-thread_local sigjmp_buf g_send_game_loaded_jmp_buf;
-thread_local volatile sig_atomic_t g_send_game_loaded_recovery_in_progress = 0;
 thread_local sigjmp_buf g_set_asset_path_jmp_buf;
 thread_local volatile sig_atomic_t g_set_asset_path_recovery_in_progress = 0;
 thread_local sigjmp_buf g_game_global_init_jmp_buf;
@@ -150,10 +146,6 @@ using NativeAppBridgeAppStartFn = void (*)(JNIEnv*, jclass, jstring, jstring,
 using NativeSetIsFirstInstallFn = void (*)(JNIEnv*, jclass, jboolean);
 using NativeAppBridgeObjectParamsFn = void (*)(JNIEnv*, jclass, jobject);
 using NativeUpdateSurfaceAppFn = void (*)(JNIEnv*, jclass, jobject, jobject);
-using NativeSendAppReadyFn = void (*)(JNIEnv*, jclass, jstring, jstring,
-                                      jstring, jstring);
-using NativeSendGameLoadedFn = void (*)(JNIEnv*, jclass, jstring, jstring,
-                                        jstring);
 using NativePassSupportedRefreshRatesFn = void (*)(JNIEnv*, jclass,
                                                    jfloatArray);
 using NativePassCurrentDisplayRefreshRateFn = void (*)(JNIEnv*, jclass, jfloat);
@@ -239,8 +231,6 @@ struct EngineStartupContext {
   NativeSetTaskSchedulerBackgroundModeFn
       native_set_task_scheduler_background_mode;
   NativeAppBridgeObjectParamsFn native_start_app_with_params;
-  NativeSendAppReadyFn native_send_app_ready;
-  NativeSendGameLoadedFn native_send_game_loaded;
   NativeSetStringParamFn native_set_asset_path;
   NativeNoArgFn native_app_lifecycle_set_active;
   NativeNoArgFn native_on_fragment_start;
@@ -463,9 +453,7 @@ void ApplyRuntimeDefaults() {
   SetEnvDefault("BLOX7_PASS_SUPPORTED_REFRESH_RATES", "1");
   SetEnvDefault("BLOX7_PASS_ACTIVITY_TO_GAME_SURFACE_PARAMS", "0");
   SetEnvDefault("BLOX7_SYNC_START_APP_WITH_GAME", "1");
-  SetEnvDefault("BLOX7_SEND_APP_READY", "1");
   SetEnvDefault("BLOX7_SEND_APP_READY_THREAD", "0");
-  SetEnvDefault("BLOX7_SEND_GAME_LOADED", "0");
   SetEnvDefault("BLOX7_SEND_GAME_LOADED_THREAD", "0");
   SetEnvDefault("BLOX7_CALL_REAL_APP_BRIDGE_UPDATE_SURFACE", "0");
   SetEnvDefault("BLOX7_CALL_REAL_APP_BRIDGE_UPDATE_SURFACE_THREAD", "0");
@@ -3057,62 +3045,6 @@ std::cerr << "  [engine] nativeAppBridgeV2InitWithParams recovered\n"
               << std::flush;
   }
 
-  if (context->native_send_app_ready &&
-      ShouldRunStartupStep("BLOX7_SEND_APP_READY", false)) {
-    env = ensure_env();
-    volatile sig_atomic_t send_app_ready_recovered = 0;
-    std::cout << "  [engine] nativeAppBridgeV2SendAppEventOnAppReady\n"
-              << std::flush;
-    if (sigsetjmp(g_send_app_ready_jmp_buf, 1) == 0) {
-      g_send_app_ready_recovery_in_progress = kStage6RecoveryInline;
-      jstring empty_ready_arg = env->NewStringUTF("");
-      jstring home_feature = env->NewStringUTF("Home");
-      context->native_send_app_ready(env, native_gl_class, empty_ready_arg,
-                                     empty_ready_arg, empty_ready_arg,
-                                     home_feature);
-      g_send_app_ready_recovery_in_progress = kStage6RecoveryInactive;
-    } else {
-      send_app_ready_recovered = 1;
-      g_send_app_ready_recovery_in_progress = kStage6RecoveryInactive;
-      std::cerr
-          << "  [engine] nativeAppBridgeV2SendAppEventOnAppReady recovered\n"
-          << std::flush;
-    }
-    if (send_app_ready_recovered == 0) {
-      std::cout
-          << "  [engine] nativeAppBridgeV2SendAppEventOnAppReady returned\n"
-          << std::flush;
-    }
-  }
-
-  if (context->native_send_game_loaded &&
-      ShouldRunStartupStep("BLOX7_SEND_GAME_LOADED", false)) {
-    env = ensure_env();
-    volatile sig_atomic_t send_game_loaded_recovered = 0;
-    std::cout << "  [engine] nativeAppBridgeV2SendAppEventOnGameLoaded\n"
-              << std::flush;
-    if (sigsetjmp(g_send_game_loaded_jmp_buf, 1) == 0) {
-      g_send_game_loaded_recovery_in_progress = kStage6RecoveryInline;
-      jstring empty_game_loaded_arg = env->NewStringUTF("");
-      jstring home_feature = env->NewStringUTF("Home");
-      context->native_send_game_loaded(env, native_gl_class, home_feature,
-                                       empty_game_loaded_arg,
-                                       empty_game_loaded_arg);
-      g_send_game_loaded_recovery_in_progress = kStage6RecoveryInactive;
-    } else {
-      send_game_loaded_recovered = 1;
-      g_send_game_loaded_recovery_in_progress = kStage6RecoveryInactive;
-      std::cerr
-          << "  [engine] nativeAppBridgeV2SendAppEventOnGameLoaded recovered\n"
-          << std::flush;
-    }
-    if (send_game_loaded_recovered == 0) {
-      std::cout
-          << "  [engine] nativeAppBridgeV2SendAppEventOnGameLoaded returned\n"
-          << std::flush;
-    }
-  }
-
   int keepalive_ms = GetEnvInt("BLOX7_KEEPALIVE_MS", 0);
   if (keepalive_ms > 0) {
     std::cout << "  [engine] keepalive: " << keepalive_ms << " ms\n"
@@ -4609,16 +4541,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
                 roblox_handle,
                 "Java_com_roblox_engine_jni_NativeGLInterface_"
                 "setTaskSchedulerBackgroundMode"));
-    auto* native_send_app_ready =
-        reinterpret_cast<NativeSendAppReadyFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_engine_jni_NativeGLInterface_"
-            "nativeAppBridgeV2SendAppEventOnAppReady"));
-    auto* native_send_game_loaded =
-        reinterpret_cast<NativeSendGameLoadedFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_engine_jni_NativeGLInterface_"
-            "nativeAppBridgeV2SendAppEventOnGameLoaded"));
     auto* native_set_asset_path =
         reinterpret_cast<NativeSetStringParamFn>(linker::ResolveSymbol(
             roblox_handle,
@@ -4650,10 +4572,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
               << reinterpret_cast<const void*>(native_update_surface_app) << '\n'
               << "    native_start_app_with_params="
               << reinterpret_cast<const void*>(native_start_app_with_params) << '\n'
-              << "    native_send_app_ready="
-              << reinterpret_cast<const void*>(native_send_app_ready) << '\n'
-              << "    native_send_game_loaded="
-              << reinterpret_cast<const void*>(native_send_game_loaded) << '\n'
               << "    native_start_lua_app_dm="
               << reinterpret_cast<const void*>(native_start_lua_app_dm) << '\n'
               << "    native_call_messages_from_main_thread="
@@ -5014,8 +4932,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         native_update_adapter_init,
         native_set_task_scheduler_background_mode,
         native_start_app_with_params,
-        native_send_app_ready,
-        native_send_game_loaded,
         native_set_asset_path,
         native_app_lifecycle_set_active,
         native_on_fragment_start,
