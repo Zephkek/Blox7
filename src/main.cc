@@ -40,7 +40,6 @@
 #include "runtime/performance_policy.h"
 #include "runtime/platform_cache_migration.h"
 #include "runtime/process_diagnostics.h"
-#include "runtime/process_launch_policy.h"
 #include "runtime/roblox_cookie_store.h"
 #include "runtime/roblox_desktop_app_policy.h"
 #include "runtime/roblox_experience_launch_bridge.h"
@@ -230,10 +229,6 @@ int main(int argc, char* argv[]) {
         command_line.options.program_name);
     return EXIT_SUCCESS;
   }
-  const std::string process_launch_diagnostics =
-      command_line.options.mode == blox7::runtime::CommandMode::kRun
-          ? blox7::runtime::ApplyInteractiveProcessLaunchPolicy()
-          : std::string{};
   std::string command_line_error;
   if (!blox7::runtime::ApplySupportedLaunchPolicy(
           command_line.options.mode == blox7::runtime::CommandMode::kRun,
@@ -374,7 +369,6 @@ int main(int argc, char* argv[]) {
       std::cerr << "  [session] automatic logging unavailable: "
                 << session_log.error() << '\n';
     }
-    std::cout << process_launch_diagnostics << std::flush;
     blox7::runtime::InstallCpuLimitDiagnostics();
     blox7::runtime::LogProcessDiagnostics(
         blox7::runtime::ProcessDiagnosticStage::kStartup);
