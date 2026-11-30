@@ -145,14 +145,6 @@ using JniOnLoadFn = jint (*)(JavaVM*, void*);
 using NativeGameGlobalInitFn = void (*)(JNIEnv*, jclass);
 using NativeInitClientSettingsFn = jint (*)(JNIEnv*, jclass, jstring, jstring,
                                             jstring);
-using NativeInitClientSettingsSignedFn = jint (*)(JNIEnv*, jclass, jstring,
-                                                  jstring, jstring, jstring);
-using NativeInitClientSettingsCachedFn = jint (*)(JNIEnv*, jclass, jstring,
-                                                  jstring, jstring, jstring,
-                                                  jlong);
-using NativeInitClientSettingsCachedCompressedFn =
-    jint (*)(JNIEnv*, jclass, jbyteArray, jstring, jstring, jstring, jlong,
-             jboolean);
 using NativePostClientSettingsFn = void (*)(JNIEnv*, jclass, jobject);
 using NativeAppBridgeAppStartFn = void (*)(JNIEnv*, jclass, jstring, jstring,
                                            jboolean, jstring, jstring,
@@ -225,10 +217,6 @@ struct EngineStartupContext {
   bool run_start_lua_app_dm;
   NativeGameGlobalInitFn native_global_init;
   NativeInitClientSettingsFn native_init_client_settings;
-  NativeInitClientSettingsSignedFn native_init_client_settings_signed;
-  NativeInitClientSettingsCachedFn native_init_client_settings_cached;
-  NativeInitClientSettingsCachedCompressedFn
-      native_init_client_settings_cached_compressed;
   NativePostClientSettingsFn native_post_client_settings;
   NativeAppBridgeAppStartFn native_app_bridge_app_start;
   NativeSetIsFirstInstallFn native_set_is_first_install;
@@ -2669,8 +2657,6 @@ void* EngineStartupThread(void* arg) {
   jstring client_settings_overrides =
       NewStringFromEnvDefault(env, "BLOX7_CLIENT_SETTINGS_OVERRIDES_JSON",
                               "{}");
-  jstring client_settings_signature =
-      NewStringFromEnvDefault(env, "BLOX7_CLIENT_SETTINGS_SIGNATURE", "");
   jstring client_settings_group =
       NewStringFromEnvDefault(env, "BLOX7_CLIENT_SETTINGS_GROUP",
                               "GoogleAndroidApp");
@@ -2801,45 +2787,12 @@ void* EngineStartupThread(void* arg) {
     std::cout << "  [engine] nativeInitClientSettings\n" << std::flush;
     if (sigsetjmp(g_init_client_settings_jmp_buf, 1) == 0) {
       g_init_client_settings_recovery_in_progress = 1;
-      const char* variant = std::getenv("BLOX7_INIT_CLIENT_SETTINGS_VARIANT");
-      if (variant == nullptr || variant[0] == '\0') {
-        variant = "classic";
-      }
-      jint settings_result = 0;
-      const jlong client_settings_timestamp_seconds =
-          static_cast<jlong>(time(nullptr));
-      if (std::strcmp(variant, "compressed") == 0 &&
-          context->native_init_client_settings_cached_compressed != nullptr) {
-        jbyteArray empty_compressed_settings = env->NewByteArray(0);
-        settings_result =
-            context->native_init_client_settings_cached_compressed(
-                env, native_gl_class, empty_compressed_settings,
-                client_settings_overrides, client_settings_group, empty_string,
-                client_settings_timestamp_seconds, JNI_FALSE);
-      } else if (std::strcmp(variant, "cached") == 0 &&
-                 context->native_init_client_settings_cached != nullptr) {
-        settings_result = context->native_init_client_settings_cached(
-            env, native_gl_class, client_settings, client_settings_overrides,
-            client_settings_group, empty_string,
-            client_settings_timestamp_seconds);
-      } else if (std::strcmp(variant, "signed") == 0 &&
-                 context->native_init_client_settings_signed != nullptr) {
-        settings_result = context->native_init_client_settings_signed(
-            env, native_gl_class, client_settings, client_settings_signature,
-            client_settings_overrides, client_settings_group);
-      } else if (context->native_init_client_settings != nullptr) {
-        variant = "classic";
-        settings_result = context->native_init_client_settings(
-            env, native_gl_class, client_settings, client_settings_overrides,
-            client_settings_group);
-      } else {
-        std::cerr << "  [engine] nativeInitClientSettings has no usable "
-                  << "variant\n"
-                  << std::flush;
-      }
+      const jint settings_result = context->native_init_client_settings(
+          env, native_gl_class, client_settings, client_settings_overrides,
+          client_settings_group);
       g_init_client_settings_recovery_in_progress = 0;
       std::cout << "  [engine] nativeInitClientSettings returned "
-                << settings_result << " via " << variant << '\n'
+                << settings_result << " via classic\n"
                 << std::flush;
       if (context->run_native_settings &&
           ShouldRunStartupStep("BLOX7_REAPPLY_NATIVE_SETTINGS_AFTER_INIT",
@@ -4652,24 +4605,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
             roblox_handle,
             "Java_com_roblox_engine_jni_NativeGLInterface_"
             "nativeInitClientSettings"));
-    auto* native_init_client_settings_signed =
-        reinterpret_cast<NativeInitClientSettingsSignedFn>(
-            linker::ResolveSymbol(
-                roblox_handle,
-                "Java_com_roblox_engine_jni_NativeGLInterface_"
-                "nativeInitClientSettingsSigned"));
-    auto* native_init_client_settings_cached =
-        reinterpret_cast<NativeInitClientSettingsCachedFn>(
-            linker::FindSymbol(
-                roblox_handle,
-                "Java_com_roblox_engine_jni_NativeGLInterface_"
-                "nativeInitClientSettingsCached"));
-    auto* native_init_client_settings_cached_compressed =
-        reinterpret_cast<NativeInitClientSettingsCachedCompressedFn>(
-            linker::FindSymbol(
-                roblox_handle,
-                "Java_com_roblox_engine_jni_NativeGLInterface_"
-                "nativeInitClientSettingsCachedCompressed"));
     auto* native_post_client_settings =
         reinterpret_cast<NativePostClientSettingsFn>(linker::ResolveSymbol(
             roblox_handle,
@@ -4860,18 +4795,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
               << "    native_init_client_settings="
               << reinterpret_cast<const void*>(native_init_client_settings)
               << '\n'
-              << "    native_init_client_settings_signed="
-              << reinterpret_cast<const void*>(
-                     native_init_client_settings_signed)
-              << '\n'
-              << "    native_init_client_settings_cached="
-              << reinterpret_cast<const void*>(
-                     native_init_client_settings_cached)
-              << '\n'
-              << "    native_init_client_settings_cached_compressed="
-              << reinterpret_cast<const void*>(
-                     native_init_client_settings_cached_compressed)
-              << '\n'
               << "    native_app_bridge_app_start="
               << reinterpret_cast<const void*>(native_app_bridge_app_start)
               << '\n'
@@ -4946,10 +4869,7 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
               << '\n'
               << std::flush;
 
-    if ((native_init_client_settings == nullptr &&
-         native_init_client_settings_signed == nullptr &&
-         native_init_client_settings_cached == nullptr &&
-         native_init_client_settings_cached_compressed == nullptr) ||
+    if (native_init_client_settings == nullptr ||
         native_post_client_settings == nullptr ||
         native_set_base_url == nullptr || native_set_device_info == nullptr ||
         native_set_roblox_channel == nullptr ||
@@ -5238,9 +5158,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         run_start_lua_app_dm,
         native_global_init,
         native_init_client_settings,
-        native_init_client_settings_signed,
-        native_init_client_settings_cached,
-        native_init_client_settings_cached_compressed,
         native_post_client_settings,
         native_app_bridge_app_start,
         native_set_is_first_install,
