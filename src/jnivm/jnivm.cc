@@ -15,7 +15,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
-#include <fstream>
 #include <iostream>
 #include <limits>
 #include <list>
@@ -77,8 +76,6 @@ constexpr jlong kLocalStorageNoUser = -1;
 std::unordered_map<std::string, std::string> g_local_storage_values;
 std::unordered_set<jlong> g_local_storage_users;
 jlong g_local_storage_current_user = kLocalStorageUninitializedUser;
-bool g_cookie_store_loaded = false;
-std::string g_cookie_header;
 
 enum class JniMethodTag : uint16_t {
   kUnknown = 0,
@@ -480,35 +477,6 @@ std::string TrimString(const std::string& value) {
   return value.substr(begin, end - begin);
 }
 
-std::string ReadTextFile(const std::string& path) {
-  if (path.empty()) {
-    return {};
-  }
-  std::ifstream file(path);
-  if (!file) {
-    return {};
-  }
-  std::string content;
-  std::string line;
-  while (std::getline(file, line)) {
-    if (!content.empty()) {
-      content.push_back('\n');
-    }
-    content += line;
-  }
-  return content;
-}
-
-std::string HomePath(const char* suffix) {
-  const char* home = std::getenv("HOME");
-  if (!home || home[0] == '\0') {
-    return {};
-  }
-  std::string path = home;
-  path += suffix ? suffix : "";
-  return path;
-}
-
 std::string CookieValueAfterEquals(const std::string& text,
                                    std::size_t name_pos) {
   std::size_t equals = text.find('=', name_pos);
@@ -574,40 +542,6 @@ void ClearCookieString(std::string* value) {
   value->clear();
 }
 
-void ClearLegacyCookieStore() {
-  std::lock_guard<std::recursive_mutex> lock(g_jni_state_mutex);
-  ClearCookieString(&g_cookie_header);
-  g_cookie_store_loaded = false;
-}
-
-std::string Blox7ConfigRoot() {
-  const char* root = std::getenv("BLOX7_CONFIG_ROOT");
-  if (root && root[0] != '\0') {
-    return root;
-  }
-  return HomePath("/.config/blox7");
-}
-
-void EnsureCookieStoreLoadedLocked() {
-  if (g_cookie_store_loaded) {
-    return;
-  }
-  g_cookie_store_loaded = true;
-
-  const char* env_cookie = std::getenv("BLOX7_ROBLOX_COOKIES");
-  g_cookie_header = NormalizeCookieHeader(env_cookie ? env_cookie : "");
-  if (g_cookie_header.empty()) {
-    const char* cookie_file = std::getenv("BLOX7_COOKIE_FILE");
-    if (cookie_file && cookie_file[0] != '\0') {
-      g_cookie_header = NormalizeCookieHeader(ReadTextFile(cookie_file));
-    }
-  }
-  if (g_cookie_header.empty()) {
-    g_cookie_header =
-        NormalizeCookieHeader(ReadTextFile(Blox7ConfigRoot() + "/cookie"));
-  }
-}
-
 void StoreCookieHeader(const std::string& cookie) {
   VM* vm = CurrentVM();
   std::string normalized = NormalizeCookieHeader(cookie);
@@ -616,15 +550,6 @@ void StoreCookieHeader(const std::string& cookie) {
   }
   if (vm != nullptr) {
     (void)vm->DispatchRobloxCredential(normalized.data(), normalized.size());
-    if (vm->CopyRobloxCredentialFromProvider(nullptr)) {
-      ClearCookieString(&normalized);
-      return;
-    }
-  }
-  {
-    std::lock_guard<std::recursive_mutex> lock(g_jni_state_mutex);
-    g_cookie_header = normalized;
-    g_cookie_store_loaded = true;
   }
   ClearCookieString(&normalized);
 }
@@ -635,9 +560,7 @@ std::string CookieHeaderForJava() {
   if (vm != nullptr && vm->CopyRobloxCredentialFromProvider(&credential)) {
     return credential;
   }
-  std::lock_guard<std::recursive_mutex> lock(g_jni_state_mutex);
-  EnsureCookieStoreLoadedLocked();
-  return g_cookie_header;
+  return {};
 }
 
 std::string CookieNetscapeForJava(const std::string& domain_or_url) {
@@ -5054,15 +4977,10 @@ PlatformIdentity VM::GetPlatformIdentitySnapshot() const {
 
 void VM::SetRobloxCredentialProvider(const void* context,
                                      RobloxCredentialProvider provider) {
-  {
-    std::lock_guard<std::mutex> lock(roblox_credential_provider_mutex_);
-    ClearCookieString(&roblox_credential_override_);
-    roblox_credential_provider_context_ = context;
-    roblox_credential_provider_ = provider;
-  }
-  if (provider != nullptr) {
-    ClearLegacyCookieStore();
-  }
+  std::lock_guard<std::mutex> lock(roblox_credential_provider_mutex_);
+  ClearCookieString(&roblox_credential_override_);
+  roblox_credential_provider_context_ = context;
+  roblox_credential_provider_ = provider;
 }
 
 void VM::ClearRobloxCredentialProvider() {
