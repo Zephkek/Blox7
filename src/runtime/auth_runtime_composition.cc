@@ -104,7 +104,7 @@ struct CookiePersistenceContext {
       lock.unlock();
       const bool stored =
           preserve_managed_file
-              ? (!secrets->enabled() || secrets->Store(path, credential))
+              ? secrets->Store(path, credential)
               : PersistRobloxCookie(path, credential, secrets);
       if (preserve_managed_file && !stored)
         secrets->Warn(
@@ -830,7 +830,7 @@ bool PersistRobloxCookie(const std::filesystem::path& path,
                   "file is unavailable or unsafe.");
     return false;
   }
-  if (secrets->enabled() && secrets->Store(path, canonical)) {
+  if (secrets->Store(path, canonical)) {
     const bool removed = RemoveMigratedCookieFile(path, previous.value);
     ClearSensitiveString(&previous.value);
     ClearSensitiveString(&canonical);
@@ -847,7 +847,7 @@ bool PersistRobloxCookie(const std::filesystem::path& path,
   if (!stored)
     secrets->Warn("The Roblox session could not be saved to its private cookie "
                   "file. You may need to sign in again.");
-  else if (secrets->enabled())
+  else
     secrets->Warn("Secure storage is unavailable. The Roblox cookie is stored "
                   "unencrypted in Blox7's private cookie file.");
   return stored;
@@ -921,7 +921,7 @@ AuthRuntimeComposition ComposeAuthRuntime(
     services::AuthService& auth_service,
     std::shared_ptr<services::HttpClient> live_auth_http_client,
     std::shared_ptr<RobloxSecretStore> secrets) {
-  if (secrets == nullptr) secrets = OpenRobloxSecretStore(environment);
+  if (secrets == nullptr) secrets = OpenRobloxSecretStore();
   AuthRuntimeComposition composition;
   CookieLoadResult cookie = LoadSavedCookie(environment, paths, *secrets);
   if (cookie.status == CookieLoadStatus::kUnavailable) {

@@ -8,8 +8,6 @@
 
 namespace blox7::runtime {
 
-class Environment;
-
 enum class StoredCookieStatus { kFound, kMissing, kUnavailable };
 
 struct StoredCookie {
@@ -22,17 +20,14 @@ struct StoredCookie {
 class RobloxSecretStore {
  public:
   virtual ~RobloxSecretStore() = default;
-  virtual bool enabled() const { return true; }
-  virtual StoredCookie Load(const std::filesystem::path& profile);
+  virtual StoredCookie Load(const std::filesystem::path& profile) = 0;
   virtual bool Store(const std::filesystem::path& profile,
-                     const std::string& cookie);
-  virtual bool Clear(const std::filesystem::path& profile);
+                     const std::string& cookie) = 0;
+  virtual bool Clear(const std::filesystem::path& profile) = 0;
   virtual void Warn(std::string_view message);
 };
 
 std::shared_ptr<RobloxSecretStore> OpenRobloxSecretStore();
-std::shared_ptr<RobloxSecretStore> OpenRobloxSecretStore(
-    const Environment& environment);
 
 StoredCookie ReadRobloxCookieFile(const std::filesystem::path& path,
                                   bool required = false);

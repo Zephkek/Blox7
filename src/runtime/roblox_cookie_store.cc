@@ -10,8 +10,6 @@
 #include <cstdlib>
 #include <utility>
 
-#include "runtime/environment.h"
-
 extern "C" int __w32_protect(const void* in, size_t size, void** out, size_t* out_size);
 extern "C" int __w32_unprotect(const void* in, size_t size, void** out, size_t* out_size);
 
@@ -112,31 +110,12 @@ class DpapiSecretStore final : public RobloxSecretStore {
 
 }  // namespace
 
-StoredCookie RobloxSecretStore::Load(const std::filesystem::path&) {
-  return {StoredCookieStatus::kUnavailable,
-          {},
-          "secure Roblox cookie storage is unavailable",
-          true};
-}
-
-bool RobloxSecretStore::Store(const std::filesystem::path&,
-                              const std::string&) {
-  return false;
-}
-bool RobloxSecretStore::Clear(const std::filesystem::path&) { return false; }
-
 void RobloxSecretStore::Warn(std::string_view message) {
   std::fprintf(stderr, "  [auth] %.*s\n", static_cast<int>(message.size()),
                message.data());
 }
 
 std::shared_ptr<RobloxSecretStore> OpenRobloxSecretStore() {
-  return OpenRobloxSecretStore(ProcessEnvironment());
-}
-
-std::shared_ptr<RobloxSecretStore> OpenRobloxSecretStore(
-    const Environment& environment) {
-  (void)environment;
   return std::make_shared<DpapiSecretStore>();
 }
 
