@@ -194,4 +194,3 @@ W32_FILETIME w32_ns_to_filetime(int64_t ns);
 // posix paths live under BLOX7_ROOT, /mnt/<drive>/... is the real drive
 constexpr size_t W32_PATH_MAX = 4096;
 long w32_path(int dirfd, const char* path, WCHAR* out, size_t out_units);
-const char* w32_root_utf8();

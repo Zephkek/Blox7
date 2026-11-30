@@ -46,7 +46,6 @@ int g_fd_hint;
 W32_SRWLOCK g_fd_lock;
 W32_SRWLOCK g_cwd_lock;
 char g_cwd[W32_PATH_MAX] = "/";
-char g_root_utf8[W32_PATH_MAX];
 WCHAR g_root[W32_PATH_MAX];
 size_t g_root_len;
 volatile int g_deleted_counter;
@@ -128,8 +127,6 @@ static long install_new(W32File* f, bool cloexec) {
   w32_file_put(f);
   return fd;
 }
-
-const char* w32_root_utf8() { return g_root_utf8; }
 
 static bool forbidden(uint32_t c) {
   return c < 32 || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|' || c == '\\';
@@ -479,7 +476,6 @@ void w32_init_files() {
   while (n > 3 && (root[n - 1] == '\\' || root[n - 1] == '/')) root[--n] = 0;
   for (char* c = root; *c; c++)
     if (*c == '/') *c = '\\';
-  snprintf(g_root_utf8, sizeof g_root_utf8, "%s", root);
   static const WCHAR kPrefix[] = {'\\', '\\', '?', '\\'};
   memcpy(g_root, kPrefix, sizeof(kPrefix));
   int len = w32_utf8_to_utf16(root, g_root + 4, W32_PATH_MAX - 4);
@@ -1410,11 +1406,6 @@ long statfs_impl(long path, long buf) {
   s->f_namelen = 255;
   s->f_flags = kStValid | kStRelatime;
   return 0;
-}
-
-bool ends_with(const char* text, const char* tail) {
-  const size_t n = strlen(text), m = strlen(tail);
-  return n >= m && strcmp(text + n - m, tail) == 0;
 }
 
 long sys_openat(long dirfd, long path_l, long flags_l, long mode, long, long) {
