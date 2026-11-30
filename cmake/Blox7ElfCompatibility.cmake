@@ -34,9 +34,6 @@ add_library(Blox7::Compat ALIAS blox7_compat)
 target_include_directories(blox7_compat PUBLIC
   ${BLOX7_ELF_COMPAT_ROOT}/include
 )
-target_compile_definitions(blox7_compat PRIVATE
-  "BLOX7_INSTALL_LIBDIR=\"${CMAKE_INSTALL_LIBDIR}\""
-)
 target_link_libraries(blox7_compat PUBLIC
   PkgConfig::LIBELF
   nlohmann_json::nlohmann_json

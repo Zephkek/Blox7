@@ -13,7 +13,6 @@ project(Blox7
   LANGUAGES CXX
 )
 
-include(GNUInstallDirs)
 find_package(Threads REQUIRED)
 
 set(BLOX7_BUILD_GIT_COMMIT "unknown")
@@ -233,9 +232,6 @@ add_library(Blox7::Runtime ALIAS blox7_runtime)
 target_include_directories(blox7_runtime PUBLIC include)
 target_include_directories(blox7_runtime PUBLIC
   ${BLOX7_JNI_INCLUDE_DIRS}
-)
-target_compile_definitions(blox7_runtime PRIVATE
-  "BLOX7_INSTALL_LIBDIR=\"${CMAKE_INSTALL_LIBDIR}\""
 )
 set_property(SOURCE src/runtime/session_log.cc APPEND PROPERTY
   COMPILE_DEFINITIONS
