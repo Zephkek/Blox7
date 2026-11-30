@@ -1,5 +1,4 @@
 #include "runtime/roblox_fullscreen_runtime_bridge.h"
-#include "runtime/roblox_fullscreen_runtime_bridge_internal.h"
 
 #include <elf.h>
 
@@ -65,10 +64,6 @@ bool IsExecutableImageRange(std::uintptr_t base, std::uintptr_t rva,
   return false;
 }
 
-}  // namespace
-
-namespace internal {
-
 bool HasExpectedFullscreenSetterContract(const std::uint8_t* code,
                                          std::size_t size) {
   if (code == nullptr || size < kSetterContractBytes) {
@@ -101,7 +96,7 @@ bool HasExpectedFullscreenSetterContract(const std::uint8_t* code,
          (has_legacy_fullscreen_field || has_current_fullscreen_field);
 }
 
-}  // namespace internal
+}  // namespace
 
 RobloxFullscreenRuntimeBridge::~RobloxFullscreenRuntimeBridge() { Shutdown(); }
 
@@ -172,7 +167,7 @@ bool RobloxFullscreenRuntimeBridge::ApplyState(bool fullscreen) {
   const auto* setter_code = reinterpret_cast<const std::uint8_t*>(
       library_base_ + setter_rva_);
   if (!setter_validated_) {
-    if (!internal::HasExpectedFullscreenSetterContract(
+    if (!HasExpectedFullscreenSetterContract(
             setter_code, kSetterContractBytes)) {
       std::fprintf(stderr,
                    "  [fullscreen] Build-ID setter contract validation "

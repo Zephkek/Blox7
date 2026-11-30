@@ -49,10 +49,6 @@ class RobloxTextInputJniBridge final {
                        std::shared_ptr<RobloxWindowInputRuntime> input_runtime,
                        std::unique_ptr<RobloxTextInputJniBridge>* bridge);
 
-  static Status CreateForTesting(
-      jnivm::VM* vm, std::shared_ptr<RobloxTextInputJniBridgeBackend> backend,
-      std::unique_ptr<RobloxTextInputJniBridge>* bridge);
-
   ~RobloxTextInputJniBridge();
 
   RobloxTextInputJniBridge(const RobloxTextInputJniBridge&) = delete;

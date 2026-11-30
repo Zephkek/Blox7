@@ -866,16 +866,6 @@ Status RobloxTextInputJniBridge::Create(
     return Status::Error(StatusCode::kUnavailable,
                          "unable to allocate text-input production backend");
   }
-  return CreateForTesting(vm, std::move(backend), bridge);
-}
-
-Status RobloxTextInputJniBridge::CreateForTesting(
-    jnivm::VM* vm, std::shared_ptr<RobloxTextInputJniBridgeBackend> backend,
-    std::unique_ptr<RobloxTextInputJniBridge>* bridge) {
-  if (vm == nullptr || backend == nullptr || bridge == nullptr) {
-    return Status::Error(StatusCode::kInvalidArgument,
-                         "text-input bridge requires VM, backend and output");
-  }
   bridge->reset();
   auto state = std::shared_ptr<State>(new (std::nothrow) State(backend));
   if (state == nullptr) {

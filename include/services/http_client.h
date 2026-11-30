@@ -40,11 +40,7 @@ class HttpClient {
   virtual ~HttpClient() = default;
   virtual HttpResponse Get(const HttpRequest& request) = 0;
   virtual HttpResponse Post(const HttpRequest& request,
-                            const std::string& body) {
-    HttpResponse response;
-    response.error = "HTTP POST is not supported by this client";
-    return response;
-  }
+                            const std::string& body) = 0;
 };
 
 class CurlHttpClient final : public HttpClient {
