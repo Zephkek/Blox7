@@ -7,10 +7,6 @@
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#if defined(__linux__)
-#include <linux/fs.h>
-#include <sys/ioctl.h>
-#endif
 
 #include <array>
 #include <cctype>
@@ -287,66 +283,32 @@ bool CloneOrCopyFile(const std::filesystem::path& source,
     close(input);
     return false;
   }
-  bool copied = false;
-#if defined(__linux__) && defined(FICLONE)
-  struct stat cloned_metadata = {};
-  copied = ioctl(output, FICLONE, input) == 0 &&
-           fstat(output, &cloned_metadata) == 0 &&
-           cloned_metadata.st_size == metadata.st_size;
-#endif
-#if defined(__linux__)
-  if (!copied) {
-    off_t remaining = metadata.st_size;
-    copied = true;
-    while (remaining > 0) {
-      const ssize_t moved = copy_file_range(
-          input, nullptr, output, nullptr, static_cast<size_t>(remaining), 0);
-      if (moved < 0 && errno == EINTR) continue;
-      if (moved <= 0) {
-        copied = false;
-        break;
-      }
-      remaining -= moved;
-    }
-    if (!copied && (ftruncate(output, 0) != 0 ||
-                    lseek(input, 0, SEEK_SET) != 0 ||
-                    lseek(output, 0, SEEK_SET) != 0)) {
+  std::array<char, 256U * 1024U> buffer{};
+  while (true) {
+    const ssize_t bytes = read(input, buffer.data(), buffer.size());
+    if (bytes == 0) break;
+    if (bytes < 0) {
+      if (errno == EINTR) continue;
       close(input);
       close(output);
       std::error_code ignored;
       std::filesystem::remove(destination, ignored);
       return false;
     }
-  }
-#endif
-  if (!copied) {
-    std::array<char, 256U * 1024U> buffer{};
-    while (true) {
-      const ssize_t bytes = read(input, buffer.data(), buffer.size());
-      if (bytes == 0) break;
-      if (bytes < 0) {
-        if (errno == EINTR) continue;
+    std::size_t offset = 0;
+    while (offset < static_cast<std::size_t>(bytes)) {
+      const ssize_t written =
+          write(output, buffer.data() + offset,
+                static_cast<std::size_t>(bytes) - offset);
+      if (written < 0 && errno == EINTR) continue;
+      if (written <= 0) {
         close(input);
         close(output);
         std::error_code ignored;
         std::filesystem::remove(destination, ignored);
         return false;
       }
-      std::size_t offset = 0;
-      while (offset < static_cast<std::size_t>(bytes)) {
-        const ssize_t written =
-            write(output, buffer.data() + offset,
-                  static_cast<std::size_t>(bytes) - offset);
-        if (written < 0 && errno == EINTR) continue;
-        if (written <= 0) {
-          close(input);
-          close(output);
-          std::error_code ignored;
-          std::filesystem::remove(destination, ignored);
-          return false;
-        }
-        offset += static_cast<std::size_t>(written);
-      }
+      offset += static_cast<std::size_t>(written);
     }
   }
   close(input);
