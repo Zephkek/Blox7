@@ -101,7 +101,6 @@ void RestoreGameSessionJniEnvironment(void* context) {
   }
 }
 
-volatile uintptr_t g_stage6_jni_env = 0;
 volatile uintptr_t g_libroblox_base = 0;
 thread_local sigjmp_buf g_init_with_params_jmp_buf;
 thread_local volatile sig_atomic_t g_init_with_params_recovery_in_progress = 0;
@@ -962,15 +961,6 @@ void PrintStage(int stage, const char* description) {
 
 bool EngineTraceEnabled() {
   return IsEnabled("BLOX7_ENGINE_TRACE");
-}
-
-void PreloadPthreadSymbols() {
-  using PreloadPthreadSymbolsFn = void (*)();
-  auto* preload_pthread_symbols = reinterpret_cast<PreloadPthreadSymbolsFn>(
-      ::dlsym(RTLD_DEFAULT, "blox7_preload_pthread_symbols"));
-  if (preload_pthread_symbols) {
-    preload_pthread_symbols();
-  }
 }
 
 void EngineLog(const char* message) {
@@ -2334,7 +2324,6 @@ void* EngineStartupThread(void* arg) {
               << " raw_env=" << raw_env << '\n' << std::flush;
     if (attach_result == JNI_OK) {
       env = static_cast<JNIEnv*>(raw_env);
-      g_stage6_jni_env = reinterpret_cast<uintptr_t>(env);
       attached_to_thread = true;
     }
     EngineLog("AttachCurrentThread returned");
@@ -2345,7 +2334,6 @@ void* EngineStartupThread(void* arg) {
   }
   if (!env) {
     env = context->vm->GetJNIEnv();
-    g_stage6_jni_env = reinterpret_cast<uintptr_t>(env);
   }
   auto ensure_env = [&]() -> JNIEnv* {
     if (!env) {
@@ -4064,7 +4052,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
   if (bionic_vulkan_adapter_handle != nullptr) {
     linker::LoadLibrary("libvulkan.so.1", "libvulkan.so.1");
   }
-  PreloadPthreadSymbols();
 
   std::cout << "  Library path: " << library_path << '\n';
   linker::LibraryHandle roblox_handle =
@@ -4130,8 +4117,7 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
   }
 
   JavaVM* raw_vm = jni_vm->GetJavaVM();
-  g_stage6_jni_env =
-      reinterpret_cast<uintptr_t>(jni_vm->GetJNIEnv());
+  (void)jni_vm->GetJNIEnv();
 
   const jint jni_version = jni_onload(raw_vm, nullptr);
 
