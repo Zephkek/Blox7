@@ -122,7 +122,7 @@ target_link_libraries(stub_mediandk PRIVATE
 )
 target_sources(stub_mediandk PRIVATE ${CMAKE_SOURCE_DIR}/win/media/media_foundation_encoder_win.cc)
 
-add_library(stub_openmax SHARED libopensl_stub.cc)
+add_library(stub_openmax SHARED empty.cc)
 configure_stub(stub_openmax "libOpenMAXAL.so")
 
 add_library(stub_egl SHARED libegl_stub.cc)
