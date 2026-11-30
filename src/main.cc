@@ -362,8 +362,7 @@ int main(int argc, char* argv[]) {
         environment, paths, process_started_at);
     if (session_log) {
       std::cout << session_log.Header(
-                       environment, paths,
-                       runtime_config.config.graphics_backend_name())
+                       paths, runtime_config.config.graphics_backend_name())
                 << std::flush;
     } else if (session_log.attempted()) {
       std::cerr << "  [session] automatic logging unavailable: "
