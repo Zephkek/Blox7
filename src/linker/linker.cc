@@ -1,16 +1,7 @@
 #include "linker/linker.h"
 
-#include "compat/bionic_atfork_runtime.h"
 #include "compat/bionic_dns_runtime.h"
-#include "compat/bionic_host_libc_runtime.h"
-#include "compat/bionic_large_file_runtime.h"
-#include "compat/bionic_pthread_key_runtime.h"
 #include "compat/bionic_abi_exports.h"
-#include "compat/bionic_rwlock_runtime.h"
-#include "compat/bionic_semaphore_runtime.h"
-#include "compat/bionic_signal_runtime.h"
-#include "compat/bionic_stdio_runtime.h"
-#include "compat/bionic_sysconf.h"
 #include "libc_shim/libc_shim.h"
 
 #include <dlfcn.h>
@@ -107,30 +98,7 @@ int BionicDlcloseBoundary(void* handle) {
 char* BionicDlerrorBoundary() { return ::linker::dlerror(); }
 
 bool IsBionicLibcOnlySymbol(std::string_view symbol) {
-  static constexpr std::string_view kStdioSymbols[] = {
-      "__fread_chk", "__fwrite_chk", "__sF",   "clearerr",
-      "fclose",     "feof",         "ferror", "fflush",
-      "fgetc",      "fgets",        "fileno", "fprintf",
-      "fputc",      "fputs",        "fputwc", "fread",
-      "fscanf",     "fseek",        "fseeko", "ftell",
-      "ftello",     "fwrite",       "getc",   "setvbuf",
-      "stderr",     "stdin",        "stdout", "ungetc",
-      "vfprintf",   "vfscanf",
-  };
-  if (std::binary_search(std::begin(kStdioSymbols), std::end(kStdioSymbols),
-                         symbol)) {
-    return true;
-  }
-  return symbol == "__cmsg_nxthdr" || symbol == "__cxa_thread_atexit_impl" ||
-         symbol == "__readlink_chk" || symbol == "__register_atfork" ||
-         symbol == "arc4random_buf" || symbol == "atoi" || symbol == "geteuid" ||
-         symbol == "getuid" || symbol == "lseek64" ||
-         symbol == "mallinfo" || symbol == "pread64" || symbol == "pwrite64" ||
-         symbol == "sigaction" || symbol == "strerror_r" ||
-         symbol == "strtoll_l" || symbol == "strtoull_l" ||
-         symbol == "sysconf" || symbol == "sysinfo" || symbol == "uname" ||
-         HasPrefix(symbol, "pthread_") ||
-         HasPrefix(symbol, "__pthread_") || HasPrefix(symbol, "sem_");
+  return symbol == "__readlink_chk" || HasPrefix(symbol, "pthread_");
 }
 
 bool MayExposeLegacySymbol(std::string_view soname,
@@ -271,83 +239,6 @@ void RegisterSyntheticSymbol(const std::string& soname,
   }
 }
 
-void RegisterBionicPthreadKeyRuntimeForLibc() {
-  RegisterSyntheticSymbol(
-      "libc.so", "pthread_key_create",
-      reinterpret_cast<void*>(blox7_bionic_pthread_key_create));
-  RegisterSyntheticSymbol(
-      "libc.so", "pthread_key_delete",
-      reinterpret_cast<void*>(blox7_bionic_pthread_key_delete));
-  RegisterSyntheticSymbol(
-      "libc.so", "pthread_getspecific",
-      reinterpret_cast<void*>(blox7_bionic_pthread_getspecific));
-  RegisterSyntheticSymbol(
-      "libc.so", "pthread_setspecific",
-      reinterpret_cast<void*>(blox7_bionic_pthread_setspecific));
-  RegisterSyntheticSymbol("libc.so", "sem_init",
-                          reinterpret_cast<void*>(blox7_bionic_sem_init));
-  RegisterSyntheticSymbol("libc.so", "sem_destroy",
-                          reinterpret_cast<void*>(blox7_bionic_sem_destroy));
-  RegisterSyntheticSymbol("libc.so", "sem_wait",
-                          reinterpret_cast<void*>(blox7_bionic_sem_wait));
-  RegisterSyntheticSymbol("libc.so", "sem_post",
-                          reinterpret_cast<void*>(blox7_bionic_sem_post));
-  RegisterSyntheticSymbol(
-      "libc.so", "pthread_rwlock_init",
-      reinterpret_cast<void*>(blox7_bionic_pthread_rwlock_init));
-  RegisterSyntheticSymbol(
-      "libc.so", "pthread_rwlock_destroy",
-      reinterpret_cast<void*>(blox7_bionic_pthread_rwlock_destroy));
-  RegisterSyntheticSymbol(
-      "libc.so", "pthread_rwlock_rdlock",
-      reinterpret_cast<void*>(blox7_bionic_pthread_rwlock_rdlock));
-  RegisterSyntheticSymbol(
-      "libc.so", "pthread_rwlock_wrlock",
-      reinterpret_cast<void*>(blox7_bionic_pthread_rwlock_wrlock));
-  RegisterSyntheticSymbol(
-      "libc.so", "pthread_rwlock_unlock",
-      reinterpret_cast<void*>(blox7_bionic_pthread_rwlock_unlock));
-  RegisterSyntheticSymbol("libc.so", "pthread_once",
-                          reinterpret_cast<void*>(blox7_pthread_once));
-  RegisterSyntheticSymbol("libc.so", "pthread_spin_init",
-                          reinterpret_cast<void*>(blox7_pthread_spin_init));
-  RegisterSyntheticSymbol(
-      "libc.so", "pthread_spin_destroy",
-      reinterpret_cast<void*>(blox7_pthread_spin_destroy));
-  RegisterSyntheticSymbol("libc.so", "pthread_spin_lock",
-                          reinterpret_cast<void*>(blox7_pthread_spin_lock));
-  RegisterSyntheticSymbol(
-      "libc.so", "pthread_spin_trylock",
-      reinterpret_cast<void*>(blox7_pthread_spin_trylock));
-  RegisterSyntheticSymbol(
-      "libc.so", "pthread_spin_unlock",
-      reinterpret_cast<void*>(blox7_pthread_spin_unlock));
-  RegisterSyntheticSymbol(
-      "libc.so", "pthread_barrier_init",
-      reinterpret_cast<void*>(blox7_pthread_barrier_init));
-  RegisterSyntheticSymbol(
-      "libc.so", "pthread_barrier_destroy",
-      reinterpret_cast<void*>(blox7_pthread_barrier_destroy));
-  RegisterSyntheticSymbol(
-      "libc.so", "pthread_barrier_wait",
-      reinterpret_cast<void*>(blox7_pthread_barrier_wait));
-}
-
-void RegisterBionicAtForkRuntimeForLibc() {
-  RegisterSyntheticSymbol(
-      "libc.so", "__register_atfork",
-      reinterpret_cast<void*>(blox7_bionic_register_atfork));
-}
-
-void RegisterBionicLargeFileRuntimeForLibc() {
-  RegisterSyntheticSymbol("libc.so", "pread64",
-                          reinterpret_cast<void*>(blox7_bionic_pread64));
-  RegisterSyntheticSymbol("libc.so", "pwrite64",
-                          reinterpret_cast<void*>(blox7_bionic_pwrite64));
-  RegisterSyntheticSymbol("libc.so", "lseek64",
-                          reinterpret_cast<void*>(blox7_bionic_lseek64));
-}
-
 void RegisterBionicHostLibcRuntimeForLibc() {
   RegisterSyntheticSymbol("libc.so", "getaddrinfo",
                           reinterpret_cast<void*>(blox7_bionic_getaddrinfo));
@@ -363,111 +254,8 @@ void RegisterBionicHostLibcRuntimeForLibc() {
                  reinterpret_cast<void*>(blox7_bionic_freeaddrinfo));
   RegisterSymbol("gethostbyname",
                  reinterpret_cast<void*>(blox7_bionic_gethostbyname));
-  RegisterSyntheticSymbol("libc.so", "__cmsg_nxthdr",
-                          reinterpret_cast<void*>(
-                              blox7_bionic_cmsg_nxthdr));
-  RegisterSyntheticSymbol(
-      "libc.so", "__cxa_thread_atexit_impl",
-      reinterpret_cast<void*>(blox7_bionic_cxa_thread_atexit_impl));
   RegisterSyntheticSymbol("libc.so", "__readlink_chk",
                           reinterpret_cast<void*>(blox7___readlink_chk));
-  RegisterSyntheticSymbol("libc.so", "arc4random_buf",
-                          reinterpret_cast<void*>(
-                              blox7_bionic_arc4random_buf));
-  RegisterSyntheticSymbol("libc.so", "atoi",
-                          reinterpret_cast<void*>(blox7_bionic_atoi));
-  RegisterSyntheticSymbol("libc.so", "mallinfo",
-                          reinterpret_cast<void*>(blox7_bionic_mallinfo));
-  RegisterSyntheticSymbol("libc.so", "sysinfo",
-                          reinterpret_cast<void*>(blox7_bionic_sysinfo));
-  RegisterSyntheticSymbol("libc.so", "getuid",
-                          reinterpret_cast<void*>(blox7_bionic_getuid));
-  RegisterSyntheticSymbol("libc.so", "geteuid",
-                          reinterpret_cast<void*>(blox7_bionic_geteuid));
-  RegisterSymbol("sysinfo", reinterpret_cast<void*>(blox7_bionic_sysinfo));
-  RegisterSymbol("getuid", reinterpret_cast<void*>(blox7_bionic_getuid));
-  RegisterSymbol("geteuid", reinterpret_cast<void*>(blox7_bionic_geteuid));
-  RegisterSyntheticSymbol("libc.so", "strerror_r",
-                          reinterpret_cast<void*>(blox7_bionic_strerror_r));
-  RegisterSymbol("strerror_r",
-                 reinterpret_cast<void*>(blox7_bionic_strerror_r));
-  RegisterSyntheticSymbol("libc.so", "strtoll_l",
-                          reinterpret_cast<void*>(blox7_bionic_strtoll_l));
-  RegisterSyntheticSymbol("libc.so", "strtoull_l",
-                          reinterpret_cast<void*>(blox7_bionic_strtoull_l));
-}
-
-void RegisterBionicSysconfRuntimeForLibc() {
-  RegisterSyntheticSymbol("libc.so", "sysconf",
-                          reinterpret_cast<void*>(blox7_bionic_sysconf));
-}
-
-void RegisterBionicSignalRuntimeForLibc() {
-  RegisterSyntheticSymbol("libc.so", "sigaction",
-                          reinterpret_cast<void*>(blox7_bionic_sigaction));
-}
-
-void RegisterBionicStdioRuntimeForLibc() {
-  RegisterSyntheticSymbol("libc.so", "__sF",
-                          blox7::compat::BionicFileArraySymbolAddress());
-  RegisterSyntheticSymbol("libc.so", "stdin",
-                          blox7::compat::BionicStdinSymbolAddress());
-  RegisterSyntheticSymbol("libc.so", "stdout",
-                          blox7::compat::BionicStdoutSymbolAddress());
-  RegisterSyntheticSymbol("libc.so", "stderr",
-                          blox7::compat::BionicStderrSymbolAddress());
-  RegisterSyntheticSymbol("libc.so", "__fread_chk",
-                          reinterpret_cast<void*>(blox7___fread_chk));
-  RegisterSyntheticSymbol("libc.so", "__fwrite_chk",
-                          reinterpret_cast<void*>(blox7___fwrite_chk));
-  RegisterSyntheticSymbol("libc.so", "clearerr",
-                          reinterpret_cast<void*>(blox7_clearerr));
-  RegisterSyntheticSymbol("libc.so", "fclose",
-                          reinterpret_cast<void*>(blox7_fclose));
-  RegisterSyntheticSymbol("libc.so", "feof",
-                          reinterpret_cast<void*>(blox7_feof));
-  RegisterSyntheticSymbol("libc.so", "ferror",
-                          reinterpret_cast<void*>(blox7_ferror));
-  RegisterSyntheticSymbol("libc.so", "fflush",
-                          reinterpret_cast<void*>(blox7_fflush));
-  RegisterSyntheticSymbol("libc.so", "fgetc",
-                          reinterpret_cast<void*>(blox7_getc));
-  RegisterSyntheticSymbol("libc.so", "fgets",
-                          reinterpret_cast<void*>(blox7_fgets));
-  RegisterSyntheticSymbol("libc.so", "fileno",
-                          reinterpret_cast<void*>(blox7_fileno));
-  RegisterSyntheticSymbol("libc.so", "fprintf",
-                          reinterpret_cast<void*>(blox7_fprintf));
-  RegisterSyntheticSymbol("libc.so", "fputc",
-                          reinterpret_cast<void*>(blox7_fputc));
-  RegisterSyntheticSymbol("libc.so", "fputs",
-                          reinterpret_cast<void*>(blox7_fputs));
-  RegisterSyntheticSymbol("libc.so", "fputwc",
-                          reinterpret_cast<void*>(blox7_fputwc));
-  RegisterSyntheticSymbol("libc.so", "fread",
-                          reinterpret_cast<void*>(blox7_fread));
-  RegisterSyntheticSymbol("libc.so", "fscanf",
-                          reinterpret_cast<void*>(blox7_fscanf));
-  RegisterSyntheticSymbol("libc.so", "fseek",
-                          reinterpret_cast<void*>(blox7_fseek));
-  RegisterSyntheticSymbol("libc.so", "fseeko",
-                          reinterpret_cast<void*>(blox7_fseeko));
-  RegisterSyntheticSymbol("libc.so", "ftell",
-                          reinterpret_cast<void*>(blox7_ftell));
-  RegisterSyntheticSymbol("libc.so", "ftello",
-                          reinterpret_cast<void*>(blox7_ftello));
-  RegisterSyntheticSymbol("libc.so", "fwrite",
-                          reinterpret_cast<void*>(blox7_fwrite));
-  RegisterSyntheticSymbol("libc.so", "getc",
-                          reinterpret_cast<void*>(blox7_getc));
-  RegisterSyntheticSymbol("libc.so", "setvbuf",
-                          reinterpret_cast<void*>(blox7_setvbuf));
-  RegisterSyntheticSymbol("libc.so", "ungetc",
-                          reinterpret_cast<void*>(blox7_ungetc));
-  RegisterSyntheticSymbol("libc.so", "vfprintf",
-                          reinterpret_cast<void*>(blox7_vfprintf));
-  RegisterSyntheticSymbol("libc.so", "vfscanf",
-                          reinterpret_cast<void*>(blox7_vfscanf));
 }
 
 void RegisterBionicDynamicLoaderForLibdl() {
@@ -616,9 +404,7 @@ LibraryHandle LoadLibrary(const std::string& real_path,
   }
 
   if (real_path == "libc.so") {
-    RegisterBionicAtForkRuntimeForLibc();
     RegisterBionicHostLibcRuntimeForLibc();
-    RegisterBionicLargeFileRuntimeForLibc();
   }
 
   SymbolMap legacy_exports;

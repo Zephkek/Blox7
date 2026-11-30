@@ -27,13 +27,7 @@ LibraryHandle AddSyntheticLibrary(const std::string& soname,
 void RegisterSyntheticSymbol(const std::string& soname,
                              const std::string& name, void* address);
 
-void RegisterBionicPthreadKeyRuntimeForLibc();
-void RegisterBionicAtForkRuntimeForLibc();
-void RegisterBionicLargeFileRuntimeForLibc();
 void RegisterBionicHostLibcRuntimeForLibc();
-void RegisterBionicSysconfRuntimeForLibc();
-void RegisterBionicSignalRuntimeForLibc();
-void RegisterBionicStdioRuntimeForLibc();
 
 void RegisterBionicDynamicLoaderForLibdl();
 

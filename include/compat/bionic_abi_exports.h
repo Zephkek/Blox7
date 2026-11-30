@@ -12,8 +12,6 @@
 #include <cstdint>
 #include <cstdio>
 
-#include "compat/bionic_stdio_runtime.h"
-
 extern volatile uintptr_t g_blox7_abort_libroblox_base;
 
 extern "C" {

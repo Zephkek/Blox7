@@ -109,13 +109,6 @@ endforeach()
 
 include(${CMAKE_SOURCE_DIR}/cmake/Blox7ElfCompatibility.cmake)
 
-# Bionic stdio symbols must exist before the linker target.
-add_library(blox7_bionic_stdio_runtime STATIC
-  src/compat/bionic_stdio_runtime.cc
-)
-target_include_directories(blox7_bionic_stdio_runtime PUBLIC include)
-blox7_apply_compile_options(blox7_bionic_stdio_runtime)
-
 find_package(CURL REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(PkgConfig REQUIRED)
@@ -297,7 +290,6 @@ target_link_libraries(blox7_linker PUBLIC
   dl
   linker
   blox7_compat
-  blox7_bionic_stdio_runtime
   blox7_bionic_abi_exports
 )
 blox7_apply_compile_options(blox7_linker)
@@ -400,7 +392,6 @@ set_property(SOURCE src/compat/bionic_abi_exports.cc APPEND PROPERTY
     -fno-builtin
 )
 target_link_libraries(blox7_bionic_abi_exports PRIVATE
-  blox7_bionic_stdio_runtime
   blox7_window
   Threads::Threads
 )
@@ -447,9 +438,6 @@ target_link_libraries(blox7 PRIVATE
 # Libraries loaded with dlopen() need the stub symbols.
 target_link_options(blox7 PRIVATE
   -Wl,--export-dynamic
-)
-target_link_options(blox7 PRIVATE
-  -Wl,--exclude-libs,libblox7_bionic_stdio_runtime.a
 )
 target_sources(blox7 PRIVATE win/runtime/text_layer_win.cc)
 target_sources(blox7 PRIVATE win/runtime/album_saver_win.cc)

@@ -5465,13 +5465,7 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
     }
   }
 
-  linker::RegisterBionicPthreadKeyRuntimeForLibc();
-  linker::RegisterBionicSysconfRuntimeForLibc();
-  linker::RegisterBionicSignalRuntimeForLibc();
-  linker::RegisterBionicStdioRuntimeForLibc();
   linker::RegisterBionicDynamicLoaderForLibdl();
-  std::cout << "  [linker] Registered typed Bionic pthread/sysconf/signal/"
-               "stdio ABI for libc.so\n";
   std::cout << "  [linker] dl_iterate_phdr routed to Bionic linker before "
                "SONAME snapshots\n"
             << std::flush;
