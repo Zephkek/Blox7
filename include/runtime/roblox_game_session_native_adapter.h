@@ -214,7 +214,6 @@ class RobloxGameSessionRuntime final {
   GameSessionUpdateResult LeaveGame();
   GameSessionUpdateResult Shutdown();
   GameSessionSnapshot Snapshot() const;
-  Status startup_status() const;
 
   static void SuccessfulPresentCallback(void* context, uint64_t frame_serial);
 
@@ -223,9 +222,6 @@ class RobloxGameSessionRuntime final {
   GameSessionCoordinator coordinator_;
   mutable std::mutex lifecycle_mutex_;
   std::atomic<bool> present_evidence_recorded_{false};
-  mutable std::mutex status_mutex_;
-  Status startup_status_ = Status::Error(StatusCode::kFailedPrecondition,
-                                         "game session has not started");
 };
 
 const char* RobloxGameSessionResolutionStatusName(

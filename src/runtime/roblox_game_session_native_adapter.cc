@@ -807,10 +807,6 @@ Status RobloxGameSessionRuntime::InitializeAndStart(
   if (status.ok()) {
     status = ResultStatus(coordinator_.SurfaceChanged(surface));
   }
-  {
-    std::lock_guard<std::mutex> lock(status_mutex_);
-    startup_status_ = status;
-  }
   return status;
 }
 
@@ -882,11 +878,6 @@ GameSessionUpdateResult RobloxGameSessionRuntime::Shutdown() {
 
 GameSessionSnapshot RobloxGameSessionRuntime::Snapshot() const {
   return coordinator_.Snapshot();
-}
-
-Status RobloxGameSessionRuntime::startup_status() const {
-  std::lock_guard<std::mutex> lock(status_mutex_);
-  return startup_status_;
 }
 
 void RobloxGameSessionRuntime::SuccessfulPresentCallback(
