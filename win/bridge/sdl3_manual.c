@@ -31,13 +31,6 @@ BRIDGE_EXPORT SDL_IOStream* SDL_IOFromFile(const char* file, const char* mode) {
   return from_file(windows_path(file, path, sizeof path), mode);
 }
 
-BRIDGE_EXPORT void* SDL_LoadFile(const char* file, size_t* datasize) {
-  static void* (BRIDGE_MS *load_file)(const char*, size_t*);
-  if (!load_file) load_file = (void* (BRIDGE_MS*)(const char*, size_t*))real("SDL_LoadFile");
-  char path[1024];
-  return load_file(windows_path(file, path, sizeof path), datasize);
-}
-
 BRIDGE_EXPORT bool SDL_SetErrorV(const char* fmt, va_list ap) {
   static bool (BRIDGE_MS *set_error)(const char*, ...);
   if (!set_error) set_error = (bool (BRIDGE_MS*)(const char*, ...))real("SDL_SetError");
@@ -52,94 +45,6 @@ BRIDGE_EXPORT bool SDL_SetError(const char* fmt, ...) {
   bool r = SDL_SetErrorV(fmt, ap);
   va_end(ap);
   return r;
-}
-
-BRIDGE_EXPORT void SDL_LogMessageV(int category, SDL_LogPriority priority, const char* fmt, va_list ap) {
-  static void (BRIDGE_MS *log_message)(int, SDL_LogPriority, const char*, ...);
-  if (!log_message) log_message = (void (BRIDGE_MS*)(int, SDL_LogPriority, const char*, ...))real("SDL_LogMessage");
-  char text[4096];
-  vsnprintf(text, sizeof text, fmt, ap);
-  log_message(category, priority, "%s", text);
-}
-
-BRIDGE_EXPORT void SDL_LogMessage(int category, SDL_LogPriority priority, const char* fmt, ...) {
-  va_list ap;
-  va_start(ap, fmt);
-  SDL_LogMessageV(category, priority, fmt, ap);
-  va_end(ap);
-}
-
-#define LOG_AT(name, priority)                                        \
-  BRIDGE_EXPORT void name(int category, const char* fmt, ...) {       \
-    va_list ap;                                                       \
-    va_start(ap, fmt);                                                \
-    SDL_LogMessageV(category, priority, fmt, ap);                     \
-    va_end(ap);                                                       \
-  }
-LOG_AT(SDL_LogTrace, SDL_LOG_PRIORITY_TRACE)
-LOG_AT(SDL_LogVerbose, SDL_LOG_PRIORITY_VERBOSE)
-LOG_AT(SDL_LogDebug, SDL_LOG_PRIORITY_DEBUG)
-LOG_AT(SDL_LogInfo, SDL_LOG_PRIORITY_INFO)
-LOG_AT(SDL_LogWarn, SDL_LOG_PRIORITY_WARN)
-LOG_AT(SDL_LogError, SDL_LOG_PRIORITY_ERROR)
-LOG_AT(SDL_LogCritical, SDL_LOG_PRIORITY_CRITICAL)
-
-BRIDGE_EXPORT void SDL_Log(const char* fmt, ...) {
-  va_list ap;
-  va_start(ap, fmt);
-  SDL_LogMessageV(SDL_LOG_CATEGORY_APPLICATION, SDL_LOG_PRIORITY_INFO, fmt, ap);
-  va_end(ap);
-}
-
-BRIDGE_EXPORT int SDL_vsnprintf(char* text, size_t maxlen, const char* fmt, va_list ap) { return vsnprintf(text, maxlen, fmt, ap); }
-
-BRIDGE_EXPORT int SDL_snprintf(char* text, size_t maxlen, const char* fmt, ...) {
-  va_list ap;
-  va_start(ap, fmt);
-  int r = vsnprintf(text, maxlen, fmt, ap);
-  va_end(ap);
-  return r;
-}
-
-BRIDGE_EXPORT int SDL_vasprintf(char** strp, const char* fmt, va_list ap) {
-  // sdl frees this with its own SDL_free so it has to live in sdl's heap
-  char* local = NULL;
-  int n = vasprintf(&local, fmt, ap);
-  if (n < 0) return n;
-  *strp = (char*)SDL_malloc((size_t)n + 1);
-  if (!*strp) {
-    free(local);
-    return -1;
-  }
-  memcpy(*strp, local, (size_t)n + 1);
-  free(local);
-  return n;
-}
-
-BRIDGE_EXPORT int SDL_asprintf(char** strp, const char* fmt, ...) {
-  va_list ap;
-  va_start(ap, fmt);
-  int r = SDL_vasprintf(strp, fmt, ap);
-  va_end(ap);
-  return r;
-}
-
-BRIDGE_EXPORT int SDL_vsscanf(const char* text, const char* fmt, va_list ap) { return vsscanf(text, fmt, ap); }
-
-BRIDGE_EXPORT int SDL_sscanf(const char* text, const char* fmt, ...) {
-  va_list ap;
-  va_start(ap, fmt);
-  int r = vsscanf(text, fmt, ap);
-  va_end(ap);
-  return r;
-}
-
-BRIDGE_EXPORT void SDL_qsort(void* base, size_t nmemb, size_t size, SDL_CompareCallback compare) {
-  qsort(base, nmemb, size, compare);
-}
-
-BRIDGE_EXPORT void* SDL_bsearch(const void* key, const void* base, size_t nmemb, size_t size, SDL_CompareCallback compare) {
-  return bsearch(key, base, nmemb, size, compare);
 }
 
 static void* (BRIDGE_MS* g_real_gl_get_proc)(const char*);
@@ -222,11 +127,6 @@ BRIDGE_EXPORT bool SDL_GL_SwapWindow(SDL_Window* window) {
 BRIDGE_EXPORT SDL_FunctionPointer SDL_GL_GetProcAddress(const char* name) {
   if (!lookup_gl(name) && !gles_bridge_always_has(name)) return NULL;
   return (SDL_FunctionPointer)gles_bridge_resolve_export(name);
-}
-
-BRIDGE_EXPORT SDL_FunctionPointer SDL_EGL_GetProcAddress(const char* name) {
-  (void)name;
-  return NULL;
 }
 
 static struct {
@@ -418,9 +318,4 @@ BRIDGE_EXPORT void SDL_Vulkan_DestroySurface(VkInstance instance, VkSurfaceKHR s
   vkb_test_surface_destroyed(surface);
 #endif
   destroy(instance, surface, vkb_allocator(allocator));
-}
-
-BRIDGE_EXPORT bool SDL_SetMemoryFunctions(SDL_malloc_func m, SDL_calloc_func c, SDL_realloc_func r, SDL_free_func f) {
-  (void)m; (void)c; (void)r; (void)f;
-  return SDL_SetError("SDL_SetMemoryFunctions is not available in the Windows port");
 }
