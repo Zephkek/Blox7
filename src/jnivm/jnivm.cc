@@ -426,30 +426,6 @@ void SetStringFieldRaw(jobject obj, const char* field_name, const char* value) {
   DeleteLocalJniReference(string);
 }
 
-void RecordAppBridgeNotification(jobject obj, jstring type, jstring data) {
-  const std::string type_value = StringFromJString(type);
-  const std::string data_value = StringFromJString(data);
-  SetStringFieldRaw(obj, "lastAppBridgeNotificationType", type_value.c_str());
-  SetStringFieldRaw(obj, "lastAppBridgeNotificationData", data_value.c_str());
-  if (type_value == "APP_READY") {
-    SetBooleanFieldRaw(obj, "appReady", JNI_TRUE);
-  }
-}
-
-void ForwardDataModelNotificationToAppBridgeListener(jstring type,
-                                                     jstring data) {
-  jobject listener = nullptr;
-  {
-    std::lock_guard<std::recursive_mutex> lock(g_jni_state_mutex);
-    listener = StaticObjectFieldValue("sAppBridgeNotificationListener");
-  }
-  if (listener == nullptr) {
-    return;
-  }
-  RecordAppBridgeNotification(listener, type, data);
-  DeleteLocalJniReference(listener);
-}
-
 void RecordDataModelNotification(jobject obj, jstring type, jstring data) {
   const std::string type_value = StringFromJString(type);
   const std::string data_value = StringFromJString(data);
@@ -462,7 +438,6 @@ void RecordDataModelNotification(jobject obj, jstring type, jstring data) {
   if (vm != nullptr) {
     (void)vm->DispatchRobloxDataModelNotification(vm->GetJNIEnv(), type, data);
   }
-  ForwardDataModelNotificationToAppBridgeListener(type, data);
 }
 
 jobject MakeNativeHelperObject(jobject activity) {
@@ -1245,12 +1220,6 @@ void HandleVoidMethod(jobject obj, jmethodID method_id, va_list args) {
       return;
     }
     case JniMethodTag::kOnAppBridgeNotificationA: {
-      if (ObjectClassName(obj) ==
-          "com/roblox/engine/jni/OnAppBridgeNotificationListener") {
-        auto type = va_arg(args, jstring);
-        auto data = va_arg(args, jstring);
-        RecordAppBridgeNotification(obj, type, data);
-      }
       return;
     }
     case JniMethodTag::kEngineJavaCallbackF: {
@@ -3192,23 +3161,6 @@ void DispatchAppBridgeNotification(JNIEnv* env, jstring type, jstring data) {
   if (vm != nullptr) {
     (void)vm->DispatchRobloxAppBridgeNotification(env, type, data);
   }
-  jobject listener = nullptr;
-  {
-    std::lock_guard<std::recursive_mutex> lock(g_jni_state_mutex);
-    listener = StaticObjectFieldValue("sAppBridgeNotificationListener");
-  }
-  if (!listener || !env) {
-    DeleteLocalJniReference(listener);
-    return;
-  }
-  jclass listener_class = env->GetObjectClass(listener);
-  jmethodID method = env->GetMethodID(
-      listener_class, "a", "(Ljava/lang/String;Ljava/lang/String;)V");
-  if (method) {
-    env->CallVoidMethod(listener, method, type, data);
-  }
-  env->DeleteLocalRef(listener_class);
-  DeleteLocalJniReference(listener);
 }
 
 void DispatchDataModelNotification(JNIEnv* env, jstring type, jstring data) {
@@ -3288,22 +3240,6 @@ void HandleStaticVoidMethodV(JNIEnv *env, jclass clazz, jmethodID methodID,
       std::strcmp(name, "OutputAAudioHeadphonesChanged") == 0) {
     return;
   }
-  if (std::strcmp(name, "setAppBridgeNotificationListener") == 0) {
-    jobject listener = va_arg(args, jobject);
-    {
-      std::lock_guard<std::recursive_mutex> lock(g_jni_state_mutex);
-      SetStaticObjectFieldRaw("sAppBridgeNotificationListener", listener);
-    }
-    return;
-  }
-  if (std::strcmp(name, "setImplementation") == 0) {
-    jobject callback = va_arg(args, jobject);
-    {
-      std::lock_guard<std::recursive_mutex> lock(g_jni_state_mutex);
-      SetStaticObjectFieldRaw("sImplementation", callback);
-    }
-    return;
-  }
   if (std::strcmp(name, "onAppBridgeNotification") == 0) {
     jstring type = va_arg(args, jstring);
     jstring data = va_arg(args, jstring);
@@ -3372,21 +3308,6 @@ void HandleStaticVoidMethodA(JNIEnv *env, jclass clazz, jmethodID methodID,
       (void)vm->DispatchRobloxNativeOverlay(env,
                                             static_cast<jstring>(args[0].l),
                                             static_cast<jstring>(args[1].l));
-    }
-    return;
-  }
-  if (std::strcmp(name, "setAppBridgeNotificationListener") == 0) {
-    {
-      std::lock_guard<std::recursive_mutex> lock(g_jni_state_mutex);
-      SetStaticObjectFieldRaw("sAppBridgeNotificationListener", args[0].l);
-    }
-    return;
-  }
-  if (std::strcmp(name, "setImplementation") == 0) {
-    jobject callback = args[0].l;
-    {
-      std::lock_guard<std::recursive_mutex> lock(g_jni_state_mutex);
-      SetStaticObjectFieldRaw("sImplementation", callback);
     }
     return;
   }
@@ -3527,12 +3448,6 @@ void HandleVoidMethodA(jobject obj, jmethodID method_id, const jvalue *args) {
     return;
   }
   if (std::strcmp(name, "a") == 0) {
-    if (class_name !=
-        "com/roblox/engine/jni/OnAppBridgeNotificationListener") {
-      return;
-    }
-    RecordAppBridgeNotification(obj, static_cast<jstring>(args[0].l),
-                                static_cast<jstring>(args[1].l));
     return;
   }
   if (std::strcmp(name, "f") == 0 &&

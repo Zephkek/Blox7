@@ -399,7 +399,6 @@ void ApplyRuntimeDefaults() {
   // the apk starts the app bridge before v2 init, otherwise sign-in challenges never call back
   SetEnvDefault("BLOX7_APP_BRIDGE_APP_START", "1");
   SetEnvDefault("BLOX7_APP_BRIDGE_HEADLESS_INIT_PARAMS", "0");
-  SetEnvDefault("BLOX7_SET_APP_BRIDGE_NOTIFICATION_LISTENER", "1");
   SetEnvDefault("BLOX7_ASMA_START_TASK_SCHEDULER_FOREGROUND", "1");
   SetEnvDefault("BLOX7_NATIVE_FRAGMENT_START", "1");
   SetEnvDefault("BLOX7_PASS_CURRENT_DISPLAY_REFRESH_RATE", "1");
@@ -1446,44 +1445,6 @@ jobject NewObject(JNIEnv* env, const char* class_name) {
   return env->AllocObject(clazz);
 }
 
-void InstallNativeGlJavaImplementation(JNIEnv* env, jclass native_gl_java_class) {
-  if (IsDisabled("BLOX7_SET_NATIVE_GL_JAVA_IMPLEMENTATION")) {
-    return;
-  }
-  if (env == nullptr || native_gl_java_class == nullptr) {
-    std::cerr << "  [engine] NativeGLJavaInterface.setImplementation skipped: "
-              << "missing JNI state\n"
-              << std::flush;
-    return;
-  }
-
-  jobject engine_java_callback =
-      NewObject(env, "com/roblox/engine/jni/EngineJavaCallback2");
-  if (engine_java_callback == nullptr) {
-    std::cerr << "  [engine] NativeGLJavaInterface.setImplementation skipped: "
-              << "EngineJavaCallback2 allocation failed\n"
-              << std::flush;
-    return;
-  }
-
-  jmethodID set_implementation = env->GetStaticMethodID(
-      native_gl_java_class, "setImplementation",
-      "(Lcom/roblox/engine/jni/EngineJavaCallback2;)V");
-  if (set_implementation == nullptr) {
-    std::cerr << "  [engine] NativeGLJavaInterface.setImplementation skipped: "
-              << "method not found\n"
-              << std::flush;
-    return;
-  }
-
-  std::cout << "  [engine] NativeGLJavaInterface.setImplementation\n"
-            << std::flush;
-  env->CallStaticVoidMethod(native_gl_java_class, set_implementation,
-                            engine_java_callback);
-  std::cout << "  [engine] NativeGLJavaInterface.setImplementation returned\n"
-            << std::flush;
-}
-
 jobject BuildPlatformParams(JNIEnv* env, jobject surface, bool is_headless);
 
 blox7::runtime::DisplaySize HostDisplaySize() {
@@ -2145,8 +2106,6 @@ void* EngineStartupThread(void* arg) {
       env->FindClass("com/roblox/engine/jni/NativeSettingsInterface");
   jclass native_app_bridge_class =
       env->FindClass("com/roblox/engine/jni/NativeAppBridgeInterface");
-  jclass native_gl_java_class =
-      env->FindClass("com/roblox/engine/jni/NativeGLJavaInterface");
   if (!native_app_bridge_class) {
     native_app_bridge_class = native_gl_class;
   }
@@ -2208,16 +2167,12 @@ void* EngineStartupThread(void* arg) {
   }
   jobject surface = BuildMockSurface(env);
   jobject game_activity = NewObject(env, "com/roblox/client/startup/MainGameActivity");
-  jobject app_bridge_notification_listener =
-      NewObject(env,
-                "com/roblox/engine/jni/OnAppBridgeNotificationListener");
   jobject platform_params = BuildPlatformParams(env, surface, is_headless);
   const jnivm::RobloxAuthIdentity& account_identity =
       context->account_identity;
   jobject start_app_params = BuildStartAppParams(env, app_params, platform_params,
                                                  surface, is_headless,
                                                  launch_mode, account_identity);
-  InstallNativeGlJavaImplementation(env, native_gl_java_class);
   EngineLog("NewStringUTF returned");
 
   if (context->run_set_asset_path) {
@@ -2325,23 +2280,6 @@ void* EngineStartupThread(void* arg) {
         << std::flush;
   }
 
-  if (!context->run_app_bridge_app_start &&
-      IsEnabled("BLOX7_SET_APP_BRIDGE_NOTIFICATION_LISTENER") &&
-      native_gl_java_class && app_bridge_notification_listener) {
-    env = ensure_env();
-    std::cout << "  [engine] NativeGLJavaInterface."
-              << "setAppBridgeNotificationListener\n"
-              << std::flush;
-    jmethodID set_listener = env->GetStaticMethodID(
-        native_gl_java_class, "setAppBridgeNotificationListener",
-        "(Lcom/roblox/engine/jni/OnAppBridgeNotificationListener;)V");
-    env->CallStaticVoidMethod(native_gl_java_class, set_listener,
-                              app_bridge_notification_listener);
-    std::cout << "  [engine] NativeGLJavaInterface."
-              << "setAppBridgeNotificationListener returned\n"
-              << std::flush;
-  }
-
   if (context->run_app_bridge_app_start &&
       context->native_app_bridge_app_start) {
     env = ensure_env();
@@ -2352,21 +2290,6 @@ void* EngineStartupThread(void* arg) {
                                            JNI_FALSE);
       std::cout << "  [engine] NativeAppBridgeInterface.setIsFirstInstall "
                 << "returned\n"
-                << std::flush;
-    }
-    if (native_gl_java_class && app_bridge_notification_listener &&
-        ShouldRunStartupStep("BLOX7_SET_APP_BRIDGE_NOTIFICATION_LISTENER",
-                             true)) {
-      std::cout << "  [engine] NativeGLJavaInterface."
-                << "setAppBridgeNotificationListener\n"
-                << std::flush;
-      jmethodID set_listener = env->GetStaticMethodID(
-          native_gl_java_class, "setAppBridgeNotificationListener",
-          "(Lcom/roblox/engine/jni/OnAppBridgeNotificationListener;)V");
-      env->CallStaticVoidMethod(native_gl_java_class, set_listener,
-                                app_bridge_notification_listener);
-      std::cout << "  [engine] NativeGLJavaInterface."
-                << "setAppBridgeNotificationListener returned\n"
                 << std::flush;
     }
     std::cout << "  [engine] nativeAppBridgeAppStart\n" << std::flush;
