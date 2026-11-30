@@ -303,32 +303,6 @@ jlong NanoTime() {
          static_cast<jlong>(ts.tv_nsec);
 }
 
-RobloxAuthIdentity ResearchRobloxIdentityFromEnvironment() {
-  RobloxAuthIdentity identity;
-  const char* value = std::getenv("BLOX7_ROBLOX_USER_ID");
-  if (!value || value[0] == '\0') {
-    return identity;
-  }
-
-  errno = 0;
-  char* end = nullptr;
-  const long long parsed = std::strtoll(value, &end, 10);
-  if (errno == ERANGE || end == value || *end != '\0' || parsed <= 0 ||
-      static_cast<unsigned long long>(parsed) >
-          static_cast<unsigned long long>(
-              std::numeric_limits<int64_t>::max())) {
-    return identity;
-  }
-
-  identity.user_id = static_cast<int64_t>(parsed);
-  const char* username = std::getenv("BLOX7_ROBLOX_USERNAME");
-  if (username && username[0] != '\0') {
-    identity.username = username;
-    identity.display_name = username;
-  }
-  return identity;
-}
-
 RobloxAuthIdentity RobloxIdentityForJava() {
   VM* vm = CurrentVM();
   if (vm) {
@@ -337,7 +311,7 @@ RobloxAuthIdentity RobloxIdentityForJava() {
       return identity;
     }
   }
-  return ResearchRobloxIdentityFromEnvironment();
+  return {};
 }
 
 jlong RobloxUserIdForJava() {
@@ -700,29 +674,10 @@ bool FmodBooleanResultForMethod(const char* name, jboolean* result) {
   return false;
 }
 
-jlong ParseLocalStorageUserIdFromEnv() {
-  const char* value = std::getenv("BLOX7_LOCAL_STORAGE_CURRENT_USER_ID");
-  if (!value || value[0] == '\0') {
-    value = std::getenv("BLOX7_ROBLOX_USER_ID");
-  }
-  if (!value || value[0] == '\0') {
-    return 0;
-  }
-  errno = 0;
-  char* end = nullptr;
-  long long parsed = std::strtoll(value, &end, 10);
-  if (errno == ERANGE || end == value || *end != '\0') {
-    return 0;
-  }
-  return static_cast<jlong>(parsed);
-}
-
 jlong CurrentLocalStorageUserLocked() {
   if (g_local_storage_current_user == kLocalStorageUninitializedUser) {
-    g_local_storage_current_user = ParseLocalStorageUserIdFromEnv();
-    if (g_local_storage_current_user != kLocalStorageNoUser) {
-      g_local_storage_users.insert(g_local_storage_current_user);
-    }
+    g_local_storage_current_user = 0;
+    g_local_storage_users.insert(g_local_storage_current_user);
   }
   return g_local_storage_current_user;
 }
