@@ -15,6 +15,10 @@
 namespace blox7::audio {
 namespace {
 
+constexpr std::uint32_t kMaxDevices = 8;
+constexpr std::uint32_t kMaxBlockCount = 256;
+constexpr std::size_t kMaxBufferBytesPerDevice = 64U * 1024U * 1024U;
+
 struct RuntimeCounters {
   std::atomic<std::uint64_t> init_attempts{0};
   std::atomic<std::uint64_t> initialized_devices{0};
@@ -120,7 +124,7 @@ class ScopedApiCall final {
   std::size_t* const active_calls_;
 };
 
-Status DefaultSinkFactory(void*, const PcmSpec& source_spec,
+Status DefaultSinkFactory(const PcmSpec& source_spec,
                           std::unique_ptr<AudioSink>* sink) {
   SdlAudioSinkOptions options;
   options.source_spec = source_spec;
@@ -184,15 +188,6 @@ void ReleaseOwnedBuffer(void* context, const void*,
   }
 }
 
-Status ValidateRuntimeOptions(const FmodJavaAudioRuntimeOptions& options) {
-  if (options.max_devices == 0 || options.max_block_count == 0 ||
-      options.max_buffer_bytes_per_device == 0) {
-    return Status::Error(StatusCode::kInvalidArgument,
-                         "FMOD Java audio runtime limits must be non-zero");
-  }
-  return Status::Ok();
-}
-
 Status CloseDevice(const std::shared_ptr<DeviceState>& device) {
   if (device == nullptr) {
     return Status::Error(StatusCode::kInvalidArgument,
@@ -229,13 +224,10 @@ Status CloseDevice(const std::shared_ptr<DeviceState>& device) {
 }  // namespace
 
 struct FmodJavaAudioRuntime::State {
-  explicit State(FmodJavaAudioRuntimeOptions configured_options)
-      : options(std::move(configured_options)),
-        counters(new (std::nothrow) RuntimeCounters()) {}
+  State() : counters(new (std::nothrow) RuntimeCounters()) {}
 
   std::mutex mutex;
   std::condition_variable shutdown_cv;
-  FmodJavaAudioRuntimeOptions options;
   std::shared_ptr<RuntimeCounters> counters;
   std::unordered_map<FmodJavaAudioDeviceIdentity,
                      std::shared_ptr<DeviceState>>
@@ -246,13 +238,8 @@ struct FmodJavaAudioRuntime::State {
   std::size_t active_api_calls = 0;
 };
 
-FmodJavaAudioRuntime::FmodJavaAudioRuntime(
-    const FmodJavaAudioRuntimeOptions& options)
-    : state_(new (std::nothrow) State(options)) {
-  if (state_ != nullptr && state_->options.sink_factory == nullptr) {
-    state_->options.sink_factory = &DefaultSinkFactory;
-  }
-}
+FmodJavaAudioRuntime::FmodJavaAudioRuntime()
+    : state_(new (std::nothrow) State()) {}
 
 FmodJavaAudioRuntime::~FmodJavaAudioRuntime() { Shutdown(); }
 
@@ -282,10 +269,6 @@ Status FmodJavaAudioRuntime::Init(FmodJavaAudioDeviceIdentity device_identity,
   ScopedApiCall api_call(&state->mutex, &state->shutdown_cv,
                          &state->active_api_calls);
 
-  Status status = ValidateRuntimeOptions(state->options);
-  if (!status.ok()) {
-    return reject(status);
-  }
   if (device_identity == nullptr) {
     return reject(Status::Error(StatusCode::kInvalidArgument,
                                 "FMOD Java AudioDevice identity is null"));
@@ -300,8 +283,7 @@ Status FmodJavaAudioRuntime::Init(FmodJavaAudioDeviceIdentity device_identity,
         StatusCode::kInvalidArgument,
         "FMOD Java block size and block count must be positive"));
   }
-  if (static_cast<std::uint64_t>(block_count) >
-      state->options.max_block_count) {
+  if (static_cast<std::uint64_t>(block_count) > kMaxBlockCount) {
     return reject(Status::Error(StatusCode::kInvalidArgument,
                                 "FMOD Java block count exceeds runtime limit"));
   }
@@ -309,7 +291,7 @@ Status FmodJavaAudioRuntime::Init(FmodJavaAudioDeviceIdentity device_identity,
   const PcmSpec source_spec{
       sample_rate_hz, static_cast<std::uint8_t>(channels),
       PcmSampleFormat::kSigned16LittleEndian};
-  status = ValidatePcmSpec(source_spec);
+  Status status = ValidatePcmSpec(source_spec);
   if (!status.ok()) {
     return reject(status);
   }
@@ -329,7 +311,7 @@ Status FmodJavaAudioRuntime::Init(FmodJavaAudioDeviceIdentity device_identity,
   }
   const std::size_t queue_bytes = block_bytes * blocks;
   if (queue_bytes == 0 ||
-      queue_bytes > state->options.max_buffer_bytes_per_device ||
+      queue_bytes > kMaxBufferBytesPerDevice ||
       queue_bytes >
           static_cast<std::size_t>(std::numeric_limits<int>::max())) {
     return reject(Status::Error(
@@ -351,7 +333,7 @@ Status FmodJavaAudioRuntime::Init(FmodJavaAudioDeviceIdentity device_identity,
           "FMOD Java AudioDevice is already initialized"));
     }
     if (state->devices.size() + state->initializing_devices.size() >=
-        state->options.max_devices) {
+        kMaxDevices) {
       return reject(Status::Error(StatusCode::kUnavailable,
                                   "FMOD Java audio device limit reached"));
     }
@@ -364,8 +346,7 @@ Status FmodJavaAudioRuntime::Init(FmodJavaAudioDeviceIdentity device_identity,
   };
 
   std::unique_ptr<AudioSink> sink;
-  status = state->options.sink_factory(state->options.sink_factory_context,
-                                       source_spec, &sink);
+  status = DefaultSinkFactory(source_spec, &sink);
   if (!status.ok() || sink == nullptr) {
     if (sink != nullptr) {
       sink->Shutdown();
@@ -414,7 +395,7 @@ Status FmodJavaAudioRuntime::Init(FmodJavaAudioDeviceIdentity device_identity,
       publish_status = Status::Error(
           StatusCode::kFailedPrecondition,
           "FMOD Java AudioDevice was initialized concurrently");
-    } else if (state->devices.size() >= state->options.max_devices) {
+    } else if (state->devices.size() >= kMaxDevices) {
       publish_status = Status::Error(StatusCode::kUnavailable,
                                      "FMOD Java audio device limit reached");
     } else {
