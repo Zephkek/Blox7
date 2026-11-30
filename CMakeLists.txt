@@ -380,7 +380,6 @@ blox7_apply_compile_options(blox7_experience_runtime)
 # Compatibility exports still used by the old startup path.
 add_library(blox7_bionic_abi_exports STATIC
   src/compat/bionic_abi_exports.cc
-  src/compat/http_client_spin_guard.cc
 )
 target_include_directories(blox7_bionic_abi_exports
   PUBLIC include
