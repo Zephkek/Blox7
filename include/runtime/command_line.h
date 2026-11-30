@@ -21,13 +21,10 @@ struct CommandLineOptions {
   CommandMode mode = CommandMode::kRun;
   WindowMode window_mode = WindowMode::kUnspecified;
   std::string program_name = "blox7";
-  std::string roblox_library_path;
-  std::string graphics_backend;
   std::string raw_launch_argument;
   std::string launch_request_json;
   int launch_argument_index = -1;
   bool allow_unverified_build = false;
-  bool force_run_latest = false;
 };
 
 struct CommandLineParseResult {

@@ -21,8 +21,7 @@ struct PayloadUpdatePreflightResult {
 };
 
 PayloadUpdatePreflightResult RunPayloadUpdatePreflight(
-    const Environment& environment, const RuntimePaths& paths,
-    bool force_run_latest = false);
+    const Environment& environment, const RuntimePaths& paths);
 
 class BackgroundPayloadUpdate final {
  public:

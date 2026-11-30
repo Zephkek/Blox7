@@ -247,21 +247,6 @@ int main(int argc, char* argv[]) {
                         BLOX7_DEFAULT_COMPATIBILITY_MANIFEST));
   const blox7::runtime::RuntimePaths paths =
       blox7::runtime::RuntimePaths::FromEnvironment(environment);
-  if (command_line.options.force_run_latest) {
-    std::cerr << "[runtime] WARNING: latest Roblox will run once without "
-                 "approval and will not become the active payload\n";
-    const blox7::runtime::PayloadUpdatePreflightResult force_latest =
-        blox7::runtime::RunPayloadUpdatePreflight(environment, paths, true);
-    if (!force_latest) {
-      std::cerr << "[FATAL] " << force_latest.error;
-      if (!force_latest.details.empty()) {
-        std::cerr << ": " << force_latest.details;
-      }
-      std::cerr << '\n';
-      return EXIT_FAILURE;
-    }
-    return EXIT_SUCCESS;
-  }
   std::optional<blox7::runtime::RobloxExperienceLaunchRequest>
       external_launch_request;
   if (!command_line.options.launch_request_json.empty()) {

@@ -235,19 +235,16 @@ std::vector<std::string> ChildEnvironment(const RuntimePaths& paths) {
 }  // namespace
 
 PayloadUpdatePreflightResult RunPayloadUpdatePreflight(
-    const Environment& environment, const RuntimePaths& paths,
-    bool force_run_latest) {
+    const Environment& environment, const RuntimePaths& paths) {
   PayloadUpdatePreflightResult result;
-  if (!force_run_latest &&
-      (Enabled(environment, "BLOX7_SKIP_UPDATE_CHECK") ||
-       environment.HasNonEmpty("ROBLOX_LIB_PATH"))) {
+  if (Enabled(environment, "BLOX7_SKIP_UPDATE_CHECK") ||
+      environment.HasNonEmpty("ROBLOX_LIB_PATH")) {
     return result;
   }
 
   const std::filesystem::path helper = UpdateHelper(environment);
   if (helper.empty()) {
-    if (force_run_latest ||
-        environment.HasNonEmpty("BLOX7_RUNTIME_LIBRARY_DIR")) {
+    if (environment.HasNonEmpty("BLOX7_RUNTIME_LIBRARY_DIR")) {
       result.error = "cannot locate the Blox7 update helper";
     }
     return result;
@@ -256,9 +253,7 @@ PayloadUpdatePreflightResult RunPayloadUpdatePreflight(
   std::string helper_string = helper.string();
   char update[] = "update";
   char startup_preflight[] = "--startup-preflight";
-  char force_latest[] = "--force-run-latest";
-  char* arguments[] = {helper_string.data(), update,
-                       force_run_latest ? force_latest : startup_preflight,
+  char* arguments[] = {helper_string.data(), update, startup_preflight,
                        nullptr};
   std::vector<std::string> child_environment = ChildEnvironment(paths);
   std::vector<char*> child_environment_pointers;
@@ -313,8 +308,7 @@ PayloadUpdatePreflightResult RunPayloadUpdatePreflight(
     return result;
   }
   if (!WIFEXITED(child_status) || WEXITSTATUS(child_status) != 0) {
-    result.error = force_run_latest ? "forced latest Roblox run failed"
-                                     : "Roblox update preflight failed";
+    result.error = "Roblox update preflight failed";
     result.details = stderr_relay.failure();
     if (WIFSIGNALED(child_status)) {
       const int signal = WTERMSIG(child_status);
