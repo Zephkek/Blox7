@@ -11,34 +11,4 @@
 #define BLOX7_OPENSL_EXPORT
 #endif
 
-extern "C" {
-
-#if !defined(BLOX7_USE_SYSTEM_OPENSL_HEADERS)
-extern BLOX7_OPENSL_EXPORT const
-    blox7::audio::opensl_abi::InterfaceId SL_IID_ANDROIDCONFIGURATION;
-extern BLOX7_OPENSL_EXPORT const
-    blox7::audio::opensl_abi::InterfaceId SL_IID_ANDROIDSIMPLEBUFFERQUEUE;
-extern BLOX7_OPENSL_EXPORT const
-    blox7::audio::opensl_abi::InterfaceId SL_IID_BUFFERQUEUE;
-extern BLOX7_OPENSL_EXPORT const
-    blox7::audio::opensl_abi::InterfaceId SL_IID_ENGINE;
-extern BLOX7_OPENSL_EXPORT const
-    blox7::audio::opensl_abi::InterfaceId SL_IID_PLAY;
-extern BLOX7_OPENSL_EXPORT const
-    blox7::audio::opensl_abi::InterfaceId SL_IID_RECORD;
-extern BLOX7_OPENSL_EXPORT const
-    blox7::audio::opensl_abi::InterfaceId SL_IID_VOLUME;
-
-BLOX7_OPENSL_EXPORT blox7::audio::opensl_abi::Result
-BLOX7_OPENSL_API_ENTRY slCreateEngine(
-    blox7::audio::opensl_abi::Object* engine,
-    blox7::audio::opensl_abi::Uint32 num_options,
-    const blox7::audio::opensl_abi::EngineOption* options,
-    blox7::audio::opensl_abi::Uint32 num_interfaces,
-    const blox7::audio::opensl_abi::InterfaceId* interface_ids,
-    const blox7::audio::opensl_abi::Boolean* interface_required);
-#endif
-
-}  // extern "C"
-
 #endif  // BLOX7_AUDIO_OPENSL_PLAYBACK_RUNTIME_H_

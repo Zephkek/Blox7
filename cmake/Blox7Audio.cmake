@@ -102,24 +102,6 @@ target_link_libraries(blox7_audio INTERFACE
 )
 add_library(Blox7::Audio ALIAS blox7_audio)
 
-# Desktop builds use opensl_abi.h when NDK headers are unavailable.
-find_path(BLOX7_OPENSL_CORE_INCLUDE_DIR SLES/OpenSLES.h)
-find_path(BLOX7_OPENSL_ANDROID_INCLUDE_DIR SLES/OpenSLES_Android.h)
-if(BLOX7_OPENSL_CORE_INCLUDE_DIR AND BLOX7_OPENSL_ANDROID_INCLUDE_DIR)
-  target_include_directories(blox7_audio_opensl_adapter PUBLIC
-    ${BLOX7_OPENSL_CORE_INCLUDE_DIR}
-    ${BLOX7_OPENSL_ANDROID_INCLUDE_DIR}
-  )
-  target_compile_definitions(blox7_audio_opensl_adapter PUBLIC
-    BLOX7_USE_SYSTEM_OPENSL_HEADERS=1
-  )
-  message(STATUS "Blox7 audio: using system Android OpenSL headers")
-else()
-  message(STATUS
-    "Blox7 audio: Android OpenSL headers unavailable; using minimal queue ABI boundary"
-  )
-endif()
-
 add_library(blox7_opensles SHARED
   ${BLOX7_AUDIO_ROOT}/src/audio/opensl_playback_runtime.cc
 )

@@ -3,15 +3,11 @@
 
 #include <cstdint>
 
-#if defined(BLOX7_USE_SYSTEM_OPENSL_HEADERS)
 #include <SLES/OpenSLES.h>
 #include <SLES/OpenSLES_Android.h>
 #define BLOX7_OPENSL_API_ENTRY SLAPIENTRY
-#endif
 
 namespace blox7::audio::opensl_abi {
-
-#if defined(BLOX7_USE_SYSTEM_OPENSL_HEADERS)
 
 using Result = SLresult;
 using Uint32 = SLuint32;
@@ -32,46 +28,6 @@ inline constexpr Result kResultBufferInsufficient =
 inline constexpr Result kResultFeatureUnsupported =
     SL_RESULT_FEATURE_UNSUPPORTED;
 inline constexpr Result kResultInternalError = SL_RESULT_INTERNAL_ERROR;
-
-#else
-
-#define BLOX7_OPENSL_API_ENTRY
-
-using Result = std::uint32_t;
-using Uint32 = std::uint32_t;
-
-inline constexpr Result kResultSuccess = 0;
-inline constexpr Result kResultPreconditionsViolated = 1;
-inline constexpr Result kResultParameterInvalid = 2;
-inline constexpr Result kResultMemoryFailure = 3;
-inline constexpr Result kResultResourceError = 4;
-inline constexpr Result kResultIoError = 6;
-inline constexpr Result kResultBufferInsufficient = 7;
-inline constexpr Result kResultFeatureUnsupported = 12;
-inline constexpr Result kResultInternalError = 13;
-
-struct AndroidSimpleBufferQueueState {
-  Uint32 count;
-  Uint32 index;
-};
-
-struct AndroidSimpleBufferQueueTable;
-using AndroidSimpleBufferQueue = const AndroidSimpleBufferQueueTable* const*;
-using AndroidSimpleBufferQueueCallback =
-    void (*)(AndroidSimpleBufferQueue caller, void* context);
-
-struct AndroidSimpleBufferQueueTable {
-  Result (*Enqueue)(AndroidSimpleBufferQueue self, const void* buffer,
-                    Uint32 size);
-  Result (*Clear)(AndroidSimpleBufferQueue self);
-  Result (*GetState)(AndroidSimpleBufferQueue self,
-                     AndroidSimpleBufferQueueState* state);
-  Result (*RegisterCallback)(AndroidSimpleBufferQueue self,
-                             AndroidSimpleBufferQueueCallback callback,
-                             void* context);
-};
-
-#endif
 
 }  // namespace blox7::audio::opensl_abi
 
