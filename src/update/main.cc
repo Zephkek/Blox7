@@ -61,44 +61,27 @@ std::filesystem::path ExecutablePath() {
   return path.data();
 }
 
-std::filesystem::path InstalledMetadataEntry(std::string_view name,
-                                             bool directory_entry) {
+std::filesystem::path InstalledMetadata(std::string_view filename) {
   const std::filesystem::path executable = ExecutablePath();
   if (!executable.empty()) {
     const std::filesystem::path directory = executable.parent_path();
     const auto parent = directory.parent_path();
-    const bool private_binary = directory.filename() == "blox7" &&
-        (parent.filename() == "lib" || parent.filename() == "lib64" ||
-         parent.filename() == "libexec");
+    const bool private_binary =
+        directory.filename() == "blox7" && parent.filename() == "lib";
     const auto prefix = private_binary ? parent.parent_path() : parent;
-    for (const auto& metadata : {prefix / "share/blox7/metadata",
-                                 prefix / "metadata"}) {
-      const auto candidate = metadata / name;
-      std::error_code error;
-      if (directory_entry ? std::filesystem::is_directory(candidate, error)
-                          : std::filesystem::is_regular_file(candidate, error)) {
-        return candidate;
-      }
+    const auto candidate = prefix / "share/blox7/metadata" / filename;
+    std::error_code error;
+    if (std::filesystem::is_regular_file(candidate, error)) {
+      return candidate;
     }
   }
   return {};
 }
 
-std::filesystem::path InstalledMetadata(std::string_view filename) {
-  return InstalledMetadataEntry(filename, false);
-}
-
 std::filesystem::path DefaultHostAbiReference() {
-  const std::filesystem::path installed_directory =
-      InstalledMetadataEntry("host_abi", true);
-  if (!installed_directory.empty()) return installed_directory;
   const std::filesystem::path installed_file =
       InstalledMetadata("roblox_host_abi_reference.json");
   if (!installed_file.empty()) return installed_file;
-  std::error_code error;
-  if (std::filesystem::is_directory("config/host_abi", error)) {
-    return "config/host_abi";
-  }
   return "config/roblox_host_abi_reference.json";
 }
 
@@ -147,17 +130,6 @@ blox7::update::UpdatePaths ResolvePaths() {
           .value_or(default_host_abi_reference.string());
   const std::filesystem::path executable = ExecutablePath();
   std::filesystem::path runtime = executable.parent_path() / "blox7";
-  if (executable.parent_path().filename() == "blox7" &&
-      (executable.parent_path().parent_path().filename() == "lib" ||
-       executable.parent_path().parent_path().filename() == "lib64" ||
-       executable.parent_path().parent_path().filename() == "libexec")) {
-    const std::filesystem::path public_runtime =
-        executable.parent_path().parent_path().parent_path() / "bin/blox7";
-    std::error_code error;
-    if (std::filesystem::is_regular_file(public_runtime, error)) {
-      runtime = public_runtime;
-    }
-  }
   paths.runtime_launcher =
       Environment("BLOX7_UPDATE_CANARY_BIN").value_or(runtime.string());
   paths.runtime_binary = Environment("BLOX7_UPDATE_RUNTIME_BINARY")

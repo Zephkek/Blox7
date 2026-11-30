@@ -47,43 +47,6 @@ std::filesystem::path UpdateHelper(const Environment& environment) {
     if (helper.is_absolute() && IsExecutableRegularFile(helper)) {
       return helper;
     }
-    return {};
-  }
-
-  const auto project_override = environment.Get("BLOX7_PROJECT_ROOT");
-  if (project_override.has_value()) {
-    const std::filesystem::path root(*project_override);
-    if (!root.is_absolute()) {
-      return {};
-    }
-    for (const std::filesystem::path& helper :
-         {root / "build" / "blox7_updater",
-          root / "bin" / "blox7_updater"}) {
-      if (IsExecutableRegularFile(helper)) {
-        return helper;
-      }
-    }
-    return {};
-  }
-
-  std::error_code error;
-  const std::filesystem::path executable =
-      std::filesystem::read_symlink("/proc/self/exe", error);
-  if (error || executable.empty()) {
-    return {};
-  }
-  const std::filesystem::path executable_dir = executable.parent_path();
-  const std::vector<std::filesystem::path> candidates = {
-      executable_dir / "blox7_updater",
-      executable_dir.parent_path() / "libexec" / "blox7" /
-          "blox7_updater",
-      executable_dir.parent_path() / BLOX7_INSTALL_LIBDIR / "blox7" /
-          "blox7_updater",
-  };
-  for (const std::filesystem::path& candidate : candidates) {
-    if (IsExecutableRegularFile(candidate)) {
-      return candidate;
-    }
   }
   return {};
 }
