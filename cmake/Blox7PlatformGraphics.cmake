@@ -55,7 +55,6 @@ add_library(blox7_platform_sdl STATIC
   ${BLOX7_PLATFORM_GRAPHICS_ROOT}/src/platform/sdl_display_refresh_capabilities.cc
   ${BLOX7_PLATFORM_GRAPHICS_ROOT}/src/platform/sdl_event_converter.cc
   ${BLOX7_PLATFORM_GRAPHICS_ROOT}/src/platform/sdl_gamepad_manager.cc
-  ${BLOX7_PLATFORM_GRAPHICS_ROOT}/src/platform/sdl_platform_runtime.cc
   ${BLOX7_PLATFORM_GRAPHICS_ROOT}/src/platform/sdl_text_clipboard.cc
   ${BLOX7_PLATFORM_GRAPHICS_ROOT}/src/platform/sdl_window_icon.cc
 )
