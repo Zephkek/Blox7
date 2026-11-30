@@ -100,6 +100,7 @@ Settings load_settings(const Paths& paths);
 std::wstring save_settings(const Paths& paths, const Settings& settings);
 bool vulkan_installed();
 bool modded_driver(const std::wstring& gpu);
+bool uses_vulkan(const std::wstring& backend);
 bool vulkan_held_back(const Settings& settings);
 void apply_launch_settings(const Paths& paths, bool vulkan_driver = vulkan_installed());
 void refresh_join_links(const Paths& paths);
@@ -148,6 +149,16 @@ std::wstring logs_dir(const Paths& paths);
 std::wstring widen(const std::string& text);
 std::string narrow(const std::wstring& text);
 bool write_all(const std::wstring& path, const std::string& text);
+
+template <class T>
+void release(T*& p) {
+  if (p) p->Release();
+  p = nullptr;
+}
+
+inline const CLSID kWicFactory = {0xcacaf262, 0x9370, 0x4615, {0xa1, 0x3b, 0x9f, 0x55, 0x39, 0xda, 0x4c, 0x0a}};
+inline const GUID kPngContainer = {0x1b7cfaf4, 0x713f, 0x473c, {0xbb, 0xcd, 0x61, 0x37, 0x42, 0x5f, 0xae, 0xaf}};
+inline const GUID kPremultipliedBgra = {0x6fddc324, 0x4e03, 0x4bfe, {0xb1, 0x85, 0x3d, 0x77, 0x76, 0x8d, 0xc9, 0x10}};
 
 void tidy_update(const Paths& paths);
 bool update_self(const Paths& paths);

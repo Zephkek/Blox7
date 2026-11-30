@@ -395,7 +395,7 @@ void apply_owned_flags(const Paths& paths, const Settings& s) {
   FlagList preset_flags, scale_flags;
   if (preset && preset->flags)
     for (const auto& pair : kPresetFlags) preset_flags.emplace_back(pair[0], pair[1]);
-  const bool vulkan = s.backend == L"direct-vulkan" || s.backend == L"vulkan" || s.backend == L"native-vulkan";
+  const bool vulkan = uses_vulkan(s.backend);
   if (vulkan && s.render_scale > 0 && s.render_scale < 100) {
     const SIZE size = render_size(s);
     scale_flags = {{kScaleFlags[0], std::to_string(std::max<long>(1, (size.cx * size.cy + 500) / 1000))},
@@ -638,18 +638,9 @@ std::wstring set_join_links(const Paths& paths, bool on, std::map<std::string, s
   return error;
 }
 
-const CLSID kWicFactory = {0xcacaf262, 0x9370, 0x4615, {0xa1, 0x3b, 0x9f, 0x55, 0x39, 0xda, 0x4c, 0x0a}};
-const GUID kPngContainer = {0x1b7cfaf4, 0x713f, 0x473c, {0xbb, 0xcd, 0x61, 0x37, 0x42, 0x5f, 0xae, 0xaf}};
 const GUID kIcoContainer = {0xa3a860c4, 0x338f, 0x4c17, {0x91, 0x9a, 0xfb, 0xa4, 0xb5, 0x62, 0x8f, 0x21}};
 const GUID kBgra = {0x6fddc324, 0x4e03, 0x4bfe, {0xb1, 0x85, 0x3d, 0x77, 0x76, 0x8d, 0xc9, 0x0f}};
-const GUID kPremultipliedBgra = {0x6fddc324, 0x4e03, 0x4bfe, {0xb1, 0x85, 0x3d, 0x77, 0x76, 0x8d, 0xc9, 0x10}};
 const UINT kIconSizes[] = {16, 20, 24, 32, 40, 48, 64, 256};
-
-template <class T>
-void release(T*& p) {
-  if (p) p->Release();
-  p = nullptr;
-}
 
 std::wstring with_image(const std::wstring& file,
                         const std::function<std::wstring(IWICImagingFactory*, IWICBitmapDecoder*)>& use) {
@@ -998,7 +989,7 @@ std::wstring save_settings(const Paths& paths, const Settings& s) {
   ini["window_icon"] = narrow(s.window_icon);
   ini["updates"] = s.self_update ? "" : "off";
   ini["aero"] = s.aero_off ? "off" : "";
-  const bool vulkan = s.backend == L"direct-vulkan" || s.backend == L"vulkan" || s.backend == L"native-vulkan";
+  const bool vulkan = uses_vulkan(s.backend);
   set_windows_gpu_preference(paths, !vulkan && !s.gpu.empty() ? windows_gpu_preference(s.gpu) : 0, ini);
   std::wstring links = set_join_links(paths, s.join_links, ini);
   if (!write_ini(ini_path(paths), ini)) return L"cannot write launcher.ini";
@@ -1029,7 +1020,7 @@ void apply_launch_settings(const Paths& paths, bool vulkan_driver) {
   Settings s = load_settings(paths);
   request_gpu(s.gpu);
   // no vulkan driver (most intel gpus on win7) or a modded win7/8 driver: this launch runs opengl es, the saved choice stays
-  if ((!vulkan_driver && (s.backend == L"direct-vulkan" || s.backend == L"vulkan" || s.backend == L"native-vulkan")) ||
+  if ((!vulkan_driver && uses_vulkan(s.backend)) ||
       vulkan_held_back(s)) {
     s.backend = L"opengl";
     SetEnvironmentVariableW(L"BLOX7_GRAPHICS_BACKEND", L"opengl");
@@ -1052,7 +1043,7 @@ void apply_launch_settings(const Paths& paths, bool vulkan_driver) {
   const Phone* phone = find_phone(s.device);
   SetEnvironmentVariableW(L"BLOX7_USER_AGENT", phone ? widen(phone_user_agent(*phone)).c_str() : nullptr);
 
-  const bool vulkan = s.backend == L"direct-vulkan" || s.backend == L"vulkan" || s.backend == L"native-vulkan";
+  const bool vulkan = uses_vulkan(s.backend);
   Settings fx = s;
   if (fx.effects != L"custom") effects_preset(&fx, fx.effects);
   const bool tuned = fx.sharpen > 0 || fx.vibrance != 0 || fx.contrast != 1 || fx.brightness != 0 || fx.fxaa;
@@ -1474,8 +1465,12 @@ bool modded_driver(const std::wstring& gpu) {
                      [&](const AdapterDriver& adapter) { return adapter.modded && (!present || adapter.id == gpu); });
 }
 
+bool uses_vulkan(const std::wstring& backend) {
+  return backend == L"direct-vulkan" || backend == L"vulkan" || backend == L"native-vulkan";
+}
+
 bool vulkan_held_back(const Settings& s) {
-  return (s.backend == L"direct-vulkan" || s.backend == L"vulkan" || s.backend == L"native-vulkan") &&
+  return uses_vulkan(s.backend) &&
          !s.vulkan_on_modded_driver && modded_driver(s.gpu);
 }
 

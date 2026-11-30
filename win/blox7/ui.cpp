@@ -47,12 +47,6 @@ constexpr uint32_t kInstruction = 0x003399, kText = 0x000000, kSecondary = 0x5D5
 constexpr uint32_t kLink = 0x0066CC, kLinkHot = 0x3399FF, kHighlight = 0x3399FF, kError = 0xC42B1C;
 constexpr uint32_t kGroupEdge = 0xD5DFE5, kTabEdge = 0x898C95, kListEdge = 0x828790, kHeaderText = 0x4C607A;
 
-template <class T>
-void release(T*& p) {
-  if (p) p->Release();
-  p = nullptr;
-}
-
 D2D1_COLOR_F rgb(uint32_t hex, float alpha = 1.0f) { return D2D1::ColorF(hex, alpha); }
 D2D1_RECT_F rect(float x, float y, float w, float h) { return D2D1::RectF(x, y, x + w, y + h); }
 D2D1_RECT_F inset(const D2D1_RECT_F& r, float by) { return D2D1::RectF(r.left + by, r.top + by, r.right - by, r.bottom - by); }
@@ -639,10 +633,6 @@ void refresh_info() {
 
 size_t index_of(const std::vector<std::wstring>& values, const std::wstring& value) {
   return static_cast<size_t>(std::find(values.begin(), values.end(), value) - values.begin());
-}
-
-bool uses_vulkan(const std::wstring& backend) {
-  return backend == L"direct-vulkan" || backend == L"vulkan" || backend == L"native-vulkan";
 }
 
 bool runs_vulkan(const Settings& s) { return uses_vulkan(s.backend) && g.vulkan_driver && !vulkan_held_back(s); }
@@ -2578,15 +2568,12 @@ void read_machine() {
   }
 }
 
-const GUID kPngFormat = {0x1b7cfaf4, 0x713f, 0x473c, {0xbb, 0xcd, 0x61, 0x37, 0x42, 0x5f, 0xae, 0xaf}};
-const GUID kPremultipliedBgra = {0x6fddc324, 0x4e03, 0x4bfe, {0xb1, 0x85, 0x3d, 0x77, 0x76, 0x8d, 0xc9, 0x10}};
-
 bool save_png(IWICImagingFactory* wic, IWICBitmap* bitmap, const std::wstring& file) {
   IWICStream* stream = nullptr;
   IWICBitmapEncoder* encoder = nullptr;
   IWICBitmapFrameEncode* frame = nullptr;
   bool ok = SUCCEEDED(wic->CreateStream(&stream)) && SUCCEEDED(stream->InitializeFromFilename(file.c_str(), GENERIC_WRITE)) &&
-            SUCCEEDED(wic->CreateEncoder(kPngFormat, nullptr, &encoder)) && SUCCEEDED(encoder->Initialize(stream, WICBitmapEncoderNoCache)) &&
+            SUCCEEDED(wic->CreateEncoder(kPngContainer, nullptr, &encoder)) && SUCCEEDED(encoder->Initialize(stream, WICBitmapEncoderNoCache)) &&
             SUCCEEDED(encoder->CreateNewFrame(&frame, nullptr)) && SUCCEEDED(frame->Initialize(nullptr)) &&
             SUCCEEDED(frame->WriteSource(bitmap, nullptr)) && SUCCEEDED(frame->Commit()) && SUCCEEDED(encoder->Commit());
   release(frame);
@@ -2631,7 +2618,6 @@ int render_ui(const std::wstring& dir) {
   auto create = ole ? reinterpret_cast<CoCreate>(GetProcAddress(ole, "CoCreateInstance")) : nullptr;
   if (!init || !create) return 1;
   init(nullptr, COINIT_APARTMENTTHREADED);
-  static const CLSID kWicFactory = {0xcacaf262, 0x9370, 0x4615, {0xa1, 0x3b, 0x9f, 0x55, 0x39, 0xda, 0x4c, 0x0a}};
   IWICImagingFactory* wic = nullptr;
   if (FAILED(create(kWicFactory, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IWICImagingFactory), reinterpret_cast<void**>(&wic)))) return 1;
   g.paths = resolve_paths();

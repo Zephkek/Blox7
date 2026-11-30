@@ -577,7 +577,7 @@ std::wstring graphics_backend(const Paths& paths) {
     }
   }
   if (backend.size() >= 2 && (backend.front() == L'"' || backend.front() == L'\'')) backend = backend.substr(1, backend.size() - 2);
-  if (backend.empty() || backend == L"direct-vulkan" || backend == L"vulkan" || backend == L"native-vulkan") return L"Vulkan";
+  if (backend.empty() || uses_vulkan(backend)) return L"Vulkan";
   if (backend == L"opengl" || backend == L"gles" || backend == L"system") return L"OpenGL ES";
   if (backend == L"auto") return L"Auto renderer";
   return backend;
