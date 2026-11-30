@@ -53,6 +53,5 @@ with open(out_path, 'w', newline='\n') as f:
             f.write('  local:\n    *;\n')
             first = False
         f.write('}' + (f' {n["parent"]}' if n['parent'] else '') + ';\n')
-    f.write('LIBC_W32 {\n  global:\n    __w32_*;\n    pthread_tryjoin_np;\n')
-    f.write('    android_get_LD_LIBRARY_PATH;\n    android_update_LD_LIBRARY_PATH;\n} LIBC;\n')
+    f.write('LIBC_W32 {\n  global:\n    __w32_*;\n    pthread_tryjoin_np;\n} LIBC;\n')
 print(f'{sum(len(n["globals"]) for n in nodes.values())} symbols in {len(order)} version nodes')

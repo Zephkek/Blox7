@@ -908,11 +908,6 @@ int dl_iterate_phdr(int (*cb)(dl_phdr_info*, size_t, void*), void* data) {
   return 0;
 }
 
-void android_get_LD_LIBRARY_PATH(char* buffer, size_t size) { snprintf(buffer, size, "%s", g_search_path[kHost]); }
-void android_update_LD_LIBRARY_PATH(const char* path) {
-  snprintf(g_search_path[kHost], sizeof g_search_path[kHost], "%s", path);
-}
-
 #define W32_EXPORT __attribute__((visibility("default")))
 
 W32_EXPORT void* __w32_ns_dlopen(const char* name, int flags) {
@@ -964,8 +959,6 @@ W32_EXPORT void __w32_ns_code_region(void* handle, uintptr_t* base, size_t* size
     }
   }
 }
-
-W32_EXPORT int __w32_ns_refs(void* handle) { return static_cast<Object*>(handle)->refs; }
 
 W32_EXPORT void __w32_ns_set_constructor_hooks(void (*before)(const char*, uintptr_t), bool (*skip)(const char*)) {
   g_before_constructors = before;
