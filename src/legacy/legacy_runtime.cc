@@ -121,9 +121,6 @@ thread_local sigjmp_buf g_init_client_settings_jmp_buf;
 thread_local volatile sig_atomic_t g_init_client_settings_recovery_in_progress = 0;
 thread_local sigjmp_buf g_post_client_settings_jmp_buf;
 thread_local volatile sig_atomic_t g_post_client_settings_recovery_in_progress = 0;
-thread_local sigjmp_buf g_initialize_native_flags_jmp_buf;
-thread_local volatile sig_atomic_t
-    g_initialize_native_flags_recovery_in_progress = 0;
 thread_local sigjmp_buf g_cookie_setter_jmp_buf;
 thread_local volatile sig_atomic_t g_cookie_setter_recovery_in_progress = 0;
 thread_local sigjmp_buf g_native_settings_jmp_buf;
@@ -132,9 +129,6 @@ thread_local const char* g_native_settings_recovery_name = nullptr;
 thread_local sigjmp_buf g_app_bridge_app_start_jmp_buf;
 thread_local volatile sig_atomic_t g_app_bridge_app_start_recovery_in_progress =
     0;
-thread_local sigjmp_buf g_update_screen_orientation_jmp_buf;
-thread_local volatile sig_atomic_t
-    g_update_screen_orientation_recovery_in_progress = 0;
 thread_local sigjmp_buf g_update_surface_app_jmp_buf;
 thread_local volatile sig_atomic_t g_update_surface_app_recovery_in_progress = 0;
 thread_local sigjmp_buf g_native_fragment_start_jmp_buf;
@@ -160,17 +154,12 @@ using NativeInitClientSettingsCachedCompressedFn =
     jint (*)(JNIEnv*, jclass, jbyteArray, jstring, jstring, jstring, jlong,
              jboolean);
 using NativePostClientSettingsFn = void (*)(JNIEnv*, jclass, jobject);
-using NativeInitializeNativeFlagsFn = jobject (*)(JNIEnv*, jclass,
-                                                  jobjectArray);
 using NativeAppBridgeAppStartFn = void (*)(JNIEnv*, jclass, jstring, jstring,
                                            jboolean, jstring, jstring,
                                            jstring);
 using NativeSetIsFirstInstallFn = void (*)(JNIEnv*, jclass, jboolean);
 using NativeAppBridgeObjectParamsFn = void (*)(JNIEnv*, jclass, jobject);
 using NativeUpdateSurfaceAppFn = void (*)(JNIEnv*, jclass, jobject, jobject);
-using NativeUpdateAppUiSizesFn = void (*)(JNIEnv*, jclass, jint, jint, jint,
-                                          jint, jint);
-using NativeUpdateScreenOrientationFn = void (*)(JNIEnv*, jclass, jint);
 using NativeSendAppReadyFn = void (*)(JNIEnv*, jclass, jstring, jstring,
                                       jstring, jstring);
 using NativeSendGameLoadedFn = void (*)(JNIEnv*, jclass, jstring, jstring,
@@ -228,7 +217,6 @@ struct EngineStartupContext {
   bool run_native_settings;
   bool run_init_with_params;
   bool call_real_init_with_params;
-  bool run_update_screen_orientation;
   bool run_update_surface_app;
   bool call_real_update_surface_app;
   bool run_start_app_with_params;
@@ -244,7 +232,6 @@ struct EngineStartupContext {
   NativeInitClientSettingsCachedCompressedFn
       native_init_client_settings_cached_compressed;
   NativePostClientSettingsFn native_post_client_settings;
-  NativeInitializeNativeFlagsFn native_initialize_native_flags;
   NativeAppBridgeAppStartFn native_app_bridge_app_start;
   NativeSetIsFirstInstallFn native_set_is_first_install;
   NativeSetBaseUrlFn native_set_base_url;
@@ -271,8 +258,6 @@ struct EngineStartupContext {
   NativeSetPlatformImplFn native_local_storage_set_platform_impl;
   NativeAppBridgeObjectParamsFn native_init_with_params;
   NativeNoArgFn native_update_adapter_init;
-  NativeUpdateScreenOrientationFn native_update_screen_orientation;
-  NativeUpdateAppUiSizesFn native_update_app_ui_sizes;
   NativeSetTaskSchedulerBackgroundModeFn
       native_set_task_scheduler_background_mode;
   NativeUpdateSurfaceAppFn native_update_surface_app;
@@ -505,7 +490,6 @@ void ApplyRuntimeDefaults() {
   SetEnvDefault("BLOX7_SEND_APP_READY_THREAD", "0");
   SetEnvDefault("BLOX7_SEND_GAME_LOADED", "0");
   SetEnvDefault("BLOX7_SEND_GAME_LOADED_THREAD", "0");
-  SetEnvDefault("BLOX7_UPDATE_SCREEN_ORIENTATION", "0");
   SetEnvDefault("BLOX7_STEP_UPDATE_SURFACE_APP", "0");
   SetEnvDefault("BLOX7_CALL_REAL_APP_BRIDGE_UPDATE_SURFACE", "0");
   SetEnvDefault("BLOX7_CALL_REAL_APP_BRIDGE_UPDATE_SURFACE_THREAD", "0");
@@ -2660,11 +2644,6 @@ void* EngineStartupThread(void* arg) {
   EngineLog("FindClass NativeGLInterface");
   jclass native_gl_class =
       env->FindClass("com/roblox/engine/jni/NativeGLInterface");
-  jclass native_input_class =
-      env->FindClass("com/roblox/engine/jni/NativeInputInterface");
-  if (!native_input_class) {
-    native_input_class = native_gl_class;
-  }
   jclass native_settings_class =
       env->FindClass("com/roblox/engine/jni/NativeSettingsInterface");
   jclass native_app_bridge_class =
@@ -2821,28 +2800,6 @@ void* EngineStartupThread(void* arg) {
     std::cout << "  [engine] nativeUpdateAdapterInit returned\n" << std::flush;
   }
 
-  if (context->run_update_screen_orientation &&
-      context->native_update_screen_orientation != nullptr) {
-    env = ensure_env();
-    if (sigsetjmp(g_update_screen_orientation_jmp_buf, 1) == 0) {
-      const jint orientation =
-          static_cast<jint>(GetEnvInt("BLOX7_SCREEN_ORIENTATION", 2));
-      std::cout << "  [engine] nativeUpdateScreenOrientation orientation="
-                << orientation << '\n'
-                << std::flush;
-      g_update_screen_orientation_recovery_in_progress = 1;
-      context->native_update_screen_orientation(env, native_input_class,
-                                                orientation);
-      g_update_screen_orientation_recovery_in_progress = 0;
-      std::cout << "  [engine] nativeUpdateScreenOrientation returned\n"
-                << std::flush;
-    } else {
-      g_update_screen_orientation_recovery_in_progress = 0;
-      std::cerr << "  [engine] nativeUpdateScreenOrientation recovered\n"
-                << std::flush;
-    }
-  }
-
   if (context->run_init_client_settings) {
     env = ensure_env();
     std::cout << "  [engine] nativeInitClientSettings\n" << std::flush;
@@ -2920,30 +2877,6 @@ void* EngineStartupThread(void* arg) {
     std::cout
         << "  [engine] nativePostClientSettingsLoadedInitialization3 returned\n"
         << std::flush;
-  }
-
-  if (context->native_initialize_native_flags != nullptr &&
-      ShouldRunStartupStep("BLOX7_INITIALIZE_NATIVE_FLAGS", false)) {
-    env = ensure_env();
-    std::cout << "  [engine] nativeInitializeNativeFlags\n" << std::flush;
-    jclass flag_jni_class =
-        env->FindClass("com/roblox/client/flags/FlagJniInterface");
-    jclass string_class = env->FindClass("java/lang/String");
-    jobjectArray native_flag_keys =
-        env->NewObjectArray(0, string_class, nullptr);
-    if (sigsetjmp(g_initialize_native_flags_jmp_buf, 1) == 0) {
-      g_initialize_native_flags_recovery_in_progress = 1;
-      jobject init_result = context->native_initialize_native_flags(
-          env, flag_jni_class, native_flag_keys);
-      g_initialize_native_flags_recovery_in_progress = 0;
-      std::cout << "  [engine] nativeInitializeNativeFlags returned "
-                << init_result << '\n'
-                << std::flush;
-    } else {
-      g_initialize_native_flags_recovery_in_progress = 0;
-      std::cerr << "  [engine] nativeInitializeNativeFlags recovered\n"
-                << std::flush;
-    }
   }
 
   if (!context->run_app_bridge_app_start &&
@@ -3113,16 +3046,6 @@ std::cerr << "  [engine] nativeAppBridgeV2InitWithParams recovered\n"
           << "  [engine] NativeGLInterface.nativePassSupportedRefreshRates recovered\n"
           << std::flush;
     }
-  }
-
-  if (context->native_update_app_ui_sizes &&
-      ShouldRunStartupStep("BLOX7_UPDATE_APP_UI_SIZES", false)) {
-    env = ensure_env();
-    std::cout << "  [engine] updateAppUISizes\n" << std::flush;
-    const blox7::runtime::DisplaySize ui_size = HostWindowPixelSize();
-    context->native_update_app_ui_sizes(env, native_gl_class, ui_size.width,
-                                        ui_size.height, 0, 0, 0);
-    std::cout << "  [engine] updateAppUISizes returned\n" << std::flush;
   }
 
   int init_delay_ms = GetEnvInt("BLOX7_APPBRIDGE_INIT_DELAY_MS", 0);
@@ -4773,11 +4696,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
             roblox_handle,
             "Java_com_roblox_engine_jni_NativeGLInterface_"
             "nativePostClientSettingsLoadedInitialization3"));
-    auto* native_initialize_native_flags =
-        reinterpret_cast<NativeInitializeNativeFlagsFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_client_flags_FlagJniInterface_"
-            "nativeInitializeNativeFlags"));
     auto* native_app_bridge_app_start =
         reinterpret_cast<NativeAppBridgeAppStartFn>(linker::ResolveSymbol(
             roblox_handle,
@@ -4912,15 +4830,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
             roblox_handle,
             "Java_com_roblox_protocols_localstorageplatforminterface_"
             "generated_ILocalStorageHandlerCore_setPlatformImpl"));
-    auto* native_update_screen_orientation =
-        reinterpret_cast<NativeUpdateScreenOrientationFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_engine_jni_NativeInputInterface_"
-            "nativeUpdateScreenOrientation"));
-    auto* native_update_app_ui_sizes =
-        reinterpret_cast<NativeUpdateAppUiSizesFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_engine_jni_NativeGLInterface_updateAppUISizes"));
     auto* native_on_fragment_start =
         reinterpret_cast<NativeNoArgFn>(linker::ResolveSymbol(
             roblox_handle,
@@ -4984,10 +4893,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
               << reinterpret_cast<const void*>(
                      native_init_client_settings_cached_compressed)
               << '\n'
-              << "    native_initialize_native_flags="
-              << reinterpret_cast<const void*>(
-                     native_initialize_native_flags)
-              << '\n'
               << "    native_app_bridge_app_start="
               << reinterpret_cast<const void*>(native_app_bridge_app_start)
               << '\n'
@@ -4996,9 +4901,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
               << '\n'
               << "    native_update_adapter_init="
               << reinterpret_cast<const void*>(native_update_adapter_init)
-              << '\n'
-              << "    native_update_app_ui_sizes="
-              << reinterpret_cast<const void*>(native_update_app_ui_sizes)
               << '\n'
               << "    native_update_surface_app="
               << reinterpret_cast<const void*>(native_update_surface_app) << '\n'
@@ -5118,10 +5020,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
     const bool call_real_init_with_params =
         run_init_with_params &&
         !IsDisabled("BLOX7_CALL_REAL_APP_BRIDGE_INIT");
-    const bool run_update_screen_orientation =
-        ShouldRunStartupStep("BLOX7_STEP_UPDATE_SCREEN_ORIENTATION",
-                             IsEnabled("BLOX7_UPDATE_SCREEN_ORIENTATION")) &&
-        native_update_screen_orientation != nullptr;
     const bool run_update_surface_app =
         ShouldRunStartupStep("BLOX7_STEP_UPDATE_SURFACE_APP",
                              IsEnabled("BLOX7_UPDATE_SURFACE_APP"));
@@ -5162,7 +5060,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
                                      run_app_bridge_app_start ||
                                      run_native_settings ||
                                      run_init_with_params ||
-                                     run_update_screen_orientation ||
                                      run_app_lifecycle_active ||
                                      run_native_fragment_start ||
                                      run_display_refresh_rate ||
@@ -5178,8 +5075,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
                       run_post_client_settings);
     PrintStepDecision("NativeSettings directories", run_native_settings);
     PrintStepDecision("nativeAppBridgeV2InitWithParams", run_init_with_params);
-    PrintStepDecision("nativeUpdateScreenOrientation",
-                      run_update_screen_orientation);
     PrintStepDecision("nativeAppBridgeAppStart", run_app_bridge_app_start);
     PrintStepDecision("JNIAppLifecycleNativeAdapter.setActive",
                       run_app_lifecycle_active);
@@ -5369,7 +5264,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         run_native_settings,
         run_init_with_params,
         call_real_init_with_params,
-        run_update_screen_orientation,
         run_update_surface_app,
         call_real_update_surface_app,
         run_start_app_with_params,
@@ -5384,7 +5278,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         native_init_client_settings_cached,
         native_init_client_settings_cached_compressed,
         native_post_client_settings,
-        native_initialize_native_flags,
         native_app_bridge_app_start,
         native_set_is_first_install,
         native_set_base_url,
@@ -5411,8 +5304,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         native_local_storage_set_platform_impl,
         native_init_with_params,
         native_update_adapter_init,
-        native_update_screen_orientation,
-        native_update_app_ui_sizes,
         native_set_task_scheduler_background_mode,
         native_update_surface_app,
         native_start_app_with_params,
