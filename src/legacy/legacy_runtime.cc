@@ -1406,35 +1406,9 @@ void SetRobloxServiceUrlFields(JNIEnv* env, jobject object) {
     return;
   }
   constexpr const char* kBaseUrl = "https://www.roblox.com";
-  constexpr const char* kApiUrl = "https://apis.roblox.com";
-  constexpr const char* kClientSettingsUrl =
-      "https://clientsettingscdn.roblox.com/v2/settings-compressed/"
-      "application/AndroidApp.zst";
-  constexpr const char* kClientSettingsBaseUrl =
-      "https://clientsettingscdn.roblox.com";
-  constexpr const char* kEcsv2ClientUrl =
-      "https://ecsv2.roblox.com/client/pbe";
-  constexpr const char* kEcsv2TimespentUrl =
-      "https://ecsv2.roblox.com/timespent/pbe";
-  constexpr const char* kTelemetryUrl =
-      "https://apis.roblox.com/experience-signals-ingest/public/v1/"
-      "events/single";
 
   SetStringField(env, object, "baseUrl", kBaseUrl);
   SetStringField(env, object, "baseURL", kBaseUrl);
-  SetStringField(env, object, "wwwBaseUrl", kBaseUrl);
-  SetStringField(env, object, "apiBaseUrl", kApiUrl);
-  SetStringField(env, object, "apiGatewayUrl", kApiUrl);
-  SetStringField(env, object, "clientSettingsUrl", kClientSettingsUrl);
-  SetStringField(env, object, "settingsUrl", kClientSettingsUrl);
-  SetStringField(env, object, "clientSettingsBaseUrl", kClientSettingsBaseUrl);
-  SetStringField(env, object, "clientSettingsHost", kClientSettingsBaseUrl);
-  SetStringField(env, object, "ecsv2Url", kEcsv2ClientUrl);
-  SetStringField(env, object, "ecsUrl", kEcsv2ClientUrl);
-  SetStringField(env, object, "eventStreamUrl", kEcsv2ClientUrl);
-  SetStringField(env, object, "telemetryUrl", kTelemetryUrl);
-  SetStringField(env, object, "telemetryEndpoint", kTelemetryUrl);
-  SetStringField(env, object, "timeSpentUrl", kEcsv2TimespentUrl);
 }
 
 jobject NewObject(JNIEnv* env, const char* class_name) {
@@ -1446,11 +1420,6 @@ jobject NewObject(JNIEnv* env, const char* class_name) {
 }
 
 jobject BuildPlatformParams(JNIEnv* env, jobject surface, bool is_headless);
-
-blox7::runtime::DisplaySize HostDisplaySize() {
-  return blox7::runtime::ParseDisplaySize(
-      std::getenv(blox7::runtime::kDisplaySizeEnvironment));
-}
 
 blox7::runtime::DisplaySize HostWindowPixelSize() {
   const blox7::window::WindowViewportSnapshot viewport =
@@ -1516,7 +1485,6 @@ jobject BuildDeviceParams(JNIEnv* env) {
   SetLongField(env, params, "lowMemoryKillerForegroundAppThreshold",
                memory.low_memory_killer_foreground_threshold);
   SetBooleanField(env, params, "cpu64Bit", JNI_TRUE);
-  SetBooleanField(env, params, "isChrome", JNI_FALSE);
   SetBooleanField(env, params, "isLowRamDevice",
                   memory.low_ram_device ? JNI_TRUE : JNI_FALSE);
   return params;
@@ -1566,11 +1534,8 @@ jobject BuildPlatformParams(JNIEnv* env, jobject surface, bool is_headless) {
   SetStringField(env, params, "locale", "en_us");
   SetStringField(env, params, "assetFolderPath", DefaultAssetPath().c_str());
   const blox7::runtime::DisplaySize platform_window = HostWindowPixelSize();
-  const blox7::runtime::DisplaySize platform_display = HostDisplaySize();
   SetIntField(env, params, "width", platform_window.width);
   SetIntField(env, params, "height", platform_window.height);
-  SetIntField(env, params, "screenWidth", platform_display.width);
-  SetIntField(env, params, "screenHeight", platform_display.height);
   SetIntField(env, params, "densityDpi", 160);
   SetIntField(env, params, "viewportWidthMm",
               blox7::runtime::PixelsToMillimetersAt160Dpi(
@@ -1590,19 +1555,14 @@ jobject BuildPlatformParams(JNIEnv* env, jobject surface, bool is_headless) {
   SetBooleanField(
       env, params, "isTouchDevice",
       IsEnabled("BLOX7_TOUCH_ENABLED_INTERNAL") ? JNI_TRUE : JNI_FALSE);
-  SetBooleanField(env, params, "isLuaHomePageEnabled", JNI_TRUE);
-  SetBooleanField(env, params, "isLuaGamesPageEnabled", JNI_TRUE);
-  SetBooleanField(env, params, "isLuaChatEnabled", JNI_TRUE);
   SetBooleanField(env, params, "isTablet", JNI_FALSE);
   jboolean headless = is_headless ? JNI_TRUE : JNI_FALSE;
   SetBooleanField(env, params, "headless", headless);
-  SetBooleanField(env, params, "isHeadless", headless);
   return params;
 }
 
-jobject BuildStartAppParams(JNIEnv* env, jstring app_params,
-                           jobject platform_params, jobject surface,
-                           bool is_headless, const char* launch_mode,
+jobject BuildStartAppParams(JNIEnv* env, jobject platform_params,
+                           jobject surface, bool is_headless,
                            const jnivm::RobloxAuthIdentity& identity) {
   jobject params =
       NewObject(env, "com/roblox/engine/jni/autovalue/StartAppParams");
@@ -1615,44 +1575,22 @@ jobject BuildStartAppParams(JNIEnv* env, jstring app_params,
   jobject asset_manager = NewObject(env, "android/content/res/AssetManager");
   jobject resources = NewObject(env, "android/content/res/Resources");
   jobject class_loader = NewObject(env, "java/lang/ClassLoader");
-  jobject package_manager = NewObject(env, "android/content/pm/PackageManager");
   jobject window = NewObject(env, "android/view/Window");
   jobject display = NewObject(env, "android/view/Display");
-  jobject surface_holder = NewObject(env, "android/view/SurfaceHolder");
   jobject view = NewObject(env, "android/view/View");
 
   SetObjectField(env, params, "surface", "Landroid/view/Surface;", surface);
   SetObjectField(env, params, "platformParams",
                  "Lcom/roblox/engine/jni/model/PlatformParams;",
                  platform_params);
-  SetStringField(env, params, "appStarterPlace",
-                 "rbxasset://places/Mobile.rbxl");
-  SetStringField(env, params, "appStarterScript", "LuaAppStarterScript");
-  SetLongField(env, params, "appUserId", identity.user_id);
   SetBooleanField(env, params, "isUnder13", JNI_FALSE);
   SetStringField(env, params, "username", identity.username.c_str());
   SetIntField(env, params, "membershipType",
               GetEnvInt("BLOX7_ROBLOX_MEMBERSHIP_TYPE", 0));
-  const char* theme = std::getenv("BLOX7_RESOLVED_THEME_INTERNAL");
-  SetStringField(env, params, "selectedTheme",
-                 theme != nullptr ? theme : "Dark");
   SetObjectField(env, params, "vrContext", "Landroid/app/Activity;",
                  activity);
 
-  SetObjectField(env, params, "appParams", "Ljava/lang/String;", app_params);
-  SetObjectField(env, params, "appParamsJson", "Ljava/lang/String;",
-                 app_params);
-  SetObjectField(env, params, "launchParams", "Ljava/lang/String;",
-                 app_params);
-  SetObjectField(env, params, "activity", "Lcom/roblox/client/RobloxActivity;",
-                 activity);
-  SetObjectField(env, params, "robloxActivity",
-                 "Lcom/roblox/client/RobloxActivity;", activity);
-  SetObjectField(env, params, "mainActivity",
-                 "Lcom/roblox/client/RobloxActivity;", activity);
   SetObjectField(env, params, "context", "Landroid/content/Context;", context);
-  SetObjectField(env, params, "applicationContext",
-                 "Landroid/content/Context;", context);
   SetObjectField(env, params, "assetManager",
                  "Landroid/content/res/AssetManager;", asset_manager);
   SetObjectField(env, params, "assets",
@@ -1661,20 +1599,9 @@ jobject BuildStartAppParams(JNIEnv* env, jstring app_params,
                  "Landroid/content/res/Resources;", resources);
   SetObjectField(env, params, "classLoader", "Ljava/lang/ClassLoader;",
                  class_loader);
-  SetObjectField(env, params, "packageManager",
-                 "Landroid/content/pm/PackageManager;", package_manager);
   SetObjectField(env, params, "window", "Landroid/view/Window;", window);
   SetObjectField(env, params, "display", "Landroid/view/Display;", display);
-  SetObjectField(env, params, "surfaceHolder", "Landroid/view/SurfaceHolder;",
-                 surface_holder);
   SetObjectField(env, params, "view", "Landroid/view/View;", view);
-  SetObjectField(env, params, "decorView", "Landroid/view/View;", view);
-  SetObjectField(env, params, "rootView", "Landroid/view/View;", view);
-  const char* mode = launch_mode;
-  if (mode == nullptr || mode[0] == '\0') {
-    mode = is_headless ? "headless" : "normal";
-  }
-  SetStringField(env, params, "launchMode", mode);
   SetStringField(env, params, "joinData", "{}");
   SetStringField(env, params, "packageName", "com.roblox.client");
   SetStringField(env, params, "platformName", "Android");
@@ -1687,19 +1614,12 @@ jobject BuildStartAppParams(JNIEnv* env, jstring app_params,
   SetStringField(env, params, "locale", "en_us");
   SetRobloxServiceUrlFields(env, params);
   const blox7::runtime::DisplaySize start_window = HostWindowPixelSize();
-  const blox7::runtime::DisplaySize start_display = HostDisplaySize();
   SetIntField(env, params, "width", start_window.width);
   SetIntField(env, params, "height", start_window.height);
-  SetIntField(env, params, "screenWidth", start_display.width);
-  SetIntField(env, params, "screenHeight", start_display.height);
   SetIntField(env, params, "densityDpi", 160);
-  SetIntField(env, params, "sdkVersion", 33);
   SetIntField(env, params, "placeId", 0);
   jboolean headless = is_headless ? JNI_TRUE : JNI_FALSE;
   SetBooleanField(env, params, "headless", headless);
-  SetBooleanField(env, params, "isHeadless", headless);
-  SetBooleanField(env, params, "isFirstInstall", JNI_FALSE);
-  SetBooleanField(env, params, "isLowMemoryDevice", JNI_FALSE);
   return params;
 }
 
@@ -2133,16 +2053,6 @@ void* EngineStartupThread(void* arg) {
       NewStringFromEnvDefault(env, "BLOX7_CLIENT_SETTINGS_GROUP",
                               "GoogleAndroidApp");
   const bool is_headless = IsHeadlessMode();
-  const char* launch_mode = std::getenv("BLOX7_LAUNCH_MODE");
-  const char* default_launch_mode = is_headless ? "headless" : "normal";
-  std::string default_app_params =
-      std::string("{\"launchMode\":\"") + (launch_mode != nullptr &&
-                                                  launch_mode[0] != '\0'
-                                              ? launch_mode
-                                              : default_launch_mode) +
-      "\",\"placeId\":0}";
-  jstring app_params = NewStringFromEnvDefault(
-      env, "BLOX7_APP_PARAMS_JSON", default_app_params.c_str());
   EngineLogPtr("JNIEnv.functions", env ? env->functions : nullptr);
   jstring asset_path =
       env->NewStringUTF(GetEnvStringDefaultPath("BLOX7_ASSET_PATH",
@@ -2170,9 +2080,8 @@ void* EngineStartupThread(void* arg) {
   jobject platform_params = BuildPlatformParams(env, surface, is_headless);
   const jnivm::RobloxAuthIdentity& account_identity =
       context->account_identity;
-  jobject start_app_params = BuildStartAppParams(env, app_params, platform_params,
-                                                 surface, is_headless,
-                                                 launch_mode, account_identity);
+  jobject start_app_params = BuildStartAppParams(env, platform_params, surface,
+                                                 is_headless, account_identity);
   EngineLog("NewStringUTF returned");
 
   if (context->run_set_asset_path) {
