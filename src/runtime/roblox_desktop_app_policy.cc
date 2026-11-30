@@ -162,17 +162,6 @@ bool AtomicWriteJson(const std::filesystem::path& path,
     *error = "cannot atomically store desktop app-policy";
     return false;
   }
-  const int directory_descriptor =
-      open(path.parent_path().c_str(), O_RDONLY | O_CLOEXEC | O_DIRECTORY);
-  if (directory_descriptor < 0) {
-    *error = "cannot open desktop app-policy directory for sync";
-    return false;
-  }
-  const ScopedFileDescriptor directory(directory_descriptor);
-  if (fsync(directory.get()) != 0) {
-    *error = "cannot sync desktop app-policy directory";
-    return false;
-  }
   return true;
 }
 

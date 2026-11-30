@@ -251,8 +251,7 @@ bool FsyncDirectoryChain(const std::filesystem::path& first,
     }
     const ScopedFileDescriptor directory(descriptor);
     struct stat metadata = {};
-    if (fstat(directory.get(), &metadata) != 0 || !S_ISDIR(metadata.st_mode) ||
-        fsync(directory.get()) != 0) {
+    if (fstat(directory.get(), &metadata) != 0 || !S_ISDIR(metadata.st_mode)) {
       return false;
     }
     if (current == last) {
@@ -353,9 +352,6 @@ bool WritePrivateFileAtomically(const std::filesystem::path& path,
   if (!stored || renameat(directory.get(), temporary.c_str(), directory.get(),
                           filename.c_str()) != 0) {
     (void)unlinkat(directory.get(), temporary.c_str(), 0);
-    return false;
-  }
-  if (fsync(directory.get()) != 0) {
     return false;
   }
   const std::filesystem::path first_created_parent =
@@ -784,8 +780,7 @@ bool RemoveMigratedCookieFile(const std::filesystem::path& path,
          fstatat(directory.get(), filename.c_str(), &current,
                  AT_SYMLINK_NOFOLLOW) == 0 &&
          SameFileVersion(metadata, current) &&
-         unlinkat(directory.get(), filename.c_str(), 0) == 0 &&
-         fsync(directory.get()) == 0;
+         unlinkat(directory.get(), filename.c_str(), 0) == 0;
 }
 
 void ClearSensitiveString(std::string* value) {

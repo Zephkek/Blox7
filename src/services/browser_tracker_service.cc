@@ -389,7 +389,7 @@ bool AtomicWriteContents(const std::filesystem::path& path,
   if (!linked) {
     UnlinkOpenedFileAt(directory, temporary, descriptor);
   }
-  const bool synchronized = linked && fsync(directory) == 0;
+  const bool synchronized = linked;
   close(descriptor);
   close(directory);
   if (synchronized && !parent_existed) {
