@@ -35,7 +35,6 @@ struct ClientSettingsOptions {
 struct ClientSettingsResult {
   std::string json;
   ClientSettingsSource source = ClientSettingsSource::kEmptyDefaults;
-  bool valid_json = false;
   bool cache_updated = false;
   std::string error;
 };

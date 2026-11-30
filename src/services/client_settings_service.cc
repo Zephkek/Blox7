@@ -135,7 +135,6 @@ ClientSettingsResult FileResult(const std::filesystem::path& path,
   ClientSettingsResult result;
   result.json = ReadFile(path);
   result.source = source;
-  result.valid_json = ClientSettingsService::IsValidJson(result.json);
   return result;
 }
 
@@ -228,24 +227,13 @@ FflagsMergeResult LoadAndMergeFflagsFile(const std::filesystem::path& path,
 ClientSettingsResult ClientSettingsService::Resolve(
     const ClientSettingsOptions& options) {
   if (!options.explicit_json.empty()) {
-    return {options.explicit_json,
-            ClientSettingsSource::kExplicitJson,
-            IsValidJson(options.explicit_json),
-            false,
+    return {options.explicit_json, ClientSettingsSource::kExplicitJson, false,
             {}};
   }
 
   if (!options.explicit_file.empty()) {
     ClientSettingsResult result =
         FileResult(options.explicit_file, ClientSettingsSource::kExplicitFile);
-    if (!result.json.empty()) {
-      return result;
-    }
-  }
-
-  if (!options.fetch && options.use_bundled) {
-    ClientSettingsResult result =
-        FileResult(options.bundled_file, ClientSettingsSource::kBundledFile);
     if (!result.json.empty()) {
       return result;
     }
@@ -270,7 +258,7 @@ ClientSettingsResult ClientSettingsService::Resolve(
             AtomicWriteFile(options.cache_file, response.body, &update_error);
       }
       if (cached == response.body || updated) {
-        return {response.body, ClientSettingsSource::kDownloaded, true, updated,
+        return {response.body, ClientSettingsSource::kDownloaded, updated,
                 update_error};
       }
     } else if (!response.transport_ok) {
@@ -290,7 +278,7 @@ ClientSettingsResult ClientSettingsService::Resolve(
     return cached;
   }
 
-  return {kEmptyDefaults, ClientSettingsSource::kEmptyDefaults, true, false,
+  return {kEmptyDefaults, ClientSettingsSource::kEmptyDefaults, false,
           std::move(update_error)};
 }
 
