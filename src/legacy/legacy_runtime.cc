@@ -297,9 +297,7 @@ SymbolResolveResult ResolveSymbolForBionic(const char* name, bool has_window,
                                           void* real_gles_handle,
                                           const std::vector<void*>& stub_handles) {
   const bool is_gl_symbol = IsGlSymbol(name);
-  const bool prefer_real_gles =
-      has_window && !IsEnabled("BLOX7_GLES_FORCE_STUB") &&
-      !IsEnabled("BLOX7_GLES_NOOP_DRAW_CALLS");
+  const bool prefer_real_gles = has_window;
   SymbolResolveResult result;
 
   if (is_gl_symbol && prefer_real_gles) {
@@ -3101,8 +3099,7 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
     }
   }
   void* real_gles_handle = nullptr;
-  if (has_window && !IsEnabled("BLOX7_GLES_FORCE_STUB") &&
-      !IsEnabled("BLOX7_GLES_NOOP_DRAW_CALLS")) {
+  if (has_window) {
     real_gles_handle = OpenRealGlesLibrary();
   }
 
@@ -3649,17 +3646,13 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
             << ", real_gles=" << gl_from_real_gles
             << ", stub=" << gl_from_stub << ", host=" << gl_from_host
             << ", unresolved=" << gl_unresolved << '\n';
-  if (IsEnabled("BLOX7_REQUIRE_REAL_GRAPHICS") && has_window &&
-      !IsEnabled("BLOX7_GLES_FORCE_STUB") &&
-      !IsEnabled("BLOX7_GLES_NOOP_DRAW_CALLS")) {
+  if (IsEnabled("BLOX7_REQUIRE_REAL_GRAPHICS") && has_window) {
     if (gl_from_stub > 0 || gl_unresolved > 0 || (gl_from_window == 0 &&
                                                   gl_from_real_gles == 0 &&
                                                   gl_from_host == 0)) {
       std::cerr << "[FATAL] Blox7 cannot guarantee real GL symbols for "
                    "windowed mode.\n"
-                << "  Set BLOX7_GLES_FORCE_STUB=1 or "
-                   "BLOX7_GLES_NOOP_DRAW_CALLS=1 to continue with stubs.\n"
-                   "  Or clear BLOX7_REQUIRE_REAL_GRAPHICS and inspect "
+                << "  Clear BLOX7_REQUIRE_REAL_GRAPHICS and inspect "
                    "logs above.\n";
       return EXIT_FAILURE;
     }
