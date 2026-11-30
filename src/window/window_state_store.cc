@@ -275,16 +275,6 @@ Status StoreWindowState(const std::filesystem::path& path,
     errno = saved_errno;
     return PlatformError("cannot atomically store window state");
   }
-
-  const int directory_descriptor =
-      open(path.parent_path().c_str(), O_RDONLY | O_CLOEXEC | O_DIRECTORY);
-  if (directory_descriptor < 0) {
-    return PlatformError("cannot open window state directory for sync");
-  }
-  const ScopedFileDescriptor directory(directory_descriptor);
-  if (fsync(directory.get()) != 0) {
-    return PlatformError("cannot sync window state directory");
-  }
   return Status::Ok();
 }
 
