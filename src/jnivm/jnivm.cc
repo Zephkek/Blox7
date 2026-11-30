@@ -420,13 +420,6 @@ void SetStringFieldRaw(jobject obj, const char* field_name, const char* value) {
 }
 
 void RecordDataModelNotification(jobject obj, jstring type, jstring data) {
-  const std::string type_value = StringFromJString(type);
-  const std::string data_value = StringFromJString(data);
-  SetStringFieldRaw(obj, "lastDataModelNotificationType", type_value.c_str());
-  SetStringFieldRaw(obj, "lastDataModelNotificationData", data_value.c_str());
-  if (type_value == "APP_READY") {
-    SetBooleanFieldRaw(obj, "appReady", JNI_TRUE);
-  }
   VM *vm = CurrentVM();
   if (vm != nullptr) {
     (void)vm->DispatchRobloxDataModelNotification(vm->GetJNIEnv(), type, data);
@@ -438,17 +431,12 @@ jobject MakeNativeHelperObject(jobject activity) {
   jobject helper_activity =
       activity ? activity
                : SingletonObject("com/roblox/client/startup/MainGameActivity");
-  SetObjectFieldRaw(helper, "activity", helper_activity);
   SetObjectFieldRaw(helper, "a", helper_activity);
   SetBooleanFieldRaw(helper, "isVisible", JNI_TRUE);
   SetBooleanFieldRaw(helper, "g", JNI_TRUE);
-  SetBooleanFieldRaw(helper, "isForeground", JNI_TRUE);
   SetBooleanFieldRaw(helper, "h", JNI_TRUE);
-  SetBooleanFieldRaw(helper, "isEngineInitialized", JNI_FALSE);
   SetBooleanFieldRaw(helper, "i", JNI_FALSE);
-  SetBooleanFieldRaw(helper, "isInExperience", JNI_FALSE);
   SetBooleanFieldRaw(helper, "j", JNI_FALSE);
-  SetIntFieldRaw(helper, "contentViewId", 0);
   SetIntFieldRaw(helper, "m", 0);
   return helper;
 }
@@ -1238,12 +1226,10 @@ void HandleVoidMethod(jobject obj, jmethodID method_id, va_list args) {
       auto first = va_arg(args, jstring);
       auto second = va_arg(args, jstring);
       SetStringFieldRaw(obj, "cookieName", StringFromJString(first).c_str());
-      SetStringFieldRaw(obj, "cookieValue", StringFromJString(second).c_str());
       StoreCookieHeader(StringFromJString(second));
       return;
     }
     case JniMethodTag::kBootstrapTheApp: {
-      SetBooleanFieldRaw(obj, "bootstrapStarted", JNI_TRUE);
       return;
     }
     default:
@@ -1273,7 +1259,6 @@ void HandleVoidMethod(jobject obj, jmethodID method_id, va_list args) {
   }
   if (std::strcmp(name, "l0") == 0) {
     jint content_view_id = va_arg(args, jint);
-    SetIntFieldRaw(obj, "contentViewId", content_view_id);
     SetIntFieldRaw(obj, "m", content_view_id);
     return;
   }
@@ -1284,39 +1269,34 @@ void HandleVoidMethod(jobject obj, jmethodID method_id, va_list args) {
     return;
   }
   if (std::strcmp(name, "gameActivity_onEngineInitialized") == 0) {
-    SetNativeHelperBoolean(obj, "isEngineInitialized", "i", JNI_TRUE);
+    SetBooleanFieldRaw(obj, "i", JNI_TRUE);
     RecordNativeHelperCallback(obj, name);
     return;
   }
   if (std::strcmp(name, "gameActivity_onFlagsLoaded") == 0) {
     (void)va_arg(args, jobject);
-    SetBooleanFieldRaw(obj, "flagsLoaded", JNI_TRUE);
-    SetBooleanFieldRaw(obj, "flagsFailed", JNI_FALSE);
     RecordNativeHelperCallback(obj, name);
     return;
   }
   if (std::strcmp(name, "gameActivity_onFlagsFailed") == 0) {
-    SetBooleanFieldRaw(obj, "flagsLoaded", JNI_FALSE);
-    SetBooleanFieldRaw(obj, "flagsFailed", JNI_TRUE);
     RecordNativeHelperCallback(obj, name);
     return;
   }
   if (std::strcmp(name, "gameActivity_onGameLoaded") == 0) {
     jlong place_id = va_arg(args, jlong);
     SetLongFieldRaw(obj, "placeId", place_id);
-    SetNativeHelperBoolean(obj, "isInExperience", "j",
-                           place_id > 0 ? JNI_TRUE : JNI_FALSE);
+    SetBooleanFieldRaw(obj, "j", place_id > 0 ? JNI_TRUE : JNI_FALSE);
     RecordNativeHelperCallback(obj, name);
     return;
   }
   if (std::strcmp(name, "gameActivity_onExperienceStart") == 0) {
-    SetNativeHelperBoolean(obj, "isInExperience", "j", JNI_TRUE);
+    SetBooleanFieldRaw(obj, "j", JNI_TRUE);
     RecordNativeHelperCallback(obj, name);
     return;
   }
   if (std::strcmp(name, "gameActivity_onExperienceStop") == 0) {
     (void)va_arg(args, double);
-    SetNativeHelperBoolean(obj, "isInExperience", "j", JNI_FALSE);
+    SetBooleanFieldRaw(obj, "j", JNI_FALSE);
     RecordNativeHelperCallback(obj, name);
     return;
   }
@@ -1324,7 +1304,7 @@ void HandleVoidMethod(jobject obj, jmethodID method_id, va_list args) {
     jint orientation = va_arg(args, jint);
     jboolean in_experience = static_cast<jboolean>(va_arg(args, jint));
     SetIntFieldRaw(obj, "orientation", orientation);
-    SetNativeHelperBoolean(obj, "isInExperience", "j", in_experience);
+    SetBooleanFieldRaw(obj, "j", in_experience);
     RecordNativeHelperCallback(obj, name);
     return;
   }
@@ -1486,16 +1466,7 @@ jobject MakeDeviceStaticParamsObject() {
     SetStringFieldRaw(object, "socModel", identity.soc_model.c_str());
     SetStringFieldRaw(object, "soc_model", identity.soc_model.c_str());
     SetBooleanFieldRaw(object, "cpu64Bit", JNI_TRUE);
-    const blox7::runtime::DisplaySize host_display =
-        blox7::runtime::ParseDisplaySize(
-            std::getenv(blox7::runtime::kDisplaySizeEnvironment));
-    SetIntFieldRaw(object, "screenWidth", host_display.width);
-    SetIntFieldRaw(object, "screenHeight", host_display.height);
-    SetIntFieldRaw(object, "screenDensityDpi", 160);
-    SetIntFieldRaw(object, "apiVersion", 33);
-    SetIntFieldRaw(object, "sdkVersion", 33);
     SetFloatFieldRaw(object, "density", 1.0f);
-    SetFloatFieldRaw(object, "scaledDensity", 1.0f);
     SetFloatFieldRaw(object, "xdpi", 160.0f);
     SetFloatFieldRaw(object, "ydpi", 160.0f);
   }
@@ -1514,19 +1485,11 @@ jobject MakeNativeTextBoxInfoObject() {
   jobject object =
       SingletonObject("com/roblox/engine/jni/model/NativeTextBoxInfo");
   SetStringFieldRaw(object, "text", "");
-  SetStringFieldRaw(object, "currentText", "");
   SetStringFieldRaw(object, "hint", "");
-  SetStringFieldRaw(object, "placeholder", "");
-  SetStringFieldRaw(object, "keyboardType", "text");
-  SetStringFieldRaw(object, "imeOptions", "none");
-  SetIntFieldRaw(object, "cursorPosition", 0);
   SetIntFieldRaw(object, "selectionStart", 0);
   SetIntFieldRaw(object, "selectionEnd", 0);
-  SetIntFieldRaw(object, "maxLength", 0);
   SetBooleanFieldRaw(object, "focused", JNI_FALSE);
-  SetBooleanFieldRaw(object, "isFocused", JNI_FALSE);
   SetBooleanFieldRaw(object, "multiline", JNI_FALSE);
-  SetBooleanFieldRaw(object, "secureTextEntry", JNI_FALSE);
   SetBooleanFieldRaw(object, "showKeyboard", JNI_FALSE);
   SetBooleanFieldRaw(object, "editable", JNI_FALSE);
   return object;
@@ -1538,7 +1501,6 @@ jobject MakeMessageBusConnectionObject() {
   SetBooleanFieldRaw(object, "connected", JNI_TRUE);
   SetBooleanFieldRaw(object, "isConnected", JNI_TRUE);
   SetIntFieldRaw(object, "id", 1);
-  SetLongFieldRaw(object, "nativePtr", 1);
   return object;
 }
 
@@ -1576,9 +1538,6 @@ void EnsureAndroidObjectGraph() {
   jobject display_metrics = SingletonObject("android/util/DisplayMetrics");
   jobject app_info = MakeApplicationInfoObject();
   jobject package_info = MakePackageInfoObject();
-  jobject system_dialog_handler = MakePlatformSystemDialogHandlerObject();
-  jobject text_box_info = MakeNativeTextBoxInfoObject();
-  jobject message_bus_connection = MakeMessageBusConnectionObject();
   jobject native_helper = MakeNativeHelperObject(main_activity);
 
   SetObjectFieldRaw(activity, "context", context);
@@ -1592,7 +1551,6 @@ void EnsureAndroidObjectGraph() {
   SetObjectFieldRaw(activity, "windowManager", window_manager);
   SetObjectFieldRaw(activity, "display", display);
   SetObjectFieldRaw(activity, "surface", surface);
-  SetObjectFieldRaw(activity, "surfaceHolder", surface_holder);
   SetStringFieldRaw(activity, "packageName", "com.roblox.client");
 
   SetObjectFieldRaw(main_activity, "context", context);
@@ -1606,11 +1564,9 @@ void EnsureAndroidObjectGraph() {
   SetObjectFieldRaw(main_activity, "windowManager", window_manager);
   SetObjectFieldRaw(main_activity, "display", display);
   SetObjectFieldRaw(main_activity, "surface", surface);
-  SetObjectFieldRaw(main_activity, "surfaceHolder", surface_holder);
   SetObjectFieldRaw(main_activity, "nativeHelper", native_helper);
   SetObjectFieldRaw(main_activity, "H", native_helper);
   SetStringFieldRaw(main_activity, "packageName", "com.roblox.client");
-  SetBooleanFieldRaw(main_activity, "bootstrapStarted", JNI_FALSE);
 
   SetObjectFieldRaw(context, "applicationContext", app_context);
   SetObjectFieldRaw(context, "resources", resources);
@@ -1633,9 +1589,6 @@ void EnsureAndroidObjectGraph() {
   SetObjectFieldRaw(app_context, "classLoader", class_loader);
   SetObjectFieldRaw(app_context, "applicationInfo", app_info);
   SetStringFieldRaw(app_context, "packageName", "com.roblox.client");
-  SetObjectFieldRaw(app_context, "systemDialogHandler", system_dialog_handler);
-  SetObjectFieldRaw(app_context, "nativeTextBoxInfo", text_box_info);
-  SetObjectFieldRaw(app_context, "messageBusConnection", message_bus_connection);
 
   SetObjectFieldRaw(resources, "assets", asset_manager);
   SetObjectFieldRaw(resources, "assetManager", asset_manager);
@@ -1650,7 +1603,6 @@ void EnsureAndroidObjectGraph() {
 
   SetObjectFieldRaw(window, "decorView", decor_view);
   SetObjectFieldRaw(window, "rootView", decor_view);
-  SetObjectFieldRaw(window, "surfaceView", surface_view);
   SetObjectFieldRaw(window, "windowManager", window_manager);
 
   SetObjectFieldRaw(window_manager, "defaultDisplay", display);
@@ -1673,8 +1625,6 @@ void EnsureAndroidObjectGraph() {
   SetIntFieldRaw(surface_view, "height", host_window.height);
 
   SetObjectFieldRaw(surface_holder, "surface", surface);
-  SetObjectFieldRaw(surface_holder, "surfaceFrame",
-                    SingletonObject("android/graphics/Rect"));
   SetBooleanFieldRaw(surface, "valid", JNI_TRUE);
   SetBooleanFieldRaw(surface, "isValid", JNI_TRUE);
 
@@ -1688,7 +1638,6 @@ void EnsureAndroidObjectGraph() {
   SetIntFieldRaw(display_metrics, "heightPixels", host_display.height);
   SetIntFieldRaw(display_metrics, "densityDpi", 160);
   SetFloatFieldRaw(display_metrics, "density", 1.0f);
-  SetFloatFieldRaw(display_metrics, "scaledDensity", 1.0f);
   SetFloatFieldRaw(display_metrics, "xdpi", 160.0f);
   SetFloatFieldRaw(display_metrics, "ydpi", 160.0f);
   const PlatformIdentity identity =
@@ -1874,7 +1823,6 @@ jobject ObjectResultForReceiverMethod(jobject obj, const char* name) {
       SetObjectFieldRaw(obj, "nativeHelper", value);
       SetObjectFieldRaw(obj, "H", value);
     } else if (obj) {
-      SetObjectFieldRaw(value, "activity", obj);
       SetObjectFieldRaw(value, "a", obj);
     }
     return value;
@@ -3468,15 +3416,11 @@ void HandleVoidMethodA(jobject obj, jmethodID method_id, const jvalue *args) {
     SetStringFieldRaw(obj, "cookieName",
                       StringFromJString(
                           reinterpret_cast<jstring>(args[0].l)).c_str());
-    SetStringFieldRaw(obj, "cookieValue",
-                      StringFromJString(
-                          reinterpret_cast<jstring>(args[1].l)).c_str());
     StoreCookieHeader(
         StringFromJString(reinterpret_cast<jstring>(args[1].l)));
     return;
   }
   if (std::strcmp(name, "l0") == 0) {
-    SetIntFieldRaw(obj, "contentViewId", args[0].i);
     SetIntFieldRaw(obj, "m", args[0].i);
     return;
   }
@@ -3486,42 +3430,37 @@ void HandleVoidMethodA(jobject obj, jmethodID method_id, const jvalue *args) {
     return;
   }
   if (std::strcmp(name, "gameActivity_onEngineInitialized") == 0) {
-    SetNativeHelperBoolean(obj, "isEngineInitialized", "i", JNI_TRUE);
+    SetBooleanFieldRaw(obj, "i", JNI_TRUE);
     RecordNativeHelperCallback(obj, name);
     return;
   }
   if (std::strcmp(name, "gameActivity_onFlagsLoaded") == 0) {
-    SetBooleanFieldRaw(obj, "flagsLoaded", JNI_TRUE);
-    SetBooleanFieldRaw(obj, "flagsFailed", JNI_FALSE);
     RecordNativeHelperCallback(obj, name);
     return;
   }
   if (std::strcmp(name, "gameActivity_onFlagsFailed") == 0) {
-    SetBooleanFieldRaw(obj, "flagsLoaded", JNI_FALSE);
-    SetBooleanFieldRaw(obj, "flagsFailed", JNI_TRUE);
     RecordNativeHelperCallback(obj, name);
     return;
   }
   if (std::strcmp(name, "gameActivity_onGameLoaded") == 0) {
     SetLongFieldRaw(obj, "placeId", args[0].j);
-    SetNativeHelperBoolean(obj, "isInExperience", "j",
-                           args[0].j > 0 ? JNI_TRUE : JNI_FALSE);
+    SetBooleanFieldRaw(obj, "j", args[0].j > 0 ? JNI_TRUE : JNI_FALSE);
     RecordNativeHelperCallback(obj, name);
     return;
   }
   if (std::strcmp(name, "gameActivity_onExperienceStart") == 0) {
-    SetNativeHelperBoolean(obj, "isInExperience", "j", JNI_TRUE);
+    SetBooleanFieldRaw(obj, "j", JNI_TRUE);
     RecordNativeHelperCallback(obj, name);
     return;
   }
   if (std::strcmp(name, "gameActivity_onExperienceStop") == 0) {
-    SetNativeHelperBoolean(obj, "isInExperience", "j", JNI_FALSE);
+    SetBooleanFieldRaw(obj, "j", JNI_FALSE);
     RecordNativeHelperCallback(obj, name);
     return;
   }
   if (std::strcmp(name, "gameActivity_onScreenOrientationChanged") == 0) {
     SetIntFieldRaw(obj, "orientation", args[0].i);
-    SetNativeHelperBoolean(obj, "isInExperience", "j", args[1].z);
+    SetBooleanFieldRaw(obj, "j", args[1].z);
     RecordNativeHelperCallback(obj, name);
     return;
   }
@@ -3708,7 +3647,6 @@ jobject ConstructObjectV(jclass clazz, jmethodID methodID, va_list args) {
     const jlong handle = va_arg(args, jlong);
     SetLongFieldRaw(object, "a", handle);
     SetLongFieldRaw(object, "f10205a", handle);
-    SetLongFieldRaw(object, "nativePtr", handle);
   } else if (object_class->GetName() ==
                  "com/roblox/engine/jni/memstorage/Connection" &&
              std::strcmp(MethodName(methodID), "<init>") == 0 &&
@@ -3798,7 +3736,6 @@ jobject ConstructObjectA(jclass clazz, jmethodID methodID, const jvalue *args) {
       std::strcmp(MethodSignature(methodID), "(J)V") == 0) {
     SetLongFieldRaw(object, "a", args[0].j);
     SetLongFieldRaw(object, "f10205a", args[0].j);
-    SetLongFieldRaw(object, "nativePtr", args[0].j);
   } else if (object_class->GetName() ==
                  "com/roblox/engine/jni/memstorage/Connection" &&
              std::strcmp(MethodName(methodID), "<init>") == 0 &&
@@ -4674,7 +4611,6 @@ bool VM::DispatchWebRtcAudioManagerConstruct(jobject manager,
   if (ObjectClassName(manager) != "org/webrtc/voiceengine/WebRtcAudioManager") {
     return fail("invalid receiver");
   }
-  SetLongFieldRaw(manager, "nativeAudioManager", native_audio_manager);
   SetBooleanFieldRaw(manager, "initialized", JNI_FALSE);
   SetBooleanFieldRaw(manager, "blox7AudioParametersCached", JNI_FALSE);
   WebRtcAudioManagerBinding binding;
@@ -4701,12 +4637,6 @@ bool VM::DispatchWebRtcAudioManagerConstruct(jobject manager,
     return fail("invalid host PCM parameters");
   }
   SetIntFieldRaw(manager, "sampleRate", parameters.sample_rate_hz);
-  SetIntFieldRaw(manager, "outputChannels", parameters.output_channels);
-  SetIntFieldRaw(manager, "inputChannels", parameters.input_channels);
-  SetIntFieldRaw(manager, "outputBufferSize",
-                 parameters.output_buffer_size_frames);
-  SetIntFieldRaw(manager, "inputBufferSize",
-                 parameters.input_buffer_size_frames);
   SetBooleanFieldRaw(manager, "lowLatencyOutput",
                      parameters.low_latency_output);
   SetBooleanFieldRaw(manager, "lowLatencyInput", parameters.low_latency_input);
