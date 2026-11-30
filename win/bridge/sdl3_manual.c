@@ -57,6 +57,9 @@ static void* lookup_gl(const char* name) {
 #ifdef BLOX7_GL_DEBUG
 #include "../test/gl_debug.h"
 #endif
+#ifdef BLOX7_GL_NO_COPY_IMAGE
+#include "../test/gl_no_copy_image.h"
+#endif
 
 BRIDGE_EXPORT SDL_GLContext SDL_GL_CreateContext(SDL_Window* window) {
   static SDL_GLContext (BRIDGE_MS *create)(SDL_Window*);
@@ -71,7 +74,11 @@ BRIDGE_EXPORT SDL_GLContext SDL_GL_CreateContext(SDL_Window* window) {
     void* get_string = lookup_gl("glGetString");
     if (!implementation || get_string != implementation) {
       implementation = get_string;
+#ifdef BLOX7_GL_NO_COPY_IMAGE
+      gles_bridge_resolve(nocopy_lookup);
+#else
       gles_bridge_resolve(lookup_gl);
+#endif
     }
     void* status = lookup_gl("glGetGraphicsResetStatus");
     if (!status) status = lookup_gl("glGetGraphicsResetStatusKHR");
@@ -125,6 +132,9 @@ BRIDGE_EXPORT bool SDL_GL_SwapWindow(SDL_Window* window) {
 }
 
 BRIDGE_EXPORT SDL_FunctionPointer SDL_GL_GetProcAddress(const char* name) {
+#ifdef BLOX7_GL_NO_COPY_IMAGE
+  if (!nocopy_lookup(name) && !gles_bridge_always_has(name)) return NULL;
+#endif
   if (!lookup_gl(name) && !gles_bridge_always_has(name)) return NULL;
   return (SDL_FunctionPointer)gles_bridge_resolve_export(name);
 }
