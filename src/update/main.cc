@@ -125,15 +125,12 @@ blox7::update::UpdatePaths ResolvePaths() {
           .value_or(installed_sources.empty()
                         ? BLOX7_DEFAULT_DOWNLOAD_SOURCES_MANIFEST
                         : installed_sources.string());
-  paths.host_abi_reference_profile =
-      Environment("BLOX7_UPDATE_HOST_ABI_REFERENCE")
-          .value_or(default_host_abi_reference.string());
+  paths.host_abi_reference_profile = default_host_abi_reference;
   const std::filesystem::path executable = ExecutablePath();
   std::filesystem::path runtime = executable.parent_path() / "blox7";
   paths.runtime_launcher =
       Environment("BLOX7_UPDATE_CANARY_BIN").value_or(runtime.string());
-  paths.runtime_binary = Environment("BLOX7_UPDATE_RUNTIME_BINARY")
-                             .value_or(paths.runtime_launcher.string());
+  paths.runtime_binary = paths.runtime_launcher;
   return paths;
 }
 

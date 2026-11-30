@@ -618,7 +618,6 @@ std::vector<std::string> ReferencePayloadIds(
 
 std::string CollectSupersededPayloads(PayloadStore* store,
                                       const std::vector<std::string>& keep) {
-  if (TraceFlagEnabled("BLOX7_KEEP_OLD_PAYLOADS")) return {};
   const PayloadGarbageResult collected = store->CollectGarbage(keep);
   if (!collected || collected.removed.empty()) return {};
   return "; freed " +
