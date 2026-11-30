@@ -27,16 +27,12 @@ struct HttpTransferRequest {
 struct HttpBytesResult {
   std::string bytes;
   long status_code = 0;
-  std::string final_url;
   std::string error;
 
   explicit operator bool() const { return error.empty(); }
 };
 
 struct HttpDownloadResult {
-  std::size_t bytes_written = 0;
-  std::string sha256;
-  std::string final_url;
   std::string error;
 
   explicit operator bool() const { return error.empty(); }

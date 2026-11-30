@@ -18,7 +18,6 @@
 #include <string>
 
 #include "runtime/roblox_user_agent.h"
-#include "update/payload_integrity.h"
 #include "update/state_file.h"
 
 namespace blox7::update {
@@ -288,10 +287,8 @@ struct FileWriter {
   int descriptor = -1;
   std::size_t maximum = 0;
   std::size_t written = 0;
-  FileDigest* sha256 = nullptr;
   bool exceeded = false;
   bool write_failed = false;
-  bool hash_failed = false;
   const DownloadHeaders* headers = nullptr;
 };
 
@@ -320,12 +317,6 @@ std::size_t WriteFileBytes(char* data, std::size_t size, std::size_t count,
       return 0;
     }
     offset += static_cast<std::size_t>(result);
-  }
-  if (writer->sha256 != nullptr) {
-    if (!writer->sha256->Update(data, bytes)) {
-      writer->hash_failed = true;
-      return 0;
-    }
   }
   writer->written += bytes;
   return bytes;
@@ -460,7 +451,6 @@ HttpBytesResult DownloadBytesAttempt(const HttpTransferRequest& request,
       *retryable = RetryableStatus(result.status_code);
       return result;
     }
-    result.final_url = current;
     return result;
   }
   result.error = "too many HTTPS redirects";
@@ -530,13 +520,6 @@ HttpDownloadResult DownloadFileAttempt(const HttpTransferRequest& request,
       result.error = "cannot configure HTTPS download";
       return result;
     }
-    FileDigest sha256;
-    if (!resuming && !sha256.valid()) {
-      close(descriptor);
-      std::filesystem::remove(temporary, filesystem_error);
-      result.error = "cannot initialize sha256 digest";
-      return result;
-    }
     DownloadHeaders response;
     response.expected_etag = etag;
     response.url = request.url;
@@ -546,8 +529,6 @@ HttpDownloadResult DownloadFileAttempt(const HttpTransferRequest& request,
     FileWriter writer{descriptor,
                       request.maximum_bytes,
                       static_cast<std::size_t>(existing),
-                      resuming ? nullptr : &sha256,
-                      false,
                       false,
                       false,
                       &response};
@@ -594,11 +575,9 @@ HttpDownloadResult DownloadFileAttempt(const HttpTransferRequest& request,
       *retryable = true;
       return result;
     }
-    if (status != CURLE_OK || writer.write_failed || writer.hash_failed ||
-        response.failed || !synced) {
-      if (writer.hash_failed) {
-        result.error = "cannot compute SHA-256 digest during download";
-      } else if (writer.exceeded) {
+    if (status != CURLE_OK || writer.write_failed || response.failed ||
+        !synced) {
+      if (writer.exceeded) {
         result.error = "HTTPS download exceeds its size limit";
       } else if (writer.write_failed || response.failed || !synced) {
         result.error = "cannot persist HTTPS download";
@@ -620,17 +599,6 @@ HttpDownloadResult DownloadFileAttempt(const HttpTransferRequest& request,
       *retryable = true;
       return result;
     }
-    result.bytes_written = writer.written;
-    result.sha256 = resuming ? HashRegularFile(temporary, &result.error)
-                             : sha256.FinalHex();
-    if (result.sha256.empty()) {
-      std::filesystem::remove(temporary, filesystem_error);
-      if (result.error.empty()) {
-        result.error = "cannot finalize SHA-256 digest of downloaded file";
-      }
-      return result;
-    }
-    result.final_url = current;
     return result;
   }
   std::filesystem::remove(temporary, filesystem_error);
