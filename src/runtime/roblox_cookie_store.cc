@@ -10,6 +10,8 @@
 #include <cstdlib>
 #include <utility>
 
+#include "runtime/runtime_paths.h"
+
 extern "C" int __w32_protect(const void* in, size_t size, void** out, size_t* out_size);
 extern "C" int __w32_unprotect(const void* in, size_t size, void** out, size_t* out_size);
 
@@ -52,7 +54,9 @@ class DpapiSecretStore final : public RobloxSecretStore {
     void* sealed = nullptr;
     size_t size = 0;
     if (__w32_protect(cookie.data(), cookie.size(), &sealed, &size) != 0) return false;
-    const bool written = WriteSealed(Sealed(profile), sealed, size);
+    std::error_code directory_error;
+    const bool written = RuntimePaths::EnsureDirectory(profile.parent_path(), &directory_error) &&
+                         WriteSealed(Sealed(profile), sealed, size);
     free(sealed);
     return written;
   }
