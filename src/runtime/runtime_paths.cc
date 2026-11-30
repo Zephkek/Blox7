@@ -19,11 +19,6 @@ namespace blox7 {
 namespace runtime {
 namespace {
 
-bool LegacyEnabled(const Environment& environment, std::string_view name) {
-  const std::optional<std::string> value = environment.Get(name);
-  return value.has_value() && !value->empty() && *value != "0";
-}
-
 bool IsLowerHexBuildId(std::string_view value) {
   if (value.size() != 40) {
     return false;
@@ -293,10 +288,6 @@ RuntimePaths RuntimePaths::FromEnvironment(
   }
   paths.working_directory_ = std::move(working_directory);
 
-  paths.sober_data_root_ =
-      paths.home_ / ".var/app/org.vinegarhq.Sober/data/sober";
-  paths.sober_cache_root_ =
-      paths.home_ / ".var/app/org.vinegarhq.Sober/cache/sober";
   if (environment.HasNonEmpty("BLOX7_CONFIG_ROOT")) {
     paths.config_root_ = environment.GetOr("BLOX7_CONFIG_ROOT", "");
   } else {
@@ -315,7 +306,6 @@ RuntimePaths RuntimePaths::FromEnvironment(
       environment.HasNonEmpty("BLOX7_STATE_ROOT")
           ? std::filesystem::path(environment.GetOr("BLOX7_STATE_ROOT", ""))
           : paths.home_ / ".local/state/blox7";
-  paths.auth_root_ = paths.data_root_ / "auth";
   paths.payloads_root_ = paths.data_root_ / "payloads";
   paths.logs_root_ = paths.state_root_ / "logs";
   paths.android_runtime_root_ = paths.data_root_ / "android";
@@ -326,9 +316,7 @@ RuntimePaths RuntimePaths::FromEnvironment(
   paths.config_file_ = paths.config_root_ / "config.yaml";
   paths.active_payload_manifest_ = paths.data_root_ / "current.json";
 
-  paths.cookie_file_ = paths.auth_root_ / "roblox.cookie";
-  paths.use_real_sober_paths_ =
-      LegacyEnabled(environment, "BLOX7_USE_REAL_SOBER_PATHS");
+  paths.cookie_file_ = paths.data_root_ / "auth/roblox.cookie";
   return paths;
 }
 
@@ -528,15 +516,6 @@ ActivePayloadPaths RuntimePaths::ResolveActivePayload() const {
     }
   }
   return result;
-}
-
-std::filesystem::path RuntimePaths::DefaultSoberAwarePath(
-    const std::filesystem::path& sober_path,
-    const std::filesystem::path& fallback_path) const {
-  if (use_real_sober_paths_ && Exists(sober_path)) {
-    return sober_path;
-  }
-  return fallback_path;
 }
 
 bool RuntimePaths::Exists(const std::filesystem::path& path) {

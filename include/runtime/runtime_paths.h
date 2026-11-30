@@ -34,12 +34,6 @@ class RuntimePaths {
   const std::filesystem::path& working_directory() const {
     return working_directory_;
   }
-  const std::filesystem::path& sober_data_root() const {
-    return sober_data_root_;
-  }
-  const std::filesystem::path& sober_cache_root() const {
-    return sober_cache_root_;
-  }
   const std::filesystem::path& cache_root() const { return cache_root_; }
   const std::filesystem::path& config_root() const { return config_root_; }
   const std::filesystem::path& data_root() const { return data_root_; }
@@ -65,9 +59,6 @@ class RuntimePaths {
 
   std::filesystem::path DefaultAssetPath() const;
   ActivePayloadPaths ResolveActivePayload() const;
-  std::filesystem::path DefaultSoberAwarePath(
-      const std::filesystem::path& sober_path,
-      const std::filesystem::path& fallback_path) const;
 
   static bool Exists(const std::filesystem::path& path);
   static bool EnsureDirectory(const std::filesystem::path& path,
@@ -76,13 +67,10 @@ class RuntimePaths {
  private:
   std::filesystem::path home_ = "/root";
   std::filesystem::path working_directory_ = ".";
-  std::filesystem::path sober_data_root_;
-  std::filesystem::path sober_cache_root_;
   std::filesystem::path cache_root_;
   std::filesystem::path config_root_;
   std::filesystem::path data_root_;
   std::filesystem::path state_root_;
-  std::filesystem::path auth_root_;
   std::filesystem::path payloads_root_;
   std::filesystem::path logs_root_;
   std::filesystem::path android_runtime_root_;
@@ -92,7 +80,6 @@ class RuntimePaths {
   std::filesystem::path config_file_;
   std::filesystem::path active_payload_manifest_;
   std::filesystem::path cookie_file_;
-  bool use_real_sober_paths_ = false;
 };
 
 bool ExportRuntimePathEnvironment(const RuntimePaths& paths,
