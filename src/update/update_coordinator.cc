@@ -718,11 +718,6 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
     result.error = configured.error;
     return finish();
   }
-  if (configured.config.source != "apk-pure" &&
-      configured.config.source != "auto") {
-    result.error = "native updater supports only the direct APK providers";
-    return finish();
-  }
   const CompatibilityCatalogResult catalog =
       LoadCompatibilityCatalog(paths.compatibility_manifest);
   if (!catalog) {

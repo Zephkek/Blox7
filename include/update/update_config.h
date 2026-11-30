@@ -9,8 +9,6 @@ namespace blox7::update {
 
 struct UpdateConfig {
   bool automatic = true;
-  bool launch_after_update = false;
-  std::string source = "apk-pure";
   std::string apk_directory;
   std::string github_repository = "SPDMTiahh/roblox-updates";
 };

@@ -154,27 +154,10 @@ UpdateConfigResult LoadUpdateConfig(const std::filesystem::path& path) {
         result.error = "updates.automatic must be true or false";
         break;
       }
-    } else if (key == "testing_latest_only") {
-      bool ignored = false;
-      if (!ParseBoolean(value, &ignored)) {
-        result.error = "updates.testing_latest_only must be true or false";
-        break;
-      }
-      result.warnings.emplace_back(
-          "updates.testing_latest_only is no longer supported and is ignored");
-    } else if (key == "launch_after_update") {
-      if (!ParseBoolean(value, &result.config.launch_after_update)) {
-        result.error = "updates.launch_after_update must be true or false";
-        break;
-      }
-    } else if (key == "source") {
-      result.config.source = Scalar(value);
-      if (result.config.source != "apk-pure" &&
-          result.config.source != "auto") {
-        result.error =
-            "updates.source must be auto or apk-pure in the native updater";
-        break;
-      }
+    } else if (key == "testing_latest_only" || key == "launch_after_update" ||
+               key == "source") {
+      result.warnings.emplace_back("updates." + key +
+                                   " is no longer supported and is ignored");
     } else if (key == "github_repository") {
       result.config.github_repository = Scalar(value);
       if (!result.config.github_repository.empty() &&
