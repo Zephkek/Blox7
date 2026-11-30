@@ -53,22 +53,13 @@ extern "C" int blox7_egl_has_extension(void* display, const char* name);
 namespace blox7 {
 namespace window {
 
-bool SetWindowsSwapInterval(int interval);
-
 using EGLDisplay = void*;
 using EGLConfig = void*;
 using EGLContext = void*;
 using EGLSurface = void*;
-using EGLBoolean = unsigned int;
 using EGLint = int;
-using EGLenum = unsigned int;
-using EGLNativeDisplayType = void*;
-using EGLNativeWindowType = void*;
-using __eglMustCastFP = void (*)();
 
 static constexpr EGLint EGL_NONE_VAL = 0x3038;
-static constexpr EGLint EGL_MIN_SWAP_INTERVAL_VAL = 0x303B;
-static constexpr EGLint EGL_MAX_SWAP_INTERVAL_VAL = 0x303C;
 static constexpr EGLint EGL_PLATFORM_ANGLE_ANGLE_VAL = 0x3202;
 static constexpr EGLint EGL_PLATFORM_ANGLE_TYPE_ANGLE_VAL = 0x3203;
 static constexpr EGLint EGL_PLATFORM_ANGLE_DEVICE_TYPE_ANGLE_VAL = 0x3209;
@@ -84,32 +75,6 @@ static constexpr EGLint EGL_EXPERIMENTAL_PRESENT_PATH_ANGLE_VAL = 0x33A4;
 static constexpr EGLint EGL_EXPERIMENTAL_PRESENT_PATH_FAST_ANGLE_VAL = 0x33A9;
 static constexpr EGLint EGL_CONTEXT_RESET_NOTIFICATION_STRATEGY_VAL = 0x3138;
 static constexpr EGLint EGL_LOSE_CONTEXT_ON_RESET_VAL = 0x31BF;
-static constexpr EGLBoolean EGL_TRUE_B = 1;
-static constexpr EGLBoolean EGL_FALSE_B = 0;
-
-using PFN_eglGetDisplay = EGLDisplay (*)(EGLNativeDisplayType);
-using PFN_eglInitialize = EGLBoolean (*)(EGLDisplay, EGLint*, EGLint*);
-using PFN_eglBindAPI = EGLBoolean (*)(EGLenum);
-using PFN_eglChooseConfig = EGLBoolean (*)(EGLDisplay, const EGLint*,
-                                           EGLConfig*, EGLint, EGLint*);
-using PFN_eglCreateWindowSurface = EGLSurface (*)(EGLDisplay, EGLConfig,
-                                                  EGLNativeWindowType,
-                                                  const EGLint*);
-using PFN_eglCreatePbufferSurface = EGLSurface (*)(EGLDisplay, EGLConfig,
-                                                   const EGLint*);
-using PFN_eglCreateContext = EGLContext (*)(EGLDisplay, EGLConfig, EGLContext,
-                                            const EGLint*);
-using PFN_eglMakeCurrent = EGLBoolean (*)(EGLDisplay, EGLSurface, EGLSurface,
-                                          EGLContext);
-using PFN_eglSwapBuffers = EGLBoolean (*)(EGLDisplay, EGLSurface);
-using PFN_eglSwapInterval = EGLBoolean (*)(EGLDisplay, EGLint);
-using PFN_eglGetConfigAttrib = EGLBoolean (*)(EGLDisplay, EGLConfig, EGLint,
-                                              EGLint*);
-using PFN_eglGetError = EGLint (*)();
-using PFN_eglDestroyContext = EGLBoolean (*)(EGLDisplay, EGLContext);
-using PFN_eglDestroySurface = EGLBoolean (*)(EGLDisplay, EGLSurface);
-using PFN_eglTerminate = EGLBoolean (*)(EGLDisplay);
-using PFN_eglGetProcAddress = __eglMustCastFP (*)(const char*);
 
 struct WindowState {
   SDL_Window* sdl_window = nullptr;
@@ -117,9 +82,6 @@ struct WindowState {
   EGLConfig egl_config = nullptr;
   EGLSurface egl_surface = nullptr;
   EGLContext egl_context = nullptr;
-  PFN_eglSwapInterval egl_swap_interval = nullptr;
-  int min_swap_interval = 1;
-  int max_swap_interval = 1;
   void* native_window = nullptr;
   int width = 1280;
   int height = 720;
@@ -1292,26 +1254,6 @@ bool Init(int width, int height, const char* title) {
   g_state.egl_surface = static_cast<EGLSurface>(g_state.sdl_window);
   g_state.egl_context = static_cast<EGLContext>(sdl_context);
 
-  if (!g_state.egl_display || !g_state.egl_surface || !g_state.egl_context) {
-    fprintf(stderr,
-            "  [window] SDL_EGL handles query failed (display=%p, surface=%p, "
-            "context=%p)\n",
-            g_state.egl_display, g_state.egl_surface, g_state.egl_context);
-    SDL_GL_DestroyContext(sdl_context);
-    SDL_DestroyWindow(g_state.sdl_window);
-    g_state.sdl_window = nullptr;
-    g_state.egl_display = nullptr;
-    g_state.egl_config = nullptr;
-    g_state.egl_surface = nullptr;
-    g_state.egl_context = nullptr;
-    bool retried_ok = false;
-    if (RetryWithAutoAngleFallback(requested_width, requested_height, title,
-                                   "SDL_EGL handle query", &retried_ok)) {
-      return retried_ok;
-    }
-    SDL_Quit();
-    return false;
-  }
   fprintf(stderr, "  [window] EGL context and surface initialized via SDL3\n");
   if (WindowTraceEnabled()) {
     fprintf(
@@ -1321,23 +1263,6 @@ bool Init(int width, int height, const char* title) {
         g_state.egl_context);
   }
 
-  g_state.egl_swap_interval = [](EGLDisplay, EGLint interval) -> EGLBoolean {
-    return SetWindowsSwapInterval(interval) ? EGL_TRUE_B : EGL_FALSE_B;
-  };
-  const PFN_eglGetConfigAttrib get_config_attrib = nullptr;
-  EGLint min_interval = 0;
-  EGLint max_interval = 1;
-  g_state.min_swap_interval = min_interval;
-  g_state.max_swap_interval = max_interval;
-  if (get_config_attrib != nullptr &&
-      get_config_attrib(g_state.egl_display, g_state.egl_config,
-                        EGL_MIN_SWAP_INTERVAL_VAL, &min_interval) &&
-      get_config_attrib(g_state.egl_display, g_state.egl_config,
-                        EGL_MAX_SWAP_INTERVAL_VAL, &max_interval) &&
-      min_interval >= 0 && max_interval >= min_interval) {
-    g_state.min_swap_interval = min_interval;
-    g_state.max_swap_interval = max_interval;
-  }
   if (graphics::CachedPresentModePolicy() !=
           graphics::PresentModePolicy::kHostDefault && !SetSwapInterval(1)) {
     SDL_GL_DestroyContext(sdl_context);
@@ -1347,7 +1272,6 @@ bool Init(int width, int height, const char* title) {
     g_state.egl_config = nullptr;
     g_state.egl_surface = nullptr;
     g_state.egl_context = nullptr;
-    g_state.egl_swap_interval = nullptr;
     bool retried_ok = false;
     if (RetryWithAutoAngleFallback(requested_width, requested_height, title,
                                    "SDL_GL_SetSwapInterval", &retried_ok)) {
@@ -1728,22 +1652,14 @@ extern "C" void* blox7_gl_proc_address(const char* name) {
 }
 
 bool SetSwapInterval(int interval) {
-  if (g_state.egl_display == nullptr || g_state.egl_context == nullptr ||
-      g_state.egl_swap_interval == nullptr) {
+  if (g_state.egl_display == nullptr || g_state.egl_context == nullptr) {
     return false;
   }
   const auto policy = graphics::CachedPresentModePolicy();
   const int requested = graphics::ResolveSwapInterval(policy, interval);
-  if (policy != graphics::PresentModePolicy::kHostDefault && requested == 1 &&
-      (g_state.min_swap_interval > 1 || g_state.max_swap_interval < 1)) {
-    std::fprintf(stderr, "  [window] driver does not support swap interval 1\n");
-    return false;
-  }
-  int applied = std::clamp(requested, g_state.min_swap_interval,
-                            g_state.max_swap_interval);
-  if (!g_state.egl_swap_interval(g_state.egl_display, applied)) {
-    if (applied != 0 || g_state.max_swap_interval < 1 ||
-        !g_state.egl_swap_interval(g_state.egl_display, 1)) {
+  int applied = std::clamp(requested, 0, 1);
+  if (!SetWindowsSwapInterval(applied)) {
+    if (applied != 0 || !SetWindowsSwapInterval(1)) {
       std::fprintf(stderr, "  [window] eglSwapInterval(%d) failed\n", applied);
       return false;
     }
@@ -2640,9 +2556,6 @@ void Shutdown() {
   SDL_Quit();
   g_state.initialised = false;
   g_state.native_window = nullptr;
-  g_state.egl_swap_interval = nullptr;
-  g_state.min_swap_interval = 1;
-  g_state.max_swap_interval = 1;
   g_state.direct_vulkan = false;
   g_state.display_refresh = {};
   g_state.input_test_sequence_queued = false;
