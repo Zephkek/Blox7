@@ -9,10 +9,6 @@
 #include <utility>
 #include <vector>
 
-#ifndef BLOX7_INSTALL_LIBDIR
-#define BLOX7_INSTALL_LIBDIR "lib"
-#endif
-
 namespace blox7 {
 namespace runtime {
 namespace {
@@ -49,10 +45,9 @@ bool ApplyInstalledResourceDefaults(std::string* error) {
     return true;
   }
   std::filesystem::path runtime_directory = executable.parent_path();
-  const std::filesystem::path library_directory = BLOX7_INSTALL_LIBDIR;
   std::filesystem::path prefix = runtime_directory.parent_path();
   if (runtime_directory.filename() == "bin") {
-    runtime_directory = prefix / library_directory / "blox7";
+    runtime_directory = prefix / "lib/blox7";
   } else {
     return true;
   }

@@ -20,10 +20,6 @@
 
 extern char** environ;
 
-#ifndef BLOX7_INSTALL_LIBDIR
-#define BLOX7_INSTALL_LIBDIR "lib"
-#endif
-
 namespace blox7 {
 namespace runtime {
 namespace {
