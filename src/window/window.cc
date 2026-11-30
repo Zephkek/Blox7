@@ -1619,8 +1619,6 @@ void ShowIfHidden() {
   fprintf(stderr, "  [window] shown on first Roblox frame\n");
 }
 
-extern "C" void blox7_window_show_if_hidden() { ShowIfHidden(); }
-
 extern "C" bool blox7_window_swap_buffers() { return SwapBuffers(); }
 
 extern "C" bool blox7_window_set_swap_interval(int interval) {
@@ -1631,10 +1629,6 @@ extern "C" bool blox7_window_make_current() { return MakeCurrentOnThread(); }
 
 extern "C" bool blox7_window_release_current() {
   return ReleaseCurrentOnThread();
-}
-
-extern "C" bool blox7_window_has_presented_frame() {
-  return HasPresentedFrame();
 }
 
 extern "C" int blox7_window_width() {
