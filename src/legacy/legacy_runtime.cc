@@ -121,8 +121,6 @@ thread_local sigjmp_buf g_init_client_settings_jmp_buf;
 thread_local volatile sig_atomic_t g_init_client_settings_recovery_in_progress = 0;
 thread_local sigjmp_buf g_post_client_settings_jmp_buf;
 thread_local volatile sig_atomic_t g_post_client_settings_recovery_in_progress = 0;
-thread_local sigjmp_buf g_cookie_setter_jmp_buf;
-thread_local volatile sig_atomic_t g_cookie_setter_recovery_in_progress = 0;
 thread_local sigjmp_buf g_native_settings_jmp_buf;
 thread_local volatile sig_atomic_t g_native_settings_recovery_in_progress = 0;
 thread_local const char* g_native_settings_recovery_name = nullptr;
@@ -165,12 +163,9 @@ using NativeSetTaskSchedulerBackgroundModeFn = void (*)(JNIEnv*, jclass,
                                                         jboolean, jstring);
 using NativeObjectInitFn = void (*)(JNIEnv*, jclass, jobject);
 using NativeSetTwoStringParamsFn = void (*)(JNIEnv*, jclass, jstring, jstring);
-using NativeSetThreeStringParamsFn = void (*)(JNIEnv*, jclass, jstring,
-                                              jstring, jstring);
 using NativeSetHttpClientProxyFn = void (*)(JNIEnv*, jclass, jstring, jlong);
 using NativeInitStorageManagerFn = void (*)(JNIEnv*, jobject, jobject, jstring,
                                             jstring);
-using NativeSetPlatformImplFn = jobject (*)(JNIEnv*, jclass, jobject);
 using NativeNoArgFn = void (*)(JNIEnv*, jclass);
 using NativeDirectNoArgFn = void (*)();
 
@@ -236,12 +231,9 @@ struct EngineStartupContext {
   NativeSetHttpClientProxyFn native_set_http_client_proxy;
   NativeNoArgFn native_init_fast_log;
   NativeSetTwoStringParamsFn native_set_multiple_cookies;
-  NativeSetTwoStringParamsFn native_cookie_manager_set_cookie;
-  NativeSetThreeStringParamsFn native_set_platform_headers_with_idfa;
   NativeSetStringParamFn native_set_user_id;
   NativeObjectInitFn native_init_asset_manager;
   NativeInitStorageManagerFn native_init_storage_manager;
-  NativeSetPlatformImplFn native_local_storage_set_platform_impl;
   NativeAppBridgeObjectParamsFn native_init_with_params;
   NativeNoArgFn native_update_adapter_init;
   NativeSetTaskSchedulerBackgroundModeFn
@@ -1415,39 +1407,6 @@ std::string Blox7CookiePath() {
   return Blox7ConfigRoot() + "/cookie";
 }
 
-bool CookieHasAttribute(const std::string& cookie, const char* attribute) {
-  std::string lower_cookie = cookie;
-  std::string lower_attribute = attribute ? attribute : "";
-  std::transform(lower_cookie.begin(), lower_cookie.end(),
-                 lower_cookie.begin(), [](unsigned char ch) {
-                   return static_cast<char>(std::tolower(ch));
-                 });
-  std::transform(lower_attribute.begin(), lower_attribute.end(),
-                 lower_attribute.begin(), [](unsigned char ch) {
-                   return static_cast<char>(std::tolower(ch));
-                 });
-  return !lower_attribute.empty() &&
-         lower_cookie.find(lower_attribute) != std::string::npos;
-}
-
-std::string CookieForJNICookieManager(std::string_view cookie_header,
-                                      const std::string& domain) {
-  if (cookie_header.empty()) {
-    return {};
-  }
-  std::string cookie(cookie_header);
-  if (!CookieHasAttribute(cookie, "domain=")) {
-    if (!cookie.empty() && cookie.back() != ';') {
-      cookie += "; ";
-    } else if (!cookie.empty()) {
-      cookie += ' ';
-    }
-    cookie += "Domain=";
-    cookie += domain.empty() ? "roblox.com" : domain;
-  }
-  return cookie;
-}
-
 void ApplyAuthStartupDefaults(bool credential_available,
                               bool user_overrode_start_lua_app_dm,
                               bool user_overrode_start_lua_step,
@@ -2120,14 +2079,10 @@ void ConfigureNativeSettings(JNIEnv* env, jclass settings_class,
       static_cast<jlong>(GetEnvInt("BLOX7_HTTP_PROXY_PORT", 0));
   std::string cookie_base_url =
       GetEnvString("BLOX7_COOKIE_BASE_URL", "https://www.roblox.com/");
-  std::string cookie_domain =
-      GetEnvString("BLOX7_COOKIE_DOMAIN", "roblox.com");
   const blox7::runtime::SecureRobloxCredential* credential =
       context->roblox_credential;
   const std::string_view roblox_cookies =
       credential != nullptr ? credential->view() : std::string_view();
-  std::string cookie_manager_cookies =
-      CookieForJNICookieManager(roblox_cookies, cookie_domain);
   std::string startup_cookies(roblox_cookies);
   if (context->browser_tracker_cookie != nullptr &&
       !context->browser_tracker_cookie->empty()) {
@@ -2146,10 +2101,6 @@ void ConfigureNativeSettings(JNIEnv* env, jclass settings_class,
               << Blox7CookiePath() << '\n'
               << std::flush;
   }
-  std::string android_id =
-      GetEnvString("BLOX7_ANDROID_ID", "0000000000000000");
-  std::string advertising_id =
-      GetEnvString("BLOX7_ADVERTISING_ID", "");
   const jnivm::RobloxAuthIdentity& account_identity =
       context->account_identity;
   std::string account_user_id = std::to_string(account_identity.user_id);
@@ -2192,13 +2143,7 @@ void ConfigureNativeSettings(JNIEnv* env, jclass settings_class,
       env->NewStringUTF(exception_reason_filename.c_str());
   jstring http_proxy_host_string = env->NewStringUTF(http_proxy_host.c_str());
   jstring cookie_base_url_string = env->NewStringUTF(cookie_base_url.c_str());
-  jstring cookie_domain_string = env->NewStringUTF(cookie_domain.c_str());
   jstring roblox_cookies_string = env->NewStringUTF(startup_cookies.c_str());
-  jstring cookie_manager_cookies_string =
-      env->NewStringUTF(cookie_manager_cookies.c_str());
-  jstring android_id_string = env->NewStringUTF(android_id.c_str());
-  jstring advertising_id_string = env->NewStringUTF(advertising_id.c_str());
-  jstring googleplay_string = env->NewStringUTF("googleplay");
   jstring user_id_string = env->NewStringUTF(account_user_id.c_str());
   auto run_native_setting = [](const char* name, auto call) -> bool {
     if (sigsetjmp(g_native_settings_jmp_buf, 1) == 0) {
@@ -2331,54 +2276,6 @@ void ConfigureNativeSettings(JNIEnv* env, jclass settings_class,
     });
   }
 
-  jclass cookie_manager_class = nullptr;
-  auto find_cookie_manager_class = [&]() -> jclass {
-    if (cookie_manager_class == nullptr) {
-      cookie_manager_class =
-          env->FindClass("com/roblox/universalapp/cookie/JNICookieManager");
-    }
-    return cookie_manager_class;
-  };
-  if (context->native_cookie_manager_set_cookie &&
-      !cookie_manager_cookies.empty() &&
-      ShouldRunStartupStep("BLOX7_JNI_COOKIE_MANAGER_SET_COOKIE", false)) {
-    jclass cls = find_cookie_manager_class();
-    if (cls != nullptr) {
-      std::cout << "  [engine] JNICookieManager.setCookie domain="
-                << cookie_domain << " bytes=" << cookie_manager_cookies.size()
-                << '\n' << std::flush;
-      if (IsEnabled("BLOX7_UNSAFE_NATIVE_COOKIE_SETTER")) {
-        if (sigsetjmp(g_cookie_setter_jmp_buf, 1) == 0) {
-          g_cookie_setter_recovery_in_progress = 1;
-          context->native_cookie_manager_set_cookie(
-              env, cls, cookie_domain_string, cookie_manager_cookies_string);
-          g_cookie_setter_recovery_in_progress = 0;
-          std::cout << "  [engine] JNICookieManager.setCookie returned\n"
-                    << std::flush;
-        } else {
-          g_cookie_setter_recovery_in_progress = 0;
-          std::cerr << "  [engine] JNICookieManager.setCookie recovered; "
-                    << "native cookie singleton is not ready\n"
-                    << std::flush;
-        }
-      } else {
-        std::cerr << "  [engine] JNICookieManager.setCookie blocked; set "
-                  << "BLOX7_UNSAFE_NATIVE_COOKIE_SETTER=1 to run the "
-                  << "known-crashing native path\n"
-                  << std::flush;
-      }
-    }
-  } else if (!cookie_manager_cookies.empty() &&
-             context->native_cookie_manager_set_cookie != nullptr) {
-    std::cout << "  [engine] JNICookieManager.setCookie skipped; set "
-              << "BLOX7_JNI_COOKIE_MANAGER_SET_COOKIE=1 to force\n"
-              << std::flush;
-  } else if (!cookie_manager_cookies.empty() &&
-             context->native_cookie_manager_set_cookie == nullptr) {
-    std::cout << "  [engine] WARNING: JNICookieManager.setCookie unavailable\n"
-              << std::flush;
-  }
-
   if (context->native_set_multiple_cookies && !startup_cookies.empty() &&
       ShouldRunStartupStep("BLOX7_NATIVE_SET_MULTIPLE_COOKIES", true)) {
     std::cout << "  [engine] NativeSettings multipleCookies base="
@@ -2392,17 +2289,6 @@ void ConfigureNativeSettings(JNIEnv* env, jclass settings_class,
     std::cout << "  [engine] NativeSettings multipleCookies returned\n"
               << std::flush;
   }
-  if (context->native_set_platform_headers_with_idfa &&
-      ShouldRunStartupStep("BLOX7_NATIVE_SET_PLATFORM_HEADERS", false)) {
-    std::cout << "  [engine] NativeSettings platformHeaders androidId="
-              << android_id << '\n'
-              << std::flush;
-    run_native_setting("platformHeaders", [&]() {
-      context->native_set_platform_headers_with_idfa(
-          env, settings_class, android_id_string, googleplay_string,
-          advertising_id_string);
-    });
-  }
   if (context->native_set_user_id &&
       ShouldRunStartupStep("BLOX7_NATIVE_SET_USER_ID", false)) {
     std::cout << "  [engine] NativeSettings userId=" << account_user_id << '\n'
@@ -2411,7 +2297,6 @@ void ConfigureNativeSettings(JNIEnv* env, jclass settings_class,
       context->native_set_user_id(env, settings_class, user_id_string);
     });
   }
-  blox7::runtime::SecurelyClearString(&cookie_manager_cookies);
   blox7::runtime::SecurelyClearString(&startup_cookies);
 }
 
@@ -2455,35 +2340,6 @@ void ConfigureLocalStorage(JNIEnv* env, const EngineStartupContext* context) {
     context->native_init_asset_manager(env, asset_manager_setup_class,
                                        get_asset_manager());
     std::cout << "  [engine] JNIAAssetManagerSetup.initNative returned\n"
-              << std::flush;
-  }
-
-  if (context->native_local_storage_set_platform_impl &&
-      ShouldRunStartupStep("BLOX7_LOCAL_STORAGE_SET_PLATFORM_IMPL", false)) {
-    jobject platform_handler = NewObject(
-        env,
-        "com/roblox/protocols/localstorageplatforminterface/generated/"
-        "IPlatformLocalStorageHandler");
-    jobject shared_preferences =
-        NewObject(env, "android/content/SharedPreferences");
-    const std::string shared_prefs_file =
-        data_dir + "/shared_prefs/LOCAL_STORAGE_SHARED_PREFS.xml";
-    SetObjectField(env, platform_handler, "sharedPreferences",
-                   "Landroid/content/SharedPreferences;", shared_preferences);
-    SetStringField(env, platform_handler, "sharedPrefsFile",
-                   shared_prefs_file.c_str());
-    SetStringField(env, platform_handler, "dataDir", data_dir.c_str());
-
-    jclass core_class = env->FindClass(
-        "com/roblox/protocols/localstorageplatforminterface/generated/"
-        "ILocalStorageHandlerCore");
-    std::cout << "  [engine] LocalStorage setPlatformImpl sharedPrefs="
-              << shared_prefs_file << '\n'
-              << std::flush;
-    jobject core = context->native_local_storage_set_platform_impl(
-        env, core_class, platform_handler);
-    std::cout << "  [engine] LocalStorage setPlatformImpl returned " << core
-              << '\n'
               << std::flush;
   }
 
@@ -4716,15 +4572,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
                 roblox_handle,
                 "Java_com_roblox_engine_jni_NativeGLInterface_"
                 "nativeImageSavedToAlbumFinished")));
-    auto* native_cookie_manager_set_cookie =
-        reinterpret_cast<NativeSetTwoStringParamsFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_universalapp_cookie_JNICookieManager_setCookie"));
-    auto* native_set_platform_headers_with_idfa =
-        reinterpret_cast<NativeSetThreeStringParamsFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_engine_jni_NativeSettingsInterface_"
-            "nativeSetPlatformHeadersWithIdfa"));
     auto* native_set_user_id =
         reinterpret_cast<NativeSetStringParamFn>(linker::ResolveSymbol(
             roblox_handle,
@@ -4739,11 +4586,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
             roblox_handle,
             "Java_com_roblox_client_LocalStorageManager_"
             "initStorageManagerNativeV3"));
-    auto* native_local_storage_set_platform_impl =
-        reinterpret_cast<NativeSetPlatformImplFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_protocols_localstorageplatforminterface_"
-            "generated_ILocalStorageHandlerCore_setPlatformImpl"));
     auto* native_on_fragment_start =
         reinterpret_cast<NativeNoArgFn>(linker::ResolveSymbol(
             roblox_handle,
@@ -4838,18 +4680,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
               << reinterpret_cast<const void*>(native_init_fast_log) << '\n'
               << "    native_set_multiple_cookies="
               << reinterpret_cast<const void*>(native_set_multiple_cookies)
-              << '\n'
-              << "    native_cookie_manager_set_cookie="
-              << reinterpret_cast<const void*>(
-                     native_cookie_manager_set_cookie)
-              << '\n'
-              << "    native_set_platform_headers_with_idfa="
-              << reinterpret_cast<const void*>(
-                     native_set_platform_headers_with_idfa)
-              << '\n'
-              << "    native_local_storage_set_platform_impl="
-              << reinterpret_cast<const void*>(
-                     native_local_storage_set_platform_impl)
               << '\n'
               << "    native_set_asset_path="
               << reinterpret_cast<const void*>(native_set_asset_path) << '\n'
@@ -5177,12 +5007,9 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         native_set_http_client_proxy,
         native_init_fast_log,
         native_set_multiple_cookies,
-        native_cookie_manager_set_cookie,
-        native_set_platform_headers_with_idfa,
         native_set_user_id,
         native_init_asset_manager,
         native_init_storage_manager,
-        native_local_storage_set_platform_impl,
         native_init_with_params,
         native_update_adapter_init,
         native_set_task_scheduler_background_mode,
