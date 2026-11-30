@@ -102,17 +102,6 @@ std::vector<std::wstring> lines_of(const std::wstring& text) {
   return lines;
 }
 
-std::map<std::wstring, std::wstring> read_ini(const std::wstring& path) {
-  std::map<std::wstring, std::wstring> values;
-  for (std::wstring line : lines_of(widen(read_file(path, 64 << 10)))) {
-    line = trim(line);
-    if (line.empty() || line[0] == L'#' || line[0] == L';' || line[0] == L'[') continue;
-    const size_t eq = line.find(L'=');
-    if (eq != std::wstring::npos) values[trim(line.substr(0, eq))] = trim(line.substr(eq + 1));
-  }
-  return values;
-}
-
 std::wstring json_string(const std::string& json, const char* key) {
   const std::string needle = std::string("\"") + key + "\"";
   size_t at = json.find(needle);
@@ -420,11 +409,11 @@ Paths resolve_paths() {
   make_dirs(paths.home);
   const auto settings = read_ini(paths.home + L"\\launcher.ini");
   paths.runtime = paths.home + L"\\runtime\\" + payload_id();
-  const auto data = settings.find(L"data_dir");
-  paths.data = data != settings.end() && !data->second.empty() ? data->second : paths.home + L"\\data";
+  const auto data = settings.find("data_dir");
+  paths.data = data != settings.end() && !data->second.empty() ? widen(data->second) : paths.home + L"\\data";
   while (paths.data.size() > 3 && (paths.data.back() == L'\\' || paths.data.back() == L'/')) paths.data.pop_back();
-  const auto webview = settings.find(L"webview2_runtime");
-  if (webview != settings.end()) paths.webview2 = webview->second;
+  const auto webview = settings.find("webview2_runtime");
+  if (webview != settings.end()) paths.webview2 = widen(webview->second);
   move_old_folders(paths);
   return paths;
 }

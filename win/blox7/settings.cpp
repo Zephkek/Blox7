@@ -228,17 +228,6 @@ std::wstring window_state_path(const Paths& paths) {
   return paths.data + L"\\root\\.local\\state\\blox7\\window-state.json";
 }
 
-std::map<std::string, std::string> read_ini(const std::wstring& path) {
-  std::map<std::string, std::string> values;
-  for (const std::string& line : split_lines(read_all(path))) {
-    const std::string t = trimmed(line);
-    if (t.empty() || t[0] == '#' || t[0] == ';') continue;
-    const size_t eq = t.find('=');
-    if (eq != std::string::npos) values[trimmed(t.substr(0, eq))] = trimmed(t.substr(eq + 1));
-  }
-  return values;
-}
-
 bool write_ini(const std::wstring& path, const std::map<std::string, std::string>& values) {
   std::string text;
   for (const auto& [key, value] : values)
@@ -799,6 +788,19 @@ std::wstring save_window_icon(const std::wstring& source, const std::wstring& st
 }
 
 }  // namespace
+
+std::map<std::string, std::string> read_ini(const std::wstring& path) {
+  std::map<std::string, std::string> values;
+  std::string text = read_all(path);
+  if (text.rfind("\xEF\xBB\xBF", 0) == 0) text.erase(0, 3);
+  for (const std::string& line : split_lines(text)) {
+    const std::string t = trimmed(line);
+    if (t.empty() || t[0] == '#' || t[0] == ';' || t[0] == '[') continue;
+    const size_t eq = t.find('=');
+    if (eq != std::string::npos) values[trimmed(t.substr(0, eq))] = trimmed(t.substr(eq + 1));
+  }
+  return values;
+}
 
 Settings load_settings(const Paths& paths) {
   Settings s;

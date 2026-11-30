@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -124,6 +125,7 @@ std::wstring check_font(const std::wstring& file);
 std::wstring check_icon(const std::wstring& file);
 
 Paths resolve_paths();
+std::map<std::string, std::string> read_ini(const std::wstring& path);
 OsInfo os_info();
 const wchar_t* payload_id();
 HMODULE system_library(const wchar_t* name);
