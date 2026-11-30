@@ -742,13 +742,10 @@ WindowsHelperStart StartWindowsWebViewHelper(const std::filesystem::path& helper
     result.error = "webview helper is not an executable absolute regular file";
     return result;
   }
-  const char* data_home = std::getenv("XDG_DATA_HOME");
   const char* home = std::getenv("HOME");
   const std::filesystem::path data_directory =
-      (data_home != nullptr && data_home[0] == '/'
-           ? std::filesystem::path(data_home)
-           : std::filesystem::path(home != nullptr ? home : "/root") / ".local/share") /
-      "blox7/webview";
+      std::filesystem::path(home != nullptr ? home : "/root") /
+      ".local/share/blox7/webview";
   std::error_code filesystem_error;
   std::filesystem::create_directories(data_directory, filesystem_error);
   char windows_data[4096];

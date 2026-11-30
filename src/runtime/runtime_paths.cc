@@ -24,13 +24,6 @@ bool LegacyEnabled(const Environment& environment, std::string_view name) {
   return value.has_value() && !value->empty() && *value != "0";
 }
 
-std::filesystem::path XdgHome(const Environment& environment,
-                              std::string_view variable,
-                              const std::filesystem::path& fallback) {
-  const std::filesystem::path configured = environment.GetOr(variable, "");
-  return configured.is_absolute() ? configured : fallback;
-}
-
 bool IsLowerHexBuildId(std::string_view value) {
   if (value.size() != 40) {
     return false;
@@ -307,28 +300,21 @@ RuntimePaths RuntimePaths::FromEnvironment(
   if (environment.HasNonEmpty("BLOX7_CONFIG_ROOT")) {
     paths.config_root_ = environment.GetOr("BLOX7_CONFIG_ROOT", "");
   } else {
-    paths.config_root_ =
-        XdgHome(environment, "XDG_CONFIG_HOME", paths.home_ / ".config") / "blox7";
+    paths.config_root_ = paths.home_ / ".config/blox7";
   }
 
-  const std::filesystem::path xdg_data_home =
-      XdgHome(environment, "XDG_DATA_HOME", paths.home_ / ".local/share");
-  const std::filesystem::path xdg_cache_home =
-      XdgHome(environment, "XDG_CACHE_HOME", paths.home_ / ".cache");
-  const std::filesystem::path xdg_state_home =
-      XdgHome(environment, "XDG_STATE_HOME", paths.home_ / ".local/state");
   paths.data_root_ =
       environment.HasNonEmpty("BLOX7_DATA_ROOT")
           ? std::filesystem::path(environment.GetOr("BLOX7_DATA_ROOT", ""))
-          : xdg_data_home / "blox7";
+          : paths.home_ / ".local/share/blox7";
   paths.cache_root_ =
       environment.HasNonEmpty("BLOX7_CACHE_ROOT")
           ? std::filesystem::path(environment.GetOr("BLOX7_CACHE_ROOT", ""))
-          : xdg_cache_home / "blox7";
+          : paths.home_ / ".cache/blox7";
   paths.state_root_ =
       environment.HasNonEmpty("BLOX7_STATE_ROOT")
           ? std::filesystem::path(environment.GetOr("BLOX7_STATE_ROOT", ""))
-          : xdg_state_home / "blox7";
+          : paths.home_ / ".local/state/blox7";
   paths.auth_root_ = paths.data_root_ / "auth";
   paths.payloads_root_ = paths.data_root_ / "payloads";
   paths.logs_root_ = paths.state_root_ / "logs";
