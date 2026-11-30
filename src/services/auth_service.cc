@@ -15,6 +15,69 @@ namespace {
 constexpr std::string_view kCookieName = ".ROBLOSECURITY";
 constexpr std::string_view kAuthenticatedUserUrl =
     "https://users.roblox.com/v1/users/authenticated";
+constexpr std::string_view kRedeemTicketUrl =
+    "https://auth.roblox.com/v1/authentication-ticket/redeem";
+constexpr std::string_view kLogoutUrl = "https://auth.roblox.com/v2/logout";
+
+void WipeString(std::string* value) {
+  volatile char* bytes = value->data();
+  for (size_t index = 0; index < value->size(); ++index) {
+    bytes[index] = '\0';
+  }
+  value->clear();
+}
+
+void WipeStrings(std::vector<std::string>* values) {
+  for (std::string& value : *values) {
+    WipeString(&value);
+  }
+  values->clear();
+}
+
+std::string_view HeaderValue(std::string_view line, std::string_view name) {
+  if (line.size() <= name.size() || line[name.size()] != ':') {
+    return {};
+  }
+  for (size_t index = 0; index < name.size(); ++index) {
+    if (std::tolower(static_cast<unsigned char>(line[index])) != name[index]) {
+      return {};
+    }
+  }
+  line.remove_prefix(name.size() + 1);
+  while (!line.empty() &&
+         std::isspace(static_cast<unsigned char>(line.front()))) {
+    line.remove_prefix(1);
+  }
+  while (!line.empty() &&
+         std::isspace(static_cast<unsigned char>(line.back()))) {
+    line.remove_suffix(1);
+  }
+  return line;
+}
+
+std::string CsrfToken(const HttpResponse& response) {
+  for (const std::string& line : response.headers) {
+    const std::string_view value = HeaderValue(line, "x-csrf-token");
+    if (!value.empty()) {
+      return std::string(value);
+    }
+  }
+  return {};
+}
+
+HttpResponse PostWithCsrf(HttpClient& http_client, HttpRequest* request,
+                          const std::string& body) {
+  HttpResponse response = http_client.Post(*request, body);
+  if (response.transport_ok && response.status_code == 403) {
+    const std::string token = CsrfToken(response);
+    if (!token.empty()) {
+      request->headers.push_back("X-CSRF-TOKEN: " + token);
+      WipeStrings(&response.headers);
+      response = http_client.Post(*request, body);
+    }
+  }
+  return response;
+}
 
 bool IsCookieDelimiter(char ch) {
   return ch == ';' || ch == '\r' || ch == '\n' || ch == '\t';
@@ -212,6 +275,69 @@ bool AuthService::RedactRejectedRoblosecurity(std::string_view cookie_header,
   return redacted;
 }
 
+void AuthService::AddUserAgent(HttpRequest* request) const {
+  if (!user_agent_.empty()) {
+    request->headers.push_back("User-Agent: " + user_agent_);
+  }
+}
+
+TicketRedemption AuthService::RedeemAuthenticationTicket(
+    std::string_view ticket) {
+  TicketRedemption result;
+  if (ticket.empty()) {
+    return result;
+  }
+  HttpRequest request;
+  request.url = std::string(kRedeemTicketUrl);
+  request.timeout_ms = 15000;
+  request.maximum_body_bytes = 64 * 1024;
+  request.follow_redirects = false;
+  request.headers.push_back("Accept: application/json");
+  request.headers.push_back("Content-Type: application/json");
+  request.headers.push_back("RBXAuthenticationNegotiation: 1");
+  AddUserAgent(&request);
+  std::string body = "{\"authenticationTicket\":\"";
+  body.append(ticket);
+  body.append("\"}");
+  HttpResponse response = PostWithCsrf(http_client_, &request, body);
+  WipeString(&body);
+  result.http_status = response.status_code;
+  if (response.transport_ok && response.status_code == 200) {
+    for (const std::string& line : response.headers) {
+      const std::string_view cookie = HeaderValue(line, "set-cookie");
+      const ExtractedCookie extracted =
+          ExtractCookie(cookie.substr(0, cookie.find(';')));
+      if (extracted.present && IsSafeCookieValue(extracted.value)) {
+        result.cookie_header =
+            std::string(kCookieName) + "=" + std::string(extracted.value);
+        break;
+      }
+    }
+  }
+  WipeStrings(&response.headers);
+  return result;
+}
+
+bool AuthService::EndSession(std::string_view cookie_header) {
+  const ExtractedCookie cookie = ExtractCookie(cookie_header);
+  if (!cookie.present || !IsSafeCookieValue(cookie.value)) {
+    return false;
+  }
+  HttpRequest request;
+  request.url = std::string(kLogoutUrl);
+  request.timeout_ms = 15000;
+  request.maximum_body_bytes = 64 * 1024;
+  request.follow_redirects = false;
+  request.headers.push_back("Accept: application/json");
+  request.headers.push_back("Cookie: .ROBLOSECURITY=" +
+                            std::string(cookie.value));
+  AddUserAgent(&request);
+  HttpResponse response = PostWithCsrf(http_client_, &request, "");
+  WipeStrings(&request.headers);
+  WipeStrings(&response.headers);
+  return response.transport_ok && response.status_code == 200;
+}
+
 AuthSession AuthService::ResolveSession(std::string_view cookie_header,
                                         bool allow_guest) {
   AuthSession session;
@@ -239,7 +365,9 @@ AuthSession AuthService::ResolveSession(std::string_view cookie_header,
   request.headers.push_back("Accept: application/json");
   request.headers.push_back("Cookie: .ROBLOSECURITY=" +
                             std::string(cookie.value));
+  AddUserAgent(&request);
   HttpResponse response = http_client_.Get(request);
+  WipeStrings(&request.headers);
   session.http_status = response.status_code;
   if (!response.transport_ok) {
     session.status = AuthSessionStatus::kUnavailable;

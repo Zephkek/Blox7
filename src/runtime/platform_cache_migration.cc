@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cerrno>
 #include <cstdint>
@@ -434,6 +435,49 @@ bool ApplyRobloxThemeCacheOverride(
 
   if (storage.value == original) {
     return true;
+  }
+  return AtomicWriteJson(app_storage_file, storage.value, error);
+}
+
+bool ForgetOtherRobloxAccount(const std::filesystem::path& app_storage_file,
+                              std::int64_t user_id, std::string* error) {
+  if (error == nullptr || !app_storage_file.is_absolute() || user_id <= 0) {
+    if (error != nullptr) {
+      *error = "Roblox account cache path or user ID is invalid";
+    }
+    return false;
+  }
+  JsonReadResult storage = ReadJson(app_storage_file);
+  if (storage.status == ReadStatus::kInvalid) {
+    *error = storage.error;
+    return false;
+  }
+  if (storage.status == ReadStatus::kMissing || !storage.value.is_object()) {
+    return true;
+  }
+  const auto cached_user = storage.value.find("UserId");
+  if (cached_user == storage.value.end() ||
+      (cached_user->is_string() &&
+       cached_user->get_ref<const std::string&>() == std::to_string(user_id))) {
+    return true;
+  }
+  constexpr std::array<std::string_view, 13> kAccountKeys = {
+      "UserId",
+      "Username",
+      "DisplayName",
+      "IsUnder13",
+      "Membership",
+      "HasRobloxSubscription",
+      "PlayerHydrationBlob",
+      "PlayerHydrationSignature",
+      "PolicyServiceHttpResponse",
+      "CountryCode",
+      "ActivePartyId",
+      "UnifiedPurchaseFlowIsUserEligible",
+      "UnifiedPurchaseFlowExpirationTimeSecondsUTC",
+  };
+  for (const std::string_view key : kAccountKeys) {
+    storage.value.erase(std::string(key));
   }
   return AtomicWriteJson(app_storage_file, storage.value, error);
 }

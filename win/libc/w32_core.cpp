@@ -106,6 +106,18 @@ void w32_debug(const char* format, ...) {
   log_write(buffer, length);
 }
 
+static bool dialogs_allowed() {
+  bool dialogs = true;
+  WCHAR* env = w32.GetEnvironmentStringsW();
+  for (WCHAR* p = env; p && *p;) {
+    if (env_match(p, u"BLOX7_NO_DIALOGS=")) dialogs = false;
+    while (*p) p++;
+    p++;
+  }
+  if (env) w32.FreeEnvironmentStringsW(env);
+  return dialogs;
+}
+
 void w32_fatal(const char* message) {
   log_write("fatal: ", 7);
   log_write(message, strlen(message));
@@ -117,15 +129,7 @@ void w32_fatal(const char* message) {
     w32.WriteFile(err, message, static_cast<DWORD>(strlen(message)), &done, nullptr);
     w32.WriteFile(err, "\n", 1, &done, nullptr);
   }
-  bool dialogs = true;
-  WCHAR* env = w32.GetEnvironmentStringsW();
-  for (WCHAR* p = env; p && *p;) {
-    if (env_match(p, u"BLOX7_NO_DIALOGS=")) dialogs = false;
-    while (*p) p++;
-    p++;
-  }
-  if (env) w32.FreeEnvironmentStringsW(env);
-  if (dialogs) {
+  if (dialogs_allowed()) {
     WCHAR text[1024];
     if (w32_utf8_to_utf16(message, text, 1024) < 0) text[0] = 0;
     w32.MessageBoxW(nullptr, text, reinterpret_cast<const WCHAR*>(u"Blox7"), 0x10);
@@ -135,6 +139,13 @@ void w32_fatal(const char* message) {
 }
 
 extern "C" __attribute__((visibility("default"))) void __w32_fatal(const char* message) { w32_fatal(message); }
+
+extern "C" __attribute__((visibility("default"))) int __w32_ask(const char* message) {
+  if (message == nullptr || !dialogs_allowed()) return 0;
+  WCHAR text[2048];
+  if (w32_utf8_to_utf16(message, text, 2048) < 0) return 0;
+  return w32.MessageBoxW(nullptr, text, reinterpret_cast<const WCHAR*>(u"Blox7"), 0x50124) == 6;
+}
 
 int w32_utf8_to_utf16(const char* in, WCHAR* out, size_t out_units) {
   const unsigned char* s = reinterpret_cast<const unsigned char*>(in);

@@ -47,6 +47,9 @@ bool ApplyRobloxThemeCacheOverride(
     const std::filesystem::path& app_storage_file,
     std::int64_t authenticated_user_id, bool dark_theme, std::string* error);
 
+bool ForgetOtherRobloxAccount(const std::filesystem::path& app_storage_file,
+                              std::int64_t user_id, std::string* error);
+
 }  // namespace runtime
 }  // namespace blox7
 

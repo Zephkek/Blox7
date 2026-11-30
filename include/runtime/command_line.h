@@ -1,6 +1,7 @@
 #ifndef BLOX7_RUNTIME_COMMAND_LINE_H_
 #define BLOX7_RUNTIME_COMMAND_LINE_H_
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -19,6 +20,10 @@ struct CommandLineOptions {
   std::string launch_request_json;
   int launch_argument_index = -1;
   bool allow_unverified_build = false;
+  bool website_link = false;
+  bool website_link_needs_sign_in = false;
+  std::string website_ticket;
+  std::int64_t website_launch_time_ms = 0;
 };
 
 struct CommandLineParseResult {

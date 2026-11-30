@@ -13,12 +13,12 @@ namespace runtime {
 namespace {
 
 bool ReadOptionValue(int argc, const char* const argv[], int* index,
-                     const std::string& option, std::string* value,
+                     std::string_view option, std::string* value,
                      std::string* error) {
   if (*index + 1 >= argc || argv[*index + 1] == nullptr ||
       argv[*index + 1][0] == '\0' ||
       std::string(argv[*index + 1]).rfind("--", 0) == 0) {
-    *error = "missing value for " + option;
+    *error = "missing value for " + std::string(option);
     return false;
   }
   *value = argv[++(*index)];
@@ -30,6 +30,22 @@ void SecureErase(char* data, std::size_t size) {
   for (std::size_t index = 0; bytes != nullptr && index < size; ++index) {
     bytes[index] = '\0';
   }
+}
+
+Status TakeLaunchLink(std::string_view uri, CommandLineOptions* options) {
+  RobloxLaunchLink link;
+  const Status status = ParseRobloxLaunchLink(uri, &link);
+  if (!status.ok()) {
+    return status;
+  }
+  options->website_link = true;
+  options->website_link_needs_sign_in = link.needs_sign_in;
+  options->website_ticket = std::move(link.auth_ticket);
+  options->website_launch_time_ms = link.launch_time_ms;
+  if (link.request.has_value()) {
+    options->launch_request_json = std::move(link.request->canonical_json);
+  }
+  return status;
 }
 
 }  // namespace
@@ -44,7 +60,7 @@ CommandLineParseResult ParseCommandLine(int argc, const char* const argv[]) {
       result.error = "invalid null command-line argument";
       return result;
     }
-    const std::string argument = argv[index];
+    const std::string_view argument = argv[index];
     if (argument == "--help" || argument == "-h") {
       result.options.mode = CommandMode::kHelp;
       return result;
@@ -52,7 +68,7 @@ CommandLineParseResult ParseCommandLine(int argc, const char* const argv[]) {
     if (argument == "--allow-unverified-build") {
       result.options.allow_unverified_build = true;
     } else if (argument == "--launch-uri") {
-      if (!result.options.launch_request_json.empty()) {
+      if (result.options.website_link) {
         result.error = "duplicate option: --launch-uri";
         return result;
       }
@@ -61,32 +77,29 @@ CommandLineParseResult ParseCommandLine(int argc, const char* const argv[]) {
                            &result.error)) {
         return result;
       }
-      RobloxExperienceLaunchRequest launch_request;
-      const Status launch_status = ParseRobloxLaunchUri(
-          result.options.raw_launch_argument, &launch_request);
+      const Status launch_status =
+          TakeLaunchLink(result.options.raw_launch_argument, &result.options);
       if (!launch_status.ok()) {
+        SecureErase(result.options.raw_launch_argument.data(),
+                    result.options.raw_launch_argument.size());
         result.options.raw_launch_argument.clear();
         result.error = "invalid Roblox launch URI: " + launch_status.message();
         return result;
       }
-      result.options.launch_request_json = launch_request.canonical_json;
       result.options.launch_argument_index = index;
     } else if (!argument.empty() && argument.front() != '-' &&
-               result.options.launch_request_json.empty()) {
-      RobloxExperienceLaunchRequest launch_request;
-      const Status launch_status =
-          ParseRobloxLaunchUri(argument, &launch_request);
+               !result.options.website_link) {
+      const Status launch_status = TakeLaunchLink(argument, &result.options);
       if (!launch_status.ok()) {
         result.error = "unknown argument";
         return result;
       }
-      result.options.raw_launch_argument = argument;
-      result.options.launch_request_json = launch_request.canonical_json;
+      result.options.raw_launch_argument = std::string(argument);
       result.options.launch_argument_index = index;
     } else if (argument != "--windowed") {
       result.error = !argument.empty() && argument.front() != '-'
                          ? "unknown argument"
-                         : "unknown option: " + argument;
+                         : "unknown option: " + std::string(argument);
       return result;
     }
   }
@@ -95,7 +108,10 @@ CommandLineParseResult ParseCommandLine(int argc, const char* const argv[]) {
 
 void ScrubCommandLineLaunchArguments(CommandLineOptions* options, int argc,
                                      char* argv[]) {
-  if (options == nullptr || options->raw_launch_argument.empty()) return;
+  if (options == nullptr) return;
+  SecureErase(options->website_ticket.data(), options->website_ticket.size());
+  options->website_ticket.clear();
+  if (options->raw_launch_argument.empty()) return;
   const int argument_index = options->launch_argument_index;
   if (argv != nullptr && argument_index > 0 && argument_index < argc &&
       argv[argument_index] != nullptr) {

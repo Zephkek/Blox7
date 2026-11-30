@@ -24,12 +24,21 @@ namespace {
 constexpr std::size_t kMaximumParameterCount = 64;
 constexpr std::size_t kMaximumParameterKeyBytes = 128;
 constexpr std::size_t kMaximumParameterValueBytes = 16 * 1024;
+constexpr std::size_t kMaximumAuthTicketBytes = 4096;
 constexpr std::string_view kModernExperiencePrefix = "//experiences/start?";
 constexpr std::string_view kModernDirectPrefix = "//placeid=";
 constexpr std::string_view kPlaceLauncherPath = "/game/placelauncher.ashx";
 
 Status Invalid(std::string message) {
   return Status::Error(StatusCode::kInvalidArgument, std::move(message));
+}
+
+void WipeString(std::string* value) {
+  volatile char* bytes = value->data();
+  for (std::size_t index = 0; index < value->size(); ++index) {
+    bytes[index] = '\0';
+  }
+  value->clear();
 }
 
 class ScopedCurlUrl final {
@@ -432,8 +441,22 @@ Status ParsePlaceLauncherUrl(std::string_view launcher_url,
   return ParseQuery(query, false, fields);
 }
 
-Status ParseClassic(std::string_view payload, LaunchFields* fields) {
-  if (payload.empty() || fields == nullptr) {
+void ReadAuthTicket(std::string_view encoded, std::string* ticket) {
+  std::string decoded;
+  if (!PercentDecode(encoded, false, &decoded).ok() || decoded.empty() ||
+      decoded.size() > kMaximumAuthTicketBytes ||
+      std::any_of(decoded.begin(), decoded.end(), [](unsigned char byte) {
+        return byte <= 0x20 || byte >= 0x7f || byte == '"' || byte == '\\';
+      })) {
+    WipeString(&decoded);
+    return;
+  }
+  *ticket = std::move(decoded);
+}
+
+Status ParseClassic(std::string_view payload, LaunchFields* fields,
+                    RobloxLaunchLink* link, bool* opens_app) {
+  if (payload.empty() || fields == nullptr || opens_app == nullptr) {
     return Invalid("Roblox player launch payload is missing");
   }
   std::size_t begin = 0;
@@ -441,6 +464,7 @@ Status ParseClassic(std::string_view payload, LaunchFields* fields) {
   bool version_seen = false;
   bool launch_mode_seen = false;
   bool launcher_url_seen = false;
+  bool ticket_seen = false;
   std::string launcher_url;
   while (begin <= payload.size()) {
     if (++count > kMaximumParameterCount) {
@@ -476,8 +500,28 @@ Status ParseClassic(std::string_view payload, LaunchFields* fields) {
         if (!status.ok()) {
           return status;
         }
-        if (AsciiLower(launch_mode) != "play") {
+        const std::string mode = AsciiLower(launch_mode);
+        if (mode == "app") {
+          *opens_app = true;
+        } else if (mode != "play") {
           return Invalid("Roblox player launch mode is unsupported");
+        }
+      } else if (key == "gameinfo") {
+        if (link != nullptr) {
+          if (ticket_seen) {
+            WipeString(&link->auth_ticket);
+          } else {
+            ReadAuthTicket(encoded_value, &link->auth_ticket);
+          }
+        }
+        ticket_seen = true;
+      } else if (key == "launchtime") {
+        int64_t launch_time_ms = 0;
+        if (link != nullptr &&
+            ReadDecimalInteger(encoded_value, "launchtime", false,
+                               &launch_time_ms)
+                .ok()) {
+          link->launch_time_ms = launch_time_ms;
         }
       } else if (key == "placelauncherurl") {
         if (launcher_url_seen) {
@@ -495,7 +539,14 @@ Status ParseClassic(std::string_view payload, LaunchFields* fields) {
     }
     begin = end + 1;
   }
-  if (!version_seen || !launch_mode_seen || !launcher_url_seen) {
+  if (!version_seen || !launch_mode_seen) {
+    return Invalid("Roblox player launch contract is incomplete");
+  }
+  if (*opens_app) {
+    return launcher_url_seen ? Invalid("Roblox app launch carries a game")
+                             : Status::Ok();
+  }
+  if (!launcher_url_seen) {
     return Invalid("Roblox player launch contract is incomplete");
   }
   Status status = ParsePlaceLauncherUrl(launcher_url, fields);
@@ -628,12 +679,15 @@ Status ParseModern(std::string_view payload, LaunchFields* fields) {
 
 }  // namespace
 
-Status ParseRobloxLaunchUri(std::string_view uri,
-                            RobloxExperienceLaunchRequest* request) {
-  if (request == nullptr) {
+namespace {
+
+Status ParseLink(std::string_view uri, RobloxLaunchLink* link,
+                 bool capture_ticket) {
+  if (link == nullptr) {
     return Invalid("Roblox launch output is null");
   }
-  *request = {};
+  WipeString(&link->auth_ticket);
+  *link = {};
   if (uri.empty() || uri.size() > kMaximumRobloxLaunchUriBytes ||
       ContainsControlBytes(uri) || !IsValidUtf8(uri)) {
     return Invalid("Roblox launch URI size or encoding is invalid");
@@ -645,18 +699,55 @@ Status ParseRobloxLaunchUri(std::string_view uri,
   const std::string scheme = AsciiLower(uri.substr(0, colon));
   const std::string_view payload = uri.substr(colon + 1);
   LaunchFields fields;
+  bool opens_app = false;
   Status status;
   if (scheme == "roblox-player") {
-    status = ParseClassic(payload, &fields);
+    status = ParseClassic(payload, &fields, capture_ticket ? link : nullptr,
+                          &opens_app);
   } else if (scheme == "roblox") {
     status = ParseModern(payload, &fields);
   } else {
-    return Invalid("Roblox launch URI scheme is unsupported");
+    status = Invalid("Roblox launch URI scheme is unsupported");
   }
+  if (status.ok() && !opens_app) {
+    RobloxExperienceLaunchRequest request;
+    status = MakeRequest(fields, &request);
+    if (status.ok()) {
+      link->request = std::move(request);
+    } else if (!link->auth_ticket.empty() && fields.place_id <= 0 &&
+               AsciiLower(fields.request_type) == "requestfollowuser") {
+      link->needs_sign_in = true;
+      status = Status::Ok();
+    }
+  }
+  if (!status.ok()) {
+    WipeString(&link->auth_ticket);
+  }
+  return status;
+}
+
+}  // namespace
+
+Status ParseRobloxLaunchLink(std::string_view uri, RobloxLaunchLink* link) {
+  return ParseLink(uri, link, true);
+}
+
+Status ParseRobloxLaunchUri(std::string_view uri,
+                            RobloxExperienceLaunchRequest* request) {
+  if (request == nullptr) {
+    return Invalid("Roblox launch output is null");
+  }
+  *request = {};
+  RobloxLaunchLink link;
+  const Status status = ParseLink(uri, &link, false);
   if (!status.ok()) {
     return status;
   }
-  return MakeRequest(fields, request);
+  if (!link.request.has_value()) {
+    return Invalid("Roblox launch link carries no game");
+  }
+  *request = std::move(*link.request);
+  return Status::Ok();
 }
 
 Status ParseRobloxWebViewLaunchGame(std::string_view command,

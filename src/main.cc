@@ -44,6 +44,7 @@
 #include "runtime/roblox_desktop_app_policy.h"
 #include "runtime/roblox_experience_launch_bridge.h"
 #include "runtime/roblox_fullscreen_runtime_bridge.h"
+#include "runtime/roblox_launch_uri.h"
 #include "runtime/roblox_user_agent.h"
 #include "runtime/runtime_config_bootstrap.h"
 #include "runtime/runtime_config_file.h"
@@ -57,6 +58,8 @@
 #include "services/client_settings_service.h"
 #include "services/http_client.h"
 #include "window/window.h"
+
+extern "C" int __w32_ask(const char* message);
 
 namespace {
 
@@ -99,6 +102,114 @@ blox7::Status ShutdownPlatformBridges(jnivm::VM* vm) {
   const blox7::Status playback_status =
       blox7::audio::ShutdownFmodJniAudioBridge(vm);
   return !voice_status.ok() ? voice_status : playback_status;
+}
+
+void WipeString(std::string* value) {
+  volatile char* bytes = value->data();
+  for (std::size_t index = 0; index < value->size(); ++index) {
+    bytes[index] = '\0';
+  }
+  value->clear();
+}
+
+class SecretString final {
+ public:
+  ~SecretString() { WipeString(&value); }
+
+  std::string value;
+};
+
+std::string AccountName(const blox7::services::AuthIdentity& identity) {
+  if (identity.display_name.empty() ||
+      identity.display_name == identity.username) {
+    return identity.username;
+  }
+  return identity.display_name + " (@" + identity.username + ")";
+}
+
+constexpr std::string_view kWebsiteSignInUserAgent = "Roblox/WinInet";
+
+void EndSessionInBackground(std::string cookie_header) {
+  std::thread([cookie = std::move(cookie_header)]() mutable {
+    blox7::services::CurlHttpClient http_client;
+    blox7::services::AuthService auth_service(http_client);
+    auth_service.set_user_agent(std::string(kWebsiteSignInUserAgent));
+    (void)auth_service.EndSession(cookie);
+    WipeString(&cookie);
+  }).detach();
+}
+
+void SignInFromWebsite(const blox7::runtime::RuntimePaths& paths,
+                       std::string* ticket, std::int64_t launch_time_ms) {
+  if (ticket->empty()) {
+    return;
+  }
+  blox7::services::CurlHttpClient http_client;
+  blox7::services::AuthService auth_service(http_client);
+  auth_service.set_user_agent(std::string(kWebsiteSignInUserAgent));
+  blox7::services::TicketRedemption redeemed =
+      auth_service.RedeemAuthenticationTicket(*ticket);
+  WipeString(ticket);
+  if (!redeemed) {
+    std::cout << "  [auth] roblox.com sign-in failed (HTTP "
+              << redeemed.http_status << ")\n";
+    return;
+  }
+  if (launch_time_ms > 0) {
+    const std::int64_t now_ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch())
+            .count();
+    std::cout << "  [auth] roblox.com sign-in came through "
+              << (now_ms - launch_time_ms) << " ms after the click\n";
+  }
+  const blox7::services::AuthSession website =
+      auth_service.ResolveSession(redeemed.cookie_header);
+  bool saved_found = false;
+  blox7::services::AuthSession saved_session;
+  if (website.status == blox7::services::AuthSessionStatus::kAuthenticated) {
+    blox7::runtime::StoredCookie saved =
+        blox7::runtime::LoadManagedRobloxCookie(
+            paths.cookie_file(), *blox7::runtime::OpenRobloxSecretStore());
+    if (saved.status == blox7::runtime::StoredCookieStatus::kFound) {
+      saved_found = true;
+      saved_session = auth_service.ResolveSession(saved.value);
+    }
+    WipeString(&saved.value);
+  }
+  const bool signed_in =
+      saved_session.status == blox7::services::AuthSessionStatus::kAuthenticated;
+  bool adopted = false;
+  if (website.status != blox7::services::AuthSessionStatus::kAuthenticated) {
+    std::cout << "  [auth] roblox.com sign-in failed, the new session was "
+                 "refused\n";
+  } else if (saved_found && saved_session.status ==
+                                blox7::services::AuthSessionStatus::kUnavailable) {
+    std::cout << "  [auth] kept the saved Blox7 sign-in, it couldn't be "
+                 "checked\n";
+  } else if (signed_in &&
+             saved_session.identity.user_id == website.identity.user_id) {
+    std::cout << "  [auth] roblox.com is signed in to the same account\n";
+  } else if (signed_in &&
+             __w32_ask(("This Roblox link is for " +
+                        AccountName(website.identity) +
+                        ", Blox7 is signed in as " +
+                        AccountName(saved_session.identity) +
+                        ".\n\nSwitch Blox7 to " +
+                        AccountName(website.identity) + "?")
+                           .c_str()) != 1) {
+    std::cout << "  [auth] kept the Blox7 account\n";
+  } else if (!blox7::runtime::PersistRobloxCookie(paths.cookie_file(),
+                                                     redeemed.cookie_header)) {
+    std::cerr << "  [auth] the roblox.com session couldn't be saved\n";
+  } else {
+    adopted = true;
+    std::cout << "  [auth] signed in with the roblox.com account\n";
+  }
+  if (!adopted) {
+    EndSessionInBackground(redeemed.cookie_header);
+  }
+  WipeString(&redeemed.cookie_header);
 }
 
 void PromptFirstLaunchSignIn(
@@ -243,6 +354,12 @@ int main(int argc, char* argv[]) {
       return EXIT_FAILURE;
     }
   }
+  SecretString website_ticket;
+  website_ticket.value = std::move(command_line.options.website_ticket);
+  SecretString deferred_link;
+  if (command_line.options.website_link_needs_sign_in) {
+    deferred_link.value = command_line.options.raw_launch_argument;
+  }
   blox7::runtime::ScrubCommandLineLaunchArguments(&command_line.options,
                                                      argc, argv);
   blox7::runtime::SessionLog session_log;
@@ -251,7 +368,7 @@ int main(int argc, char* argv[]) {
   blox7::runtime::ExternalLaunchBrokerOptions broker_options;
   const bool isolated_canary =
       environment.GetOr("BLOX7_ISOLATED_CANARY", "0") == "1";
-  if (isolated_canary && external_launch_request.has_value()) {
+  if (isolated_canary && command_line.options.website_link) {
     std::cerr << "[FATAL] Website launches are unavailable inside isolated "
                  "canary\n";
     return EXIT_FAILURE;
@@ -272,6 +389,10 @@ int main(int argc, char* argv[]) {
         }
         std::cerr << "[FATAL] Cannot send website join to running Blox7: "
                   << forward_status.message() << '\n';
+      } else if (instance_lock->already_running() &&
+                 command_line.options.website_link) {
+        std::cout << "  [launch] Blox7 is already open\n";
+        return EXIT_SUCCESS;
       } else if (instance_lock->already_running()) {
         std::cerr << "[FATAL] Blox7 is already running for this user\n";
       } else {
@@ -356,6 +477,26 @@ int main(int argc, char* argv[]) {
           runtime_config.config, &command_line_error)) {
     std::cerr << "[FATAL] " << command_line_error << '\n';
     return EXIT_FAILURE;
+  }
+  if (const auto& ca_bundle = runtime_config.config.ca_bundle();
+      ca_bundle.has_value() && runtime_config.config.ca_bundle_valid() &&
+      setenv("BLOX7_CA_BUNDLE", ca_bundle->c_str(), 0) != 0) {
+    std::cerr << "[FATAL] Cannot apply the CA bundle\n";
+    return EXIT_FAILURE;
+  }
+  SignInFromWebsite(paths, &website_ticket.value,
+                    command_line.options.website_launch_time_ms);
+  if (!deferred_link.value.empty()) {
+    blox7::runtime::RobloxLaunchLink link;
+    const blox7::Status link_status =
+        blox7::runtime::ParseRobloxLaunchLink(deferred_link.value, &link);
+    WipeString(&link.auth_ticket);
+    WipeString(&deferred_link.value);
+    if (!link_status.ok() || !link.request.has_value()) {
+      std::cerr << "[FATAL] Cannot find the game to join\n";
+      return EXIT_FAILURE;
+    }
+    external_launch_request = std::move(*link.request);
   }
   if (config_bootstrap.created()) {
     std::cout << "  [runtime] created first-run configuration: "
@@ -806,6 +947,17 @@ int main(int argc, char* argv[]) {
     } else {
       std::cout
           << "  [auth] explicit guest identity selected for production VM\n";
+    }
+    if (composition.status ==
+        blox7::runtime::AuthRuntimeStatus::kAuthenticated) {
+      std::string forget_error;
+      if (!blox7::runtime::ForgetOtherRobloxAccount(
+              app_storage_file, composition.account_identity.user_id,
+              &forget_error)) {
+        std::cerr << "  [auth] the previous account's cached data couldn't "
+                     "be cleared: "
+                  << forget_error << '\n';
+      }
     }
     if (runtime_config.config.desktop_playability()) {
       std::filesystem::path assets = paths.DefaultAssetPath();

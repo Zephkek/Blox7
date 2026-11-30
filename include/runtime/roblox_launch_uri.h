@@ -2,6 +2,9 @@
 #define BLOX7_RUNTIME_ROBLOX_LAUNCH_URI_H_
 
 #include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
 #include <string_view>
 
 #include "blox7/status.h"
@@ -11,6 +14,15 @@ namespace blox7 {
 namespace runtime {
 
 inline constexpr std::size_t kMaximumRobloxLaunchUriBytes = 64 * 1024;
+
+struct RobloxLaunchLink {
+  std::optional<RobloxExperienceLaunchRequest> request;
+  std::string auth_ticket;
+  std::int64_t launch_time_ms = 0;
+  bool needs_sign_in = false;
+};
+
+Status ParseRobloxLaunchLink(std::string_view uri, RobloxLaunchLink* link);
 
 Status ParseRobloxLaunchUri(std::string_view uri,
                             RobloxExperienceLaunchRequest* request);

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "services/http_client.h"
 
@@ -30,12 +31,25 @@ struct AuthSession {
   std::string error;
 };
 
+struct TicketRedemption {
+  std::string cookie_header;
+  long http_status = 0;
+
+  explicit operator bool() const { return !cookie_header.empty(); }
+};
+
 class AuthService {
  public:
   explicit AuthService(HttpClient& http_client) : http_client_(http_client) {}
 
+  void set_user_agent(std::string user_agent) {
+    user_agent_ = std::move(user_agent);
+  }
+
   AuthSession ResolveSession(std::string_view cookie_header,
                              bool allow_guest = false);
+  TicketRedemption RedeemAuthenticationTicket(std::string_view ticket);
+  bool EndSession(std::string_view cookie_header);
 
   static bool HasRoblosecurityCookie(const std::string& cookie_header);
   static std::string ExtractRoblosecurityValue(std::string_view cookie_header);
@@ -45,7 +59,10 @@ class AuthService {
                                           std::string* redacted_header);
 
  private:
+  void AddUserAgent(HttpRequest* request) const;
+
   HttpClient& http_client_;
+  std::string user_agent_;
 };
 
 }  // namespace services
