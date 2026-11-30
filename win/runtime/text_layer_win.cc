@@ -242,8 +242,7 @@ bool EnsureBitmap(int32_t width, int32_t height) {
 
 bool ValidFrame(const Blox7TextOverlayFrameInfo& frame) {
   const uint64_t row_bytes = uint64_t{frame.pixel_width} * 4;
-  return frame.abi_version == Blox7TextOverlayFrameInfo::kAbiVersion &&
-         frame.coordinate_width != 0 && frame.coordinate_height != 0 && frame.pixel_width != 0 &&
+  return frame.coordinate_width != 0 && frame.coordinate_height != 0 && frame.pixel_width != 0 &&
          frame.pixel_height != 0 && frame.pixel_width <= kMaximumSide &&
          frame.pixel_height <= kMaximumSide && frame.row_bytes == row_bytes &&
          frame.rgba_bytes == row_bytes * frame.pixel_height;
