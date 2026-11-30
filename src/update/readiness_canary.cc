@@ -418,10 +418,9 @@ CanaryResult RunReadinessCanary(const CanaryOptions& options) {
     environment_pointers.push_back(entry.data());
   environment_pointers.push_back(nullptr);
   std::string binary = options.runtime_binary.string();
-  char windowed[] = "--windowed";
   char allow_unverified[] = "--allow-unverified-build";
   char* arguments[] = {
-      binary.data(), windowed,
+      binary.data(),
       options.probation_candidate() ? allow_unverified : nullptr, nullptr};
   posix_spawn_file_actions_t actions;
   int spawn_status = posix_spawn_file_actions_init(&actions);

@@ -25,17 +25,6 @@ bool ReadOptionValue(int argc, const char* const argv[], int* index,
   return true;
 }
 
-bool SetEnvironment(const char* name, const std::string& value,
-                    std::string* error) {
-  if (setenv(name, value.c_str(), 1) == 0) {
-    return true;
-  }
-  if (error != nullptr) {
-    *error = std::string("could not apply command-line option: ") + name;
-  }
-  return false;
-}
-
 void SecureErase(char* data, std::size_t size) {
   volatile char* bytes = data;
   for (std::size_t index = 0; bytes != nullptr && index < size; ++index) {
@@ -60,9 +49,7 @@ CommandLineParseResult ParseCommandLine(int argc, const char* const argv[]) {
       result.options.mode = CommandMode::kHelp;
       return result;
     }
-    if (argument == "--windowed") {
-      result.options.window_mode = WindowMode::kWindowed;
-    } else if (argument == "--allow-unverified-build") {
+    if (argument == "--allow-unverified-build") {
       result.options.allow_unverified_build = true;
     } else if (argument == "--launch-uri") {
       if (!result.options.launch_request_json.empty()) {
@@ -96,7 +83,7 @@ CommandLineParseResult ParseCommandLine(int argc, const char* const argv[]) {
       result.options.raw_launch_argument = argument;
       result.options.launch_request_json = launch_request.canonical_json;
       result.options.launch_argument_index = index;
-    } else {
+    } else if (argument != "--windowed") {
       result.error = !argument.empty() && argument.front() != '-'
                          ? "unknown argument"
                          : "unknown option: " + argument;
@@ -123,14 +110,6 @@ void ScrubCommandLineLaunchArguments(CommandLineOptions* options, int argc,
   options->launch_argument_index = -1;
 }
 
-bool ApplyCommandLineEnvironment(const CommandLineOptions& options,
-                                 std::string* error) {
-  if (options.window_mode == WindowMode::kWindowed) {
-    return SetEnvironment("BLOX7_HEADLESS", "0", error);
-  }
-  return true;
-}
-
 std::string CommandLineUsage(const std::string& program_name) {
   std::ostringstream usage;
   usage
@@ -140,7 +119,6 @@ std::string CommandLineUsage(const std::string& program_name) {
       << compat::kGuestAbi
       << " Roblox payload automatically.\n\n"
       << "Options:\n"
-      << "  --windowed               Force windowed startup (default)\n"
       << "  --allow-unverified-build Run a known but unverified Build-ID "
          "profile\n"
       << "  --launch-uri <uri>       Join from a roblox: or roblox-player: "

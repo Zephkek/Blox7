@@ -728,8 +728,6 @@ bool ExportRuntimeConfigEnvironment(const RuntimeConfig& config,
   }
   const DeviceProfile& device = config.device_profile();
   const bool base_exported =
-      SetEnvironmentValue("BLOX7_HEADLESS", config.headless() ? "1" : "0",
-                          error) &&
       SetEnvironmentValue("BLOX7_DEVICE_CLASS",
                           std::string(DeviceClassName(device.device_class)),
                           error) &&

@@ -223,11 +223,6 @@ int main(int argc, char* argv[]) {
     std::cerr << "[FATAL] " << command_line_error << '\n';
     return EXIT_FAILURE;
   }
-  if (!blox7::runtime::ApplyCommandLineEnvironment(command_line.options,
-                                                      &command_line_error)) {
-    std::cerr << command_line_error << '\n';
-    return EXIT_FAILURE;
-  }
 
   const blox7::runtime::ProcessEnvironment environment;
   const std::string built_in_compatibility_manifest = environment.GetOr(

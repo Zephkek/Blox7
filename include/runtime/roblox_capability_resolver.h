@@ -25,10 +25,6 @@ class RobloxSymbolLookup {
   void* context_ = nullptr;
 };
 
-struct RobloxCapabilityRequirements {
-  bool windowed = false;
-};
-
 using JniOnLoadFn = jint (*)(JavaVM* vm, void* reserved);
 using NativeGameGlobalInitFn = void (*)(JNIEnv* env, jclass clazz);
 using NativeUpdateAdapterInitFn = void (*)(JNIEnv* env, jclass clazz);
@@ -184,8 +180,7 @@ class RobloxCapabilityResolution {
 
  private:
   friend RobloxCapabilityResolution ResolveRobloxCapabilities(
-      const RobloxSymbolLookup& lookup,
-      RobloxCapabilityRequirements requirements);
+      const RobloxSymbolLookup& lookup);
 
   RobloxCapabilityResolutionStatus status_ =
       RobloxCapabilityResolutionStatus::kInvalidLookup;
@@ -194,8 +189,7 @@ class RobloxCapabilityResolution {
 };
 
 RobloxCapabilityResolution ResolveRobloxCapabilities(
-    const RobloxSymbolLookup& lookup,
-    RobloxCapabilityRequirements requirements = {});
+    const RobloxSymbolLookup& lookup);
 
 const char* RobloxCapabilityResolutionStatusName(
     RobloxCapabilityResolutionStatus status);

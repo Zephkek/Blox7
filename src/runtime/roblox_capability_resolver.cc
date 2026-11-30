@@ -28,7 +28,6 @@ bool AllPresent(Functions... functions) {
 }
 
 void ResolveStartupSymbols(const RobloxSymbolLookup& lookup,
-                           RobloxCapabilityRequirements requirements,
                            RobloxStartupSymbols* symbols,
                            std::vector<std::string>* missing_symbols) {
   ResolveRequired(lookup, "JNI_OnLoad", &symbols->jni_on_load, missing_symbols);
@@ -53,20 +52,12 @@ void ResolveStartupSymbols(const RobloxSymbolLookup& lookup,
                   "nativeAppBridgeV2StartAppWithParams",
                   &symbols->app_bridge_v2_start_app_with_params,
                   missing_symbols);
-
-  const char* surface_app_symbol =
+  ResolveRequired(
+      lookup,
       "Java_com_roblox_engine_jni_NativeGLInterface_"
-      "nativeAppBridgeV2UpdateSurfaceAppWithPlatformParams";
-  if (requirements.windowed) {
-    ResolveRequired(
-        lookup, surface_app_symbol,
-        &symbols->app_bridge_v2_update_surface_app_with_platform_params,
-        missing_symbols);
-  } else {
-    symbols->app_bridge_v2_update_surface_app_with_platform_params =
-        ResolveTyped<NativeAppBridgeV2UpdateSurfaceAppFn>(lookup,
-                                                          surface_app_symbol);
-  }
+      "nativeAppBridgeV2UpdateSurfaceAppWithPlatformParams",
+      &symbols->app_bridge_v2_update_surface_app_with_platform_params,
+      missing_symbols);
 
   symbols->call_messages_from_main_thread =
       ResolveTyped<NativeCallMessagesFromMainThreadFn>(
@@ -255,15 +246,14 @@ void* RobloxSymbolLookup::Find(const char* symbol_name) const {
 }
 
 RobloxCapabilityResolution ResolveRobloxCapabilities(
-    const RobloxSymbolLookup& lookup,
-    RobloxCapabilityRequirements requirements) {
+    const RobloxSymbolLookup& lookup) {
   RobloxCapabilityResolution resolution;
   if (!lookup.valid()) {
     resolution.status_ = RobloxCapabilityResolutionStatus::kInvalidLookup;
     return resolution;
   }
 
-  ResolveStartupSymbols(lookup, requirements, &resolution.capabilities_.startup,
+  ResolveStartupSymbols(lookup, &resolution.capabilities_.startup,
                         &resolution.missing_required_symbols_);
   ResolveInputSymbols(lookup, &resolution.capabilities_.input);
 

@@ -288,14 +288,13 @@ bool StubOwnsSymbolAddress(void* handle, void* address) {
   return info.dli_sname != nullptr && ::dlsym(handle, info.dli_sname) == address;
 }
 
-SymbolResolveResult ResolveSymbolForBionic(const char* name, bool has_window,
+SymbolResolveResult ResolveSymbolForBionic(const char* name,
                                           void* real_gles_handle,
                                           const std::vector<void*>& stub_handles) {
   const bool is_gl_symbol = IsGlSymbol(name);
-  const bool prefer_real_gles = has_window;
   SymbolResolveResult result;
 
-  if (is_gl_symbol && prefer_real_gles) {
+  if (is_gl_symbol) {
     result.address = blox7::window::GetGLProcAddress(name);
     if (result.address != nullptr) {
       result.source = SymbolResolveSource::kWindow;
@@ -303,7 +302,7 @@ SymbolResolveResult ResolveSymbolForBionic(const char* name, bool has_window,
     }
   }
 
-  if (is_gl_symbol && prefer_real_gles && real_gles_handle != nullptr) {
+  if (is_gl_symbol && real_gles_handle != nullptr) {
     result.address = ::dlsym(real_gles_handle, name);
     if (result.address != nullptr) {
       result.source = SymbolResolveSource::kRealGles;
@@ -397,15 +396,10 @@ void* OpenRealGlesLibrary() {
 void ApplyRuntimeDefaults() {
   // the apk starts the app bridge before v2 init, otherwise sign-in challenges never call back
   SetEnvDefault("BLOX7_APP_BRIDGE_APP_START", "1");
-  SetEnvDefault("BLOX7_APP_BRIDGE_HEADLESS_INIT_PARAMS", "0");
   SetEnvDefault("BLOX7_ASMA_START_TASK_SCHEDULER_FOREGROUND", "1");
   SetEnvDefault("BLOX7_NATIVE_FRAGMENT_START", "1");
   SetEnvDefault("BLOX7_PASS_CURRENT_DISPLAY_REFRESH_RATE", "1");
   SetEnvDefault("BLOX7_PASS_SUPPORTED_REFRESH_RATES", "1");
-}
-
-bool IsHeadlessMode() {
-  return IsEnabled("BLOX7_HEADLESS");
 }
 
 bool ShouldRunStartupStep(const char* step_env, bool default_value) {
@@ -1400,7 +1394,7 @@ jobject NewObject(JNIEnv* env, const char* class_name) {
   return env->AllocObject(clazz);
 }
 
-jobject BuildPlatformParams(JNIEnv* env, jobject surface, bool is_headless);
+jobject BuildPlatformParams(JNIEnv* env, jobject surface);
 
 blox7::runtime::DisplaySize HostWindowPixelSize() {
   const blox7::window::WindowViewportSnapshot viewport =
@@ -1471,7 +1465,7 @@ jobject BuildDeviceParams(JNIEnv* env) {
   return params;
 }
 
-jobject BuildAppBridgeInitParams(JNIEnv* env, bool is_headless) {
+jobject BuildAppBridgeInitParams(JNIEnv* env) {
   jobject params =
       NewObject(env, "com/roblox/engine/jni/autovalue/InitParams");
   if (!params) {
@@ -1480,7 +1474,7 @@ jobject BuildAppBridgeInitParams(JNIEnv* env, bool is_headless) {
   jobject surface = NewObject(env, "android/view/Surface");
   SetObjectField(env, params, "platformParams",
                  "Lcom/roblox/engine/jni/model/PlatformParams;",
-                 BuildPlatformParams(env, surface, is_headless));
+                 BuildPlatformParams(env, surface));
   SetStringField(env, params, "baseURL", "https://www.roblox.com");
   const std::string user_agent = GetEnvString(
       "BLOX7_USER_AGENT", "Roblox/unknown (Linux; Android 16; SM-S908B)");
@@ -1500,7 +1494,7 @@ jobject BuildApplicationExitInfoList(JNIEnv* env) {
   return list;
 }
 
-jobject BuildPlatformParams(JNIEnv* env, jobject surface, bool is_headless) {
+jobject BuildPlatformParams(JNIEnv* env, jobject surface) {
   jobject params =
       NewObject(env, "com/roblox/engine/jni/model/PlatformParams");
   if (!params) {
@@ -1537,13 +1531,12 @@ jobject BuildPlatformParams(JNIEnv* env, jobject surface, bool is_headless) {
       env, params, "isTouchDevice",
       IsEnabled("BLOX7_TOUCH_ENABLED_INTERNAL") ? JNI_TRUE : JNI_FALSE);
   SetBooleanField(env, params, "isTablet", JNI_FALSE);
-  jboolean headless = is_headless ? JNI_TRUE : JNI_FALSE;
-  SetBooleanField(env, params, "headless", headless);
+  SetBooleanField(env, params, "headless", JNI_FALSE);
   return params;
 }
 
 jobject BuildStartAppParams(JNIEnv* env, jobject platform_params,
-                           jobject surface, bool is_headless,
+                           jobject surface,
                            const jnivm::RobloxAuthIdentity& identity) {
   jobject params =
       NewObject(env, "com/roblox/engine/jni/autovalue/StartAppParams");
@@ -1599,8 +1592,7 @@ jobject BuildStartAppParams(JNIEnv* env, jobject platform_params,
   SetIntField(env, params, "height", start_window.height);
   SetIntField(env, params, "densityDpi", 160);
   SetIntField(env, params, "placeId", 0);
-  jboolean headless = is_headless ? JNI_TRUE : JNI_FALSE;
-  SetBooleanField(env, params, "headless", headless);
+  SetBooleanField(env, params, "headless", JNI_FALSE);
   return params;
 }
 
@@ -2009,7 +2001,6 @@ void* EngineStartupThread(void* arg) {
   jstring client_settings_group =
       NewStringFromEnvDefault(env, "BLOX7_CLIENT_SETTINGS_GROUP",
                               "GoogleAndroidApp");
-  const bool is_headless = IsHeadlessMode();
   EngineLogPtr("JNIEnv.functions", env ? env->functions : nullptr);
   jstring asset_path =
       env->NewStringUTF(GetEnvStringDefaultPath("BLOX7_ASSET_PATH",
@@ -2020,13 +2011,6 @@ void* EngineStartupThread(void* arg) {
     asset_path_value = DefaultAssetPath();
     asset_path = env->NewStringUTF(asset_path_value.c_str());
   }
-  const bool app_bridge_init_headless =
-      is_headless || IsEnabled("BLOX7_APP_BRIDGE_HEADLESS_INIT_PARAMS");
-  if (app_bridge_init_headless != is_headless) {
-    std::cout << "  [engine] AppBridge init uses headless params while "
-              << "windowed surface/start stay enabled\n"
-              << std::flush;
-  }
   if (IsEnabled("BLOX7_ENGINE_TRACE")) {
     std::cout << "  [engine] asset path prepared: " << asset_path_value
               << '\n'
@@ -2034,11 +2018,11 @@ void* EngineStartupThread(void* arg) {
   }
   jobject surface = BuildMockSurface(env);
   jobject game_activity = NewObject(env, "com/roblox/client/startup/MainGameActivity");
-  jobject platform_params = BuildPlatformParams(env, surface, is_headless);
+  jobject platform_params = BuildPlatformParams(env, surface);
   const jnivm::RobloxAuthIdentity& account_identity =
       context->account_identity;
   jobject start_app_params = BuildStartAppParams(env, platform_params, surface,
-                                                 is_headless, account_identity);
+                                                 account_identity);
   EngineLog("NewStringUTF returned");
 
   if (context->run_set_asset_path) {
@@ -2162,8 +2146,7 @@ void* EngineStartupThread(void* arg) {
   if (context->run_init_with_params) {
     env = ensure_env();
     std::cout << "  [engine] nativeAppBridgeV2InitWithParams\n" << std::flush;
-    jobject init_params =
-        BuildAppBridgeInitParams(env, app_bridge_init_headless);
+    jobject init_params = BuildAppBridgeInitParams(env);
     if (sigsetjmp(g_init_with_params_jmp_buf, 1) == 0) {
       g_init_with_params_recovery_in_progress = 1;
       context->native_init_with_params(env, native_gl_class, init_params);
@@ -2451,7 +2434,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
   }
   std::cout << "  [compat] signal-recovery handler disabled for this Build "
                "ID\n";
-  const bool is_headless = runtime_config.headless();
   PrintStage(1, "Initialising Bionic linker + Pseudo-JVM");
 
   ::linker::init();
@@ -2466,26 +2448,21 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
 
   g_vm_for_main_thread_pump = jni_vm.get();
 
-  bool window_initialised = false;
-  if (!is_headless) {
-    const int win_w = runtime_config.window().width;
-    const int win_h = runtime_config.window().height;
-    const char* win_title = runtime_config.window().title.c_str();
-    std::cout << "  [window] Creating " << win_w << "x" << win_h
-              << " window...\n"
+  const int win_w = runtime_config.window().width;
+  const int win_h = runtime_config.window().height;
+  const char* win_title = runtime_config.window().title.c_str();
+  std::cout << "  [window] Creating " << win_w << "x" << win_h
+            << " window...\n"
+            << std::flush;
+  if (!blox7::window::Init(win_w, win_h, win_title)) {
+    std::cerr << "  [window] FATAL: the game window could not be "
+              << "created; the [window] lines above say why.\n"
               << std::flush;
-    window_initialised = blox7::window::Init(win_w, win_h, win_title);
-    if (!window_initialised) {
-      std::cerr << "  [window] FATAL: the game window could not be "
-                << "created; the [window] lines above say why.\n"
-                << std::flush;
-      return EXIT_FAILURE;
-    } else {
-      std::cout << "  [window] Window ready; waiting for Roblox frames\n"
-                << std::flush;
-    }
+    return EXIT_FAILURE;
   }
-  if (window_initialised) {
+  std::cout << "  [window] Window ready; waiting for Roblox frames\n"
+            << std::flush;
+  {
     auto* sdl_window =
         static_cast<SDL_Window*>(blox7::window::GetBackendWindow());
     const SDL_DisplayID display =
@@ -2504,7 +2481,7 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
                 << std::flush;
     }
   }
-  if (window_initialised) {
+  {
     const blox7::window::WindowViewportSnapshot viewport =
         blox7::window::GetWindowViewportSnapshot();
     if (viewport.valid()) {
@@ -2515,8 +2492,7 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
              1);
     }
   }
-  const SDL_SystemTheme system_theme =
-      window_initialised ? SDL_GetSystemTheme() : SDL_SYSTEM_THEME_UNKNOWN;
+  const SDL_SystemTheme system_theme = SDL_GetSystemTheme();
   const bool system_dark_theme = system_theme == SDL_SYSTEM_THEME_DARK;
   const char* app_storage_file =
       std::getenv("BLOX7_APP_STORAGE_FILE_INTERNAL");
@@ -2557,11 +2533,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
               << (dark_theme ? "dark" : "light") << '\n'
               << std::flush;
   }
-  const bool has_window = window_initialised;
-  if (!has_window) {
-    std::cout << "  [window] GUI-bound startup steps disabled (no SDL window)\n"
-              << std::flush;
-  }
 
   PrintStage(3, "Building Bionic symbol table from stubs");
 
@@ -2575,24 +2546,22 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
   linker::RegisterSymbol("dl_iterate_phdr", bionic_dl_iterate_phdr);
 
   blox7::graphics::BionicEglBridge bionic_egl_bridge;
-  if (has_window) {
-    if (!bionic_egl_bridge.Load()) {
-      std::cerr << "  [graphics] exact Bionic EGL adapter unavailable: "
-                << bionic_egl_bridge.error() << '\n';
-      if (IsEnabled("BLOX7_REQUIRE_REAL_GRAPHICS")) {
-        std::cerr << "[FATAL] Windowed mode requires Blox7's exact "
-                     "Bionic EGL adapter.\n";
-        return EXIT_FAILURE;
-      }
-    } else {
-      for (const auto& [name, address] : bionic_egl_bridge.exports()) {
-        linker::RegisterSyntheticSymbol("libEGL.so", name, address);
-        linker::RegisterSymbol(name, address);
-      }
-      std::cout << "  [graphics] Bionic libEGL adapter loaded from "
-                << bionic_egl_bridge.library_path() << " ("
-                << bionic_egl_bridge.exports().size() << " exports)\n";
+  if (!bionic_egl_bridge.Load()) {
+    std::cerr << "  [graphics] exact Bionic EGL adapter unavailable: "
+              << bionic_egl_bridge.error() << '\n';
+    if (IsEnabled("BLOX7_REQUIRE_REAL_GRAPHICS")) {
+      std::cerr << "[FATAL] Windowed mode requires Blox7's exact "
+                   "Bionic EGL adapter.\n";
+      return EXIT_FAILURE;
     }
+  } else {
+    for (const auto& [name, address] : bionic_egl_bridge.exports()) {
+      linker::RegisterSyntheticSymbol("libEGL.so", name, address);
+      linker::RegisterSymbol(name, address);
+    }
+    std::cout << "  [graphics] Bionic libEGL adapter loaded from "
+              << bionic_egl_bridge.library_path() << " ("
+              << bionic_egl_bridge.exports().size() << " exports)\n";
   }
 
   std::vector<const char*> stub_names = {
@@ -2649,10 +2618,7 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
                 << ": " << ::dlerror() << '\n';
     }
   }
-  void* real_gles_handle = nullptr;
-  if (has_window) {
-    real_gles_handle = OpenRealGlesLibrary();
-  }
+  void* real_gles_handle = OpenRealGlesLibrary();
 
   static const char* kSymbolsToRegister[] = {
       "AAsset_close",
@@ -3108,8 +3074,7 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
   int gl_unresolved = 0;
   for (const char* sym : kSymbolsToRegister) {
     ++total_symbols;
-    auto result = ResolveSymbolForBionic(sym, has_window, real_gles_handle,
-                                         stub_handles);
+    auto result = ResolveSymbolForBionic(sym, real_gles_handle, stub_handles);
     void* addr = result.address;
     const bool is_gl_symbol = IsGlSymbol(sym);
     if (addr == nullptr && is_gl_symbol) {
@@ -3197,7 +3162,7 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
             << ", real_gles=" << gl_from_real_gles
             << ", stub=" << gl_from_stub << ", host=" << gl_from_host
             << ", unresolved=" << gl_unresolved << '\n';
-  if (IsEnabled("BLOX7_REQUIRE_REAL_GRAPHICS") && has_window) {
+  if (IsEnabled("BLOX7_REQUIRE_REAL_GRAPHICS")) {
     if (gl_from_stub > 0 || gl_unresolved > 0 || (gl_from_window == 0 &&
                                                   gl_from_real_gles == 0 &&
                                                   gl_from_host == 0)) {
@@ -3239,8 +3204,7 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
               const char* name = strtab + syms[si].st_name;
               if (!name || name[0] == '\0') continue;
               if (linker::GetBionicSymbols().count(name)) continue;
-              auto result = ResolveSymbolForBionic(name, has_window,
-                                                  real_gles_handle,
+              auto result = ResolveSymbolForBionic(name, real_gles_handle,
                                                   stub_handles);
               if (result.address != nullptr) {
                 linker::RegisterSymbol(name, result.address);
@@ -3387,15 +3351,12 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
   blox7::window::ScopedPresentObserver game_present_observer;
   NativeUpdateSurfaceAppFn lua_app_surface_update = nullptr;
   if (!IsDisabled("BLOX7_START_ENGINE")) {
-    PrintStage(6, is_headless ? "Invoking headless Roblox startup entry points"
-                              : "Invoking Roblox startup entry points");
+    PrintStage(6, "Invoking Roblox startup entry points");
 
     const blox7::runtime::RobloxSymbolLookup capability_lookup(
         &ResolveRobloxCapabilitySymbol, &roblox_handle);
     const blox7::runtime::RobloxCapabilityResolution capability_resolution =
-        blox7::runtime::ResolveRobloxCapabilities(
-            capability_lookup,
-            blox7::runtime::RobloxCapabilityRequirements{has_window});
+        blox7::runtime::ResolveRobloxCapabilities(capability_lookup);
     if (!capability_resolution.ok()) {
       std::cerr << "\n[FATAL] Roblox startup capability resolution failed: "
                 << blox7::runtime::RobloxCapabilityResolutionStatusName(
@@ -3412,26 +3373,24 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         *capability_resolution.capabilities();
     const blox7::runtime::RobloxStartupSymbols& startup_symbols =
         roblox_capabilities.startup;
-    if (has_window) {
-      const blox7::runtime::RobloxGameSessionResolution game_resolution =
-          blox7::runtime::ResolveRobloxGameSessionSymbols(capability_lookup);
-      if (!game_resolution.ok()) {
-        std::cerr << "\n[FATAL] GAME lifecycle symbol resolution failed: "
-                  << blox7::runtime::RobloxGameSessionResolutionStatusName(
-                         game_resolution.status())
-                  << '\n';
-        for (const std::string& symbol_name :
-             game_resolution.missing_required_symbols()) {
-          std::cerr << "  - " << symbol_name << '\n';
-        }
-        return EXIT_FAILURE;
+    const blox7::runtime::RobloxGameSessionResolution game_resolution =
+        blox7::runtime::ResolveRobloxGameSessionSymbols(capability_lookup);
+    if (!game_resolution.ok()) {
+      std::cerr << "\n[FATAL] GAME lifecycle symbol resolution failed: "
+                << blox7::runtime::RobloxGameSessionResolutionStatusName(
+                       game_resolution.status())
+                << '\n';
+      for (const std::string& symbol_name :
+           game_resolution.missing_required_symbols()) {
+        std::cerr << "  - " << symbol_name << '\n';
       }
-      experience_game_symbols =
-          std::make_unique<blox7::runtime::RobloxGameSessionSymbols>(
-              *game_resolution.symbols());
-      std::cout << "  [experience] dynamic GAME symbols ready\n"
-                << std::flush;
+      return EXIT_FAILURE;
     }
+    experience_game_symbols =
+        std::make_unique<blox7::runtime::RobloxGameSessionSymbols>(
+            *game_resolution.symbols());
+    std::cout << "  [experience] dynamic GAME symbols ready\n"
+              << std::flush;
 
     NativeGameGlobalInitFn native_global_init =
         startup_symbols.game_global_init;
@@ -3702,10 +3661,10 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         native_app_bridge_app_start != nullptr;
     const bool run_init_with_params = true;
     const bool run_native_fragment_start =
-        has_window && IsEnabled("BLOX7_NATIVE_FRAGMENT_START") &&
+        IsEnabled("BLOX7_NATIVE_FRAGMENT_START") &&
         native_on_fragment_start != nullptr;
     const bool run_display_refresh_rate =
-        has_window && IsEnabled("BLOX7_PASS_CURRENT_DISPLAY_REFRESH_RATE") &&
+        IsEnabled("BLOX7_PASS_CURRENT_DISPLAY_REFRESH_RATE") &&
         (native_pass_current_display_refresh_rate != nullptr ||
          native_pass_supported_refresh_rates != nullptr);
     const bool run_start_app_with_params = true;
@@ -4042,7 +4001,7 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
       if (env == nullptr) return;
       jobject surface = BuildMockSurface(env);
       jobject platform_params =
-          surface != nullptr ? BuildPlatformParams(env, surface, false) : nullptr;
+          surface != nullptr ? BuildPlatformParams(env, surface) : nullptr;
       if (platform_params != nullptr) {
         lua_app_surface_update(env, g_native_gl_class_for_main_thread, surface,
                                platform_params);
@@ -4193,11 +4152,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         << "[FATAL] Compatibility run returned, but Build ID "
         << build_profile.elf_build_id
         << " has not passed the readiness gates; refusing a success exit.\n";
-    return EXIT_FAILURE;
-  }
-  if (is_headless) {
-    std::cerr << "[FATAL] Headless LuaApp readiness evidence is not wired into "
-                 "the supported runtime yet.\n";
     return EXIT_FAILURE;
   }
   if (!real_frame_presented) {

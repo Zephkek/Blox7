@@ -120,10 +120,9 @@ UnsafeLatestRunResult RunUnsafeLatestCandidate(
   environment_pointers.push_back(nullptr);
 
   std::string binary = options.runtime_binary.string();
-  char windowed[] = "--windowed";
   char allow_unverified[] = "--allow-unverified-build";
   char* arguments[] = {
-      binary.data(), windowed,
+      binary.data(),
       options.host_abi_profile.empty() ? nullptr : allow_unverified, nullptr};
   pid_t child = -1;
   const int spawn_status =

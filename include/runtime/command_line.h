@@ -12,14 +12,8 @@ enum class CommandMode {
   kHelp,
 };
 
-enum class WindowMode {
-  kUnspecified,
-  kWindowed,
-};
-
 struct CommandLineOptions {
   CommandMode mode = CommandMode::kRun;
-  WindowMode window_mode = WindowMode::kUnspecified;
   std::string program_name = "blox7";
   std::string raw_launch_argument;
   std::string launch_request_json;
@@ -37,8 +31,6 @@ struct CommandLineParseResult {
 CommandLineParseResult ParseCommandLine(int argc, const char* const argv[]);
 void ScrubCommandLineLaunchArguments(CommandLineOptions* options, int argc,
                                      char* argv[]);
-bool ApplyCommandLineEnvironment(const CommandLineOptions& options,
-                                 std::string* error);
 std::string CommandLineUsage(const std::string& program_name);
 
 }  // namespace runtime

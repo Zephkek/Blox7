@@ -48,11 +48,6 @@ std::string EncodeProxyCredential(std::string_view value) {
   return encoded;
 }
 
-bool LegacyEnabled(const Environment& environment, std::string_view name) {
-  const std::optional<std::string> value = environment.Get(name);
-  return value.has_value() && !value->empty() && *value != "0";
-}
-
 bool ReadBoolean(const Environment& environment, std::string_view name,
                  bool default_value, bool* valid) {
   const std::optional<std::string> value = environment.Get(name);
@@ -203,7 +198,6 @@ std::string BuildNetworkProxyUrl(const NetworkProxyConfig& proxy,
 
 RuntimeConfig RuntimeConfig::FromEnvironment(const Environment& environment) {
   RuntimeConfig config;
-  config.headless_ = LegacyEnabled(environment, "BLOX7_HEADLESS");
   config.roblox_library_path_ = environment.GetOr(
       "ROBLOX_LIB_PATH", config.roblox_library_path_.string());
   config.graphics_backend_name_ = environment.GetOr(
