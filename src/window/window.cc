@@ -88,7 +88,6 @@ struct WindowState {
   bool quit_requested = false;
   bool visible = false;
   bool direct_vulkan = false;
-  bool input_test_sequence_queued = false;
   bool fullscreen_readiness_requested = false;
   bool fullscreen_readiness_return_requested = false;
   bool restored_fullscreen_sync_pending = false;
@@ -275,7 +274,6 @@ bool IsDisabledEnv(const char* name) {
 
 bool WindowStatePersistenceSuppressed() {
   return IsEnabledEnv("BLOX7_FULLSCREEN_READINESS") ||
-         IsEnabledEnv("BLOX7_INPUT_READINESS") ||
          IsEnabledEnv("BLOX7_AUTO_EXIT_AFTER_PRESENT_MS");
 }
 
@@ -898,7 +896,6 @@ bool Init(int width, int height, const char* title) {
   }
   g_state.width = width;
   g_state.height = height;
-  g_state.input_test_sequence_queued = false;
   g_state.fullscreen_readiness_requested = false;
   g_state.fullscreen_readiness_return_requested = false;
   g_state.fullscreen_readiness_present_baseline = 0;
@@ -1704,75 +1701,6 @@ bool ShouldIgnoreCloseRequest() {
          std::strcmp(keepalive_ms, "0") != 0;
 }
 
-void MaybeQueueInputReadinessSequence() {
-  static const bool wanted =
-      StringEquals(GetEnvNonEmpty("BLOX7_INPUT_TEST_CLICK"), "1");
-  if (g_state.input_test_sequence_queued || !wanted ||
-      !HasPresentedFrame() || !g_platform_event_observer.HasObserver() ||
-      g_state.sdl_window == nullptr) {
-    return;
-  }
-
-  int logical_width = 0;
-  int logical_height = 0;
-  if (!SDL_GetWindowSize(g_state.sdl_window, &logical_width, &logical_height) ||
-      logical_width <= 0 || logical_height <= 0) {
-    return;
-  }
-  const float x = static_cast<float>(logical_width) * 0.5f;
-  const float y = static_cast<float>(logical_height) * 0.5f;
-  const SDL_WindowID window_id = SDL_GetWindowID(g_state.sdl_window);
-
-  SDL_Event focus{};
-  focus.type = SDL_EVENT_WINDOW_FOCUS_GAINED;
-  focus.window.windowID = window_id;
-  const bool needs_focus =
-      (SDL_GetWindowFlags(g_state.sdl_window) & SDL_WINDOW_INPUT_FOCUS) == 0;
-
-  SDL_Event motion{};
-  motion.type = SDL_EVENT_MOUSE_MOTION;
-  motion.motion.windowID = window_id;
-  motion.motion.x = x;
-  motion.motion.y = y;
-
-  SDL_Event down{};
-  down.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
-  down.button.windowID = window_id;
-  down.button.button = SDL_BUTTON_LEFT;
-  down.button.down = true;
-  down.button.clicks = 1;
-  down.button.x = x;
-  down.button.y = y;
-
-  SDL_Event up = down;
-  up.type = SDL_EVENT_MOUSE_BUTTON_UP;
-  up.button.down = false;
-
-  SDL_Event touch_down{};
-  touch_down.type = SDL_EVENT_FINGER_DOWN;
-  touch_down.tfinger.windowID = window_id;
-  touch_down.tfinger.touchID = 1;
-  touch_down.tfinger.fingerID = 1;
-  touch_down.tfinger.x = 0.5f;
-  touch_down.tfinger.y = 0.5f;
-  touch_down.tfinger.pressure = 1.0f;
-
-  SDL_Event touch_up = touch_down;
-  touch_up.type = SDL_EVENT_FINGER_UP;
-  touch_up.tfinger.pressure = 0.0f;
-
-  g_state.input_test_sequence_queued = true;
-  if ((needs_focus && !SDL_PushEvent(&focus)) || !SDL_PushEvent(&motion) ||
-      !SDL_PushEvent(&down) || !SDL_PushEvent(&up) ||
-      !SDL_PushEvent(&touch_down) || !SDL_PushEvent(&touch_up)) {
-    fprintf(stderr,
-            "  [input] failed to queue SDL readiness pointer sequence: %s\n",
-            SDL_GetError());
-    return;
-  }
-  fprintf(stderr, "  [input] SDL readiness pointer sequence queued\n");
-}
-
 bool FullscreenShortcutEnabled() {
   const char* value = GetEnvNonEmpty("BLOX7_F11_FULLSCREEN");
   return value == nullptr || !StringEquals(value, "0");
@@ -2036,7 +1964,6 @@ bool PumpEvents() {
   MaybeApplyRobloxFullscreenMenuRequest();
   MaybeApplyAndroidFullscreenRequest();
   MaybeRequestFullscreenReadiness();
-  MaybeQueueInputReadinessSequence();
   if (!g_pre_text_input_pump_gate.Invoke()) {
     fprintf(stderr, "  [input] main-thread text command drain failed\n");
   }
@@ -2355,7 +2282,6 @@ void Shutdown() {
   g_state.native_window = nullptr;
   g_state.direct_vulkan = false;
   g_state.display_refresh = {};
-  g_state.input_test_sequence_queued = false;
   g_state.fullscreen_readiness_requested = false;
   g_state.fullscreen_readiness_return_requested = false;
   g_state.restored_fullscreen_sync_pending = false;
