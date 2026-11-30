@@ -379,14 +379,10 @@ RuntimePaths RuntimePaths::FromEnvironment(
       environment.HasNonEmpty("BLOX7_STATE_ROOT")
           ? std::filesystem::path(environment.GetOr("BLOX7_STATE_ROOT", ""))
           : MoveOldFolder(xdg_state_home, &state_moved);
-  paths.auth_root_ =
-      environment.HasNonEmpty("BLOX7_AUTH_ROOT")
-          ? std::filesystem::path(environment.GetOr("BLOX7_AUTH_ROOT", ""))
-          : paths.data_root_ / "auth";
+  paths.auth_root_ = paths.data_root_ / "auth";
   if (data_moved) FixMovedData(paths.data_root_);
   if (state_moved) RenameOldFiles(paths.state_root_ / "support");
   paths.payloads_root_ = paths.data_root_ / "payloads";
-  paths.downloads_root_ = paths.cache_root_ / "downloads";
   paths.logs_root_ = paths.state_root_ / "logs";
   paths.android_runtime_root_ = paths.data_root_ / "android";
   paths.android_data_root_ = paths.android_runtime_root_ / "data";

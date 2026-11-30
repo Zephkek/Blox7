@@ -44,11 +44,6 @@ class RuntimePaths {
   const std::filesystem::path& config_root() const { return config_root_; }
   const std::filesystem::path& data_root() const { return data_root_; }
   const std::filesystem::path& state_root() const { return state_root_; }
-  const std::filesystem::path& auth_root() const { return auth_root_; }
-  const std::filesystem::path& payloads_root() const { return payloads_root_; }
-  const std::filesystem::path& downloads_root() const {
-    return downloads_root_;
-  }
   const std::filesystem::path& logs_root() const { return logs_root_; }
   const std::filesystem::path& android_runtime_root() const {
     return android_runtime_root_;
@@ -67,7 +62,6 @@ class RuntimePaths {
     return active_payload_manifest_;
   }
   const std::filesystem::path& cookie_file() const { return cookie_file_; }
-  bool use_real_sober_paths() const { return use_real_sober_paths_; }
 
   std::filesystem::path DefaultAssetPath() const;
   ActivePayloadPaths ResolveActivePayload() const;
@@ -90,7 +84,6 @@ class RuntimePaths {
   std::filesystem::path state_root_;
   std::filesystem::path auth_root_;
   std::filesystem::path payloads_root_;
-  std::filesystem::path downloads_root_;
   std::filesystem::path logs_root_;
   std::filesystem::path android_runtime_root_;
   std::filesystem::path android_data_root_;
