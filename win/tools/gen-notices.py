@@ -101,8 +101,6 @@ PARTS = [
      [f'{TP}/libjnivm/LICENSE']),
     ('Vulkan-Headers', 'https://github.com/KhronosGroup/Vulkan-Headers', 'Vulkan definitions.',
      [f'{LIC}/vulkan-headers.txt']),
-    ('ANGLE headers', 'https://chromium.googlesource.com/angle/angle', 'EGL and OpenGL ES definitions.',
-     [f'{TP}/angle_headers/LICENSE']),
     ('JNI headers (OpenJDK 17u)', 'https://github.com/openjdk/jdk17u', 'jni.h and jni_md.h, under the GPL 2.0 with '
      'the Classpath exception.', [f'{TP}/jni/LICENSE', f'{TP}/jni/ASSEMBLY_EXCEPTION']),
     ('AssetStudio Texture2DDecoderNative', 'https://github.com/Perfare/AssetStudio', 'ETC1 texture decoding in '

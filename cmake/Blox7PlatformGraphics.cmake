@@ -50,19 +50,6 @@ configure_file(
   @ONLY
 )
 
-set(BLOX7_ANGLE_HEADERS_INCLUDE_DIR
-  "${BLOX7_PLATFORM_GRAPHICS_ROOT}/third_party/angle_headers/include"
-)
-if(NOT EXISTS
-    "${BLOX7_ANGLE_HEADERS_INCLUDE_DIR}/EGL/eglext_angle.h")
-  message(FATAL_ERROR "pinned ANGLE EGL extension header is unavailable")
-endif()
-add_library(blox7_angle_headers INTERFACE)
-target_include_directories(blox7_angle_headers SYSTEM INTERFACE
-  "${BLOX7_ANGLE_HEADERS_INCLUDE_DIR}"
-)
-add_library(Blox7::AngleHeaders ALIAS blox7_angle_headers)
-
 add_library(blox7_platform_sdl STATIC
   ${BLOX7_PLATFORM_GRAPHICS_ROOT}/src/platform/sdl_application_metadata.cc
   ${BLOX7_PLATFORM_GRAPHICS_ROOT}/src/platform/sdl_display_refresh_capabilities.cc
@@ -93,7 +80,6 @@ target_include_directories(blox7_graphics_foundation
   PRIVATE ${BLOX7_EGL_INCLUDE_DIR}
 )
 target_link_libraries(blox7_graphics_foundation PRIVATE
-  Blox7::AngleHeaders
   ${CMAKE_DL_LIBS}
 )
 target_compile_features(blox7_graphics_foundation PUBLIC cxx_std_17)
