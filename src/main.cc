@@ -229,9 +229,8 @@ int main(int argc, char* argv[]) {
     return EXIT_SUCCESS;
   }
   std::string command_line_error;
-  if (!blox7::runtime::ApplySupportedLaunchPolicy(
-          command_line.options.mode == blox7::runtime::CommandMode::kRun,
-          &command_line_error)) {
+  if (!blox7::runtime::ApplySupportedLaunchPolicy(true,
+                                                  &command_line_error)) {
     std::cerr << "[FATAL] " << command_line_error << '\n';
     return EXIT_FAILURE;
   }
@@ -289,7 +288,7 @@ int main(int argc, char* argv[]) {
                  "canary\n";
     return EXIT_FAILURE;
   }
-  if (command_line.options.mode == blox7::runtime::CommandMode::kRun) {
+  {
     instance_lock.emplace(
         blox7::runtime::SingleInstanceLock::AcquireForLaunch(environment,
                                                                 paths));
@@ -327,21 +326,19 @@ int main(int argc, char* argv[]) {
               << runtime_config.error << '\n';
     return EXIT_FAILURE;
   }
-  if (command_line.options.mode == blox7::runtime::CommandMode::kRun &&
-      !blox7::runtime::ApplyGraphicsLaunchPolicy(runtime_config.config,
-                                                     &command_line_error)) {
+  if (!blox7::runtime::ApplyGraphicsLaunchPolicy(runtime_config.config,
+                                                 &command_line_error)) {
     std::cerr << "[FATAL] " << command_line_error << '\n';
     return EXIT_FAILURE;
   }
   blox7::runtime::MemoryLimitWatchdog memory_limit_watchdog;
   const bool use_memory_limit =
-      command_line.options.mode == blox7::runtime::CommandMode::kRun &&
       runtime_config.config.performance().memory_limit_enabled();
   const std::uint64_t memory_limit_bytes =
       use_memory_limit
           ? runtime_config.config.performance().memory_limit_bytes()
           : 0;
-  if (command_line.options.mode == blox7::runtime::CommandMode::kRun) {
+  {
     session_log = blox7::runtime::SessionLog::Start(
         environment, paths, process_started_at);
     if (session_log) {
@@ -400,8 +397,7 @@ int main(int argc, char* argv[]) {
     std::cout << "  [runtime] removed settings Blox7 no longer has from "
               << paths.config_file() << '\n';
   }
-  if (command_line.options.mode == blox7::runtime::CommandMode::kRun &&
-      runtime_config.config.graphics_backend() ==
+  if (runtime_config.config.graphics_backend() ==
           blox7::runtime::GraphicsBackend::kVulkan &&
       !blox7::graphics::RobloxFindsVulkanDevice()) {
     std::cout << "  [runtime] Roblox finds no Vulkan device to draw with "
@@ -422,15 +418,13 @@ int main(int argc, char* argv[]) {
       return EXIT_FAILURE;
     }
   }
-  if (command_line.options.mode == blox7::runtime::CommandMode::kRun) {
-    std::cout << "  [runtime] graphics backend="
-              << runtime_config.config.graphics_backend_name()
-              << (runtime_config.config.graphics_backend() ==
-                          blox7::runtime::GraphicsBackend::kSystem
-                      ? " (EGL/OpenGL ES)"
-                      : "")
-              << '\n';
-  }
+  std::cout << "  [runtime] graphics backend="
+            << runtime_config.config.graphics_backend_name()
+            << (runtime_config.config.graphics_backend() ==
+                        blox7::runtime::GraphicsBackend::kSystem
+                    ? " (EGL/OpenGL ES)"
+                    : "")
+            << '\n';
 
   if (use_memory_limit) {
     if (!memory_limit_watchdog.Start(memory_limit_bytes, &command_line_error)) {
@@ -460,8 +454,7 @@ int main(int argc, char* argv[]) {
               << adjacent_assets << '\n';
   }
   blox7::runtime::BackgroundPayloadUpdate background_update;
-  if (command_line.options.mode == blox7::runtime::CommandMode::kRun &&
-      uses_managed_payload) {
+  if (uses_managed_payload) {
     if (setenv("BLOX7_GRAPHICS_BACKEND",
                runtime_config.config.graphics_backend_name().c_str(), 1) != 0) {
       std::cerr << "[FATAL] Cannot configure the Roblox update graphics backend\n";
@@ -484,7 +477,7 @@ int main(int argc, char* argv[]) {
     std::cerr << "[FATAL] " << command_line_error << '\n';
     return EXIT_FAILURE;
   }
-  if (command_line.options.mode == blox7::runtime::CommandMode::kRun) {
+  {
     const blox7::Status window_state_status =
         blox7::window::ConfigureWindowStatePersistence(paths.state_root() /
                                                           "window-state.json");
@@ -495,7 +488,7 @@ int main(int argc, char* argv[]) {
     }
   }
   std::filesystem::path app_storage_file;
-  if (command_line.options.mode == blox7::runtime::CommandMode::kRun) {
+  {
     const blox7::runtime::InputCapabilityConfig& input =
         runtime_config.config.input_capabilities();
     const std::string platform_profile =
@@ -615,13 +608,12 @@ int main(int argc, char* argv[]) {
     else setenv("BLOX7_USER_AGENT",
                 blox7::runtime::FillRobloxVersion(user_agent, version).c_str(), 1);
   }
-  if (command_line.options.mode == blox7::runtime::CommandMode::kRun &&
-      !environment.HasNonEmpty("BLOX7_NATIVE_SET_DEFAULT_POLICY_FILE") &&
+  if (!environment.HasNonEmpty("BLOX7_NATIVE_SET_DEFAULT_POLICY_FILE") &&
       setenv("BLOX7_NATIVE_SET_DEFAULT_POLICY_FILE", "1", 1) != 0) {
     std::cerr << "[FATAL] Cannot enable Roblox default app-policy file\n";
     return EXIT_FAILURE;
   }
-  if (command_line.options.mode == blox7::runtime::CommandMode::kRun) {
+  {
     std::cout << "  [runtime] device profile="
               << runtime_config.config.device_profile().name << " class="
               << blox7::runtime::DeviceClassName(
@@ -639,7 +631,7 @@ int main(int argc, char* argv[]) {
       std::cout << "  [runtime] user agent=" << user_agent << '\n';
     }
   }
-  if (command_line.options.mode == blox7::runtime::CommandMode::kRun) {
+  {
     const std::filesystem::path fflags_path =
         paths.config_root() / "fflags.json";
     const auto fflags = blox7::services::LoadAndMergeFflagsFile(
@@ -748,7 +740,7 @@ int main(int argc, char* argv[]) {
 
   blox7::runtime::RobloxFullscreenRuntimeBridge fullscreen_bridge;
   blox7::audio::RobloxOutputDeviceBridge output_device_bridge;
-  if (command_line.options.mode == blox7::runtime::CommandMode::kRun) {
+  {
     const std::string compatibility_manifest =
         environment.GetOr("BLOX7_COMPATIBILITY_MANIFEST",
                           BLOX7_DEFAULT_COMPATIBILITY_MANIFEST);
@@ -778,7 +770,7 @@ int main(int argc, char* argv[]) {
   }
 
   blox7::legacy::RuntimeDependencies dependencies;
-  if (command_line.options.mode == blox7::runtime::CommandMode::kRun) {
+  {
     auto http_client = std::make_shared<blox7::services::CurlHttpClient>();
     blox7::services::BrowserTrackerService browser_tracker(*http_client);
     std::filesystem::path tracker_cookie_file =
@@ -923,8 +915,7 @@ int main(int argc, char* argv[]) {
     dependencies.set_browser_tracker_cookie(
         browser_tracker_result.tracker_cookie);
   }
-  if (command_line.options.mode == blox7::runtime::CommandMode::kRun &&
-      !isolated_canary) {
+  if (!isolated_canary) {
     blox7::Status broker_status =
         blox7::runtime::ExternalLaunchBroker::StartOwnerAfterLockAcquired(
             broker_options, &external_launch_broker.broker(),
@@ -941,19 +932,15 @@ int main(int argc, char* argv[]) {
       return EXIT_FAILURE;
     }
   }
-  if (command_line.options.mode == blox7::runtime::CommandMode::kRun) {
-    blox7::runtime::LogProcessDiagnostics(
-        blox7::runtime::ProcessDiagnosticStage::kNativeRuntime);
-  }
+  blox7::runtime::LogProcessDiagnostics(
+      blox7::runtime::ProcessDiagnosticStage::kNativeRuntime);
   int runtime_status =
       blox7::legacy::Run(command_line.options, std::move(dependencies));
   background_update.Stop();
-  if (command_line.options.mode == blox7::runtime::CommandMode::kRun) {
-    blox7::runtime::LogProcessDiagnostics(
-        blox7::runtime::ProcessDiagnosticStage::kShutdown);
-    std::cerr << "[diagnostic] native runtime exit_status=" << runtime_status
-              << '\n';
-  }
+  blox7::runtime::LogProcessDiagnostics(
+      blox7::runtime::ProcessDiagnosticStage::kShutdown);
+  std::cerr << "[diagnostic] native runtime exit_status=" << runtime_status
+            << '\n';
   const blox7::Status launch_broker_shutdown_status =
       external_launch_broker.Shutdown();
   if (!launch_broker_shutdown_status.ok()) {
@@ -964,8 +951,7 @@ int main(int argc, char* argv[]) {
   output_device_bridge.Shutdown();
   fullscreen_bridge.Shutdown();
   memory_limit_watchdog.Stop();
-  if (runtime_status == EXIT_SUCCESS &&
-      command_line.options.mode == blox7::runtime::CommandMode::kRun) {
+  if (runtime_status == EXIT_SUCCESS) {
     std::cout.flush();
     std::cerr.flush();
     std::_Exit(EXIT_SUCCESS);
