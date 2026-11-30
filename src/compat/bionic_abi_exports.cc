@@ -32,11 +32,7 @@ const char* EnvironmentOr(const char* name, const char* fallback) {
 }
 
 const char* GuestAbiPropertyValue() {
-#if defined(__aarch64__)
-  return "arm64-v8a";
-#else
   return "x86_64";
-#endif
 }
 
 }  // namespace
@@ -53,12 +49,10 @@ __attribute__((noreturn)) void blox7_abort() {
   uintptr_t rbx = 0;
   uintptr_t rdi = 0;
   uintptr_t r15 = 0;
-#if defined(__x86_64__)
   asm volatile("mov %%rax,%0" : "=r"(rax));
   asm volatile("mov %%rbx,%0" : "=r"(rbx));
   asm volatile("mov %%rdi,%0" : "=r"(rdi));
   asm volatile("mov %%r15,%0" : "=r"(r15));
-#endif
   uintptr_t base = static_cast<uintptr_t>(g_blox7_abort_libroblox_base);
   uintptr_t caller_offset = (base != 0 && caller >= base) ? caller - base : 0;
   std::fprintf(stderr,

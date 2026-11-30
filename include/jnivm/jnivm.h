@@ -44,15 +44,9 @@ struct PlatformIdentity {
   std::string manufacturer = "Blox7";
   std::string model = "Blox7 Headless";
   std::string brand = "Blox7";
-#if defined(__aarch64__)
-  std::string device_code = "linux-arm64";
-  std::string device_sku = "blox7-arm64";
-  std::string soc_model = "aarch64";
-#else
   std::string device_code = "linux-x86_64";
   std::string device_sku = "blox7-x86_64";
   std::string soc_model = "x86_64";
-#endif
 };
 
 struct RobloxCredentialView {
