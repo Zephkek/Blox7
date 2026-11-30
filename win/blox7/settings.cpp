@@ -237,8 +237,31 @@ bool write_ini(const std::wstring& path, const std::map<std::string, std::string
 }
 
 // hand-rolled json so untouched flags come back byte for byte
-std::vector<std::pair<std::string, std::string>> read_flags(const std::string& json) {
+std::string without_comments(const std::string& text) {
+  std::string out;
+  for (size_t i = 0; i < text.size(); ++i) {
+    if (text[i] == '"') {
+      const size_t start = i++;
+      while (i < text.size() && text[i] != '"') i += text[i] == '\\' ? 2 : 1;
+      out.append(text, start, i + 1 - start);
+    } else if (text.compare(i, 2, "//") == 0) {
+      i = text.find_first_of("\r\n", i);
+      if (i == std::string::npos) break;
+      out += '\n';
+    } else if (text.compare(i, 2, "/*") == 0) {
+      i = text.find("*/", i + 2);
+      if (i == std::string::npos) break;
+      ++i;
+    } else {
+      out += text[i];
+    }
+  }
+  return out;
+}
+
+std::vector<std::pair<std::string, std::string>> read_flags(const std::string& text) {
   std::vector<std::pair<std::string, std::string>> flags;
+  const std::string json = without_comments(text);
   size_t i = json.find('{');
   if (i == std::string::npos) return flags;
   ++i;
