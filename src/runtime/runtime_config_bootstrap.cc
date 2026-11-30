@@ -136,10 +136,6 @@ updates:
   # backend, and promote only on success. An existing current payload is
   # preserved when probation fails.
   automatic: true
-  # String (default: apk-pure): direct x86_64 APK provider selection. Both
-  # accepted values resolve the provider chain, which currently starts with
-  # APKPure. Supported values: auto, apk-pure.
-  source: apk-pure
   # Absolute path (optional): directory of Roblox's own APKs, offered alongside
   # APKPure; the newest version either one has is installed. A base APK with
   # its split_config.x86_64.apk (as Google Play installs them) or one APK that
@@ -150,9 +146,6 @@ updates:
   # after apk_directory and before APKPure. Verified like any download. An
   # empty string turns it off.
   # github_repository: SPDMTiahh/roblox-updates
-  # Reserved for desktop update integrations. `blox7_updater` itself never
-  # launches another process after changing the active payload.
-  launch_after_update: false
 )yaml";
 
 std::string ErrorMessage(std::string_view action, int error_number) {
@@ -229,6 +222,8 @@ constexpr OldSetting kOldSettings[] = {
     {"network", "use_system_proxy"},
     {"integrations", "discord_rpc"},
     {"window", "high_dpi"},
+    {"updates", "source"},
+    {"updates", "launch_after_update"},
 };
 
 std::string_view WithoutCarriageReturn(std::string_view line) {
@@ -244,6 +239,17 @@ std::string_view Indented(std::string_view line, std::size_t* indent) {
   const std::size_t first = line.find_first_not_of(' ');
   *indent = first == std::string_view::npos ? line.size() : first;
   return line.substr(*indent);
+}
+
+bool IsCommentedKey(std::string_view comment) {
+  const std::size_t start = comment.find_first_not_of("# ");
+  if (start == std::string_view::npos || comment[start] < 'a' ||
+      comment[start] > 'z') {
+    return false;
+  }
+  const std::size_t end =
+      comment.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_", start);
+  return end != std::string_view::npos && comment[end] == ':';
 }
 
 std::string WithoutOldSettings(std::string_view text) {
@@ -290,7 +296,8 @@ std::string WithoutOldSettings(std::string_view text) {
         std::size_t above_indent = 0;
         const std::string_view comment =
             Indented(WithoutCarriageReturn(lines[above - 1]), &above_indent);
-        if (above_indent != 2 || comment.empty() || comment.front() != '#') {
+        if (above_indent != 2 || comment.empty() || comment.front() != '#' ||
+            IsCommentedKey(comment)) {
           break;
         }
         drop[above - 1] = true;
