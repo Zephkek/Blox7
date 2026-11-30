@@ -771,47 +771,6 @@ PayloadStoreResult PayloadStore::InspectCurrent() const {
   return result;
 }
 
-PayloadStoreResult PayloadStore::Rollback() {
-  PayloadStoreResult result;
-  StoreLock lock(root_, &result.error);
-  if (!lock) return result;
-  const ManifestIdentity previous = ReadManifest(root_ / "previous_good.json");
-  if (!previous) {
-    result.error =
-        previous.error.empty() ? "no previous-good payload" : previous.error;
-    return result;
-  }
-  result.payload_id = previous.payload_id;
-  result.payload_directory = root_ / "payloads" / result.payload_id;
-  const PayloadIntegrityResult payload =
-      VerifyPreparedPayload(result.payload_directory);
-  if (!payload) {
-    result.error = payload.error;
-    return result;
-  }
-  std::string support_error;
-  if (!ExactSupported(compatibility_manifest_, payload.metadata,
-                      &support_error)) {
-    CandidateApprovalResult approval;
-    if (!ValidateCandidateApproval(root_, previous.contents, payload,
-                                   &approval, &result.error)) {
-      return result;
-    }
-  }
-  if (payload.payload_id != result.payload_id) {
-    result.error = "previous-good payload identity mismatch";
-    return result;
-  }
-  result.version_name = payload.metadata.version_name;
-  result.version_code = payload.metadata.version_code;
-  result.build_id = payload.metadata.build_id;
-  if (!WriteAtomic(root_, root_ / "current.json", previous.contents,
-                   &result.error)) {
-    return result;
-  }
-  return result;
-}
-
 PayloadGarbageResult PayloadStore::CollectGarbage(
     const std::vector<std::string>& keep) {
   PayloadGarbageResult result;

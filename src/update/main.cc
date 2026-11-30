@@ -11,15 +11,10 @@
 #include <string_view>
 #include <vector>
 
-#include "update/android_manifest.h"
-#include "update/apk_bundle.h"
-#include "update/apk_signature.h"
 #include "update/apkpure_provider.h"
-#include "update/compatibility_catalog.h"
 #include "update/host_abi_deriver.h"
 #include "update/payload_store.h"
 #include "update/update_coordinator.h"
-#include "update/zip_archive.h"
 
 extern "C" void* __w32_pe_open(const char* utf8_path);
 extern "C" void* __w32_pe_symbol(void* module, const char* name);
@@ -186,16 +181,10 @@ int ProgressDescriptor() {
 void Usage(std::ostream& output) {
   output << "Usage: blox7_updater COMMAND [OPTIONS]\n\n"
             "Commands:\n"
-            "  update [--startup-preflight] [--no-latest-check] "
-            "[--skip-canary] [--download-only]\n"
-            "  check-latest\n"
-            "  verify-current\n"
-            "  verify-apk APK\n"
-            "  prepare-apks OUTPUT APK [APK...]\n"
+            "  update [--startup-preflight] [--download-only]\n"
             "  derive-host-abi OUTPUT REF_LIB REF_PROFILE CANDIDATE_DIR "
             "[REF_COMPAT...]\n"
-            "  status\n"
-            "  rollback\n";
+            "  status\n";
 }
 
 }  // namespace
@@ -223,24 +212,6 @@ int main(int argc, char** argv) {
   const std::string_view command = argv[1];
   blox7::update::PayloadStore store(
       paths.data_root, paths.compatibility_manifest, paths.runtime_binary);
-  if (command == "check-latest") {
-    if (argc != 2) return 2;
-    const blox7::update::UpdateConfigResult configured =
-        blox7::update::LoadUpdateConfig(paths.config_file);
-    if (!configured) {
-      std::cerr << "[native-updater] " << configured.error << '\n';
-      return 1;
-    }
-    const blox7::update::ProviderVersion latest =
-        blox7::update::ConfiguredProviderChain(configured.config)
-            .CheckLatest();
-    if (!latest) {
-      std::cerr << "[native-updater] " << latest.error << '\n';
-      return 1;
-    }
-    std::cout << latest.version_name << ' ' << latest.version_code << '\n';
-    return 0;
-  }
   if (command == "status") {
     if (argc != 2) return 2;
     std::string error;
@@ -250,91 +221,6 @@ int main(int argc, char** argv) {
       return 1;
     }
     std::cout << status;
-    return 0;
-  }
-  if (command == "verify-current") {
-    if (argc != 2) return 2;
-    const auto current = store.VerifyCurrent();
-    if (!current) {
-      std::cerr << "[native-updater] " << current.error << '\n';
-      return 1;
-    }
-    std::cout << current.payload_id << '\n';
-    return 0;
-  }
-  if (command == "verify-apk") {
-    if (argc != 3) return 2;
-    const std::filesystem::path apk = argv[2];
-    const auto signature = blox7::update::VerifyApkSignature(apk);
-    if (!signature) {
-      std::cerr << "[native-updater] " << signature.error << '\n';
-      return 1;
-    }
-    const auto encoded_manifest = blox7::update::ReadZipEntry(
-        apk, "AndroidManifest.xml", 16U * 1024U * 1024U);
-    if (!encoded_manifest) {
-      std::cerr << "[native-updater] " << encoded_manifest.error << '\n';
-      return 1;
-    }
-    const auto identity =
-        blox7::update::ParseAndroidManifest(encoded_manifest.bytes);
-    if (!identity) {
-      std::cerr << "[native-updater] " << identity.error << '\n';
-      return 1;
-    }
-    std::cout << identity.package_name << ' ' << identity.version_name << ' '
-              << identity.version_code << ' '
-              << (identity.split_name.empty() ? "base" : identity.split_name)
-              << '\n';
-    for (const std::string& certificate : signature.certificate_sha256) {
-      std::cout << certificate << '\n';
-    }
-    return 0;
-  }
-  if (command == "prepare-apks") {
-    if (argc < 4) return 2;
-    std::vector<std::filesystem::path> archives;
-    for (int index = 3; index < argc; ++index)
-      archives.emplace_back(argv[index]);
-    const auto encoded_manifest = blox7::update::ReadZipEntry(
-        archives.front(), "AndroidManifest.xml", 16U * 1024U * 1024U);
-    if (!encoded_manifest) {
-      std::cerr << "[native-updater] " << encoded_manifest.error << '\n';
-      return 1;
-    }
-    const auto identity =
-        blox7::update::ParseAndroidManifest(encoded_manifest.bytes);
-    const auto catalog = blox7::update::LoadCompatibilityCatalog(
-        paths.compatibility_manifest);
-    if (!identity || !catalog) {
-      std::cerr << "[native-updater] "
-                << (!identity ? identity.error : catalog.error) << '\n';
-      return 1;
-    }
-    const auto profile = blox7::update::FindSupportedProfile(
-        catalog.profiles, identity.version_name, identity.version_code);
-    if (!profile.has_value()) {
-      std::cerr << "[native-updater] APK is not exact-supported\n";
-      return 1;
-    }
-    const auto prepared = blox7::update::PreparePayloadFromArchives(
-        archives, blox7::update::ExactPayloadIdentity(*profile),
-        paths.signing_trust_manifest, argv[2], "native-local-import");
-    if (!prepared) {
-      std::cerr << "[native-updater] " << prepared.error << '\n';
-      return 1;
-    }
-    std::cout << prepared.directory << '\n';
-    return 0;
-  }
-  if (command == "rollback") {
-    if (argc != 2) return 2;
-    const auto rolled_back = store.Rollback();
-    if (!rolled_back) {
-      std::cerr << "[native-updater] " << rolled_back.error << '\n';
-      return 1;
-    }
-    std::cout << rolled_back.payload_id << '\n';
     return 0;
   }
   if (command == "derive-host-abi") {
@@ -374,12 +260,8 @@ int main(int argc, char** argv) {
     const std::string_view option = argv[index];
     if (option == "--startup-preflight") {
       request.startup_preflight = true;
-    } else if (option == "--no-latest-check") {
-      request.check_latest = false;
     } else if (option == "--download-only") {
       request.download_only = true;
-    } else if (option == "--skip-canary") {
-      request.run_canary = false;
     } else if (option == "--force-run-latest") {
       request.force_run_latest = true;
     } else {
@@ -388,11 +270,9 @@ int main(int argc, char** argv) {
     }
   }
   if (request.force_run_latest &&
-      (request.startup_preflight || request.download_only ||
-       !request.check_latest || !request.run_canary)) {
+      (request.startup_preflight || request.download_only)) {
     std::cerr << "[native-updater] --force-run-latest cannot be combined with "
-                 "--startup-preflight, --download-only, --no-latest-check, or "
-                 "--skip-canary\n";
+                 "--startup-preflight or --download-only\n";
     return 2;
   }
   if (request.force_run_latest) {

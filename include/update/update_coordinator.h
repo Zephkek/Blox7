@@ -30,8 +30,6 @@ struct UpdatePaths {
 
 struct UpdateRequest {
   bool startup_preflight = false;
-  bool check_latest = true;
-  bool run_canary = true;
   bool download_only = false;
   bool force_run_latest = false;
   CanaryGraphicsBackend canary_graphics_backend =
@@ -69,8 +67,6 @@ std::vector<UpdateCandidatePlan> PlanUpdateCandidates(
 
 UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
                        const ApkProvider* source = nullptr);
-
-ProviderChain ConfiguredProviderChain(const UpdateConfig& config);
 
 }  // namespace blox7::update
 

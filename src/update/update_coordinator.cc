@@ -271,7 +271,7 @@ void RecordRejection(const UpdatePaths& paths, const Candidate& candidate,
   close(descriptor);
 }
 
-ProviderChain BuildProviderChain(const UpdateConfig& config, const std::filesystem::path& pinned = {}) {
+ProviderChain BuildProviderChain(const UpdateConfig& config, const std::filesystem::path& pinned) {
   ProviderChain chain;
   if (!config.apk_directory.empty())
     chain.Add(std::make_unique<LocalApkProvider>(config.apk_directory));
@@ -436,7 +436,7 @@ UpdateResult RunUnsafeLatest(
     const std::vector<SupportedPayloadProfile>& profiles,
     const PayloadStoreResult& installed, PayloadStore* store) {
   UpdateResult result;
-  if (request.startup_preflight || !request.check_latest) {
+  if (request.startup_preflight) {
     result.error =
         "unsafe latest launch requires an explicit latest-version check";
     return result;
@@ -542,18 +542,10 @@ UpdateResult RunUnsafeLatest(
 }
 
 bool RunCandidateCanaries(const UpdatePaths& paths, const Candidate& candidate,
-                          bool run_canary,
                           CanaryGraphicsBackend graphics_backend,
                           int progress_fd,
                           std::array<std::filesystem::path, 2>* logs,
                           std::string* error) {
-  if (!run_canary) {
-    if (!candidate.exact_supported) {
-      *error = "latest candidate cannot be activated without Tier C probation";
-      return false;
-    }
-    return true;
-  }
   const std::size_t runs = candidate.exact_supported ? 1 : 2;
   for (std::size_t index = 0; index < runs; ++index) {
     Progress(progress_fd, candidate.exact_supported
@@ -594,7 +586,7 @@ PayloadStoreResult PromoteCandidate(const UpdatePaths& paths,
                                     const Candidate& candidate,
                                     PayloadStore* store, std::string* error) {
   std::array<std::filesystem::path, 2> logs;
-  if (!RunCandidateCanaries(paths, candidate, request.run_canary,
+  if (!RunCandidateCanaries(paths, candidate,
                             request.canary_graphics_backend,
                             request.progress_fd, &logs, error)) {
     return {};
@@ -639,10 +631,6 @@ std::string CollectSupersededPayloads(PayloadStore* store,
 }
 
 }  // namespace
-
-ProviderChain ConfiguredProviderChain(const UpdateConfig& config) {
-  return BuildProviderChain(config);
-}
 
 std::optional<SupportedPayloadProfile> ResolveReferenceProfile(
     const std::filesystem::path& location,
@@ -807,7 +795,7 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
   const ApkProvider& provider = source != nullptr ? *source : providers;
   std::optional<ProviderVersion> latest_version;
   if (request.startup_preflight) state["metadata_status"] = "deferred";
-  if (request.check_latest && !request.startup_preflight) {
+  if (!request.startup_preflight) {
     Progress(request.progress_fd, "Checking Roblox...");
     const ProviderVersion latest = [&] {
       StageTimer timer("check-latest");
