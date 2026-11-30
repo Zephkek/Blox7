@@ -106,13 +106,6 @@ bool ApplyDeviceProfileOverride(const Environment& environment,
   return true;
 }
 
-bool DesktopPlayabilityEnabled(const Environment& environment) {
-  const std::optional<std::string> value =
-      environment.Get("BLOX7_DESKTOP_PLAYABILITY");
-  return !value.has_value() ||
-         (*value != "0" && *value != "off" && *value != "false");
-}
-
 int ReadPositiveInt(const Environment& environment, std::string_view name,
                     int default_value) {
   const std::optional<std::string> value = environment.Get(name);
@@ -245,30 +238,22 @@ RuntimeConfig RuntimeConfig::FromEnvironment(const Environment& environment) {
       environment.Get("BLOX7_DEVICE_PROFILE");
   const bool has_explicit_device =
       configured_device.has_value() && !configured_device->empty();
-  const bool has_legacy_playability =
-      environment.Get("BLOX7_DESKTOP_PLAYABILITY").has_value();
   std::string_view selected_device = kDefaultDeviceProfileName;
   if (has_explicit_device) {
     selected_device = *configured_device;
-  } else if (has_legacy_playability) {
-    selected_device = DesktopPlayabilityEnabled(environment)
-                          ? std::string_view("pc-windows-11")
-                          : std::string_view("mobile-pixel-7");
   }
   const DeviceProfile* profile = FindDeviceProfile(selected_device);
   config.device_profile_valid_ = profile != nullptr;
   if (profile != nullptr) {
     config.device_profile_ = *profile;
   }
-  if (!has_legacy_playability || has_explicit_device) {
-    config.input_capabilities_.touch_enabled =
-        config.device_profile_.touch_enabled &&
-        (!config.device_profile_.touch_follows_host || HostHasTouchScreen());
-    config.input_capabilities_.mouse_enabled =
-        config.device_profile_.mouse_enabled;
-    config.input_capabilities_.keyboard_enabled =
-        config.device_profile_.keyboard_enabled;
-  }
+  config.input_capabilities_.touch_enabled =
+      config.device_profile_.touch_enabled &&
+      (!config.device_profile_.touch_follows_host || HostHasTouchScreen());
+  config.input_capabilities_.mouse_enabled =
+      config.device_profile_.mouse_enabled;
+  config.input_capabilities_.keyboard_enabled =
+      config.device_profile_.keyboard_enabled;
   if (const std::optional<bool> touch =
           InputEnabled(environment, "BLOX7_TOUCH_MODE");
       touch.has_value()) {

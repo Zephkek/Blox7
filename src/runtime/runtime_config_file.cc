@@ -188,8 +188,6 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
        "window.height",
        "window.title",
        "window.ui_scale",
-       "input.touch_enabled",
-      "compatibility.desktop_playability",
       "network.proxy_host",
       "network.proxy_port",
       "network.proxy_scheme",
@@ -227,13 +225,6 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
       *error =
           "device must be pc, mobile, console, pc-windows-11, "
           "mobile-pixel-7, or console-ps5";
-      return false;
-    }
-    if (value("input.touch_enabled").has_value() ||
-        value("compatibility.desktop_playability").has_value()) {
-      *error =
-          "device cannot be combined with input.touch_enabled or "
-          "compatibility.desktop_playability";
       return false;
     }
     (*environment)["BLOX7_DEVICE_PROFILE"] = *selected_device;
@@ -415,24 +406,6 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
       return false;
     }
   }
-  if (const auto touch = value("input.touch_enabled"); touch.has_value()) {
-    bool parsed = false;
-    if (!ParseBoolean(*touch, &parsed)) {
-      *error = "input.touch_enabled must be true or false";
-      return false;
-    }
-    (*environment)["BLOX7_TOUCH_MODE"] = parsed ? "on" : "off";
-  }
-  if (const auto desktop_playability =
-          value("compatibility.desktop_playability");
-      desktop_playability.has_value()) {
-    bool parsed = false;
-    if (!ParseBoolean(*desktop_playability, &parsed)) {
-      *error = "compatibility.desktop_playability must be true or false";
-      return false;
-    }
-    (*environment)["BLOX7_DESKTOP_PLAYABILITY"] = parsed ? "1" : "0";
-  }
   const auto proxy_host = value("network.proxy_host");
   const auto proxy_port = value("network.proxy_port");
   const auto proxy_scheme = value("network.proxy_scheme");
@@ -607,8 +580,7 @@ bool LoadYaml(const std::filesystem::path& path, ValueMap* values, bool* loaded,
         }
       } else if (key == "runtime" || key == "appearance" ||
                  key == "graphics" || key == "performance" ||
-                 key == "audio" || key == "window" || key == "input" ||
-                 key == "compatibility" || key == "network") {
+                 key == "audio" || key == "window" || key == "network") {
         valid = ReadMapping(&document, value_node, key, values, error);
       } else if (key == "integrations") {
         valid = ReadNestedMapping(&document, value_node, key, 2, values, error);
@@ -758,8 +730,6 @@ bool ExportRuntimeConfigEnvironment(const RuntimeConfig& config,
   const bool base_exported =
       SetEnvironmentValue("BLOX7_HEADLESS", config.headless() ? "1" : "0",
                           error) &&
-      SetEnvironmentValue("BLOX7_DEVICE_PROFILE", std::string(device.name),
-                          error) &&
       SetEnvironmentValue("BLOX7_DEVICE_CLASS",
                           std::string(DeviceClassName(device.device_class)),
                           error) &&
@@ -818,8 +788,6 @@ bool ExportRuntimeConfigEnvironment(const RuntimeConfig& config,
       SetEnvironmentValue(
           "BLOX7_KEYBOARD_MODE",
           config.input_capabilities().keyboard_enabled ? "on" : "off", error) &&
-      SetEnvironmentValue("BLOX7_DESKTOP_PLAYABILITY",
-                          config.desktop_playability() ? "1" : "0", error) &&
       SetEnvironmentValue("BLOX7_FRAME_RATE_LIMIT",
                           FrameRateValue(config.frame_rate()), error) &&
       SetEnvironmentValue("BLOX7_VSYNC", config.vsync_mode(), error) &&
