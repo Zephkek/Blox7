@@ -126,7 +126,7 @@ network:
   # proxy_password: "password"
   # Absolute path (optional): custom PEM CA bundle. Blox7 reads this file
   # directly and does not replace it during Roblox payload updates.
-  # ca_bundle: /home/user/.config/blox7/cacert.pem
+  # ca_bundle: /mnt/c/path/to/cacert.pem
 
 updates:
   # Boolean (default: true): check the latest Roblox version, derive an exact
@@ -138,7 +138,7 @@ updates:
   # APKPure; the newest version either one has is installed. A base APK with
   # its split_config.x86_64.apk (as Google Play installs them) or one APK that
   # carries the x86_64 library. Verified like any download.
-  # apk_directory: /home/user/roblox-apks
+  # apk_directory: /mnt/c/path/to/roblox-apks
   # String (default: SPDMTiahh/roblox-updates): GitHub repository whose
   # releases carry Roblox's Google Play APKs (base + x86_64 split), checked
   # after apk_directory and before APKPure. Verified like any download. An
