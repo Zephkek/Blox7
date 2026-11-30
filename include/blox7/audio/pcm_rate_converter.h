@@ -14,9 +14,7 @@ class PcmRateConverter final {
                                                   int target_rate_hz,
                                                   std::uint8_t channels);
 
-  int source_rate_hz() const { return source_rate_hz_; }
   int target_rate_hz() const { return target_rate_hz_; }
-  std::uint8_t channels() const { return channels_; }
 
   std::size_t MaxOutputFrames(std::size_t input_frames) const;
   std::size_t Convert(const std::int16_t* input, std::size_t input_frames,
@@ -26,7 +24,6 @@ class PcmRateConverter final {
  private:
   PcmRateConverter() = default;
 
-  int source_rate_hz_ = 0;
   int target_rate_hz_ = 0;
   std::uint8_t channels_ = 0;
   std::size_t phases_ = 0;

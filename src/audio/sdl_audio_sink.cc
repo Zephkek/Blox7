@@ -338,27 +338,6 @@ class SdlAudioSink final : public AudioSink {
     });
   }
 
-  Status GetQueuedBytes(std::size_t* size_bytes) const override {
-    if (size_bytes == nullptr) {
-      return Status::Error(StatusCode::kInvalidArgument,
-                           "queued-byte output pointer is null");
-    }
-    *size_bytes = 0;
-    SDL_AudioStream* stream = BeginCall();
-    if (stream == nullptr) {
-      return Status::Error(StatusCode::kFailedPrecondition,
-                           "audio sink is shut down");
-    }
-    const int queued = SDL_GetAudioStreamQueued(stream);
-    const Status status =
-        queued >= 0 ? Status::Ok() : SdlError("SDL_GetAudioStreamQueued");
-    if (queued >= 0) {
-      *size_bytes = SourceBytes(static_cast<std::size_t>(queued));
-    }
-    EndCall();
-    return status;
-  }
-
   Status SwitchPlaybackDevice(std::uint32_t physical_device_id) {
     {
       std::unique_lock<std::mutex> lock(mutex_);
@@ -746,20 +725,6 @@ class SdlAudioSink final : public AudioSink {
       return 0;
     }
     return std::max<std::size_t>(bytes, 1);
-  }
-
-  std::size_t SourceBytes(std::size_t queued_bytes) const {
-    std::lock_guard<std::mutex> lock(convert_mutex_);
-    if (converter_ == nullptr) {
-      return queued_bytes;
-    }
-    const std::uint64_t frames =
-        queued_bytes / (source_spec_.channels * sizeof(float));
-    const std::uint64_t source_frames =
-        frames * static_cast<std::uint64_t>(converter_->source_rate_hz()) /
-        static_cast<std::uint64_t>(converter_->target_rate_hz());
-    return static_cast<std::size_t>(source_frames) *
-           BytesPerFrame(source_spec_);
   }
 
   template <typename Operation>

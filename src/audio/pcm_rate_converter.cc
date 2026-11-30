@@ -102,7 +102,6 @@ std::unique_ptr<PcmRateConverter> PcmRateConverter::Create(
   if (converter == nullptr) {
     return nullptr;
   }
-  converter->source_rate_hz_ = source_rate_hz;
   converter->target_rate_hz_ = target_rate_hz;
   converter->channels_ = channels;
   converter->phases_ = phases;

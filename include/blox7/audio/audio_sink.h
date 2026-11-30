@@ -46,7 +46,6 @@ class AudioSink {
   virtual Status SetGain(float linear_gain) = 0;
   virtual Status Flush() = 0;
   virtual Status Clear() = 0;
-  virtual Status GetQueuedBytes(std::size_t* size_bytes) const = 0;
 
   virtual void Shutdown() = 0;
 };
