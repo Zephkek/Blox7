@@ -126,7 +126,7 @@ static int g_tex_nested;
 
 static int tex_stats_enabled(void) {
   static int enabled = -1;
-  if (enabled < 0) enabled = getenv("BLOX7_GL_STATS") != NULL || getenv("BLOX7_GL_TEXTURE_STATS") != NULL;
+  if (enabled < 0) enabled = getenv("BLOX7_GL_STATS") != NULL;
   return enabled;
 }
 
