@@ -103,9 +103,6 @@ void RestoreGameSessionJniEnvironment(void* context) {
 
 volatile uintptr_t g_stage6_jni_env = 0;
 volatile uintptr_t g_libroblox_base = 0;
-volatile uintptr_t g_game_activity_native_handle = 0;
-jobject g_saved_game_activity = nullptr;
-extern "C" void* blox7_gameactivity_on_trim_memory_native;
 thread_local sigjmp_buf g_init_with_params_jmp_buf;
 thread_local volatile sig_atomic_t g_init_with_params_recovery_in_progress = 0;
 thread_local sigjmp_buf g_start_app_with_params_jmp_buf;
@@ -135,11 +132,6 @@ thread_local const char* g_native_settings_recovery_name = nullptr;
 thread_local sigjmp_buf g_app_bridge_app_start_jmp_buf;
 thread_local volatile sig_atomic_t g_app_bridge_app_start_recovery_in_progress =
     0;
-thread_local sigjmp_buf g_game_activity_init_jmp_buf;
-thread_local volatile sig_atomic_t g_game_activity_init_recovery_in_progress =
-    0;
-thread_local sigjmp_buf g_game_activity_surface_jmp_buf;
-thread_local volatile sig_atomic_t g_game_activity_surface_recovery_in_progress = 0;
 thread_local sigjmp_buf g_activity_lifecycle_jmp_buf;
 thread_local volatile sig_atomic_t g_activity_lifecycle_recovery_in_progress = 0;
 thread_local sigjmp_buf g_update_screen_orientation_jmp_buf;
@@ -204,13 +196,6 @@ using NativeSetPlatformImplFn = jobject (*)(JNIEnv*, jclass, jobject);
 using NativeActivityLifecycleStringFn = void (*)(JNIEnv*, jobject, jstring);
 using NativeNoArgFn = void (*)(JNIEnv*, jclass);
 using NativeDirectNoArgFn = void (*)();
-using NativeGameActivityInitFn = jlong (*)(JNIEnv*, jobject, jstring, jstring,
-                                           jstring, jobject, jbyteArray,
-                                           jobject);
-using GameActivityLifecycleFn = void (*)(JNIEnv*, jobject, jlong);
-using GameActivitySurfaceCreatedFn = void (*)(JNIEnv*, jobject, jlong, jobject);
-using GameActivitySurfaceChangedFn = void (*)(JNIEnv*, jobject, jlong, jobject,
-                                              jint, jint, jint);
 
 struct NativeActivityLifecycleCallbacks {
   NativeActivityLifecycleStringFn on_pre_created;
@@ -266,8 +251,6 @@ struct EngineStartupContext {
   bool run_start_app_with_params;
   bool call_real_start_app_with_params;
   bool run_activity_lifecycle;
-  bool run_game_activity_init;
-  bool run_game_activity_surface;
   bool run_app_lifecycle_active;
   bool run_native_fragment_start;
   bool run_display_refresh_rate;
@@ -318,7 +301,6 @@ struct EngineStartupContext {
   NativeSendGameLoadedFn native_send_game_loaded;
   NativeSetStringParamFn native_set_asset_path;
   NativeActivityLifecycleCallbacks activity_lifecycle_callbacks;
-  NativeGameActivityInitFn native_game_activity_init;
   NativeNoArgFn native_app_lifecycle_set_active;
   NativeNoArgFn native_on_fragment_start;
   NativePassSupportedRefreshRatesFn native_pass_supported_refresh_rates;
@@ -548,9 +530,6 @@ void ApplyRuntimeDefaults() {
   SetEnvDefault("BLOX7_STEP_UPDATE_SURFACE_APP", "0");
   SetEnvDefault("BLOX7_CALL_REAL_APP_BRIDGE_UPDATE_SURFACE", "0");
   SetEnvDefault("BLOX7_CALL_REAL_APP_BRIDGE_UPDATE_SURFACE_THREAD", "0");
-  SetEnvDefault("BLOX7_STEP_GAME_ACTIVITY_INIT", "0");
-  SetEnvDefault("BLOX7_STEP_GAME_ACTIVITY_SURFACE", "0");
-  SetEnvDefault("BLOX7_GAME_ACTIVITY_LIFECYCLE_CALLBACKS", "0");
   SetEnvDefault("BLOX7_NATIVE_SET_USER_ID", "0");
   SetEnvDefault("BLOX7_MAIN_THREAD_MESSAGE_PUMP", "0");
   SetEnvDefault("BLOX7_IGNORE_WINDOW_CLOSE", "0");
@@ -2151,10 +2130,6 @@ jobject BuildMockSurface(JNIEnv* env) {
   return surface;
 }
 
-jobject BuildConfiguration(JNIEnv* env) {
-  return jnivm::CreateAndroidConfiguration(env);
-}
-
 void ConfigureNativeSettings(JNIEnv* env, jclass settings_class,
                              const EngineStartupContext* context) {
   if (!env || !settings_class || !context) {
@@ -2787,9 +2762,6 @@ void* EngineStartupThread(void* arg) {
   jobject app_bridge_notification_listener =
       NewObject(env,
                 "com/roblox/engine/jni/OnAppBridgeNotificationListener");
-  jobject game_activity_asset_manager =
-      NewObject(env, "android/content/res/AssetManager");
-  jobject game_activity_config = BuildConfiguration(env);
   jobject platform_params = BuildPlatformParams(env, surface, is_headless);
   jobject device_params = BuildDeviceParams(env);
   const jnivm::RobloxAuthIdentity& account_identity =
@@ -2803,61 +2775,6 @@ void* EngineStartupThread(void* arg) {
                                                  launch_mode, account_identity);
   InstallNativeGlJavaImplementation(env, native_gl_java_class);
   EngineLog("NewStringUTF returned");
-
-  jlong game_activity_handle = 0;
-  bool game_activity_init_attempted = false;
-  auto run_game_activity_initialize = [&]() -> jlong {
-    if (!context->run_game_activity_init ||
-        context->native_game_activity_init == nullptr) {
-      return 0;
-    }
-    if (game_activity_init_attempted) {
-      return game_activity_handle;
-    }
-    game_activity_init_attempted = true;
-    env = ensure_env();
-    std::cout << "  [engine] GameActivity.initializeNativeCode\n"
-              << std::flush;
-    jstring internal_data_dir =
-        env->NewStringUTF("/data/user/0/com.roblox.client/files");
-    jstring obb_dir =
-        env->NewStringUTF("/sdcard/Android/obb/com.roblox.client");
-    jstring external_data_dir =
-        env->NewStringUTF("/sdcard/Android/data/com.roblox.client/files");
-    if (sigsetjmp(g_game_activity_init_jmp_buf, 1) == 0) {
-      g_game_activity_init_recovery_in_progress = 1;
-      g_saved_game_activity = game_activity;
-      game_activity_handle = context->native_game_activity_init(
-          env, game_activity, internal_data_dir, obb_dir, external_data_dir,
-          game_activity_asset_manager, nullptr, game_activity_config);
-      g_game_activity_init_recovery_in_progress = 0;
-    } else {
-      g_game_activity_init_recovery_in_progress = 0;
-      game_activity_handle = 0;
-      std::cerr << "  [engine] GameActivity.initializeNativeCode recovered\n"
-                << std::flush;
-    }
-    g_game_activity_native_handle =
-        static_cast<uintptr_t>(game_activity_handle);
-    std::cout << "  [engine] GameActivity.initializeNativeCode returned "
-              << game_activity_handle << '\n'
-              << std::flush;
-    if (game_activity_handle != 0 &&
-        IsEnabled("BLOX7_DUMP_GAME_ACTIVITY_HANDLE")) {
-      auto** game_activity_slots = reinterpret_cast<void**>(
-          static_cast<uintptr_t>(game_activity_handle));
-      std::cout << "  [engine] GameActivity handle slots:";
-      for (int i = 0; i < 40; ++i) {
-        std::cout << " [" << i << "]=" << game_activity_slots[i];
-      }
-      std::cout << '\n' << std::flush;
-    }
-    return game_activity_handle;
-  };
-
-  if (context->run_game_activity_init) {
-    run_game_activity_initialize();
-  }
 
   if (context->run_set_asset_path) {
     env = ensure_env();
@@ -3158,70 +3075,6 @@ std::cerr << "  [engine] nativeAppBridgeV2InitWithParams recovered\n"
     if (IsEnabled("BLOX7_TRACE_MAIN_THREAD_PUMP")) {
       std::cerr << "  [engine] nativeCallMessagesFromMainThread pump ready\n"
                 << std::flush;
-    }
-  }
-
-  if (context->run_game_activity_init && context->native_game_activity_init) {
-    env = ensure_env();
-    jlong handle = run_game_activity_initialize();
-    if (context->run_game_activity_surface && handle != 0) {
-      if (!IsDisabled("BLOX7_GAME_ACTIVITY_CLEAR_APP_CMD_SLOT")) {
-        auto** game_activity_slots = reinterpret_cast<void**>(
-            static_cast<uintptr_t>(handle));
-        std::cout << "  [engine] GameActivity slot[1] before clear="
-                  << game_activity_slots[1] << '\n'
-                  << std::flush;
-        game_activity_slots[1] = nullptr;
-      }
-      auto* on_start = reinterpret_cast<GameActivityLifecycleFn>(
-          blox7_gameactivity_on_start_native);
-      auto* on_resume = reinterpret_cast<GameActivityLifecycleFn>(
-          blox7_gameactivity_on_resume_native);
-      auto* on_surface_created = reinterpret_cast<GameActivitySurfaceCreatedFn>(
-          blox7_gameactivity_on_surface_created_native);
-      auto* on_surface_changed = reinterpret_cast<GameActivitySurfaceChangedFn>(
-          blox7_gameactivity_on_surface_changed_native);
-      auto* on_surface_redraw_needed =
-          reinterpret_cast<GameActivitySurfaceCreatedFn>(
-              blox7_gameactivity_on_surface_redraw_needed_native);
-      std::cout << "  [engine] GameActivity callbacks:"
-                << " start=" << reinterpret_cast<void*>(on_start)
-                << " resume=" << reinterpret_cast<void*>(on_resume)
-                << " created=" << reinterpret_cast<void*>(on_surface_created)
-                << " changed=" << reinterpret_cast<void*>(on_surface_changed)
-                << " redraw="
-                << reinterpret_cast<void*>(on_surface_redraw_needed) << '\n'
-                << std::flush;
-      const bool run_lifecycle_callbacks =
-          IsEnabled("BLOX7_GAME_ACTIVITY_LIFECYCLE_CALLBACKS");
-      if (sigsetjmp(g_game_activity_surface_jmp_buf, 1) == 0) {
-        g_game_activity_surface_recovery_in_progress = 1;
-      if (run_lifecycle_callbacks && on_start) {
-        on_start(env, game_activity, handle);
-      }
-      if (run_lifecycle_callbacks && on_resume) {
-        on_resume(env, game_activity, handle);
-      }
-      if (run_lifecycle_callbacks && on_surface_created) {
-        on_surface_created(env, game_activity, handle, surface);
-      }
-      if (run_lifecycle_callbacks && on_surface_changed) {
-        const blox7::runtime::DisplaySize changed_size =
-            HostWindowPixelSize();
-        on_surface_changed(env, game_activity, handle, surface, 4,
-                           changed_size.width, changed_size.height);
-      }
-      if (run_lifecycle_callbacks && on_surface_redraw_needed) {
-        on_surface_redraw_needed(env, game_activity, handle, surface);
-      }
-        g_game_activity_surface_recovery_in_progress = 0;
-        std::cout << "  [engine] GameActivity surface callbacks returned\n"
-                  << std::flush;
-      } else {
-        g_game_activity_surface_recovery_in_progress = 0;
-        std::cerr << "  [engine] GameActivity surface callbacks recovered\n"
-                  << std::flush;
-      }
     }
   }
 
@@ -5249,10 +5102,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         resolve_activity_lifecycle("nativeOnResumed"),
         resolve_activity_lifecycle("nativeOnPostResumed"),
     };
-    auto* native_game_activity_init =
-        reinterpret_cast<NativeGameActivityInitFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_google_androidgamesdk_GameActivity_initializeNativeCode"));
     auto* native_app_lifecycle_set_active =
         reinterpret_cast<NativeNoArgFn>(linker::ResolveSymbol(
             roblox_handle,
@@ -5381,9 +5230,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
               << reinterpret_cast<const void*>(
                      activity_lifecycle_callbacks.on_post_resumed)
               << '\n'
-              << "    native_game_activity_init="
-              << reinterpret_cast<const void*>(native_game_activity_init)
-              << '\n'
               << "    native_app_lifecycle_set_active="
               << reinterpret_cast<const void*>(native_app_lifecycle_set_active)
               << '\n'
@@ -5475,19 +5321,9 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
     const bool run_activity_lifecycle =
         ShouldRunStartupStep("BLOX7_STEP_ACTIVITY_LIFECYCLE",
                              IsEnabled("BLOX7_ACTIVITY_LIFECYCLE"));
-    const bool run_game_activity_init =
-        ShouldRunStartupStep("BLOX7_STEP_GAME_ACTIVITY_INIT",
-                             has_window || IsEnabled("BLOX7_GAME_ACTIVITY_INIT"));
     const bool run_set_init_params =
         ShouldRunStartupStep("BLOX7_STEP_SET_INIT_PARAMS",
-                             IsEnabled("BLOX7_SET_INIT_PARAMS") ||
-                                 (run_game_activity_init &&
-                                  !run_init_with_params));
-    const bool run_game_activity_surface =
-        ShouldRunStartupStep(
-            "BLOX7_STEP_GAME_ACTIVITY_SURFACE",
-            has_window && run_game_activity_init &&
-                IsEnabled("BLOX7_GAME_ACTIVITY_SURFACE"));
+                             IsEnabled("BLOX7_SET_INIT_PARAMS"));
     const bool run_app_lifecycle_active =
         ShouldRunStartupStep("BLOX7_STEP_APP_LIFECYCLE_ACTIVE",
                              has_window && IsEnabled("BLOX7_APP_LIFECYCLE_ACTIVE"));
@@ -5525,8 +5361,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
                                      run_init_with_params ||
                                      run_update_screen_orientation ||
                                      run_activity_lifecycle ||
-                                     run_game_activity_init ||
-                                     run_game_activity_surface ||
                                      run_app_lifecycle_active ||
                                      run_native_fragment_start ||
                                      run_display_refresh_rate ||
@@ -5540,8 +5374,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
     PrintStepDecision("nativeInitClientSettings", run_init_client_settings);
     PrintStepDecision("nativePostClientSettingsLoadedInitialization3",
                       run_post_client_settings);
-    PrintStepDecision("GameActivity.initializeNativeCode",
-                      run_game_activity_init);
     PrintStepDecision("NativeSettings directories", run_native_settings);
     PrintStepDecision("nativeAppBridgeSetInitParams", run_set_init_params);
     PrintStepDecision("nativeAppBridgeV2InitWithParams", run_init_with_params);
@@ -5549,8 +5381,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
                       run_update_screen_orientation);
     PrintStepDecision("activity lifecycle", run_activity_lifecycle);
     PrintStepDecision("nativeAppBridgeAppStart", run_app_bridge_app_start);
-    PrintStepDecision("GameActivity surface callbacks",
-                      run_game_activity_surface);
     PrintStepDecision("JNIAppLifecycleNativeAdapter.setActive",
                       run_app_lifecycle_active);
     PrintStepDecision("NativeGLInterface.nativeOnFragmentStart",
@@ -5746,8 +5576,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         run_start_app_with_params,
         call_real_start_app_with_params,
         run_activity_lifecycle,
-        run_game_activity_init,
-        run_game_activity_surface,
         run_app_lifecycle_active,
         run_native_fragment_start,
         run_display_refresh_rate,
@@ -5796,7 +5624,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         native_send_game_loaded,
         native_set_asset_path,
         activity_lifecycle_callbacks,
-        native_game_activity_init,
         native_app_lifecycle_set_active,
         native_on_fragment_start,
         native_pass_supported_refresh_rates,

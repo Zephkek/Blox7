@@ -72,8 +72,6 @@ using RobloxImageSavedToAlbumFinished = void (*)(JNIEnv* env, jclass clazz,
                                                  jboolean success,
                                                  jstring message);
 
-jobject CreateAndroidConfiguration(JNIEnv *env);
-
 struct RobloxCredentialSinkCallbacks {
   bool (*store)(void *context, const char *data, std::size_t size) = nullptr;
 };

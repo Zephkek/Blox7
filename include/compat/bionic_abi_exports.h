@@ -35,12 +35,6 @@ extern "C" {
 
 [[noreturn]] void blox7_abort();
 
-extern void* blox7_gameactivity_on_start_native;
-extern void* blox7_gameactivity_on_resume_native;
-extern void* blox7_gameactivity_on_surface_created_native;
-extern void* blox7_gameactivity_on_surface_changed_native;
-extern void* blox7_gameactivity_on_surface_redraw_needed_native;
-
 }  // extern "C"
 
 #endif  // BLOX7_COMPAT_BIONIC_ABI_EXPORTS_H_

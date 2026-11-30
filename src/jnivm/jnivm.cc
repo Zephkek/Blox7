@@ -40,15 +40,6 @@ void Class::RegisterMethod(const std::string& method_name,
   methods_[key] = std::move(callback);
 }
 
-extern "C" {
-void* blox7_gameactivity_on_start_native = nullptr;
-void* blox7_gameactivity_on_resume_native = nullptr;
-void* blox7_gameactivity_on_surface_created_native = nullptr;
-void* blox7_gameactivity_on_surface_changed_native = nullptr;
-void* blox7_gameactivity_on_surface_redraw_needed_native = nullptr;
-void* blox7_gameactivity_on_trim_memory_native = nullptr;
-}
-
 namespace {
 thread_local JNIEnv* g_thread_local_env = nullptr;
 thread_local JNIEnv g_thread_env_storage = {};
@@ -4144,48 +4135,6 @@ jdouble JNICALL CallDoubleMethod(JNIEnv*, jobject,
 }
 }  // namespace
 
-jobject CreateAndroidConfiguration(JNIEnv* env) {
-  if (env == nullptr) {
-    return nullptr;
-  }
-  jclass clazz = env->FindClass("android/content/res/Configuration");
-  if (clazz == nullptr) {
-    return nullptr;
-  }
-  jobject configuration = env->AllocObject(clazz);
-  env->DeleteLocalRef(clazz);
-  if (configuration == nullptr) {
-    return nullptr;
-  }
-  const PlatformIdentity identity =
-      CurrentVM() != nullptr ? CurrentVM()->GetPlatformIdentitySnapshot()
-                             : PlatformIdentity{};
-  SetIntFieldRaw(configuration, "colorMode", 0);
-  SetIntFieldRaw(configuration, "densityDpi", 160);
-  SetIntFieldRaw(configuration, "fontWeightAdjustment", 0);
-  SetIntFieldRaw(configuration, "hardKeyboardHidden",
-                 identity.keyboard_enabled ? 1 : 2);
-  SetIntFieldRaw(configuration, "keyboard", identity.keyboard_enabled ? 2 : 1);
-  SetIntFieldRaw(configuration, "keyboardHidden",
-                 identity.keyboard_enabled ? 1 : 2);
-  SetIntFieldRaw(configuration, "mcc", 0);
-  SetIntFieldRaw(configuration, "mnc", 0);
-  SetIntFieldRaw(configuration, "navigation", 1);
-  SetIntFieldRaw(configuration, "navigationHidden", 1);
-  SetIntFieldRaw(configuration, "orientation", 2);
-  const blox7::runtime::DisplaySize config_window =
-      blox7::runtime::ParseDisplaySize(
-          std::getenv(blox7::runtime::kWindowSizeEnvironment));
-  SetIntFieldRaw(configuration, "screenHeightDp", config_window.height);
-  SetIntFieldRaw(configuration, "screenLayout", 0);
-  SetIntFieldRaw(configuration, "screenWidthDp", config_window.width);
-  SetIntFieldRaw(configuration, "smallestScreenWidthDp",
-                 std::min(config_window.width, config_window.height));
-  SetIntFieldRaw(configuration, "touchscreen", identity.touch_enabled ? 3 : 1);
-  SetIntFieldRaw(configuration, "uiMode", 0);
-  return configuration;
-}
-
 VM::VM() {
   InitJNIFunctionTables();
   std::lock_guard<std::recursive_mutex> lock(g_jni_state_mutex);
@@ -5791,19 +5740,6 @@ void VM::InitJNIFunctionTables() {
 	      const char* name = methods[i].name;
 	      if (name == nullptr) {
 	        continue;
-	      }
-	      if (std::strcmp(name, "onStartNative") == 0) {
-	        blox7_gameactivity_on_start_native = methods[i].fnPtr;
-	      } else if (std::strcmp(name, "onResumeNative") == 0) {
-	        blox7_gameactivity_on_resume_native = methods[i].fnPtr;
-	      } else if (std::strcmp(name, "onSurfaceCreatedNative") == 0) {
-	        blox7_gameactivity_on_surface_created_native = methods[i].fnPtr;
-	      } else if (std::strcmp(name, "onSurfaceChangedNative") == 0) {
-	        blox7_gameactivity_on_surface_changed_native = methods[i].fnPtr;
-	      } else if (std::strcmp(name, "onSurfaceRedrawNeededNative") == 0) {
-	        blox7_gameactivity_on_surface_redraw_needed_native = methods[i].fnPtr;
-	      } else if (std::strcmp(name, "onTrimMemoryNative") == 0) {
-	        blox7_gameactivity_on_trim_memory_native = methods[i].fnPtr;
 	      }
               if (cls != nullptr &&
                   cls->GetName() ==
