@@ -2,10 +2,6 @@
 
 #include <dlfcn.h>
 #include <fcntl.h>
-#include <minizip/unzip.h>
-#if defined(BLOX7_MINIZIP_HAS_STREAM_TELL)
-#include <minizip/mz_strm.h>
-#endif
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -33,7 +29,6 @@
 struct AAssetManager {};
 struct AAsset {
   std::string path;
-  std::string apk_entry;
   std::vector<unsigned char> data;
   bool loaded = false;
   bool transcoded = false;
@@ -216,65 +211,6 @@ bool LoadFile(const std::string& path, std::vector<unsigned char>* data) {
   return true;
 }
 
-std::string ApkEntryName(const char* filename) {
-  std::string_view requested = StripAssetUriPrefix(filename);
-  constexpr const char* kAssetsPrefix = "assets/";
-  if (requested.rfind(kAssetsPrefix, 0) == 0) {
-    requested.remove_prefix(std::strlen(kAssetsPrefix));
-  }
-  return "assets/" + std::string(requested);
-}
-
-bool OpenStoredApkEntryDescriptor(const std::string& entry_name, int* fd,
-                                  off_t* start, off_t* length) {
-  const char* apk_path = GetEnvNonEmpty("BLOX7_ASSET_APK_PATH");
-  if (apk_path == nullptr || entry_name.empty() || fd == nullptr || start == nullptr ||
-      length == nullptr) {
-    return false;
-  }
-  unzFile archive = unzOpen64(apk_path);
-  if (archive == nullptr ||
-      unzLocateFile(archive, entry_name.c_str(), 1) != UNZ_OK) {
-    if (archive != nullptr) {
-      unzClose(archive);
-    }
-    return false;
-  }
-  unz_file_info64 info{};
-  if (unzGetCurrentFileInfo64(archive, &info, nullptr, 0, nullptr, 0, nullptr,
-                              0) != UNZ_OK ||
-      info.compression_method != 0 || unzOpenCurrentFile(archive) != UNZ_OK) {
-    unzClose(archive);
-    return false;
-  }
-  ZPOS64_T data_offset = 0;
-#if defined(BLOX7_MINIZIP_HAS_ZSTREAM_POS)
-  data_offset = unzGetCurrentFileZStreamPos64(archive);
-#elif defined(BLOX7_MINIZIP_HAS_STREAM_TELL)
-  const int64_t stream_offset = mz_stream_tell(unzGetStream(archive));
-  if (stream_offset < 0) {
-    unzCloseCurrentFile(archive);
-    unzClose(archive);
-    return false;
-  }
-  data_offset = static_cast<ZPOS64_T>(stream_offset);
-#endif
-  unzCloseCurrentFile(archive);
-  unzClose(archive);
-  if (data_offset > static_cast<ZPOS64_T>(INT64_MAX) ||
-      info.uncompressed_size > static_cast<ZPOS64_T>(INT64_MAX)) {
-    return false;
-  }
-  const int apk_fd = ::open(apk_path, O_RDONLY | O_CLOEXEC);
-  if (apk_fd < 0) {
-    return false;
-  }
-  *fd = apk_fd;
-  *start = static_cast<off_t>(data_offset);
-  *length = static_cast<off_t>(info.uncompressed_size);
-  return true;
-}
-
 template <typename Fn>
 Fn ResolveCached(Fn* slot, const char* name) {
   Fn fn = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
@@ -370,7 +306,6 @@ AAsset* AAssetManager_open(AAssetManager* mgr, const char* filename,
   auto* asset = new AAsset;
   const std::string mod = ModFile(path);
   asset->path = mod.empty() ? path : mod;
-  asset->apk_entry = mod.empty() ? ApkEntryName(filename) : std::string();
   if (Blox7UsesDirectVulkan() && libc_shim::IsBundledSkyTexture(path.c_str()) &&
       !EnsureLoaded(asset)) {
     delete asset;
@@ -472,16 +407,12 @@ int AAsset_openFileDescriptor(AAsset* asset, off_t* outStart,
   if (asset->transcoded) {
     return -1;
   }
-  int fd = -1;
   off_t start = 0;
   off_t descriptor_length = static_cast<off_t>(asset->data.size());
-  if (!OpenStoredApkEntryDescriptor(asset->apk_entry, &fd, &start,
-                                    &descriptor_length)) {
-    fd = ::open(asset->path.c_str(), O_RDONLY | O_CLOEXEC);
-    struct stat st;
-    if (fd >= 0 && !asset->loaded && ::fstat(fd, &st) == 0) {
-      descriptor_length = st.st_size;
-    }
+  const int fd = ::open(asset->path.c_str(), O_RDONLY | O_CLOEXEC);
+  struct stat st;
+  if (fd >= 0 && !asset->loaded && ::fstat(fd, &st) == 0) {
+    descriptor_length = st.st_size;
   }
   if (fd < 0) {
     return -1;
