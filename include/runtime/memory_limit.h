@@ -34,8 +34,6 @@ class MemoryLimitWatchdog final {
   bool Start(std::uint64_t limit_bytes, std::string* error);
   void Stop();
 
-  bool running() const { return running_; }
-
  private:
   static void* ThreadEntry(void* context);
   void Run();

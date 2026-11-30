@@ -14,7 +14,6 @@ namespace blox7 {
 namespace runtime {
 
 struct PayloadUpdatePreflightResult {
-  bool attempted = false;
   std::string error;
   std::string details;
 

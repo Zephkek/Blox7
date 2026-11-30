@@ -316,7 +316,6 @@ PlatformCacheMigrationResult MigratePlatformProfileCaches(
     return result;
   }
   if (app_storage.status == ReadStatus::kReady) {
-    result.app_storage_found = true;
     const std::size_t removed =
         app_storage.value.erase("PlayerHydrationBlob") +
         app_storage.value.erase("PlayerHydrationSignature") +

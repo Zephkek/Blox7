@@ -110,10 +110,6 @@ RobloxAppShutdownResult RobloxAppLifecycle::Shutdown(JNIEnv *env,
           "Roblox app lifecycle shutdown completed"};
 }
 
-bool RobloxAppLifecycle::stopped() const {
-  return state_.load(std::memory_order_acquire) == State::kStopped;
-}
-
 const char *RobloxAppLifecycleResolutionStatusName(
     RobloxAppLifecycleResolutionStatus status) {
   switch (status) {

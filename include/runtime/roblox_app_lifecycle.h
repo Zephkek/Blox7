@@ -87,8 +87,6 @@ public:
 
   RobloxAppShutdownResult Shutdown(JNIEnv *env, jclass native_gl_class);
 
-  bool stopped() const;
-
 private:
   enum class State {
     kReady,

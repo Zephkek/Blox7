@@ -228,7 +228,6 @@ DesktopAppPolicyResult ApplyDesktopAppPolicy(
   if (storage.status == ReadStatus::kMissing) {
     storage.status = ReadStatus::kReady;
     storage.value = nlohmann::json::object();
-    result.app_storage_created = true;
   }
 
   nlohmann::json configurations = nlohmann::json::object();

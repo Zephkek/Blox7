@@ -21,7 +21,6 @@ class RobloxFullscreenRuntimeBridge final {
 
   Status Install(const compat::BuildProfile& profile);
   void Shutdown();
-  bool installed() const { return installed_; }
 
  private:
   static void ObserveAndroidLog(int priority, const char* tag,

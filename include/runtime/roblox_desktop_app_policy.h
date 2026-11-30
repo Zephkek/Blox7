@@ -11,7 +11,6 @@ namespace blox7 {
 namespace runtime {
 
 struct DesktopAppPolicyResult {
-  bool app_storage_created = false;
   bool updated = false;
   std::size_t normalized_policy_count = 0;
   std::string policy_json;

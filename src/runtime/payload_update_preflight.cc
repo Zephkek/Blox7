@@ -253,7 +253,6 @@ PayloadUpdatePreflightResult RunPayloadUpdatePreflight(
     return result;
   }
 
-  result.attempted = true;
   std::string helper_string = helper.string();
   char update[] = "update";
   char startup_preflight[] = "--startup-preflight";

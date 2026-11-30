@@ -19,7 +19,6 @@ std::string BuildPlatformProfileRevision(std::string_view device_profile,
 
 struct PlatformCacheMigrationResult {
   bool transitioned = false;
-  bool app_storage_found = false;
   bool app_storage_updated = false;
   std::filesystem::path app_storage_file;
   std::filesystem::path fingerprint_file;
