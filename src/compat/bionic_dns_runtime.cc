@@ -99,7 +99,7 @@ int BionicAddressInfoError(int host_error) noexcept {
   return kBionicAddressInfoFailure;
 }
 
-addrinfo HostHints(const BionicAddressInfo* hints) noexcept {
+addrinfo HostHints(const addrinfo* hints) noexcept {
   addrinfo host_hints{};
   if (hints != nullptr) {
     host_hints.ai_flags = hints->ai_flags;
@@ -110,60 +110,10 @@ addrinfo HostHints(const BionicAddressInfo* hints) noexcept {
   return host_hints;
 }
 
-bool CopyHostAddressInfo(const addrinfo* host,
-                         BionicAddressInfo** result) noexcept {
-  BionicAddressInfo* head = nullptr;
-  BionicAddressInfo* tail = nullptr;
-  for (const addrinfo* current = host; current != nullptr;
-       current = current->ai_next) {
-    auto* node = static_cast<BionicAddressInfo*>(
-        std::calloc(1, sizeof(BionicAddressInfo)));
-    if (node == nullptr) {
-      BionicFreeAddressInfo(head);
-      return false;
-    }
-    node->ai_flags = current->ai_flags;
-    node->ai_family = current->ai_family;
-    node->ai_socktype = current->ai_socktype;
-    node->ai_protocol = current->ai_protocol;
-    node->ai_addrlen = current->ai_addrlen;
-    if (current->ai_canonname != nullptr) {
-      node->ai_canonname = ::strdup(current->ai_canonname);
-      if (node->ai_canonname == nullptr) {
-        std::free(node);
-        BionicFreeAddressInfo(head);
-        return false;
-      }
-    }
-    if (current->ai_addr != nullptr && current->ai_addrlen > 0) {
-      node->ai_addr = static_cast<sockaddr*>(std::malloc(current->ai_addrlen));
-      if (node->ai_addr == nullptr) {
-        std::free(node->ai_canonname);
-        std::free(node);
-        BionicFreeAddressInfo(head);
-        return false;
-      }
-      std::memcpy(node->ai_addr, current->ai_addr, current->ai_addrlen);
-    }
-    if (head == nullptr) {
-      head = node;
-    } else {
-      tail->ai_next = node;
-    }
-    tail = node;
-  }
-  *result = head;
-  return head != nullptr;
-}
-
 }  // namespace
 
 static_assert(sizeof(void*) == 8,
               "the current Bionic DNS runtime supports x86-64 only");
-static_assert(sizeof(BionicAddressInfo) == 48,
-              "Bionic x86-64 addrinfo must occupy 48 bytes");
-static_assert(offsetof(BionicAddressInfo, ai_canonname) == 24);
-static_assert(offsetof(BionicAddressInfo, ai_addr) == 32);
 
 bool IsBlockedCrashReportUploadHost(std::string_view host) noexcept {
   while (!host.empty() && host.back() == '.') {
@@ -178,8 +128,7 @@ bool IsBlockedCrashReportUploadHost(std::string_view host) noexcept {
 }
 
 int BionicGetAddressInfo(const char* node, const char* service,
-                         const BionicAddressInfo* hints,
-                         BionicAddressInfo** result) noexcept {
+                         const addrinfo* hints, addrinfo** result) noexcept {
   if (result == nullptr) {
     return kBionicAddressInfoFailure;
   }
@@ -189,25 +138,12 @@ int BionicGetAddressInfo(const char* node, const char* service,
   }
 
   const addrinfo host_hints = HostHints(hints);
-  addrinfo* host_result = nullptr;
-  const int host_error = ::getaddrinfo(
-      node, service, hints != nullptr ? &host_hints : nullptr, &host_result);
-  if (host_error != 0) {
-    return BionicAddressInfoError(host_error);
-  }
-  const bool copied = CopyHostAddressInfo(host_result, result);
-  ::freeaddrinfo(host_result);
-  return copied ? 0 : kBionicAddressInfoMemory;
+  return BionicAddressInfoError(::getaddrinfo(
+      node, service, hints != nullptr ? &host_hints : nullptr, result));
 }
 
-void BionicFreeAddressInfo(BionicAddressInfo* info) noexcept {
-  while (info != nullptr) {
-    BionicAddressInfo* next = info->ai_next;
-    std::free(info->ai_canonname);
-    std::free(info->ai_addr);
-    std::free(info);
-    info = next;
-  }
+void BionicFreeAddressInfo(addrinfo* info) noexcept {
+  ::freeaddrinfo(info);
 }
 
 hostent* BionicGetHostByName(const char* name) noexcept {
@@ -221,15 +157,13 @@ hostent* BionicGetHostByName(const char* name) noexcept {
 }  // namespace compat
 }  // namespace blox7
 
-extern "C" int blox7_bionic_getaddrinfo(
-    const char* node, const char* service,
-    const blox7::compat::BionicAddressInfo* hints,
-    blox7::compat::BionicAddressInfo** result) {
+extern "C" int blox7_bionic_getaddrinfo(const char* node, const char* service,
+                                        const addrinfo* hints,
+                                        addrinfo** result) {
   return blox7::compat::BionicGetAddressInfo(node, service, hints, result);
 }
 
-extern "C" void blox7_bionic_freeaddrinfo(
-    blox7::compat::BionicAddressInfo* info) {
+extern "C" void blox7_bionic_freeaddrinfo(addrinfo* info) {
   blox7::compat::BionicFreeAddressInfo(info);
 }
 
