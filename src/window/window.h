@@ -40,11 +40,6 @@ void ClearFullscreenStateSyncCallback();
 bool PollWindowSurfaceEvent(WindowSurfaceEvent* event);
 WindowSurfaceSnapshot GetWindowSurfaceSnapshot();
 
-Status RecordResizeReadinessSurfaceCommit(const WindowSurfaceEvent& event);
-
-Status StopResizeReadiness();
-Status ResizeReadinessCompletionStatus();
-
 struct WindowViewportSnapshot {
   int logical_width = 0;
   int logical_height = 0;

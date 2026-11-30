@@ -6759,7 +6759,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
   bool lifecycle_shutdown_completed = false;
   bool game_surface_events_completed = true;
   bool input_shutdown_completed = window_input_runtime == nullptr;
-  bool resize_readiness_completed = true;
   if (blox7::window::IsInitialised()) {
     std::cout << "  [main] entering SDL event loop (close the window to quit)\n"
               << std::flush;
@@ -6769,8 +6768,7 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
           std::make_unique<blox7::window::WindowGameSurfaceBridge>(
               blox7::window::MakeWindowGameSurfaceEventSource(),
               blox7::window::MakeWindowGameSurfaceConsumer(
-                  game_session_runtime.get()),
-              blox7::window::MakeWindowResizeReadinessCommitObserver());
+                  game_session_runtime.get()));
     } else if (experience_composition != nullptr &&
                experience_composition->subscribed()) {
       blox7::window::WindowGameSurfaceConsumer experience_consumer{
@@ -6779,8 +6777,7 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
       surface_bridge =
           std::make_unique<blox7::window::WindowGameSurfaceBridge>(
               blox7::window::MakeWindowGameSurfaceEventSource(),
-              experience_consumer,
-              blox7::window::MakeWindowResizeReadinessCommitObserver());
+              experience_consumer);
     }
     const auto drain_game_surface_events = [&]() {
       if (surface_bridge == nullptr) {
@@ -6830,7 +6827,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
       if (platform_params != nullptr) {
         lua_app_surface_update(env, g_native_gl_class_for_main_thread, surface,
                                platform_params);
-        (void)blox7::window::RecordResizeReadinessSurfaceCommit(latest);
         std::fprintf(stderr,
                      "  [surface] LuaApp resize before sign-in pixels=%ux%u t=%.3f\n",
                      latest.surface.width, latest.surface.height,
@@ -6998,21 +6994,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         release_kept_vulkan_objects();
       }
     }
-    const blox7::Status resize_stop_status =
-        lifecycle_shutdown_completed
-            ? blox7::window::StopResizeReadiness()
-            : blox7::window::ResizeReadinessCompletionStatus();
-    const blox7::Status resize_completion_status =
-        blox7::window::ResizeReadinessCompletionStatus();
-    resize_readiness_completed =
-        resize_stop_status.ok() && resize_completion_status.ok();
-    if (!resize_readiness_completed) {
-      const blox7::Status& failure =
-          resize_stop_status.ok() ? resize_completion_status
-                                  : resize_stop_status;
-      std::cerr << "[FATAL] Real resize readiness failed: "
-                << failure.message() << '\n';
-    }
     const blox7::Status audio_shutdown_status =
         dependencies.ShutdownBeforePlatform();
     if (!audio_shutdown_status.ok()) {
@@ -7080,11 +7061,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
   }
   if (!input_shutdown_completed) {
     std::cerr << "[FATAL] Windowed runtime exited without completing typed input shutdown.\n";
-    return EXIT_FAILURE;
-  }
-  if (!resize_readiness_completed) {
-    std::cerr << "[FATAL] Windowed runtime exited without completing the real "
-                 "resize/rebind readiness sequence.\n";
     return EXIT_FAILURE;
   }
 
