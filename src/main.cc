@@ -333,17 +333,6 @@ int main(int argc, char* argv[]) {
     return EXIT_FAILURE;
   }
   if (command_line.options.mode == blox7::runtime::CommandMode::kRun &&
-      runtime_config.config.has_unsafe_detached_thread_overrides()) {
-    std::cerr << "[FATAL] Unsupported detached legacy thread overrides:\n";
-    for (const std::string& name :
-         runtime_config.config.unsafe_detached_thread_overrides()) {
-      std::cerr << "  - " << name << '\n';
-    }
-    std::cerr << "  Supported runtime requires synchronous or owned worker "
-                 "execution.\n";
-    return EXIT_FAILURE;
-  }
-  if (command_line.options.mode == blox7::runtime::CommandMode::kRun &&
       !blox7::runtime::ApplyGraphicsLaunchPolicy(runtime_config.config,
                                                      &command_line_error)) {
     std::cerr << "[FATAL] " << command_line_error << '\n';
