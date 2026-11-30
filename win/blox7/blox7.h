@@ -40,7 +40,6 @@ struct Settings {
   std::wstring textures = L"auto";
   std::wstring frame_rate_limit = L"-1";
   std::wstring vsync = L"auto";
-  std::wstring present_mode = L"auto";
   std::wstring worker_mode = L"throughput";
   bool threaded_rendering = false;
   int width = 1280;

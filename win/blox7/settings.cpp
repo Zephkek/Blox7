@@ -816,7 +816,6 @@ Settings load_settings(const Paths& paths) {
   s.backend = pick("graphics", "backend", s.backend);
   s.frame_rate_limit = pick("graphics", "frame_rate_limit", s.frame_rate_limit);
   s.vsync = pick("graphics", "vsync", s.vsync);
-  s.present_mode = pick("graphics", "present_mode", s.present_mode);
   s.worker_mode = pick("performance", "physics_worker_mode", s.worker_mode);
   s.threaded_rendering = flag("performance", "multithreaded_rendering", s.threaded_rendering);
   const int ui_scale = _wtoi(pick("window", "ui_scale", L"auto").c_str());
@@ -911,7 +910,6 @@ std::wstring save_settings(const Paths& paths, const Settings& s) {
   config = yaml_set(config, "graphics", "backend", narrow(s.backend));
   config = yaml_set(config, "graphics", "frame_rate_limit", narrow(s.frame_rate_limit));
   config = yaml_set(config, "graphics", "vsync", narrow(s.vsync));
-  config = yaml_set(config, "graphics", "present_mode", narrow(s.present_mode));
   config = yaml_set(config, "performance", "physics_worker_mode", narrow(s.worker_mode));
   config = yaml_set(config, "performance", "multithreaded_rendering", s.threaded_rendering ? "true" : "false");
   config = yaml_set(config, "window", "width", std::to_string(s.width));
