@@ -3261,534 +3261,532 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
       text_input_bridge;
   blox7::window::ScopedPresentObserver game_present_observer;
   NativeUpdateSurfaceAppFn lua_app_surface_update = nullptr;
-  if (!IsDisabled("BLOX7_START_ENGINE")) {
-    PrintStage(6, "Invoking Roblox startup entry points");
+  PrintStage(6, "Invoking Roblox startup entry points");
 
-    const blox7::runtime::RobloxSymbolLookup capability_lookup(
-        &ResolveRobloxCapabilitySymbol, &roblox_handle);
-    const blox7::runtime::RobloxCapabilityResolution capability_resolution =
-        blox7::runtime::ResolveRobloxCapabilities(capability_lookup);
-    if (!capability_resolution.ok()) {
-      std::cerr << "\n[FATAL] Roblox startup capability resolution failed: "
-                << blox7::runtime::RobloxCapabilityResolutionStatusName(
-                       capability_resolution.status())
-                << '\n';
-      for (const std::string& symbol_name :
-           capability_resolution.missing_required_symbols()) {
-        std::cerr << "  - " << symbol_name << '\n';
-      }
-      return EXIT_FAILURE;
+  const blox7::runtime::RobloxSymbolLookup capability_lookup(
+      &ResolveRobloxCapabilitySymbol, &roblox_handle);
+  const blox7::runtime::RobloxCapabilityResolution capability_resolution =
+      blox7::runtime::ResolveRobloxCapabilities(capability_lookup);
+  if (!capability_resolution.ok()) {
+    std::cerr << "\n[FATAL] Roblox startup capability resolution failed: "
+              << blox7::runtime::RobloxCapabilityResolutionStatusName(
+                     capability_resolution.status())
+              << '\n';
+    for (const std::string& symbol_name :
+         capability_resolution.missing_required_symbols()) {
+      std::cerr << "  - " << symbol_name << '\n';
     }
+    return EXIT_FAILURE;
+  }
 
-    const blox7::runtime::RobloxCapabilities& roblox_capabilities =
-        *capability_resolution.capabilities();
-    const blox7::runtime::RobloxStartupSymbols& startup_symbols =
-        roblox_capabilities.startup;
-    const blox7::runtime::RobloxGameSessionResolution game_resolution =
-        blox7::runtime::ResolveRobloxGameSessionSymbols(capability_lookup);
-    if (!game_resolution.ok()) {
-      std::cerr << "\n[FATAL] GAME lifecycle symbol resolution failed: "
-                << blox7::runtime::RobloxGameSessionResolutionStatusName(
-                       game_resolution.status())
-                << '\n';
-      for (const std::string& symbol_name :
-           game_resolution.missing_required_symbols()) {
-        std::cerr << "  - " << symbol_name << '\n';
-      }
-      return EXIT_FAILURE;
+  const blox7::runtime::RobloxCapabilities& roblox_capabilities =
+      *capability_resolution.capabilities();
+  const blox7::runtime::RobloxStartupSymbols& startup_symbols =
+      roblox_capabilities.startup;
+  const blox7::runtime::RobloxGameSessionResolution game_resolution =
+      blox7::runtime::ResolveRobloxGameSessionSymbols(capability_lookup);
+  if (!game_resolution.ok()) {
+    std::cerr << "\n[FATAL] GAME lifecycle symbol resolution failed: "
+              << blox7::runtime::RobloxGameSessionResolutionStatusName(
+                     game_resolution.status())
+              << '\n';
+    for (const std::string& symbol_name :
+         game_resolution.missing_required_symbols()) {
+      std::cerr << "  - " << symbol_name << '\n';
     }
-    experience_game_symbols =
-        std::make_unique<blox7::runtime::RobloxGameSessionSymbols>(
-            *game_resolution.symbols());
-    std::cout << "  [experience] dynamic GAME symbols ready\n"
-              << std::flush;
+    return EXIT_FAILURE;
+  }
+  experience_game_symbols =
+      std::make_unique<blox7::runtime::RobloxGameSessionSymbols>(
+          *game_resolution.symbols());
+  std::cout << "  [experience] dynamic GAME symbols ready\n"
+            << std::flush;
 
-    NativeGameGlobalInitFn native_global_init =
-        startup_symbols.game_global_init;
-    NativeNoArgFn native_update_adapter_init =
-        startup_symbols.update_adapter_init;
-    NativeAppBridgeObjectParamsFn native_init_with_params =
-        startup_symbols.app_bridge_v2_init_with_params;
-    NativeNoArgFn native_start_lua_app_dm =
-        startup_symbols.app_bridge_start_lua_app_dm;
-    NativeAppBridgeObjectParamsFn native_start_app_with_params =
-        startup_symbols.app_bridge_v2_start_app_with_params;
-    NativeUpdateSurfaceAppFn native_update_surface_app =
-        startup_symbols.app_bridge_v2_update_surface_app_with_platform_params;
-    lua_app_surface_update = native_update_surface_app;
-    NativeNoArgFn native_call_messages_from_main_thread =
-        startup_symbols.call_messages_from_main_thread;
+  NativeGameGlobalInitFn native_global_init =
+      startup_symbols.game_global_init;
+  NativeNoArgFn native_update_adapter_init =
+      startup_symbols.update_adapter_init;
+  NativeAppBridgeObjectParamsFn native_init_with_params =
+      startup_symbols.app_bridge_v2_init_with_params;
+  NativeNoArgFn native_start_lua_app_dm =
+      startup_symbols.app_bridge_start_lua_app_dm;
+  NativeAppBridgeObjectParamsFn native_start_app_with_params =
+      startup_symbols.app_bridge_v2_start_app_with_params;
+  NativeUpdateSurfaceAppFn native_update_surface_app =
+      startup_symbols.app_bridge_v2_update_surface_app_with_platform_params;
+  lua_app_surface_update = native_update_surface_app;
+  NativeNoArgFn native_call_messages_from_main_thread =
+      startup_symbols.call_messages_from_main_thread;
 
-    auto* native_init_client_settings =
-        reinterpret_cast<NativeInitClientSettingsFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_engine_jni_NativeGLInterface_"
-            "nativeInitClientSettings"));
-    auto* native_post_client_settings =
-        reinterpret_cast<NativePostClientSettingsFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_engine_jni_NativeGLInterface_"
-            "nativePostClientSettingsLoadedInitialization3"));
-    auto* native_app_bridge_app_start =
-        reinterpret_cast<NativeAppBridgeAppStartFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_engine_jni_NativeAppBridgeInterface_"
-            "nativeAppBridgeAppStart__Ljava_lang_String_2Ljava_lang_String_2Z"
-            "Ljava_lang_String_2Ljava_lang_String_2Ljava_lang_String_2"));
-    auto* native_set_is_first_install =
-        reinterpret_cast<NativeSetIsFirstInstallFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_engine_jni_NativeAppBridgeInterface_"
-            "setIsFirstInstall"));
-    auto* native_set_base_url =
-        reinterpret_cast<NativeSetBaseUrlFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_engine_jni_NativeSettingsInterface_"
-            "nativeSetBaseUrl"));
-    auto* native_set_device_info =
-        reinterpret_cast<NativeObjectInitFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_engine_jni_NativeSettingsInterface_"
-            "nativeSetDeviceInfo"));
-    auto* native_base_url_protocol_init =
-        reinterpret_cast<NativeObjectInitFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_universalapp_linking_JNIBaseUrlProtocol_init"));
-    auto* native_set_roblox_channel =
-        reinterpret_cast<NativeSetStringParamFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_engine_jni_NativeSettingsInterface_"
-            "nativeSetRobloxChannel"));
-    auto* native_override_channel_platform_name =
-        reinterpret_cast<NativeSetStringParamFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_engine_jni_NativeSettingsInterface_"
-            "nativeOverrideChannelPlatformName"));
-    auto* native_set_roblox_version =
-        reinterpret_cast<NativeSetStringParamFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_engine_jni_NativeSettingsInterface_"
-            "nativeSetRobloxVersion"));
-    auto* native_set_exception_reason_filename =
-        reinterpret_cast<NativeSetStringParamFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_engine_jni_NativeSettingsInterface_"
-            "nativeSetExceptionReasonFilename"));
-    auto* native_set_base_data_directories =
-        reinterpret_cast<NativeSetTwoStringParamsFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_engine_jni_NativeSettingsInterface_"
-            "nativeSetBaseDataDirectories"));
-    auto* native_set_cache_directory =
-        reinterpret_cast<NativeSetStringParamFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_engine_jni_NativeSettingsInterface_"
-            "nativeSetCacheDirectory"));
-    auto* native_set_files_directory =
-        reinterpret_cast<NativeSetStringParamFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_engine_jni_NativeSettingsInterface_"
-            "nativeSetFilesDirectory"));
-    auto* native_set_external_directory =
-        reinterpret_cast<NativeSetStringParamFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_engine_jni_NativeSettingsInterface_"
-            "nativeSetExternalDirectory"));
-    auto* native_set_preferences_file =
-        reinterpret_cast<NativeSetStringParamFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_engine_jni_NativeSettingsInterface_"
-            "nativeSetPreferencesFile"));
-    auto* native_set_default_app_policy_file =
-        reinterpret_cast<NativeSetStringParamFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_engine_jni_NativeSettingsInterface_"
-            "nativeSetDefaultAppPolicyFile"));
-    auto* native_set_http_client_proxy =
-        reinterpret_cast<NativeSetHttpClientProxyFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_engine_jni_NativeSettingsInterface_"
-            "nativeSetHttpClientProxy"));
-    auto* native_init_fast_log =
-        reinterpret_cast<NativeNoArgFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_engine_jni_NativeSettingsInterface_"
-            "nativeInitFastLog"));
-    auto* native_set_multiple_cookies =
-        reinterpret_cast<NativeSetTwoStringParamsFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_engine_jni_NativeSettingsInterface_"
-            "nativeSetMultipleCookies"));
-    auto* native_get_cookies_for_domain =
-        reinterpret_cast<jnivm::RobloxCookieGetter>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_engine_jni_NativeSettingsInterface_"
-            "nativeGetCookiesForDomain"));
-    jni_vm->SetRobloxCookieGetter(native_get_cookies_for_domain);
-    jni_vm->SetRobloxAlbumSaver(
-        [](const std::string& path, std::string* message) {
-          return blox7::runtime::SaveCaptureToWindowsMediaFolder(
-              libc_shim::TranslatePath(path), message);
-        },
-        reinterpret_cast<jnivm::RobloxImageSavedToAlbumFinished>(
+  auto* native_init_client_settings =
+      reinterpret_cast<NativeInitClientSettingsFn>(linker::ResolveSymbol(
+          roblox_handle,
+          "Java_com_roblox_engine_jni_NativeGLInterface_"
+          "nativeInitClientSettings"));
+  auto* native_post_client_settings =
+      reinterpret_cast<NativePostClientSettingsFn>(linker::ResolveSymbol(
+          roblox_handle,
+          "Java_com_roblox_engine_jni_NativeGLInterface_"
+          "nativePostClientSettingsLoadedInitialization3"));
+  auto* native_app_bridge_app_start =
+      reinterpret_cast<NativeAppBridgeAppStartFn>(linker::ResolveSymbol(
+          roblox_handle,
+          "Java_com_roblox_engine_jni_NativeAppBridgeInterface_"
+          "nativeAppBridgeAppStart__Ljava_lang_String_2Ljava_lang_String_2Z"
+          "Ljava_lang_String_2Ljava_lang_String_2Ljava_lang_String_2"));
+  auto* native_set_is_first_install =
+      reinterpret_cast<NativeSetIsFirstInstallFn>(linker::ResolveSymbol(
+          roblox_handle,
+          "Java_com_roblox_engine_jni_NativeAppBridgeInterface_"
+          "setIsFirstInstall"));
+  auto* native_set_base_url =
+      reinterpret_cast<NativeSetBaseUrlFn>(linker::ResolveSymbol(
+          roblox_handle,
+          "Java_com_roblox_engine_jni_NativeSettingsInterface_"
+          "nativeSetBaseUrl"));
+  auto* native_set_device_info =
+      reinterpret_cast<NativeObjectInitFn>(linker::ResolveSymbol(
+          roblox_handle,
+          "Java_com_roblox_engine_jni_NativeSettingsInterface_"
+          "nativeSetDeviceInfo"));
+  auto* native_base_url_protocol_init =
+      reinterpret_cast<NativeObjectInitFn>(linker::ResolveSymbol(
+          roblox_handle,
+          "Java_com_roblox_universalapp_linking_JNIBaseUrlProtocol_init"));
+  auto* native_set_roblox_channel =
+      reinterpret_cast<NativeSetStringParamFn>(linker::ResolveSymbol(
+          roblox_handle,
+          "Java_com_roblox_engine_jni_NativeSettingsInterface_"
+          "nativeSetRobloxChannel"));
+  auto* native_override_channel_platform_name =
+      reinterpret_cast<NativeSetStringParamFn>(linker::ResolveSymbol(
+          roblox_handle,
+          "Java_com_roblox_engine_jni_NativeSettingsInterface_"
+          "nativeOverrideChannelPlatformName"));
+  auto* native_set_roblox_version =
+      reinterpret_cast<NativeSetStringParamFn>(linker::ResolveSymbol(
+          roblox_handle,
+          "Java_com_roblox_engine_jni_NativeSettingsInterface_"
+          "nativeSetRobloxVersion"));
+  auto* native_set_exception_reason_filename =
+      reinterpret_cast<NativeSetStringParamFn>(linker::ResolveSymbol(
+          roblox_handle,
+          "Java_com_roblox_engine_jni_NativeSettingsInterface_"
+          "nativeSetExceptionReasonFilename"));
+  auto* native_set_base_data_directories =
+      reinterpret_cast<NativeSetTwoStringParamsFn>(linker::ResolveSymbol(
+          roblox_handle,
+          "Java_com_roblox_engine_jni_NativeSettingsInterface_"
+          "nativeSetBaseDataDirectories"));
+  auto* native_set_cache_directory =
+      reinterpret_cast<NativeSetStringParamFn>(linker::ResolveSymbol(
+          roblox_handle,
+          "Java_com_roblox_engine_jni_NativeSettingsInterface_"
+          "nativeSetCacheDirectory"));
+  auto* native_set_files_directory =
+      reinterpret_cast<NativeSetStringParamFn>(linker::ResolveSymbol(
+          roblox_handle,
+          "Java_com_roblox_engine_jni_NativeSettingsInterface_"
+          "nativeSetFilesDirectory"));
+  auto* native_set_external_directory =
+      reinterpret_cast<NativeSetStringParamFn>(linker::ResolveSymbol(
+          roblox_handle,
+          "Java_com_roblox_engine_jni_NativeSettingsInterface_"
+          "nativeSetExternalDirectory"));
+  auto* native_set_preferences_file =
+      reinterpret_cast<NativeSetStringParamFn>(linker::ResolveSymbol(
+          roblox_handle,
+          "Java_com_roblox_engine_jni_NativeSettingsInterface_"
+          "nativeSetPreferencesFile"));
+  auto* native_set_default_app_policy_file =
+      reinterpret_cast<NativeSetStringParamFn>(linker::ResolveSymbol(
+          roblox_handle,
+          "Java_com_roblox_engine_jni_NativeSettingsInterface_"
+          "nativeSetDefaultAppPolicyFile"));
+  auto* native_set_http_client_proxy =
+      reinterpret_cast<NativeSetHttpClientProxyFn>(linker::ResolveSymbol(
+          roblox_handle,
+          "Java_com_roblox_engine_jni_NativeSettingsInterface_"
+          "nativeSetHttpClientProxy"));
+  auto* native_init_fast_log =
+      reinterpret_cast<NativeNoArgFn>(linker::ResolveSymbol(
+          roblox_handle,
+          "Java_com_roblox_engine_jni_NativeSettingsInterface_"
+          "nativeInitFastLog"));
+  auto* native_set_multiple_cookies =
+      reinterpret_cast<NativeSetTwoStringParamsFn>(linker::ResolveSymbol(
+          roblox_handle,
+          "Java_com_roblox_engine_jni_NativeSettingsInterface_"
+          "nativeSetMultipleCookies"));
+  auto* native_get_cookies_for_domain =
+      reinterpret_cast<jnivm::RobloxCookieGetter>(linker::ResolveSymbol(
+          roblox_handle,
+          "Java_com_roblox_engine_jni_NativeSettingsInterface_"
+          "nativeGetCookiesForDomain"));
+  jni_vm->SetRobloxCookieGetter(native_get_cookies_for_domain);
+  jni_vm->SetRobloxAlbumSaver(
+      [](const std::string& path, std::string* message) {
+        return blox7::runtime::SaveCaptureToWindowsMediaFolder(
+            libc_shim::TranslatePath(path), message);
+      },
+      reinterpret_cast<jnivm::RobloxImageSavedToAlbumFinished>(
+          linker::ResolveSymbol(
+              roblox_handle,
+              "Java_com_roblox_engine_jni_NativeGLInterface_"
+              "nativeImageSavedToAlbumFinished")));
+  auto* native_set_user_id =
+      reinterpret_cast<NativeSetStringParamFn>(linker::ResolveSymbol(
+          roblox_handle,
+          "Java_com_roblox_engine_jni_NativeSettingsInterface_"
+          "nativeSetUserId"));
+  auto* native_init_asset_manager =
+      reinterpret_cast<NativeObjectInitFn>(linker::ResolveSymbol(
+          roblox_handle,
+          "Java_com_roblox_client_JNIAAssetManagerSetup_initNative"));
+  auto* native_init_storage_manager =
+      reinterpret_cast<NativeInitStorageManagerFn>(linker::ResolveSymbol(
+          roblox_handle,
+          "Java_com_roblox_client_LocalStorageManager_"
+          "initStorageManagerNativeV3"));
+  auto* native_on_fragment_start =
+      reinterpret_cast<NativeNoArgFn>(linker::ResolveSymbol(
+          roblox_handle,
+          "Java_com_roblox_engine_jni_NativeGLInterface_"
+          "nativeOnFragmentStart"));
+  auto* native_pass_current_display_refresh_rate =
+      reinterpret_cast<NativePassCurrentDisplayRefreshRateFn>(
+          linker::ResolveSymbol(
+              roblox_handle,
+              "Java_com_roblox_engine_jni_NativeGLInterface_"
+              "nativePassCurrentDisplayRefreshRate"));
+  auto* native_pass_supported_refresh_rates =
+      reinterpret_cast<NativePassSupportedRefreshRatesFn>(
+          linker::ResolveSymbol(
+              roblox_handle,
+              "Java_com_roblox_engine_jni_NativeGLInterface_"
+              "nativePassSupportedRefreshRates"));
+  auto* native_set_task_scheduler_background_mode =
+      reinterpret_cast<NativeSetTaskSchedulerBackgroundModeFn>(
+          linker::ResolveSymbol(
+              roblox_handle,
+              "Java_com_roblox_engine_jni_NativeGLInterface_"
+              "setTaskSchedulerBackgroundMode"));
+  auto* native_set_asset_path =
+      reinterpret_cast<NativeSetStringParamFn>(linker::ResolveSymbol(
+          roblox_handle,
+          "Java_com_roblox_client_startup_MainGameActivity_"
+          "nativeSetAssetPath"));
+  g_native_call_messages_from_main_thread =
+      native_call_messages_from_main_thread;
+  std::cout << "  [engine] Stage6 symbol resolve done" << std::endl;
+  std::cout << "    native_init_with_params="
+            << reinterpret_cast<const void*>(native_init_with_params) << '\n'
+            << "    native_init_client_settings="
+            << reinterpret_cast<const void*>(native_init_client_settings)
+            << '\n'
+            << "    native_app_bridge_app_start="
+            << reinterpret_cast<const void*>(native_app_bridge_app_start)
+            << '\n'
+            << "    native_set_is_first_install="
+            << reinterpret_cast<const void*>(native_set_is_first_install)
+            << '\n'
+            << "    native_update_adapter_init="
+            << reinterpret_cast<const void*>(native_update_adapter_init)
+            << '\n'
+            << "    native_update_surface_app="
+            << reinterpret_cast<const void*>(native_update_surface_app) << '\n'
+            << "    native_start_app_with_params="
+            << reinterpret_cast<const void*>(native_start_app_with_params) << '\n'
+            << "    native_start_lua_app_dm="
+            << reinterpret_cast<const void*>(native_start_lua_app_dm) << '\n'
+            << "    native_call_messages_from_main_thread="
+            << reinterpret_cast<const void*>(
+                   native_call_messages_from_main_thread)
+            << '\n'
+            << "    native_base_url_protocol_init="
+            << reinterpret_cast<const void*>(native_base_url_protocol_init)
+            << '\n'
+            << "    native_set_device_info="
+            << reinterpret_cast<const void*>(native_set_device_info)
+            << '\n'
+            << "    native_override_channel_platform_name="
+            << reinterpret_cast<const void*>(
+                   native_override_channel_platform_name)
+            << '\n'
+            << "    native_set_roblox_version="
+            << reinterpret_cast<const void*>(native_set_roblox_version)
+            << '\n'
+            << "    native_set_http_client_proxy="
+            << reinterpret_cast<const void*>(native_set_http_client_proxy)
+            << '\n'
+            << "    native_init_fast_log="
+            << reinterpret_cast<const void*>(native_init_fast_log) << '\n'
+            << "    native_set_multiple_cookies="
+            << reinterpret_cast<const void*>(native_set_multiple_cookies)
+            << '\n'
+            << "    native_set_asset_path="
+            << reinterpret_cast<const void*>(native_set_asset_path) << '\n'
+            << "    native_on_fragment_start="
+            << reinterpret_cast<const void*>(native_on_fragment_start)
+            << '\n'
+            << "    native_pass_supported_refresh_rates="
+            << reinterpret_cast<const void*>(
+                   native_pass_supported_refresh_rates)
+            << '\n'
+            << "    native_pass_current_display_refresh_rate="
+            << reinterpret_cast<const void*>(
+                   native_pass_current_display_refresh_rate)
+            << '\n'
+            << std::flush;
+
+  if (native_init_client_settings == nullptr ||
+      native_post_client_settings == nullptr ||
+      native_set_base_url == nullptr || native_set_device_info == nullptr ||
+      native_set_roblox_channel == nullptr ||
+      native_set_exception_reason_filename == nullptr ||
+      native_set_base_data_directories == nullptr ||
+      native_set_cache_directory == nullptr ||
+      native_set_files_directory == nullptr ||
+      native_set_external_directory == nullptr ||
+      native_set_preferences_file == nullptr ||
+      native_set_default_app_policy_file == nullptr ||
+      native_set_http_client_proxy == nullptr ||
+      native_init_fast_log == nullptr ||
+      native_set_multiple_cookies == nullptr ||
+      native_init_storage_manager == nullptr ||
+      native_set_asset_path == nullptr) {
+    std::cerr << "\n[FATAL] One or more NativeGL startup symbols were not "
+              << "found.\n";
+    return EXIT_FAILURE;
+  }
+
+  if (experience_game_symbols != nullptr) {
+    blox7::runtime::RobloxExperienceMessageBusSymbols message_bus_symbols;
+    message_bus_symbols.get_launch_id =
+        reinterpret_cast<blox7::runtime::GetExperienceLaunchIdFn>(
+            linker::ResolveSymbol(roblox_handle,
+                                  "Java_com_roblox_universalapp_experience_"
+                                  "JNIExperienceProtocol_getLaunchId"));
+    message_bus_symbols.subscribe_raw =
+        reinterpret_cast<blox7::runtime::SubscribeExperienceLaunchRawFn>(
             linker::ResolveSymbol(
                 roblox_handle,
-                "Java_com_roblox_engine_jni_NativeGLInterface_"
-                "nativeImageSavedToAlbumFinished")));
-    auto* native_set_user_id =
-        reinterpret_cast<NativeSetStringParamFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_engine_jni_NativeSettingsInterface_"
-            "nativeSetUserId"));
-    auto* native_init_asset_manager =
-        reinterpret_cast<NativeObjectInitFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_client_JNIAAssetManagerSetup_initNative"));
-    auto* native_init_storage_manager =
-        reinterpret_cast<NativeInitStorageManagerFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_client_LocalStorageManager_"
-            "initStorageManagerNativeV3"));
-    auto* native_on_fragment_start =
-        reinterpret_cast<NativeNoArgFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_engine_jni_NativeGLInterface_"
-            "nativeOnFragmentStart"));
-    auto* native_pass_current_display_refresh_rate =
-        reinterpret_cast<NativePassCurrentDisplayRefreshRateFn>(
+                "Java_com_roblox_universalapp_messagebus_MessageBus_"
+                "doSubscribeRaw"));
+    message_bus_symbols.delete_connection =
+        reinterpret_cast<blox7::runtime::DeleteMessageBusConnectionFn>(
             linker::ResolveSymbol(
                 roblox_handle,
-                "Java_com_roblox_engine_jni_NativeGLInterface_"
-                "nativePassCurrentDisplayRefreshRate"));
-    auto* native_pass_supported_refresh_rates =
-        reinterpret_cast<NativePassSupportedRefreshRatesFn>(
-            linker::ResolveSymbol(
-                roblox_handle,
-                "Java_com_roblox_engine_jni_NativeGLInterface_"
-                "nativePassSupportedRefreshRates"));
-    auto* native_set_task_scheduler_background_mode =
-        reinterpret_cast<NativeSetTaskSchedulerBackgroundModeFn>(
-            linker::ResolveSymbol(
-                roblox_handle,
-                "Java_com_roblox_engine_jni_NativeGLInterface_"
-                "setTaskSchedulerBackgroundMode"));
-    auto* native_set_asset_path =
-        reinterpret_cast<NativeSetStringParamFn>(linker::ResolveSymbol(
-            roblox_handle,
-            "Java_com_roblox_client_startup_MainGameActivity_"
-            "nativeSetAssetPath"));
-    g_native_call_messages_from_main_thread =
-        native_call_messages_from_main_thread;
-    std::cout << "  [engine] Stage6 symbol resolve done" << std::endl;
-    std::cout << "    native_init_with_params="
-              << reinterpret_cast<const void*>(native_init_with_params) << '\n'
-              << "    native_init_client_settings="
-              << reinterpret_cast<const void*>(native_init_client_settings)
-              << '\n'
-              << "    native_app_bridge_app_start="
-              << reinterpret_cast<const void*>(native_app_bridge_app_start)
-              << '\n'
-              << "    native_set_is_first_install="
-              << reinterpret_cast<const void*>(native_set_is_first_install)
-              << '\n'
-              << "    native_update_adapter_init="
-              << reinterpret_cast<const void*>(native_update_adapter_init)
-              << '\n'
-              << "    native_update_surface_app="
-              << reinterpret_cast<const void*>(native_update_surface_app) << '\n'
-              << "    native_start_app_with_params="
-              << reinterpret_cast<const void*>(native_start_app_with_params) << '\n'
-              << "    native_start_lua_app_dm="
-              << reinterpret_cast<const void*>(native_start_lua_app_dm) << '\n'
-              << "    native_call_messages_from_main_thread="
-              << reinterpret_cast<const void*>(
-                     native_call_messages_from_main_thread)
-              << '\n'
-              << "    native_base_url_protocol_init="
-              << reinterpret_cast<const void*>(native_base_url_protocol_init)
-              << '\n'
-              << "    native_set_device_info="
-              << reinterpret_cast<const void*>(native_set_device_info)
-              << '\n'
-              << "    native_override_channel_platform_name="
-              << reinterpret_cast<const void*>(
-                     native_override_channel_platform_name)
-              << '\n'
-              << "    native_set_roblox_version="
-              << reinterpret_cast<const void*>(native_set_roblox_version)
-              << '\n'
-              << "    native_set_http_client_proxy="
-              << reinterpret_cast<const void*>(native_set_http_client_proxy)
-              << '\n'
-              << "    native_init_fast_log="
-              << reinterpret_cast<const void*>(native_init_fast_log) << '\n'
-              << "    native_set_multiple_cookies="
-              << reinterpret_cast<const void*>(native_set_multiple_cookies)
-              << '\n'
-              << "    native_set_asset_path="
-              << reinterpret_cast<const void*>(native_set_asset_path) << '\n'
-              << "    native_on_fragment_start="
-              << reinterpret_cast<const void*>(native_on_fragment_start)
-              << '\n'
-              << "    native_pass_supported_refresh_rates="
-              << reinterpret_cast<const void*>(
-                     native_pass_supported_refresh_rates)
-              << '\n'
-              << "    native_pass_current_display_refresh_rate="
-              << reinterpret_cast<const void*>(
-                     native_pass_current_display_refresh_rate)
-              << '\n'
-              << std::flush;
-
-    if (native_init_client_settings == nullptr ||
-        native_post_client_settings == nullptr ||
-        native_set_base_url == nullptr || native_set_device_info == nullptr ||
-        native_set_roblox_channel == nullptr ||
-        native_set_exception_reason_filename == nullptr ||
-        native_set_base_data_directories == nullptr ||
-        native_set_cache_directory == nullptr ||
-        native_set_files_directory == nullptr ||
-        native_set_external_directory == nullptr ||
-        native_set_preferences_file == nullptr ||
-        native_set_default_app_policy_file == nullptr ||
-        native_set_http_client_proxy == nullptr ||
-        native_init_fast_log == nullptr ||
-        native_set_multiple_cookies == nullptr ||
-        native_init_storage_manager == nullptr ||
-        native_set_asset_path == nullptr) {
-      std::cerr << "\n[FATAL] One or more NativeGL startup symbols were not "
-                << "found.\n";
-      return EXIT_FAILURE;
-    }
-
-    if (experience_game_symbols != nullptr) {
-      blox7::runtime::RobloxExperienceMessageBusSymbols message_bus_symbols;
-      message_bus_symbols.get_launch_id =
-          reinterpret_cast<blox7::runtime::GetExperienceLaunchIdFn>(
-              linker::ResolveSymbol(roblox_handle,
-                                    "Java_com_roblox_universalapp_experience_"
-                                    "JNIExperienceProtocol_getLaunchId"));
-      message_bus_symbols.subscribe_raw =
-          reinterpret_cast<blox7::runtime::SubscribeExperienceLaunchRawFn>(
-              linker::ResolveSymbol(
-                  roblox_handle,
-                  "Java_com_roblox_universalapp_messagebus_MessageBus_"
-                  "doSubscribeRaw"));
-      message_bus_symbols.delete_connection =
-          reinterpret_cast<blox7::runtime::DeleteMessageBusConnectionFn>(
-              linker::ResolveSymbol(
-                  roblox_handle,
-                  "Java_com_roblox_universalapp_messagebus_Connection_"
-                  "deleteSharedPtr"));
-      const blox7::runtime::RobloxPlatformWebSymbols platform_web_symbols =
-          blox7::runtime::ResolveRobloxPlatformWebSymbols(
-              roblox_handle, message_bus_symbols.subscribe_raw,
-              message_bus_symbols.delete_connection);
-      blox7::runtime::RobloxExperienceJniFactory jni_factory{
-          jni_vm.get(),
-          &CreateExperienceRawCallback,
-          &ClearExperienceRawCallback,
-          &CreateMessageBusRequestHandler,
-          &ClearMessageBusRequestHandler,
-          &CreateBrowserServiceMemStorageCallback,
-          &ClearBrowserServiceMemStorageCallback,
-          &blox7::runtime::SetJnivmPlatformWebCallbacks,
-          &blox7::runtime::ClearJnivmPlatformWebCallbacks,
-          &CreateAsyncMessageBusRequestHandler,
-          &ClearAsyncMessageBusRequestHandler};
-      blox7::runtime::RobloxFreshLaunchPresentBoundary present_boundary{
-          &game_present_observer, &RegisterFreshGamePresentObserver,
-          &ClearFreshGamePresentObserver};
-      blox7::runtime::RobloxGameSurfaceJniConfig surface_config;
-      surface_config.asset_folder_path = DefaultAssetPath();
-      surface_config.dpi_scale =
-          blox7::window::GetWindowViewportSnapshot().dpi_scale;
-      surface_config.is_touch_device = input_capabilities.touch_enabled;
-      surface_config.is_mouse_device = input_capabilities.mouse_enabled;
-      surface_config.is_keyboard_device = input_capabilities.keyboard_enabled;
-      blox7::runtime::JniEnvironmentProvider environment{
-          raw_vm, jni_vm.get(), &RestoreGameSessionJniEnvironment};
-      experience_composition =
-          std::make_shared<blox7::runtime::RobloxExperienceComposition>(
-              environment, message_bus_symbols, platform_web_symbols.web_view,
-              platform_web_symbols.browser_service,
-              platform_web_symbols.permissions, *experience_game_symbols,
-              jni_factory, present_boundary, std::move(surface_config),
-              &dependencies.roblox_credential(),
-              blox7::runtime::RobloxExperienceSurfaceProvider{},
-              dependencies.clear_persisted_web_view_cookie(),
-              runtime_config.microphone_enabled(),
-              platform_web_symbols.account);
-      const blox7::Status platform_protocol_status =
-          experience_composition->InitializePlatformProtocols();
-      if (!platform_protocol_status.ok()) {
-        std::cerr << "[FATAL] Roblox platform protocols did not initialize: "
-                  << platform_protocol_status.message() << '\n';
-        return EXIT_FAILURE;
-      }
-      std::cout
-          << "  [platform] WebView, BrowserService and Permissions protocols "
-             "initialized before native bootstrap\n"
-          << std::flush;
-    }
-
-    EngineStartupContext startup_context_value = {
+                "Java_com_roblox_universalapp_messagebus_Connection_"
+                "deleteSharedPtr"));
+    const blox7::runtime::RobloxPlatformWebSymbols platform_web_symbols =
+        blox7::runtime::ResolveRobloxPlatformWebSymbols(
+            roblox_handle, message_bus_symbols.subscribe_raw,
+            message_bus_symbols.delete_connection);
+    blox7::runtime::RobloxExperienceJniFactory jni_factory{
         jni_vm.get(),
-        raw_vm,
-        dependencies.account_identity(),
-        &dependencies.roblox_credential(),
-        &dependencies.browser_tracker_cookie(),
-        native_global_init,
-        native_init_client_settings,
-        native_post_client_settings,
-        native_app_bridge_app_start,
-        native_set_is_first_install,
-        native_set_base_url,
-        native_set_device_info,
-        native_base_url_protocol_init,
-        native_set_roblox_channel,
-        native_override_channel_platform_name,
-        native_set_roblox_version,
-        native_set_exception_reason_filename,
-        native_set_base_data_directories,
-        native_set_cache_directory,
-        native_set_files_directory,
-        native_set_external_directory,
-        native_set_preferences_file,
-        native_set_default_app_policy_file,
-        native_set_http_client_proxy,
-        native_init_fast_log,
-        native_set_multiple_cookies,
-        native_set_user_id,
-        native_init_asset_manager,
-        native_init_storage_manager,
-        native_init_with_params,
-        native_update_adapter_init,
-        native_set_task_scheduler_background_mode,
-        native_start_app_with_params,
-        native_set_asset_path,
-        native_on_fragment_start,
-        native_pass_supported_refresh_rates,
-        native_pass_current_display_refresh_rate,
-        native_start_lua_app_dm};
-    EngineStartupContext* startup_context = &startup_context_value;
-
-    std::cout << "  [engine] starting pthread startup path\n" << std::flush;
-    std::cout << "  [engine] creating startup thread\n" << std::flush;
-    blox7::runtime::OwnedPthread startup_thread;
-    const int create_result = startup_thread.Start(
-        &EngineStartupThread, startup_context, GetEngineStackSize());
-    std::cout << "  [engine] startup thread create result=" << create_result
-              << '\n' << std::flush;
-    if (create_result != 0) {
-      std::cerr << "\n[FATAL] Could not create engine startup thread: "
-                << create_result << '\n';
+        &CreateExperienceRawCallback,
+        &ClearExperienceRawCallback,
+        &CreateMessageBusRequestHandler,
+        &ClearMessageBusRequestHandler,
+        &CreateBrowserServiceMemStorageCallback,
+        &ClearBrowserServiceMemStorageCallback,
+        &blox7::runtime::SetJnivmPlatformWebCallbacks,
+        &blox7::runtime::ClearJnivmPlatformWebCallbacks,
+        &CreateAsyncMessageBusRequestHandler,
+        &ClearAsyncMessageBusRequestHandler};
+    blox7::runtime::RobloxFreshLaunchPresentBoundary present_boundary{
+        &game_present_observer, &RegisterFreshGamePresentObserver,
+        &ClearFreshGamePresentObserver};
+    blox7::runtime::RobloxGameSurfaceJniConfig surface_config;
+    surface_config.asset_folder_path = DefaultAssetPath();
+    surface_config.dpi_scale =
+        blox7::window::GetWindowViewportSnapshot().dpi_scale;
+    surface_config.is_touch_device = input_capabilities.touch_enabled;
+    surface_config.is_mouse_device = input_capabilities.mouse_enabled;
+    surface_config.is_keyboard_device = input_capabilities.keyboard_enabled;
+    blox7::runtime::JniEnvironmentProvider environment{
+        raw_vm, jni_vm.get(), &RestoreGameSessionJniEnvironment};
+    experience_composition =
+        std::make_shared<blox7::runtime::RobloxExperienceComposition>(
+            environment, message_bus_symbols, platform_web_symbols.web_view,
+            platform_web_symbols.browser_service,
+            platform_web_symbols.permissions, *experience_game_symbols,
+            jni_factory, present_boundary, std::move(surface_config),
+            &dependencies.roblox_credential(),
+            blox7::runtime::RobloxExperienceSurfaceProvider{},
+            dependencies.clear_persisted_web_view_cookie(),
+            runtime_config.microphone_enabled(),
+            platform_web_symbols.account);
+    const blox7::Status platform_protocol_status =
+        experience_composition->InitializePlatformProtocols();
+    if (!platform_protocol_status.ok()) {
+      std::cerr << "[FATAL] Roblox platform protocols did not initialize: "
+                << platform_protocol_status.message() << '\n';
       return EXIT_FAILURE;
     }
+    std::cout
+        << "  [platform] WebView, BrowserService and Permissions protocols "
+           "initialized before native bootstrap\n"
+        << std::flush;
+  }
 
-    const int startup_timeout_ms = StartupThreadTimeoutMs(run_started);
-    if (startup_timeout_ms <= 0) {
-      std::cout << "  [engine] joining startup thread\n" << std::flush;
-    } else {
-      std::cout << "  [engine] joining startup thread with timeout "
-                << startup_timeout_ms << "ms\n"
-                << std::flush;
-    }
+  EngineStartupContext startup_context_value = {
+      jni_vm.get(),
+      raw_vm,
+      dependencies.account_identity(),
+      &dependencies.roblox_credential(),
+      &dependencies.browser_tracker_cookie(),
+      native_global_init,
+      native_init_client_settings,
+      native_post_client_settings,
+      native_app_bridge_app_start,
+      native_set_is_first_install,
+      native_set_base_url,
+      native_set_device_info,
+      native_base_url_protocol_init,
+      native_set_roblox_channel,
+      native_override_channel_platform_name,
+      native_set_roblox_version,
+      native_set_exception_reason_filename,
+      native_set_base_data_directories,
+      native_set_cache_directory,
+      native_set_files_directory,
+      native_set_external_directory,
+      native_set_preferences_file,
+      native_set_default_app_policy_file,
+      native_set_http_client_proxy,
+      native_init_fast_log,
+      native_set_multiple_cookies,
+      native_set_user_id,
+      native_init_asset_manager,
+      native_init_storage_manager,
+      native_init_with_params,
+      native_update_adapter_init,
+      native_set_task_scheduler_background_mode,
+      native_start_app_with_params,
+      native_set_asset_path,
+      native_on_fragment_start,
+      native_pass_supported_refresh_rates,
+      native_pass_current_display_refresh_rate,
+      native_start_lua_app_dm};
+  EngineStartupContext* startup_context = &startup_context_value;
 
-    const blox7::runtime::OwnedPthreadWaitResult wait_result =
-        startup_thread.WaitFor(startup_timeout_ms > 0 ? startup_timeout_ms
-                                                      : -1,
-                               10, &PumpStartupOwnerThread);
-    if (!wait_result.joined()) {
-      if (wait_result.status ==
-          blox7::runtime::OwnedPthreadWaitStatus::kTimedOut) {
-        std::cerr << "  [engine] startup thread timed out after "
-                  << startup_timeout_ms
-                  << "ms, cancelling and requiring a physical join\n"
-                  << std::flush;
-      } else {
-        std::cerr << "  [engine] startup thread join failed: "
-                  << wait_result.platform_error << '\n'
-                  << std::flush;
-      }
+  std::cout << "  [engine] starting pthread startup path\n" << std::flush;
+  std::cout << "  [engine] creating startup thread\n" << std::flush;
+  blox7::runtime::OwnedPthread startup_thread;
+  const int create_result = startup_thread.Start(
+      &EngineStartupThread, startup_context, GetEngineStackSize());
+  std::cout << "  [engine] startup thread create result=" << create_result
+            << '\n' << std::flush;
+  if (create_result != 0) {
+    std::cerr << "\n[FATAL] Could not create engine startup thread: "
+              << create_result << '\n';
+    return EXIT_FAILURE;
+  }
 
-      const int cancel_join_grace_ms = 5000;
-      const blox7::runtime::OwnedPthreadCancelResult cancel_result =
-          startup_thread.CancelAndJoinFor(
-              cancel_join_grace_ms, 10, &PumpStartupOwnerThread);
-      if (cancel_result.cancel_error != 0) {
-        std::cerr << "  [engine] startup thread cancel failed: "
-                  << cancel_result.cancel_error << '\n'
-                  << std::flush;
-      }
-      std::cerr << "[FATAL] Startup worker did not complete normally; "
-                << cancel_join_grace_ms << "ms cancel/join grace result: "
-                << blox7::runtime::OwnedPthreadWaitStatusName(
-                       cancel_result.wait.status)
-                << " error=" << cancel_result.wait.platform_error
-                << ". Native rollback is unproven even after a physical "
-                   "join; terminating without RAII unwind\n"
-                << std::flush;
-      std::_Exit(EXIT_FAILURE);
-    }
-    if (experience_composition != nullptr &&
-        dependencies.account_identity().user_id > 0) {
-      const blox7::window::WindowSurfaceSnapshot window_surface =
-          blox7::window::GetWindowSurfaceSnapshot();
-      blox7::runtime::RobloxLuaAppExperienceReadiness readiness;
-      readiness.principal.kind =
-          blox7::runtime::GameSessionPrincipalKind::kAuthenticated;
-      readiness.principal.generation = 1;
-      readiness.principal.principal_id =
-          std::to_string(dependencies.account_identity().user_id);
-      readiness.principal.base_url = "https://www.roblox.com/";
-      readiness.surface = {window_surface.generation,
-                           window_surface.native_window, window_surface.width,
-                           window_surface.height, window_surface.dpi_scale};
-      readiness.username = dependencies.account_identity().username;
-      const blox7::Status experience_status =
-          experience_composition->OnLuaAppReady(std::move(readiness));
-      if (!experience_status.ok()) {
-        std::cerr << "[FATAL] Dynamic ExperienceProtocol did not initialize: "
-                  << experience_status.message() << '\n';
-        return EXIT_FAILURE;
-      }
-      experience_lifecycle_target = std::make_shared<ExperienceLifecycleTarget>(
-          ExperienceLifecycleTarget{experience_composition});
-      jni_vm->SetRobloxExperienceLifecycleCallbacks(
-          experience_lifecycle_target,
-          jnivm::RobloxExperienceLifecycleCallbacks{&NotifyLuaAppDidReturn});
-      std::cout << "  [experience] subscribed to dynamic launch requests\n"
-                << std::flush;
-    } else if (experience_composition != nullptr) {
-      std::cout << "  [experience] dynamic launch subscription awaits an "
-                   "authenticated identity\n"
-                << std::flush;
-    }
-    if (blox7::window::IsInitialised()) {
-      blox7::runtime::JniEnvironmentProvider input_environment{
-          raw_vm, jni_vm.get(), &RestoreGameSessionJniEnvironment};
-      window_input_runtime =
-          std::make_shared<blox7::runtime::RobloxWindowInputRuntime>(
-              input_environment, roblox_capabilities.input);
-      const blox7::Status input_status = window_input_runtime->Initialize();
-      if (!input_status.ok()) {
-        std::cerr << "[FATAL] Typed production input did not initialize: "
-                  << input_status.message() << '\n';
-        return EXIT_FAILURE;
-      }
-      const blox7::Status text_input_status =
-          blox7::runtime::RobloxTextInputJniBridge::Create(
-              jni_vm.get(), window_input_runtime, &text_input_bridge);
-      if (!text_input_status.ok()) {
-        std::cerr << "[FATAL] Typed Roblox text input did not initialize: "
-                  << text_input_status.message() << '\n';
-        return EXIT_FAILURE;
-      }
-    }
-    std::cout << "  [engine] legacy startup call sequence returned\n"
+  const int startup_timeout_ms = StartupThreadTimeoutMs(run_started);
+  if (startup_timeout_ms <= 0) {
+    std::cout << "  [engine] joining startup thread\n" << std::flush;
+  } else {
+    std::cout << "  [engine] joining startup thread with timeout "
+              << startup_timeout_ms << "ms\n"
               << std::flush;
   }
+
+  const blox7::runtime::OwnedPthreadWaitResult wait_result =
+      startup_thread.WaitFor(startup_timeout_ms > 0 ? startup_timeout_ms
+                                                    : -1,
+                             10, &PumpStartupOwnerThread);
+  if (!wait_result.joined()) {
+    if (wait_result.status ==
+        blox7::runtime::OwnedPthreadWaitStatus::kTimedOut) {
+      std::cerr << "  [engine] startup thread timed out after "
+                << startup_timeout_ms
+                << "ms, cancelling and requiring a physical join\n"
+                << std::flush;
+    } else {
+      std::cerr << "  [engine] startup thread join failed: "
+                << wait_result.platform_error << '\n'
+                << std::flush;
+    }
+
+    const int cancel_join_grace_ms = 5000;
+    const blox7::runtime::OwnedPthreadCancelResult cancel_result =
+        startup_thread.CancelAndJoinFor(
+            cancel_join_grace_ms, 10, &PumpStartupOwnerThread);
+    if (cancel_result.cancel_error != 0) {
+      std::cerr << "  [engine] startup thread cancel failed: "
+                << cancel_result.cancel_error << '\n'
+                << std::flush;
+    }
+    std::cerr << "[FATAL] Startup worker did not complete normally; "
+              << cancel_join_grace_ms << "ms cancel/join grace result: "
+              << blox7::runtime::OwnedPthreadWaitStatusName(
+                     cancel_result.wait.status)
+              << " error=" << cancel_result.wait.platform_error
+              << ". Native rollback is unproven even after a physical "
+                 "join; terminating without RAII unwind\n"
+              << std::flush;
+    std::_Exit(EXIT_FAILURE);
+  }
+  if (experience_composition != nullptr &&
+      dependencies.account_identity().user_id > 0) {
+    const blox7::window::WindowSurfaceSnapshot window_surface =
+        blox7::window::GetWindowSurfaceSnapshot();
+    blox7::runtime::RobloxLuaAppExperienceReadiness readiness;
+    readiness.principal.kind =
+        blox7::runtime::GameSessionPrincipalKind::kAuthenticated;
+    readiness.principal.generation = 1;
+    readiness.principal.principal_id =
+        std::to_string(dependencies.account_identity().user_id);
+    readiness.principal.base_url = "https://www.roblox.com/";
+    readiness.surface = {window_surface.generation,
+                         window_surface.native_window, window_surface.width,
+                         window_surface.height, window_surface.dpi_scale};
+    readiness.username = dependencies.account_identity().username;
+    const blox7::Status experience_status =
+        experience_composition->OnLuaAppReady(std::move(readiness));
+    if (!experience_status.ok()) {
+      std::cerr << "[FATAL] Dynamic ExperienceProtocol did not initialize: "
+                << experience_status.message() << '\n';
+      return EXIT_FAILURE;
+    }
+    experience_lifecycle_target = std::make_shared<ExperienceLifecycleTarget>(
+        ExperienceLifecycleTarget{experience_composition});
+    jni_vm->SetRobloxExperienceLifecycleCallbacks(
+        experience_lifecycle_target,
+        jnivm::RobloxExperienceLifecycleCallbacks{&NotifyLuaAppDidReturn});
+    std::cout << "  [experience] subscribed to dynamic launch requests\n"
+              << std::flush;
+  } else if (experience_composition != nullptr) {
+    std::cout << "  [experience] dynamic launch subscription awaits an "
+                 "authenticated identity\n"
+              << std::flush;
+  }
+  if (blox7::window::IsInitialised()) {
+    blox7::runtime::JniEnvironmentProvider input_environment{
+        raw_vm, jni_vm.get(), &RestoreGameSessionJniEnvironment};
+    window_input_runtime =
+        std::make_shared<blox7::runtime::RobloxWindowInputRuntime>(
+            input_environment, roblox_capabilities.input);
+    const blox7::Status input_status = window_input_runtime->Initialize();
+    if (!input_status.ok()) {
+      std::cerr << "[FATAL] Typed production input did not initialize: "
+                << input_status.message() << '\n';
+      return EXIT_FAILURE;
+    }
+    const blox7::Status text_input_status =
+        blox7::runtime::RobloxTextInputJniBridge::Create(
+            jni_vm.get(), window_input_runtime, &text_input_bridge);
+    if (!text_input_status.ok()) {
+      std::cerr << "[FATAL] Typed Roblox text input did not initialize: "
+                << text_input_status.message() << '\n';
+      return EXIT_FAILURE;
+    }
+  }
+  std::cout << "  [engine] legacy startup call sequence returned\n"
+            << std::flush;
 
   std::cout << "\n======================================================\n"
             << "  Bootstrap sequence returned; validating readiness.\n"
