@@ -30,8 +30,7 @@ bool g_installed = false;
 std::atomic<GuestAllocator> g_guest_allocator{nullptr};
 
 constexpr char kCaBundleOverride[] = "BLOX7_CA_BUNDLE";
-constexpr std::array<const char*, 2> kDefaultCaBundles = {
-    "/etc/ssl/cert.pem",
+constexpr std::array<const char*, 1> kDefaultCaBundles = {
     "/etc/ssl/certs/ca-certificates.crt",
 };
 constexpr std::array<const char*, 8> kAndroidCaBundlePaths = {
@@ -77,10 +76,7 @@ const char* GetEnvNonEmpty(const char* name) {
 
 std::string RuntimeRoot() {
   const char* runtime_root = std::getenv("BLOX7_RUNTIME_ROOT");
-  if (runtime_root != nullptr && runtime_root[0] != '\0') {
-    return runtime_root;
-  }
-  return "runtime/sober";
+  return runtime_root != nullptr ? runtime_root : "";
 }
 
 std::string DefaultDataRoot() {
