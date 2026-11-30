@@ -28,19 +28,15 @@ class SingleInstanceLock final {
                                              const RuntimePaths& paths);
   static SingleInstanceLock Acquire(const std::filesystem::path& lock_file);
 
-  Status status() const { return status_; }
   bool acquired() const { return status_ == Status::kAcquired; }
   bool already_running() const { return status_ == Status::kAlreadyRunning; }
-  const std::filesystem::path& path() const { return path_; }
   const std::string& error() const { return error_; }
 
  private:
-  SingleInstanceLock(int descriptor, Status status, std::filesystem::path path,
-                     std::string error);
+  SingleInstanceLock(int descriptor, Status status, std::string error);
 
   int descriptor_ = -1;
   Status status_ = Status::kError;
-  std::filesystem::path path_;
   std::string error_;
 };
 

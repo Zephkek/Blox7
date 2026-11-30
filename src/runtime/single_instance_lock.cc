@@ -10,7 +10,6 @@
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <string>
@@ -36,56 +35,12 @@ std::string ExecutableIdentityPath() {
       std::filesystem::weakly_canonical(executable, executable_error);
   const std::filesystem::path normalized_executable =
       executable_error ? executable.lexically_normal() : canonical_executable;
-
-  const char* app_image_value = std::getenv("APPIMAGE");
-  const char* app_dir_value = std::getenv("APPDIR");
-  const std::filesystem::path app_image =
-      app_image_value == nullptr ? std::filesystem::path() : app_image_value;
-  const std::filesystem::path app_dir =
-      app_dir_value == nullptr ? std::filesystem::path() : app_dir_value;
-  if (app_image.is_absolute() && app_dir.is_absolute() &&
-      !executable_error) {
-    std::error_code app_dir_error;
-    const std::filesystem::path canonical_app_dir =
-        std::filesystem::weakly_canonical(app_dir, app_dir_error);
-    const bool app_dir_is_directory =
-        !app_dir_error &&
-        std::filesystem::is_directory(canonical_app_dir, app_dir_error);
-    if (!app_dir_error && app_dir_is_directory) {
-      auto executable_part = normalized_executable.begin();
-      auto app_dir_part = canonical_app_dir.begin();
-      while (executable_part != normalized_executable.end() &&
-             app_dir_part != canonical_app_dir.end() &&
-             *executable_part == *app_dir_part) {
-        ++executable_part;
-        ++app_dir_part;
-      }
-      if (app_dir_part == canonical_app_dir.end() &&
-          executable_part != normalized_executable.end()) {
-        std::error_code app_image_error;
-        const std::filesystem::path canonical_app_image =
-            std::filesystem::weakly_canonical(app_image, app_image_error);
-        return (app_image_error ? app_image.lexically_normal()
-                                : canonical_app_image)
-            .string();
-      }
-    }
-  }
   return normalized_executable.string();
 }
 
 std::filesystem::path CurrentUserLockPath() {
   const uid_t user_id = getuid();
   const std::string instance_key = CurrentExecutableInstanceKey();
-  const std::string filename =
-      "blox7." + instance_key + ".instance.lock";
-  const std::filesystem::path runtime_directory =
-      std::filesystem::path("/run/user") / std::to_string(user_id);
-  struct stat directory_status{};
-  if (stat(runtime_directory.c_str(), &directory_status) == 0 &&
-      S_ISDIR(directory_status.st_mode) && directory_status.st_uid == user_id) {
-    return runtime_directory / filename;
-  }
   return std::filesystem::path("/tmp") /
          ("blox7-" + std::to_string(user_id) + "." +
           instance_key + ".instance.lock");
@@ -124,12 +79,8 @@ std::string CurrentExecutableInstanceKey() {
 }
 
 SingleInstanceLock::SingleInstanceLock(int descriptor, Status status,
-                                       std::filesystem::path path,
                                        std::string error)
-    : descriptor_(descriptor),
-      status_(status),
-      path_(std::move(path)),
-      error_(std::move(error)) {}
+    : descriptor_(descriptor), status_(status), error_(std::move(error)) {}
 
 SingleInstanceLock::~SingleInstanceLock() {
   if (descriptor_ >= 0) {
@@ -140,7 +91,6 @@ SingleInstanceLock::~SingleInstanceLock() {
 SingleInstanceLock::SingleInstanceLock(SingleInstanceLock&& other) noexcept
     : descriptor_(other.descriptor_),
       status_(other.status_),
-      path_(std::move(other.path_)),
       error_(std::move(other.error_)) {
   other.descriptor_ = -1;
 }
@@ -155,7 +105,6 @@ SingleInstanceLock& SingleInstanceLock::operator=(
   }
   descriptor_ = other.descriptor_;
   status_ = other.status_;
-  path_ = std::move(other.path_);
   error_ = std::move(other.error_);
   other.descriptor_ = -1;
   return *this;
@@ -173,7 +122,7 @@ SingleInstanceLock SingleInstanceLock::AcquireForLaunch(
     return AcquireForCurrentUser();
   }
   const auto reject = [](std::string error) {
-    return SingleInstanceLock(-1, Status::kError, {}, std::move(error));
+    return SingleInstanceLock(-1, Status::kError, std::move(error));
   };
   if (*canary != "1" ||
       !environment.HasNonEmpty("BLOX7_DATA_ROOT") ||
@@ -212,7 +161,7 @@ SingleInstanceLock SingleInstanceLock::Acquire(
   if (descriptor < 0) {
     const int error_number = errno;
     return SingleInstanceLock(
-        -1, Status::kError, lock_file,
+        -1, Status::kError,
         ErrnoMessage("cannot open instance lock", lock_file, error_number));
   }
 
@@ -221,13 +170,13 @@ SingleInstanceLock SingleInstanceLock::Acquire(
     const int error_number = errno;
     close(descriptor);
     return SingleInstanceLock(
-        -1, Status::kError, lock_file,
+        -1, Status::kError,
         ErrnoMessage("cannot inspect instance lock", lock_file, error_number));
   }
   if (!S_ISREG(file_status.st_mode) || file_status.st_uid != getuid()) {
     close(descriptor);
     return SingleInstanceLock(
-        -1, Status::kError, lock_file,
+        -1, Status::kError,
         "instance lock must be a regular file owned by the current user: " +
             lock_file.string());
   }
@@ -235,7 +184,7 @@ SingleInstanceLock SingleInstanceLock::Acquire(
     const int error_number = errno;
     close(descriptor);
     return SingleInstanceLock(
-        -1, Status::kError, lock_file,
+        -1, Status::kError,
         ErrnoMessage("cannot secure instance lock", lock_file, error_number));
   }
 
@@ -247,13 +196,13 @@ SingleInstanceLock SingleInstanceLock::Acquire(
     const int error_number = errno;
     close(descriptor);
     if (error_number == EWOULDBLOCK || error_number == EAGAIN) {
-      return SingleInstanceLock(-1, Status::kAlreadyRunning, lock_file, "");
+      return SingleInstanceLock(-1, Status::kAlreadyRunning, "");
     }
     return SingleInstanceLock(
-        -1, Status::kError, lock_file,
+        -1, Status::kError,
         ErrnoMessage("cannot acquire instance lock", lock_file, error_number));
   }
-  return SingleInstanceLock(descriptor, Status::kAcquired, lock_file, "");
+  return SingleInstanceLock(descriptor, Status::kAcquired, "");
 }
 
 }  // namespace runtime

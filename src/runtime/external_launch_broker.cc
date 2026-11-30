@@ -305,15 +305,6 @@ Status ResolveExternalLaunchSocketPath(bool owner,
   socket_path->clear();
   const uid_t user_id = getuid();
   const std::string instance_key = CurrentExecutableInstanceKey();
-  const std::filesystem::path runtime_directory =
-      std::filesystem::path("/run/user") / std::to_string(user_id);
-  if (IsPrivateOwnedDirectory(runtime_directory)) {
-    *socket_path = runtime_directory /
-                   ("blox7." + instance_key +
-                    ".external-launch-v1.sock");
-    return ValidateSocketPath(*socket_path);
-  }
-
   const std::filesystem::path fallback =
       std::filesystem::path("/tmp") / ("blox7-" + std::to_string(user_id));
   Status status = EnsureFallbackDirectory(fallback, owner);
@@ -471,13 +462,6 @@ class ExternalLaunchBroker::Impl final {
     started_ = false;
     return Status::Ok();
   }
-
-  std::size_t pending_launch_count() const {
-    std::lock_guard<std::mutex> lock(queue_mutex_);
-    return pending_.size();
-  }
-
-  const std::filesystem::path& socket_path() const { return socket_path_; }
 
  private:
   static void* WorkerEntry(void* context) {
@@ -673,14 +657,6 @@ Status ExternalLaunchBroker::Drain(const ExternalLaunchSink& sink,
 }
 
 Status ExternalLaunchBroker::Shutdown() { return impl_->Shutdown(); }
-
-std::size_t ExternalLaunchBroker::pending_launch_count() const {
-  return impl_->pending_launch_count();
-}
-
-const std::filesystem::path& ExternalLaunchBroker::socket_path() const {
-  return impl_->socket_path();
-}
 
 Status InstallActiveExternalLaunchBroker(
     const std::shared_ptr<ExternalLaunchBroker>& broker) {

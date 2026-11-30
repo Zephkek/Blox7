@@ -52,8 +52,6 @@ class ExternalLaunchBroker final {
   Status Drain(const ExternalLaunchSink& sink, std::size_t maximum_requests);
 
   Status Shutdown();
-  std::size_t pending_launch_count() const;
-  const std::filesystem::path& socket_path() const;
 
  private:
   class Impl;
