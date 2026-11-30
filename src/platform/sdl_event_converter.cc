@@ -24,10 +24,6 @@ bool ConvertSdlEvent(SDL_Window* window, const SDL_Event& source,
 
   destination->timestamp_ns = source.common.timestamp;
   switch (source.type) {
-    case SDL_EVENT_QUIT:
-    case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
-      destination->payload = QuitEvent{};
-      return true;
     case SDL_EVENT_WINDOW_RESIZED:
     case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
     case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:

@@ -21,8 +21,6 @@ struct NativeWindowDescriptor {
   void* backend_window = nullptr;
 };
 
-struct QuitEvent {};
-
 struct SurfaceCoordinateTransform {
   int32_t logical_width = 0;
   int32_t logical_height = 0;
@@ -181,14 +179,14 @@ struct GamepadButtonEvent {
 };
 
 using PlatformEventPayload =
-    std::variant<QuitEvent, WindowResizedEvent, WindowFocusEvent, KeyEvent,
+    std::variant<WindowResizedEvent, WindowFocusEvent, KeyEvent,
                  TextInputEvent, TextEditingEvent, MouseMotionEvent,
                  MouseButtonEvent, MouseWheelEvent, TouchEvent,
                  GamepadConnectionEvent, GamepadAxisEvent, GamepadButtonEvent>;
 
 struct PlatformEvent {
   std::uint64_t timestamp_ns = 0;
-  PlatformEventPayload payload = QuitEvent{};
+  PlatformEventPayload payload;
 };
 
 }  // namespace platform
