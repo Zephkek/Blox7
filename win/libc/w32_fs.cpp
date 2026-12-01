@@ -260,8 +260,9 @@ constexpr DWORD IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003, IO_REPARSE_TAG_SYMLINK 
 constexpr DWORD FSCTL_SET_REPARSE_POINT = 0x000900A4, FSCTL_GET_REPARSE_POINT = 0x000900A8;
 constexpr DWORD SYMBOLIC_LINK_FLAG_DIRECTORY = 1, SYMLINK_FLAG_RELATIVE = 1;
 constexpr DWORD FILE_ATTRIBUTE_SYSTEM = 0x4;
-constexpr int kFindExInfoBasic = 1, kFindExSearchNameMatch = 0;
+constexpr int kFindExInfoStandard = 0, kFindExInfoBasic = 1, kFindExSearchNameMatch = 0;
 constexpr DWORD kFindFirstExLargeFetch = 2;
+bool g_find_basic = true;
 constexpr char kLinkFileMagic[] = "!<symlink>\xff\xfe";  // cygwin's link file, then the utf-16 target
 
 constexpr char kSocketFileMagic[] = "!<socket >";  // then the loopback port (w32_net.cpp)
@@ -279,6 +280,16 @@ struct ReparseBuffer {
 };
 
 bool is_link_tag(DWORD tag) { return tag == IO_REPARSE_TAG_SYMLINK || tag == IO_REPARSE_TAG_MOUNT_POINT; }
+
+HANDLE find_first(const WCHAR* pattern, W32_WIN32_FIND_DATAW* fd) {
+  if (__atomic_load_n(&g_find_basic, __ATOMIC_RELAXED)) {
+    HANDLE h = w32.FindFirstFileExW(pattern, kFindExInfoBasic, fd, kFindExSearchNameMatch, nullptr, kFindFirstExLargeFetch);
+    if (h != INVALID_HANDLE_VALUE || w32.GetLastError() != W32_ERROR_INVALID_PARAMETER) return h;
+  }
+  HANDLE h = w32.FindFirstFileExW(pattern, kFindExInfoStandard, fd, kFindExSearchNameMatch, nullptr, 0);
+  if (h != INVALID_HANDLE_VALUE) __atomic_store_n(&g_find_basic, false, __ATOMIC_RELAXED);
+  return h;
+}
 
 }  // namespace
 
@@ -447,7 +458,7 @@ static void empty_trash(const WCHAR* dir) {
   path[n] = '*';
   path[n + 1] = 0;
   W32_WIN32_FIND_DATAW fd;
-  HANDLE h = w32.FindFirstFileExW(path, kFindExInfoBasic, &fd, kFindExSearchNameMatch, nullptr, kFindFirstExLargeFetch);
+  HANDLE h = find_first(path, &fd);
   if (h == INVALID_HANDLE_VALUE) return;
   do {
     if (fd.attributes & FILE_ATTRIBUTE_DIRECTORY) continue;
@@ -1511,7 +1522,7 @@ Listing* list_directory(const WCHAR* dir) {
   if (!l) return nullptr;
   size_t cap = 0;
   W32_WIN32_FIND_DATAW fd;
-  HANDLE h = w32.FindFirstFileExW(pattern, kFindExInfoBasic, &fd, kFindExSearchNameMatch, nullptr, kFindFirstExLargeFetch);
+  HANDLE h = find_first(pattern, &fd);
   uint64_t ino = 1;
   if (h != INVALID_HANDLE_VALUE) {
     do {
