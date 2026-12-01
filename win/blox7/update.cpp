@@ -25,7 +25,7 @@ void wide_format(WCHAR* out, size_t room, const WCHAR* format, ...) {
   out[room - 1] = 0;
 }
 
-BOOL ui_cancelled(void) { return FALSE; }
+BOOL ui_cancelled(void) { return blox7::fetch_stopped(); }
 
 }  // extern "C"
 

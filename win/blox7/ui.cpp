@@ -2941,8 +2941,12 @@ int run_launcher(HINSTANCE instance, int show) {
     return 0;
   }
   if (!init_graphics()) {
-    MessageBoxW(nullptr, L"Blox7 needs Direct2D (Windows 7 SP1 or newer).", L"Blox7", MB_ICONERROR);
-    return 1;
+    if (os_info().vista()) {
+      if (!offer_platform_update(init_graphics)) return 1;
+    } else {
+      MessageBoxW(nullptr, L"Blox7 needs Direct2D (Windows 7 SP1 or newer).", L"Blox7", MB_ICONERROR);
+      return 1;
+    }
   }
   g.paths = resolve_paths();
   tidy_update(g.paths);

@@ -196,6 +196,8 @@ void tidy_update(const Paths& paths);
 bool update_self(const Paths& paths);
 
 int run_launcher(HINSTANCE instance, int show);
+bool offer_platform_update(bool (*ready)());
+bool fetch_stopped();
 int render_ui(const std::wstring& dir);
 
 }  // namespace blox7
