@@ -1333,7 +1333,7 @@ void page_performance(const D2D1_RECT_F& page) {
   });
   y += 74 + kMargin;
 
-  if (!g.os.windows7()) return;
+  if (!g.os.aero()) return;
   group(rect(x, y, w, 44), L"Screen sharing");
   checkbox(kAeroOff, ix, y + 16, iw, g.pending.aero_off, L"Turn off Aero while Roblox runs", [] {
     g.pending.aero_off = !g.pending.aero_off;

@@ -26,6 +26,8 @@ struct Paths {
 struct OsInfo {
   DWORD major = 0, minor = 0, build = 0;
   bool windows7() const { return major == 6 && minor == 1; }
+  bool vista() const { return major == 6 && minor == 0; }
+  bool aero() const { return major == 6 && minor < 2; }
 };
 
 struct UpdateState {

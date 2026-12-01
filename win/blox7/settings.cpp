@@ -216,6 +216,7 @@ std::string phone_user_agent(const Phone& p) {
 
 std::string windows_name() {
   const OsInfo os = os_info();
+  if (os.vista()) return "Windows Vista";
   if (os.windows7()) return "Windows 7";
   if (os.major == 6) return "Windows 8";
   return os.build >= 22000 ? "Windows 11" : "Windows 10";
@@ -1403,7 +1404,7 @@ void apply_launch_settings(const Paths& paths, bool vulkan_driver) {
   const std::wstring icon = paths.home + L"\\window-icon";
   if (!s.window_icon.empty() && save_window_icon(s.window_icon, icon).empty())
     SetEnvironmentVariableW(L"BLOX7_WINDOW_ICON_FILE", widen(posix_path(icon + L".png")).c_str());
-  if (s.aero_off && os_info().windows7()) {
+  if (s.aero_off && os_info().aero()) {
     using EnableComposition = HRESULT(WINAPI*)(UINT);
     HMODULE dwm = system_library(L"dwmapi.dll");
     const auto enable = dwm ? reinterpret_cast<EnableComposition>(GetProcAddress(dwm, "DwmEnableComposition")) : nullptr;
