@@ -22,6 +22,7 @@ constexpr int kMaxSites = 3;
 constexpr int kSyscallLength = 2;
 constexpr uint32_t kResumeFlag = 0x10000;
 constexpr uint32_t kContextIntegerControl = 0x00100003u;
+constexpr uint16_t kLongModeCode = 0x33, kUserStack = 0x2b;
 constexpr uintptr_t kSiteSpan = 0x1000;
 constexpr uintptr_t kPastFunction = 64 * 1024;
 constexpr int kMaxCandidates = 16;
@@ -65,6 +66,8 @@ void fill_debug_registers(WinContext* c) {
   }
   c->dr[5] = dr7;
   c->context_flags = kWinContextDebugRegisters;
+  c->seg_cs = kLongModeCode;
+  c->seg_ss = kUserStack;
 }
 
 bool arm_suspended(HANDLE thread) {
