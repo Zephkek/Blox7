@@ -204,7 +204,7 @@ static int elf_module(uintptr_t addr, char *name, size_t name_size, uintptr_t *o
 static LONG CALLBACK last_chance(EXCEPTION_POINTERS *e) {
     CONTEXT *c = e->ContextRecord;
     uintptr_t rip = (uintptr_t)e->ExceptionRecord->ExceptionAddress;
-    uintptr_t *sp = (uintptr_t *)c->Rsp;
+    uintptr_t *sp = (uintptr_t *)(c->Rsp & ~(uintptr_t)7);
     int i, shown = 0;
     if (e->ExceptionRecord->ExceptionCode < 0xc0000000u) return EXCEPTION_CONTINUE_SEARCH;
     char module[128];
