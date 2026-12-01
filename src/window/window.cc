@@ -907,7 +907,7 @@ bool Init(int width, int height, const char* title) {
     if (g_state.sdl_window == nullptr) {
       fprintf(stderr, "  [window] SDL Vulkan window failed: %s\n",
               SDL_GetError());
-      SDL_Quit();
+      SDL_QuitSubSystem(SDL_INIT_VIDEO);
       return false;
     }
     ApplyWindowIcon(g_state.sdl_window);
@@ -930,7 +930,7 @@ bool Init(int width, int height, const char* title) {
       g_present_lifecycle.Deactivate();
       SDL_DestroyWindow(g_state.sdl_window);
       g_state.sdl_window = nullptr;
-      SDL_Quit();
+      SDL_QuitSubSystem(SDL_INIT_VIDEO);
       g_state.native_window = nullptr;
       g_state.direct_vulkan = false;
       g_state.initialised = false;
@@ -943,7 +943,7 @@ bool Init(int width, int height, const char* title) {
       g_present_lifecycle.Deactivate();
       SDL_DestroyWindow(g_state.sdl_window);
       g_state.sdl_window = nullptr;
-      SDL_Quit();
+      SDL_QuitSubSystem(SDL_INIT_VIDEO);
       g_state.native_window = nullptr;
       g_state.direct_vulkan = false;
       g_state.initialised = false;
@@ -957,7 +957,7 @@ bool Init(int width, int height, const char* title) {
       g_present_lifecycle.Deactivate();
       SDL_DestroyWindow(g_state.sdl_window);
       g_state.sdl_window = nullptr;
-      SDL_Quit();
+      SDL_QuitSubSystem(SDL_INIT_VIDEO);
       g_state.native_window = nullptr;
       g_state.direct_vulkan = false;
       g_state.initialised = false;
@@ -969,7 +969,7 @@ bool Init(int width, int height, const char* title) {
       g_present_lifecycle.Deactivate();
       SDL_DestroyWindow(g_state.sdl_window);
       g_state.sdl_window = nullptr;
-      SDL_Quit();
+      SDL_QuitSubSystem(SDL_INIT_VIDEO);
       g_state.native_window = nullptr;
       g_state.direct_vulkan = false;
       g_state.initialised = false;
@@ -1004,7 +1004,7 @@ bool Init(int width, int height, const char* title) {
   SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
 
   if (!ConfigureGraphicsBackendAfterSDLInit()) {
-    SDL_Quit();
+    SDL_QuitSubSystem(SDL_INIT_VIDEO);
     return false;
   }
 
@@ -1026,7 +1026,7 @@ bool Init(int width, int height, const char* title) {
       return retried_ok;
     }
     NoteAngleCannotDraw();
-    SDL_Quit();
+    SDL_QuitSubSystem(SDL_INIT_VIDEO);
     return false;
   }
   KeepOpenGlFullscreenComposited(g_state.sdl_window);
@@ -1052,7 +1052,7 @@ bool Init(int width, int height, const char* title) {
       return retried_ok;
     }
     NoteAngleCannotDraw();
-    SDL_Quit();
+    SDL_QuitSubSystem(SDL_INIT_VIDEO);
     return false;
   }
 
@@ -1068,7 +1068,7 @@ bool Init(int width, int height, const char* title) {
       return retried_ok;
     }
     NoteAngleCannotDraw();
-    SDL_Quit();
+    SDL_QuitSubSystem(SDL_INIT_VIDEO);
     return false;
   }
   if (WindowTraceEnabled()) {
@@ -1114,7 +1114,7 @@ bool Init(int width, int height, const char* title) {
       return retried_ok;
     }
     NoteAngleCannotDraw();
-    SDL_Quit();
+    SDL_QuitSubSystem(SDL_INIT_VIDEO);
     return false;
   }
 
@@ -1147,7 +1147,7 @@ bool Init(int width, int height, const char* title) {
                                    "SDL_GL_SetSwapInterval", &retried_ok)) {
       return retried_ok;
     }
-    SDL_Quit();
+    SDL_QuitSubSystem(SDL_INIT_VIDEO);
     return false;
   }
 
