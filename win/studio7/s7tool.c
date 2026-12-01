@@ -32,6 +32,7 @@ static int usage(void) {
     print("s7tool unbind <studio folder> --layer <folder>");
     print("s7tool check <studio folder> [--system <folder>]");
     print("s7tool links on|off|show");
+    print("s7tool files on|off|show");
     print("s7tool mods show|apply|undo");
     print("s7tool mods arrow|hand|font|icon <file or nothing>");
     print("s7tool remove");
@@ -176,6 +177,20 @@ static int links(int argc, WCHAR **argv) {
     return 0;
 }
 
+static int files(int argc, WCHAR **argv) {
+    Paths paths;
+
+    if (argc < 3 || !paths_init(&paths)) return usage();
+    if (!wcscmp(argv[2], L"on") || !wcscmp(argv[2], L"off")) {
+        if (!files_set(&paths, !wcscmp(argv[2], L"on"))) {
+            print("FAILED");
+            return 1;
+        }
+    }
+    printf("files %s\n", files_wanted(&paths) ? "on" : "off");
+    return 0;
+}
+
 static int mods(int argc, WCHAR **argv) {
     static const WCHAR *names[MOD_COUNT] = {L"arrow", L"hand", L"font", L"icon"};
     Paths paths;
@@ -235,6 +250,7 @@ int wmain(int argc, WCHAR **argv) {
     if (!wcscmp(argv[1], L"latest")) return latest();
     if (!wcscmp(argv[1], L"remove")) return remove_all();
     if (!wcscmp(argv[1], L"links")) return links(argc, argv);
+    if (!wcscmp(argv[1], L"files")) return files(argc, argv);
     if (!wcscmp(argv[1], L"mods")) return mods(argc, argv);
     if (!wcscmp(argv[1], L"get")) return get(argc, argv);
     if (!wcscmp(argv[1], L"unpack")) {
