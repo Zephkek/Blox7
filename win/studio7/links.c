@@ -1,9 +1,12 @@
 #include "studio7.h"
+#include <shlobj.h>
 
 #define CLASSES L"Software\\Classes\\"
 #define PARKED L"Software\\Studio7\\Replaced links\\"
+#define PLACE L"Roblox.Place"
 
 static const WCHAR *const g_schemes[] = {L"roblox-studio", L"roblox-studio-auth"};
+static const WCHAR *const g_types[] = {L".rbxl", L".rbxlx"};
 
 static void own_exe(WCHAR *out) {
     GetModuleFileNameW(NULL, out, MAX_PATH);
@@ -22,13 +25,13 @@ static BOOL key_exists(const WCHAR *path) {
     return TRUE;
 }
 
-static BOOL links_to(const WCHAR *scheme, const WCHAR *exe) {
+static BOOL links_to(const WCHAR *name, const WCHAR *exe) {
     WCHAR key[160], value[MAX_PATH + 64], command[MAX_PATH + 16];
     DWORD size = sizeof(value);
 
     if (!exe[0]) return FALSE;
     command_for(exe, command);
-    wide_format(key, 160, CLASSES L"%ls\\shell\\open\\command", scheme);
+    wide_format(key, 160, CLASSES L"%ls\\shell\\open\\command", name);
     return !RegGetValueW(HKEY_CURRENT_USER, key, NULL, RRF_RT_REG_SZ, NULL, value, &size) && !_wcsicmp(value, command);
 }
 
@@ -51,13 +54,13 @@ static LSTATUS set_value(const WCHAR *key, const WCHAR *sub, const WCHAR *name, 
     return RegSetKeyValueW(HKEY_CURRENT_USER, path, name, REG_SZ, value, (DWORD)((wcslen(value) + 1) * sizeof(WCHAR)));
 }
 
-static LSTATUS take(const WCHAR *scheme, const WCHAR *exe, BOOL ours) {
+static LSTATUS take(const WCHAR *name, const WCHAR *exe, BOOL ours, const WCHAR *title, BOOL url) {
     WCHAR key[160], parked[160], command[MAX_PATH + 16], icon[MAX_PATH + 8];
     BOOL parking;
     LSTATUS status;
 
-    wide_format(key, 160, CLASSES L"%ls", scheme);
-    wide_format(parked, 160, PARKED L"%ls", scheme);
+    wide_format(key, 160, CLASSES L"%ls", name);
+    wide_format(parked, 160, PARKED L"%ls", name);
     parking = !ours && key_exists(key);
     if (!ours) RegDeleteTreeW(HKEY_CURRENT_USER, parked);
     if (parking) {
@@ -69,8 +72,8 @@ static LSTATUS take(const WCHAR *scheme, const WCHAR *exe, BOOL ours) {
     wide_format(icon, MAX_PATH + 8, L"%ls,0", exe);
     status = set_value(key, L"\\shell\\open\\command", NULL, command);
     if (!status) status = set_value(key, L"\\DefaultIcon", NULL, icon);
-    if (!status) status = set_value(key, L"", NULL, L"URL: Roblox Protocol");
-    if (!status) status = set_value(key, L"", L"URL Protocol", L"");
+    if (!status) status = set_value(key, L"", NULL, title);
+    if (!status && url) status = set_value(key, L"", L"URL Protocol", L"");
     if (status) {
         RegDeleteTreeW(HKEY_CURRENT_USER, key);
         if (parking && !copy_key(parked, key)) RegDeleteTreeW(HKEY_CURRENT_USER, parked);
@@ -78,11 +81,11 @@ static LSTATUS take(const WCHAR *scheme, const WCHAR *exe, BOOL ours) {
     return status;
 }
 
-static void give_back(const WCHAR *scheme, BOOL ours) {
+static void give_back(const WCHAR *name, BOOL ours) {
     WCHAR key[160], parked[160];
 
-    wide_format(key, 160, CLASSES L"%ls", scheme);
-    wide_format(parked, 160, PARKED L"%ls", scheme);
+    wide_format(key, 160, CLASSES L"%ls", name);
+    wide_format(parked, 160, PARKED L"%ls", name);
     if (ours) {
         RegDeleteTreeW(HKEY_CURRENT_USER, key);
         if (key_exists(parked) && copy_key(parked, key)) return;
@@ -98,6 +101,11 @@ static void drop_if_empty(const WCHAR *path) {
     RegQueryInfoKeyW(key, NULL, NULL, NULL, &subkeys, NULL, NULL, &values, NULL, NULL, NULL, NULL);
     RegCloseKey(key);
     if (!subkeys && !values) RegDeleteKeyW(HKEY_CURRENT_USER, path);
+}
+
+static void tidy(void) {
+    drop_if_empty(L"Software\\Studio7\\Replaced links");
+    drop_if_empty(L"Software\\Studio7");
 }
 
 static void linked(const Paths *paths, WCHAR *out) {
@@ -125,12 +133,11 @@ BOOL links_set(const Paths *paths, BOOL on) {
         wide_format(parked, 160, PARKED L"%ls", g_schemes[i]);
         if (!on) {
             if (ours || key_exists(parked)) give_back(g_schemes[i], ours);
-        } else if (!current && take(g_schemes[i], exe, ours)) {
+        } else if (!current && take(g_schemes[i], exe, ours, L"URL: Roblox Protocol", TRUE)) {
             ok = FALSE;
         }
     }
-    drop_if_empty(L"Software\\Studio7\\Replaced links");
-    drop_if_empty(L"Software\\Studio7");
+    tidy();
     WritePrivateProfileStringW(L"studio", L"links", on ? exe : NULL, paths->state);
     return ok;
 }
@@ -149,6 +156,107 @@ void links_refresh(const Paths *paths) {
     if (!current) links_set(paths, TRUE);
 }
 
+static BOOL points_here(const WCHAR *type) {
+    WCHAR key[32], value[16];
+    DWORD size = sizeof(value);
+
+    wide_format(key, 32, CLASSES L"%ls", type);
+    return !RegGetValueW(HKEY_CURRENT_USER, key, NULL, RRF_RT_REG_SZ, NULL, value, &size) && !_wcsicmp(value, PLACE);
+}
+
+static LSTATUS copy_default(const WCHAR *from, const WCHAR *to) {
+    HKEY source, target;
+    DWORD type, size = 0;
+    BYTE *data = NULL;
+    LSTATUS status = RegOpenKeyExW(HKEY_CURRENT_USER, from, 0, KEY_READ, &source);
+
+    if (status) return status;
+    status = RegQueryValueExW(source, NULL, NULL, &type, NULL, &size);
+    if (!status && !(data = malloc(size + 1))) status = ERROR_OUTOFMEMORY;
+    if (!status) status = RegQueryValueExW(source, NULL, NULL, &type, data, &size);
+    RegCloseKey(source);
+    if (!status) status = RegCreateKeyExW(HKEY_CURRENT_USER, to, 0, NULL, 0, KEY_SET_VALUE, NULL, &target, NULL);
+    if (!status) {
+        status = RegSetValueExW(target, NULL, 0, type, data, size);
+        RegCloseKey(target);
+    }
+    free(data);
+    return status;
+}
+
+static LSTATUS point(const WCHAR *type, BOOL ours) {
+    WCHAR key[32], parked[64];
+    LSTATUS status;
+
+    if (ours && points_here(type)) return ERROR_SUCCESS;
+    wide_format(key, 32, CLASSES L"%ls", type);
+    wide_format(parked, 64, PARKED L"%ls", type);
+    if (!ours) RegDeleteTreeW(HKEY_CURRENT_USER, parked);
+    status = copy_default(key, parked);
+    if (status && status != ERROR_FILE_NOT_FOUND) return status;
+    return set_value(key, L"", NULL, PLACE);
+}
+
+static void unpoint(const WCHAR *type, BOOL ours) {
+    WCHAR key[32], parked[64];
+
+    wide_format(key, 32, CLASSES L"%ls", type);
+    wide_format(parked, 64, PARKED L"%ls", type);
+    if (ours && points_here(type) && copy_default(parked, key)) {
+        RegDeleteKeyValueW(HKEY_CURRENT_USER, key, NULL);
+        drop_if_empty(key);
+    }
+    RegDeleteTreeW(HKEY_CURRENT_USER, parked);
+}
+
+static void files_by(const Paths *paths, WCHAR *out) {
+    GetPrivateProfileStringW(L"studio", L"files", L"", out, MAX_PATH, paths->state);
+}
+
+BOOL files_wanted(const Paths *paths) {
+    WCHAR exe[MAX_PATH];
+
+    files_by(paths, exe);
+    return _wcsicmp(exe, L"off") != 0;
+}
+
+BOOL files_set(const Paths *paths, BOOL on) {
+    WCHAR exe[MAX_PATH], before[MAX_PATH];
+    BOOL current, ours, ok = TRUE;
+    size_t i;
+
+    if (paths->custom) return TRUE;
+    own_exe(exe);
+    files_by(paths, before);
+    current = links_to(PLACE, exe);
+    ours = current || links_to(PLACE, before);
+    if (on) {
+        ok = current || !take(PLACE, exe, ours, L"Roblox Place", FALSE);
+        for (i = 0; ok && i < sizeof(g_types) / sizeof(g_types[0]); i++) ok = !point(g_types[i], ours);
+    } else {
+        for (i = 0; i < sizeof(g_types) / sizeof(g_types[0]); i++) unpoint(g_types[i], ours);
+        give_back(PLACE, ours);
+    }
+    tidy();
+    WritePrivateProfileStringW(L"studio", L"files", on ? exe : L"off", paths->state);
+    SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, NULL, NULL);
+    return ok;
+}
+
+void files_refresh(const Paths *paths) {
+    WCHAR exe[MAX_PATH], before[MAX_PATH];
+    char version[96];
+    BOOL current;
+    size_t i;
+
+    if (paths->custom || !files_wanted(paths) || !studio_current(paths, version, sizeof(version))) return;
+    files_by(paths, before);
+    own_exe(exe);
+    current = !_wcsicmp(before, exe) && links_to(PLACE, exe);
+    for (i = 0; i < sizeof(g_types) / sizeof(g_types[0]); i++) current = current && points_here(g_types[i]);
+    if (!current) files_set(paths, TRUE);
+}
+
 BOOL is_link(const WCHAR *text) {
     size_t i, length = wcslen(text);
 
@@ -157,6 +265,20 @@ BOOL is_link(const WCHAR *text) {
     for (i = 0; i < length; i++)
         if (text[i] <= L' ' || text[i] == L'"' || text[i] >= 0x7F) return FALSE;
     return TRUE;
+}
+
+BOOL place_file(const WCHAR *text, WCHAR *full) {
+    const WCHAR *dot = wcsrchr(text, L'.');
+    DWORD length, attributes;
+    size_t i;
+
+    for (i = 0; dot && i < sizeof(g_types) / sizeof(g_types[0]); i++) {
+        if (_wcsicmp(dot, g_types[i])) continue;
+        length = GetFullPathNameW(text, MAX_PATH, full, NULL);
+        attributes = length && length < MAX_PATH ? GetFileAttributesW(full) : INVALID_FILE_ATTRIBUTES;
+        return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
+    }
+    return FALSE;
 }
 
 BOOL webview_version(WCHAR *out, DWORD room) {

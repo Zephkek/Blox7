@@ -855,6 +855,7 @@ BOOL studio_remove(const Paths *paths) {
         return FALSE;
     }
     links_set(paths, FALSE);
+    files_set(paths, FALSE);
     luau_sync(paths, NULL);
     EnterCriticalSection(&g_log_lock);
     if (g_log) fclose(g_log);

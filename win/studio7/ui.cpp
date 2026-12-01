@@ -104,6 +104,7 @@ enum : int {
   kIconRemove,
   kModsLink,
   kSelfBox,
+  kFilesBox,
   kTabFirst = 100,
 };
 
@@ -188,7 +189,7 @@ struct App {
   bool minimized_by_us = false;
 
   Tab tab = Tab::General;
-  bool dirty = false, pending_updates = true, pending_links = false, pending_self = true;
+  bool dirty = false, pending_updates = true, pending_links = false, pending_files = true, pending_self = true;
   std::wstring pending_mods[MOD_COUNT], mod_error[MOD_COUNT];
   HANDLE single = nullptr;
 };
@@ -867,6 +868,13 @@ void page_general(const D2D1_RECT_F& page) {
     g.pending_links = !g.pending_links;
     mark_dirty();
   });
+  y += 44 + kMargin;
+
+  group(rect(x, y, w, 44), L"Files");
+  checkbox(kFilesBox, ix, y + 16, iw, g.pending_files, L"Open .rbxl and .rbxlx files with Studio7", [] {
+    g.pending_files = !g.pending_files;
+    mark_dirty();
+  });
 
   push_button(kRemoveButton, rect(x, page.bottom - kMargin - kButtonHeight, kButtonWidth, kButtonHeight), L"Remove...",
               !g.working && g.stage != Stage::Starting && g.stage != Stage::Running, remove_all);
@@ -1085,6 +1093,11 @@ void apply_settings() {
     g.pending_links = links_wanted(&g.paths) != FALSE;
     return;
   }
+  if (g.pending_files != (files_wanted(&g.paths) != FALSE) && !files_set(&g.paths, g.pending_files)) {
+    MessageBoxW(g.dialog.hwnd, L"Studio7 couldn't change who opens .rbxl and .rbxlx files.", L"Studio7", MB_ICONERROR);
+    g.pending_files = files_wanted(&g.paths) != FALSE;
+    return;
+  }
   for (int i = 0; i < MOD_COUNT; ++i) {
     wchar_t now[MAX_PATH], icon[MAX_PATH];
     mods_get(&g.paths, i, now);
@@ -1294,6 +1307,7 @@ void job_done(Outcome* out) {
     g.updates = L"Up to date";
     g.detail.clear();
     links_refresh(&g.paths);
+    files_refresh(&g.paths);
     if (g.open_when_ready) {
       g.open_when_ready = false;
       open_studio();
@@ -1589,6 +1603,7 @@ void open_settings(Tab tab) {
   }
   g.pending_updates = g.automatic;
   g.pending_links = links_wanted(&g.paths) != FALSE;
+  g.pending_files = files_wanted(&g.paths) != FALSE;
   g.pending_self = self_updates(g.paths);
   for (int i = 0; i < MOD_COUNT; ++i) {
     wchar_t file[MAX_PATH];
@@ -1755,7 +1770,7 @@ int render_ui(const std::wstring& dir) {
     g.stage = Stage::Ready;
     g.version = L"0.748.0.7481526";
     g.updates = L"Up to date";
-    g.pending_updates = g.pending_links = true;
+    g.pending_updates = g.pending_links = g.pending_files = true;
     g.pending_mods[MOD_ARROW] = L"C:\\Mods\\2013\\ArrowFarCursor.png";
     g.pending_mods[MOD_HAND] = L"C:\\Mods\\2013\\ArrowCursor.png";
     g.pending_mods[MOD_ICON] = L"C:\\Mods\\2013\\studio-2013.ico";
@@ -1818,6 +1833,7 @@ int run_launcher(HINSTANCE instance, int show, const Paths& paths, const std::ws
   } else if (!g.version.empty()) {
     g.stage = Stage::Ready;
     links_refresh(&g.paths);
+    files_refresh(&g.paths);
   }
 
   WNDCLASSEXW wc{};

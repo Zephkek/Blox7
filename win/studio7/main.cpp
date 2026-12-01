@@ -128,6 +128,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
   if (argv && argc == 2 && wcscmp(argv[1], L"--background") == 0) {
     if (!studio7::windows_before_ten()) return 0;
     links_refresh(&paths);
+    files_refresh(&paths);
     studio_background(&paths);
     studio7::update_self(paths);
     return 0;
@@ -135,12 +136,16 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
   const bool webview_started =
       length && length < MAX_PATH && studio7::windows_before_ten() && webview_wanted() && wv2_setup_spawn(self, 0);
   std::wstring arguments, failure;
+  wchar_t file[MAX_PATH];
   bool open = false;
   if (argv && argc == 2 && is_link(argv[1])) {
     arguments = L"\"" + std::wstring(argv[1]) + L"\"";
     open = true;
   } else if (argv && argc >= 2 && wcscmp(argv[1], L"--open") == 0) {
     arguments = after_program(after_program(GetCommandLineW()));
+    open = true;
+  } else if (argv && argc == 2 && place_file(argv[1], file)) {
+    arguments = L"-task EditFile -localPlaceFile \"" + std::wstring(file) + L"\"";
     open = true;
   }
   if (open && webview_started && !studio_running(&paths) && studio7::launcher_open() && studio7::hand_over(arguments))
