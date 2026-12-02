@@ -11,12 +11,14 @@ BRIDGE_EXPORT void glActiveTexture(GLenum a0) {
   p_glActiveTexture(a0);
 }
 static void (BRIDGE_MS *p_glAttachShader)(GLuint, GLuint);
+void gles_attach_shader(void (BRIDGE_MS *)(GLuint, GLuint), GLuint a0, GLuint a1);
 BRIDGE_EXPORT void glAttachShader(GLuint a0, GLuint a1) {
-  p_glAttachShader(a0, a1);
+  gles_attach_shader(p_glAttachShader, a0, a1);
 }
 static void (BRIDGE_MS *p_glBindAttribLocation)(GLuint, GLuint, const GLchar *);
+void gles_bind_attrib_location(void (BRIDGE_MS *)(GLuint, GLuint, const GLchar *), GLuint a0, GLuint a1, const GLchar * a2);
 BRIDGE_EXPORT void glBindAttribLocation(GLuint a0, GLuint a1, const GLchar * a2) {
-  p_glBindAttribLocation(a0, a1, a2);
+  gles_bind_attrib_location(p_glBindAttribLocation, a0, a1, a2);
 }
 static void (BRIDGE_MS *p_glBindBuffer)(GLenum, GLuint);
 BRIDGE_EXPORT void glBindBuffer(GLenum a0, GLuint a1) {
@@ -114,12 +116,14 @@ BRIDGE_EXPORT void glCopyTexSubImage2D(GLenum a0, GLint a1, GLint a2, GLint a3, 
   p_glCopyTexSubImage2D(a0, a1, a2, a3, a4, a5, a6, a7);
 }
 static GLuint (BRIDGE_MS *p_glCreateProgram)(void);
+GLuint gles_create_program(GLuint (BRIDGE_MS *)(void));
 BRIDGE_EXPORT GLuint glCreateProgram(void) {
-  return p_glCreateProgram();
+  return gles_create_program(p_glCreateProgram);
 }
 static GLuint (BRIDGE_MS *p_glCreateShader)(GLenum);
+GLuint gles_create_shader(GLuint (BRIDGE_MS *)(GLenum), GLenum a0);
 BRIDGE_EXPORT GLuint glCreateShader(GLenum a0) {
-  return p_glCreateShader(a0);
+  return gles_create_shader(p_glCreateShader, a0);
 }
 static void (BRIDGE_MS *p_glCullFace)(GLenum);
 BRIDGE_EXPORT void glCullFace(GLenum a0) {
@@ -135,16 +139,18 @@ BRIDGE_EXPORT void glDeleteFramebuffers(GLsizei a0, const GLuint * a1) {
   gles_delete_framebuffers(p_glDeleteFramebuffers, a0, a1);
 }
 static void (BRIDGE_MS *p_glDeleteProgram)(GLuint);
+void gles_delete_program(void (BRIDGE_MS *)(GLuint), GLuint a0);
 BRIDGE_EXPORT void glDeleteProgram(GLuint a0) {
-  p_glDeleteProgram(a0);
+  gles_delete_program(p_glDeleteProgram, a0);
 }
 static void (BRIDGE_MS *p_glDeleteRenderbuffers)(GLsizei, const GLuint *);
 BRIDGE_EXPORT void glDeleteRenderbuffers(GLsizei a0, const GLuint * a1) {
   p_glDeleteRenderbuffers(a0, a1);
 }
 static void (BRIDGE_MS *p_glDeleteShader)(GLuint);
+void gles_delete_shader(void (BRIDGE_MS *)(GLuint), GLuint a0);
 BRIDGE_EXPORT void glDeleteShader(GLuint a0) {
-  p_glDeleteShader(a0);
+  gles_delete_shader(p_glDeleteShader, a0);
 }
 static void (BRIDGE_MS *p_glDeleteTextures)(GLsizei, const GLuint *);
 void gles_delete_textures(void (BRIDGE_MS *)(GLsizei, const GLuint *), GLsizei a0, const GLuint * a1);
@@ -164,8 +170,9 @@ BRIDGE_EXPORT void glDepthRangef(GLfloat a0, GLfloat a1) {
   p_glDepthRangef(a0, a1);
 }
 static void (BRIDGE_MS *p_glDetachShader)(GLuint, GLuint);
+void gles_detach_shader(void (BRIDGE_MS *)(GLuint, GLuint), GLuint a0, GLuint a1);
 BRIDGE_EXPORT void glDetachShader(GLuint a0, GLuint a1) {
-  p_glDetachShader(a0, a1);
+  gles_detach_shader(p_glDetachShader, a0, a1);
 }
 static void (BRIDGE_MS *p_glDisable)(GLenum);
 BRIDGE_EXPORT void glDisable(GLenum a0) {
@@ -421,8 +428,9 @@ BRIDGE_EXPORT void glScissor(GLint a0, GLint a1, GLsizei a2, GLsizei a3) {
   p_glScissor(a0, a1, a2, a3);
 }
 static void (BRIDGE_MS *p_glShaderBinary)(GLsizei, const GLuint *, GLenum, const void *, GLsizei);
+void gles_shader_binary(void (BRIDGE_MS *)(GLsizei, const GLuint *, GLenum, const void *, GLsizei), GLsizei a0, const GLuint * a1, GLenum a2, const void * a3, GLsizei a4);
 BRIDGE_EXPORT void glShaderBinary(GLsizei a0, const GLuint * a1, GLenum a2, const void * a3, GLsizei a4) {
-  p_glShaderBinary(a0, a1, a2, a3, a4);
+  gles_shader_binary(p_glShaderBinary, a0, a1, a2, a3, a4);
 }
 static void (BRIDGE_MS *p_glShaderSource)(GLuint, GLsizei, const GLchar *const *, const GLint *);
 void gles_shader_source(void (BRIDGE_MS *)(GLuint, GLsizei, const GLchar *const *, const GLint *), GLuint a0, GLsizei a1, const GLchar *const * a2, const GLint * a3);
@@ -763,8 +771,9 @@ BRIDGE_EXPORT void glBindBufferBase(GLenum a0, GLuint a1, GLuint a2) {
   p_glBindBufferBase(a0, a1, a2);
 }
 static void (BRIDGE_MS *p_glTransformFeedbackVaryings)(GLuint, GLsizei, const GLchar *const *, GLenum);
+void gles_transform_feedback_varyings(void (BRIDGE_MS *)(GLuint, GLsizei, const GLchar *const *, GLenum), GLuint a0, GLsizei a1, const GLchar *const * a2, GLenum a3);
 BRIDGE_EXPORT void glTransformFeedbackVaryings(GLuint a0, GLsizei a1, const GLchar *const * a2, GLenum a3) {
-  p_glTransformFeedbackVaryings(a0, a1, a2, a3);
+  gles_transform_feedback_varyings(p_glTransformFeedbackVaryings, a0, a1, a2, a3);
 }
 static void (BRIDGE_MS *p_glGetTransformFeedbackVarying)(GLuint, GLuint, GLsizei, GLsizei *, GLsizei *, GLenum *, GLchar *);
 BRIDGE_EXPORT void glGetTransformFeedbackVarying(GLuint a0, GLuint a1, GLsizei a2, GLsizei * a3, GLsizei * a4, GLenum * a5, GLchar * a6) {
@@ -1010,12 +1019,14 @@ BRIDGE_EXPORT void glGetProgramBinary(GLuint a0, GLsizei a1, GLsizei * a2, GLenu
   p_glGetProgramBinary(a0, a1, a2, a3, a4);
 }
 static void (BRIDGE_MS *p_glProgramBinary)(GLuint, GLenum, const void *, GLsizei);
+void gles_program_binary(void (BRIDGE_MS *)(GLuint, GLenum, const void *, GLsizei), GLuint a0, GLenum a1, const void * a2, GLsizei a3);
 BRIDGE_EXPORT void glProgramBinary(GLuint a0, GLenum a1, const void * a2, GLsizei a3) {
-  p_glProgramBinary(a0, a1, a2, a3);
+  gles_program_binary(p_glProgramBinary, a0, a1, a2, a3);
 }
 static void (BRIDGE_MS *p_glProgramParameteri)(GLuint, GLenum, GLint);
+void gles_program_parameteri(void (BRIDGE_MS *)(GLuint, GLenum, GLint), GLuint a0, GLenum a1, GLint a2);
 BRIDGE_EXPORT void glProgramParameteri(GLuint a0, GLenum a1, GLint a2) {
-  p_glProgramParameteri(a0, a1, a2);
+  gles_program_parameteri(p_glProgramParameteri, a0, a1, a2);
 }
 static void (BRIDGE_MS *p_glInvalidateFramebuffer)(GLenum, GLsizei, const GLenum *);
 BRIDGE_EXPORT void glInvalidateFramebuffer(GLenum a0, GLsizei a1, const GLenum * a2) {
@@ -1636,8 +1647,9 @@ BRIDGE_EXPORT void glGetProgramBinaryOES(GLuint a0, GLsizei a1, GLsizei * a2, GL
   p_glGetProgramBinaryOES(a0, a1, a2, a3, a4);
 }
 static void (BRIDGE_MS *p_glProgramBinaryOES)(GLuint, GLenum, const void *, GLint);
+void gles_program_binary(void (BRIDGE_MS *)(GLuint, GLenum, const void *, GLint), GLuint a0, GLenum a1, const void * a2, GLint a3);
 BRIDGE_EXPORT void glProgramBinaryOES(GLuint a0, GLenum a1, const void * a2, GLint a3) {
-  p_glProgramBinaryOES(a0, a1, a2, a3);
+  gles_program_binary(p_glProgramBinaryOES, a0, a1, a2, a3);
 }
 static void * (BRIDGE_MS *p_glMapBufferOES)(GLenum, GLenum);
 BRIDGE_EXPORT void * glMapBufferOES(GLenum a0, GLenum a1) {
@@ -1929,12 +1941,14 @@ BRIDGE_EXPORT void glDrawElementsInstancedBaseVertexBaseInstanceEXT(GLenum a0, G
   p_glDrawElementsInstancedBaseVertexBaseInstanceEXT(a0, a1, a2, a3, a4, a5, a6);
 }
 static void (BRIDGE_MS *p_glBindFragDataLocationIndexedEXT)(GLuint, GLuint, GLuint, const GLchar *);
+void gles_bind_frag_data_location_indexed(void (BRIDGE_MS *)(GLuint, GLuint, GLuint, const GLchar *), GLuint a0, GLuint a1, GLuint a2, const GLchar * a3);
 BRIDGE_EXPORT void glBindFragDataLocationIndexedEXT(GLuint a0, GLuint a1, GLuint a2, const GLchar * a3) {
-  p_glBindFragDataLocationIndexedEXT(a0, a1, a2, a3);
+  gles_bind_frag_data_location_indexed(p_glBindFragDataLocationIndexedEXT, a0, a1, a2, a3);
 }
 static void (BRIDGE_MS *p_glBindFragDataLocationEXT)(GLuint, GLuint, const GLchar *);
+void gles_bind_frag_data_location(void (BRIDGE_MS *)(GLuint, GLuint, const GLchar *), GLuint a0, GLuint a1, const GLchar * a2);
 BRIDGE_EXPORT void glBindFragDataLocationEXT(GLuint a0, GLuint a1, const GLchar * a2) {
-  p_glBindFragDataLocationEXT(a0, a1, a2);
+  gles_bind_frag_data_location(p_glBindFragDataLocationEXT, a0, a1, a2);
 }
 static GLint (BRIDGE_MS *p_glGetProgramResourceLocationIndexEXT)(GLuint, GLenum, const GLchar *);
 BRIDGE_EXPORT GLint glGetProgramResourceLocationIndexEXT(GLuint a0, GLenum a1, const GLchar * a2) {
@@ -2337,8 +2351,9 @@ BRIDGE_EXPORT GLboolean glIsProgramPipelineEXT(GLuint a0) {
   return p_glIsProgramPipelineEXT(a0);
 }
 static void (BRIDGE_MS *p_glProgramParameteriEXT)(GLuint, GLenum, GLint);
+void gles_program_parameteri(void (BRIDGE_MS *)(GLuint, GLenum, GLint), GLuint a0, GLenum a1, GLint a2);
 BRIDGE_EXPORT void glProgramParameteriEXT(GLuint a0, GLenum a1, GLint a2) {
-  p_glProgramParameteriEXT(a0, a1, a2);
+  gles_program_parameteri(p_glProgramParameteriEXT, a0, a1, a2);
 }
 static void (BRIDGE_MS *p_glProgramUniform1fEXT)(GLuint, GLint, GLfloat);
 BRIDGE_EXPORT void glProgramUniform1fEXT(GLuint a0, GLint a1, GLfloat a2) {

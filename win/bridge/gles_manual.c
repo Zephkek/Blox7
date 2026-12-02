@@ -1,7 +1,11 @@
 #define GL_GLEXT_PROTOTYPES 1
 #include <GLES3/gl32.h>
 #include <GLES2/gl2ext.h>
+#include <dirent.h>
+#include <pthread.h>
+#include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "bridge_common.h"
 
@@ -33,9 +37,14 @@ static size_t scaled_index(const char* s, const char* end) {
   return numbers == 2 && q < end && *q == ']' ? length : 0;
 }
 
+static int g_prog_on;
+static void prog_source(GLuint shader, GLsizei count, const GLchar* const* strings, const GLint* lengths);
+static void prog_compiled(GLuint shader);
+
 void gles_shader_source(void (BRIDGE_MS* real)(GLuint, GLsizei, const GLchar* const*, const GLint*), GLuint shader,
                         GLsizei count, const GLchar* const* strings, const GLint* lengths) {
   if (count < 1 || strings == NULL) {
+    if (g_prog_on) prog_source(shader, count, strings, lengths);
     real(shader, count, strings, lengths);
     return;
   }
@@ -50,6 +59,7 @@ void gles_shader_source(void (BRIDGE_MS* real)(GLuint, GLsizei, const GLchar* co
   }
   char* source = matches ? malloc(total + 3 * matches + 1) : NULL;
   if (source == NULL) {
+    if (g_prog_on) prog_source(shader, count, strings, lengths);
     real(shader, count, strings, lengths);
     return;
   }
@@ -67,6 +77,7 @@ void gles_shader_source(void (BRIDGE_MS* real)(GLuint, GLsizei, const GLchar* co
   }
   *out = '\0';
   const GLchar* rewritten = source;
+  if (g_prog_on) prog_source(shader, 1, &rewritten, NULL);
   real(shader, 1, &rewritten, NULL);
   free(source);
 }
@@ -89,6 +100,7 @@ static void tex_note(GLenum format, unsigned long long bytes, unsigned long long
 
 void gles_compile_shader(void (BRIDGE_MS* real)(GLuint), GLuint shader) {
   const unsigned long long start = tex_stats_enabled() ? tex_now_ns() : 0;
+  if (g_prog_on) prog_compiled(shader);
   real(shader);
   if (start) tex_note(kCallCompileShader, 0, start);
   static int enabled = -1;
@@ -556,10 +568,544 @@ void gles_tex_storage_2d(void (BRIDGE_MS* real)(GLenum, GLsizei, GLenum, GLsizei
   copy_track_storage(target, levels, internal, storage, w, h, 1);
 }
 
+enum { kProgShader = 1, kProgProgram, kProgStages = 6 };
+enum { kProgSource = 1, kProgCompiled = 2, kProgDeleted = 4, kProgSkip = 8, kProgHint = 16 };
+enum { kProgMagic = 0x31504737, kProgBlobMax = 16 << 20, kProgFolderMax = 64 << 20 };
+
+static const char kProgVersion[] = "blox7 gl programs 1";
+
+struct prog_object {
+  GLuint name;
+  int kind, flags, count;
+  GLenum type;
+  unsigned refs;
+  GLuint shaders[kProgStages];
+  unsigned char source[16], compiled[16], bindings[16];
+};
+
+struct prog_hash {
+  uint64_t h1, h2;
+  size_t length, used;
+  unsigned char tail[16];
+};
+
+struct prog_file {
+  uint32_t magic, format;
+  uint64_t size;
+  unsigned char key[16], check[16];
+};
+
+struct prog_job {
+  struct prog_job* next;
+  unsigned char key[16];
+  GLenum format;
+  size_t size;
+  void* blob;
+  char path[];
+};
+
+struct prog_aged {
+  time_t when;
+  long long size;
+  char name[33];
+};
+
+static unsigned char g_prog_device[16];
+static char g_prog_dir[768];
+static struct prog_object* g_prog;
+static size_t g_prog_cap, g_prog_used;
+static struct prog_job *g_prog_jobs, **g_prog_last = &g_prog_jobs;
+static int g_prog_writer;
+static pthread_mutex_t g_prog_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_prog_wake = PTHREAD_COND_INITIALIZER;
+static void (BRIDGE_MS* g_real_program_binary)(GLuint, GLenum, const void*, GLsizei);
+static void (BRIDGE_MS* g_real_get_program_binary)(GLuint, GLsizei, GLsizei*, GLenum*, void*);
+static void (BRIDGE_MS* g_real_program_parameteri)(GLuint, GLenum, GLint);
+static void (BRIDGE_MS* g_real_get_programiv)(GLuint, GLenum, GLint*);
+
+static uint64_t prog_rotl(uint64_t x, int r) { return (x << r) | (x >> (64 - r)); }
+
+static uint64_t prog_mix(uint64_t k) {
+  k = (k ^ (k >> 33)) * 0xff51afd7ed558ccdull;
+  k = (k ^ (k >> 33)) * 0xc4ceb9fe1a85ec53ull;
+  return k ^ (k >> 33);
+}
+
+static void prog_block(struct prog_hash* h, const unsigned char* p) {
+  uint64_t k1, k2;
+  memcpy(&k1, p, 8);
+  memcpy(&k2, p + 8, 8);
+  h->h1 ^= prog_rotl(k1 * 0x87c37b91114253d5ull, 31) * 0x4cf5ad432745937full;
+  h->h1 = (prog_rotl(h->h1, 27) + h->h2) * 5 + 0x52dce729;
+  h->h2 ^= prog_rotl(k2 * 0x4cf5ad432745937full, 33) * 0x87c37b91114253d5ull;
+  h->h2 = (prog_rotl(h->h2, 31) + h->h1) * 5 + 0x38495ab5;
+}
+
+static void prog_feed(struct prog_hash* h, const void* data, size_t n) {
+  const unsigned char* p = data;
+  h->length += n;
+  if (h->used) {
+    const size_t take = n < 16 - h->used ? n : 16 - h->used;
+    memcpy(h->tail + h->used, p, take);
+    h->used += take;
+    p += take;
+    n -= take;
+    if (h->used < 16) return;
+    prog_block(h, h->tail);
+    h->used = 0;
+  }
+  for (; n >= 16; p += 16, n -= 16) prog_block(h, p);
+  memcpy(h->tail, p, n);
+  h->used = n;
+}
+
+static void prog_done(struct prog_hash* h, unsigned char out[16]) {
+  uint64_t k1 = 0, k2 = 0;
+  for (size_t i = h->used; i > 8; i--) k2 = (k2 << 8) | h->tail[i - 1];
+  for (size_t i = h->used < 8 ? h->used : 8; i > 0; i--) k1 = (k1 << 8) | h->tail[i - 1];
+  if (h->used > 8) h->h2 ^= prog_rotl(k2 * 0x4cf5ad432745937full, 33) * 0x87c37b91114253d5ull;
+  if (h->used) h->h1 ^= prog_rotl(k1 * 0x87c37b91114253d5ull, 31) * 0x4cf5ad432745937full;
+  h->h1 ^= h->length;
+  h->h2 ^= h->length;
+  h->h1 += h->h2;
+  h->h2 += h->h1;
+  h->h1 = prog_mix(h->h1);
+  h->h2 = prog_mix(h->h2);
+  h->h1 += h->h2;
+  h->h2 += h->h1;
+  memcpy(out, &h->h1, 8);
+  memcpy(out + 8, &h->h2, 8);
+}
+
+static void prog_digest(const void* data, size_t n, unsigned char out[16]) {
+  struct prog_hash h = {0};
+  prog_feed(&h, data, n);
+  prog_done(&h, out);
+}
+
+static size_t prog_slot(GLuint name) {
+  size_t i = ((size_t)name * 2654435761u) & (g_prog_cap - 1);
+  while (g_prog[i].name && g_prog[i].name != name) i = (i + 1) & (g_prog_cap - 1);
+  return i;
+}
+
+static struct prog_object* prog_find(GLuint name) {
+  struct prog_object* e = name && g_prog_cap ? &g_prog[prog_slot(name)] : NULL;
+  return e && e->kind ? e : NULL;
+}
+
+static struct prog_object* prog_entry(GLuint name) {
+  if ((g_prog_used + 1) * 2 > g_prog_cap) {
+    size_t live = 0, cap = 256;
+    for (size_t i = 0; i < g_prog_cap; i++) live += g_prog[i].kind != 0;
+    while (cap < (live + 1) * 4) cap *= 2;
+    struct prog_object* table = calloc(cap, sizeof *table);
+    if (!table) return NULL;
+    struct prog_object* old = g_prog;
+    const size_t old_cap = g_prog_cap;
+    g_prog = table;
+    g_prog_cap = cap;
+    g_prog_used = live;
+    for (size_t i = 0; i < old_cap; i++)
+      if (old[i].kind) g_prog[prog_slot(old[i].name)] = old[i];
+    free(old);
+  }
+  struct prog_object* e = &g_prog[prog_slot(name)];
+  if (!e->name) {
+    e->name = name;
+    g_prog_used++;
+  }
+  return e;
+}
+
+static void prog_remove(struct prog_object* e) {
+  const GLuint name = e->name;
+  memset(e, 0, sizeof *e);
+  e->name = name;
+}
+
+static void prog_release(GLuint shader) {
+  struct prog_object* s = prog_find(shader);
+  if (s && s->kind == kProgShader && s->refs && --s->refs == 0 && (s->flags & kProgDeleted)) prog_remove(s);
+}
+
+static void prog_drop(struct prog_object* e) {
+  for (size_t i = 0; e->kind == kProgShader && e->refs && i < g_prog_cap; i++)
+    for (int k = 0; g_prog[i].kind == kProgProgram && k < g_prog[i].count; k++)
+      if (g_prog[i].shaders[k] == e->name) g_prog[i].flags |= kProgSkip;
+  for (int k = 0; e->kind == kProgProgram && k < e->count; k++) prog_release(e->shaders[k]);
+  prog_remove(e);
+}
+
+static void prog_new(GLuint name, int kind, GLenum type) {
+  struct prog_object* e = prog_find(name);
+  if (e) prog_drop(e);
+  if ((e = prog_entry(name)) == NULL) return;
+  e->kind = kind;
+  e->type = type;
+}
+
+static void prog_skip(GLuint program) {
+  struct prog_object* p = prog_find(program);
+  if (p && p->kind == kProgProgram) p->flags |= kProgSkip;
+}
+
+static void prog_reset(void) {
+  g_prog_on = 0;
+  free(g_prog);
+  g_prog = NULL;
+  g_prog_cap = g_prog_used = 0;
+}
+
+static void prog_source(GLuint shader, GLsizei count, const GLchar* const* strings, const GLint* lengths) {
+  struct prog_object* s = prog_find(shader);
+  if (!s || s->kind != kProgShader) return;
+  s->flags &= ~kProgSource;
+  if (count < 1 || !strings || (s->flags & kProgDeleted)) return;
+  struct prog_hash h = {0};
+  for (GLsizei i = 0; i < count; i++) {
+    if (!strings[i]) return;
+    prog_feed(&h, strings[i], lengths && lengths[i] >= 0 ? (size_t)lengths[i] : strlen(strings[i]));
+  }
+  prog_done(&h, s->source);
+  s->flags |= kProgSource;
+}
+
+static void prog_compiled(GLuint shader) {
+  struct prog_object* s = prog_find(shader);
+  if (!s || s->kind != kProgShader) return;
+  s->flags &= ~kProgCompiled;
+  if ((s->flags & (kProgSource | kProgDeleted)) != kProgSource) return;
+  memcpy(s->compiled, s->source, sizeof s->compiled);
+  s->flags |= kProgCompiled;
+}
+
+GLuint gles_create_shader(GLuint (BRIDGE_MS* real)(GLenum), GLenum type) {
+  const GLuint shader = real(type);
+  if (g_prog_on && shader) prog_new(shader, kProgShader, type);
+  return shader;
+}
+
+void gles_delete_shader(void (BRIDGE_MS* real)(GLuint), GLuint shader) {
+  struct prog_object* s = g_prog_on ? prog_find(shader) : NULL;
+  if (s && s->kind == kProgShader && s->refs) s->flags |= kProgDeleted;
+  else if (s && s->kind == kProgShader) prog_remove(s);
+  real(shader);
+}
+
+void gles_shader_binary(void (BRIDGE_MS* real)(GLsizei, const GLuint*, GLenum, const void*, GLsizei), GLsizei count,
+                        const GLuint* shaders, GLenum format, const void* binary, GLsizei length) {
+  for (GLsizei i = 0; g_prog_on && shaders && i < count; i++) {
+    struct prog_object* s = prog_find(shaders[i]);
+    if (s && s->kind == kProgShader) s->flags &= ~(kProgSource | kProgCompiled);
+  }
+  real(count, shaders, format, binary, length);
+}
+
+GLuint gles_create_program(GLuint (BRIDGE_MS* real)(void)) {
+  const GLuint program = real();
+  if (g_prog_on && program) prog_new(program, kProgProgram, 0);
+  return program;
+}
+
+void gles_delete_program(void (BRIDGE_MS* real)(GLuint), GLuint program) {
+  struct prog_object* p = g_prog_on ? prog_find(program) : NULL;
+  if (p && p->kind == kProgProgram) prog_drop(p);
+  real(program);
+}
+
+static void prog_attach(GLuint program, GLuint shader) {
+  struct prog_object* p = prog_find(program);
+  struct prog_object* s = prog_find(shader);
+  if (!p || p->kind != kProgProgram || (s && s->kind != kProgShader)) return;
+  int known = s && !(s->flags & kProgDeleted) && p->count < kProgStages;
+  for (int i = 0; i < p->count; i++) {
+    const struct prog_object* o = prog_find(p->shaders[i]);
+    if (p->shaders[i] == shader || (s && o && o->type == s->type)) return;
+    if (!o) known = 0;
+  }
+  if (!known) {
+    p->flags |= kProgSkip;
+    return;
+  }
+  p->shaders[p->count++] = shader;
+  s->refs++;
+}
+
+static void prog_detach(GLuint program, GLuint shader) {
+  struct prog_object* p = prog_find(program);
+  for (int i = 0; p && p->kind == kProgProgram && i < p->count; i++) {
+    if (p->shaders[i] != shader) continue;
+    memmove(&p->shaders[i], &p->shaders[i + 1], (size_t)(p->count - i - 1) * sizeof *p->shaders);
+    p->count--;
+    prog_release(shader);
+    return;
+  }
+}
+
+static void prog_bind(GLuint program, GLuint index, const GLchar* name) {
+  struct prog_object* p = prog_find(program);
+  if (!p || p->kind != kProgProgram) return;
+  if (!name) {
+    p->flags |= kProgSkip;
+    return;
+  }
+  const size_t n = strlen(name);
+  struct prog_hash h = {0};
+  prog_feed(&h, p->bindings, sizeof p->bindings);
+  prog_feed(&h, &index, sizeof index);
+  prog_feed(&h, &n, sizeof n);
+  prog_feed(&h, name, n);
+  prog_done(&h, p->bindings);
+}
+
+void gles_attach_shader(void (BRIDGE_MS* real)(GLuint, GLuint), GLuint program, GLuint shader) {
+  if (g_prog_on) prog_attach(program, shader);
+  real(program, shader);
+}
+
+void gles_detach_shader(void (BRIDGE_MS* real)(GLuint, GLuint), GLuint program, GLuint shader) {
+  if (g_prog_on) prog_detach(program, shader);
+  real(program, shader);
+}
+
+void gles_bind_attrib_location(void (BRIDGE_MS* real)(GLuint, GLuint, const GLchar*), GLuint program, GLuint index,
+                               const GLchar* name) {
+  if (g_prog_on) prog_bind(program, index, name);
+  real(program, index, name);
+}
+
+void gles_transform_feedback_varyings(void (BRIDGE_MS* real)(GLuint, GLsizei, const GLchar* const*, GLenum),
+                                      GLuint program, GLsizei count, const GLchar* const* varyings, GLenum mode) {
+  if (g_prog_on) prog_skip(program);
+  real(program, count, varyings, mode);
+}
+
+void gles_bind_frag_data_location(void (BRIDGE_MS* real)(GLuint, GLuint, const GLchar*), GLuint program, GLuint color,
+                                  const GLchar* name) {
+  if (g_prog_on) prog_skip(program);
+  real(program, color, name);
+}
+
+void gles_bind_frag_data_location_indexed(void (BRIDGE_MS* real)(GLuint, GLuint, GLuint, const GLchar*), GLuint program,
+                                          GLuint color, GLuint index, const GLchar* name) {
+  if (g_prog_on) prog_skip(program);
+  real(program, color, index, name);
+}
+
+void gles_program_parameteri(void (BRIDGE_MS* real)(GLuint, GLenum, GLint), GLuint program, GLenum pname, GLint value) {
+  struct prog_object* p = g_prog_on ? prog_find(program) : NULL;
+  if (p && p->kind == kProgProgram && (value == GL_FALSE || value == GL_TRUE)) {
+    if (pname == GL_PROGRAM_SEPARABLE && value == GL_TRUE) p->flags |= kProgSkip;
+    if (pname == GL_PROGRAM_BINARY_RETRIEVABLE_HINT) p->flags = value ? p->flags | kProgHint : p->flags & ~kProgHint;
+  }
+  real(program, pname, value);
+}
+
+void gles_program_binary(void (BRIDGE_MS* real)(GLuint, GLenum, const void*, GLsizei), GLuint program, GLenum format,
+                         const void* binary, GLsizei length) {
+  if (g_prog_on) prog_skip(program);
+  real(program, format, binary, length);
+}
+
+static void prog_path(const unsigned char key[16], char* out, size_t capacity) {
+  size_t used = (size_t)snprintf(out, capacity, "%s/", g_prog_dir);
+  for (int i = 0; i < 16 && used + 3 <= capacity; i++)
+    used += (size_t)snprintf(out + used, capacity - used, "%02x", key[i]);
+}
+
+static int prog_named(const char* name) {
+  for (int i = 0; i < 32; i++)
+    if (!((name[i] >= '0' && name[i] <= '9') || (name[i] >= 'a' && name[i] <= 'f'))) return 0;
+  return name[32] == '\0';
+}
+
+static int prog_older(const void* a, const void* b) {
+  const time_t x = ((const struct prog_aged*)a)->when, y = ((const struct prog_aged*)b)->when;
+  return (x > y) - (x < y);
+}
+
+static long long prog_trim(const char* dir) {
+  DIR* d = opendir(dir);
+  if (!d) return 0;
+  struct prog_aged* files = NULL;
+  size_t count = 0, capacity = 0;
+  long long total = 0;
+  char path[1100];
+  struct dirent* e;
+  while ((e = readdir(d))) {
+    const size_t n = strlen(e->d_name);
+    struct stat st;
+    snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
+    if (n > 4 && strcmp(e->d_name + n - 4, ".tmp") == 0) remove(path);
+    if (!prog_named(e->d_name) || stat(path, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+    total += st.st_size;
+    if (count == capacity) {
+      const size_t more = capacity ? capacity * 2 : 256;
+      struct prog_aged* grown = realloc(files, more * sizeof *files);
+      if (!grown) continue;
+      files = grown;
+      capacity = more;
+    }
+    files[count].when = st.st_mtime;
+    files[count].size = st.st_size;
+    memcpy(files[count++].name, e->d_name, sizeof files->name);
+  }
+  closedir(d);
+  if (total > kProgFolderMax && count) {
+    qsort(files, count, sizeof *files, prog_older);
+    for (size_t i = 0; i < count && total > kProgFolderMax / 4 * 3; i++) {
+      snprintf(path, sizeof path, "%s/%s", dir, files[i].name);
+      if (remove(path) == 0) total -= files[i].size;
+    }
+  }
+  free(files);
+  return total;
+}
+
+static long long prog_store(const struct prog_job* job) {
+  static int serial;
+  if (!job->blob) {
+    remove(job->path);
+    return 0;
+  }
+  struct prog_file header = {kProgMagic, job->format, job->size, {0}, {0}};
+  memcpy(header.key, job->key, sizeof header.key);
+  prog_digest(job->blob, job->size, header.check);
+  char temp[1100];
+  snprintf(temp, sizeof temp, "%s.%d.%d.tmp", job->path, (int)getpid(), serial++);
+  FILE* f = fopen(temp, "wb");
+  if (!f) return 0;
+  const int ok = fwrite(&header, sizeof header, 1, f) == 1 && fwrite(job->blob, 1, job->size, f) == job->size;
+  if (fclose(f) != 0 || !ok || rename(temp, job->path) != 0) {
+    remove(temp);
+    return 0;
+  }
+  return (long long)(sizeof header + job->size);
+}
+
+static void* prog_writer(void* unused) {
+  (void)unused;
+  long long total = -1;
+  for (;;) {
+    pthread_mutex_lock(&g_prog_lock);
+    while (!g_prog_jobs) pthread_cond_wait(&g_prog_wake, &g_prog_lock);
+    struct prog_job* job = g_prog_jobs;
+    if ((g_prog_jobs = job->next) == NULL) g_prog_last = &g_prog_jobs;
+    pthread_mutex_unlock(&g_prog_lock);
+    char dir[1024];
+    snprintf(dir, sizeof dir, "%.*s", (int)(strlen(job->path) - 33), job->path);
+    if (total < 0) total = prog_trim(dir);
+    total += prog_store(job);
+    if (total > kProgFolderMax) total = prog_trim(dir);
+    free(job->blob);
+    free(job);
+  }
+}
+
+static void prog_queue(const unsigned char key[16], GLenum format, void* blob, size_t size) {
+  char path[1024];
+  prog_path(key, path, sizeof path);
+  const size_t length = strlen(path) + 1;
+  struct prog_job* job = malloc(sizeof *job + length);
+  if (!job) {
+    free(blob);
+    return;
+  }
+  job->next = NULL;
+  memcpy(job->key, key, sizeof job->key);
+  job->format = format;
+  job->size = size;
+  job->blob = blob;
+  memcpy(job->path, path, length);
+  pthread_mutex_lock(&g_prog_lock);
+  if (!g_prog_writer) {
+    pthread_t thread;
+    g_prog_writer = pthread_create(&thread, NULL, prog_writer, NULL) == 0 ? 1 : -1;
+    if (g_prog_writer > 0) pthread_detach(thread);
+  }
+  if (g_prog_writer > 0) {
+    *g_prog_last = job;
+    g_prog_last = &job->next;
+    pthread_cond_signal(&g_prog_wake);
+    job = NULL;
+  }
+  pthread_mutex_unlock(&g_prog_lock);
+  if (job) {
+    free(job->blob);
+    free(job);
+  }
+}
+
+static int prog_key(const struct prog_object* p, unsigned char key[16]) {
+  struct prog_hash h = {0};
+  prog_feed(&h, g_prog_device, sizeof g_prog_device);
+  prog_feed(&h, p->bindings, sizeof p->bindings);
+  prog_feed(&h, &p->count, sizeof p->count);
+  for (int i = 0; i < p->count; i++) {
+    const struct prog_object* s = prog_find(p->shaders[i]);
+    if (!s || s->kind != kProgShader || !(s->flags & kProgCompiled)) return 0;
+    prog_feed(&h, &s->type, sizeof s->type);
+    prog_feed(&h, s->compiled, sizeof s->compiled);
+  }
+  prog_done(&h, key);
+  return 1;
+}
+
+static int prog_load(GLuint program, const unsigned char key[16]) {
+  char path[1024];
+  prog_path(key, path, sizeof path);
+  FILE* f = fopen(path, "rb");
+  if (!f) return 0;
+  struct prog_file header;
+  unsigned char check[16];
+  void* blob = NULL;
+  int ok = fread(&header, sizeof header, 1, f) == 1 && header.magic == kProgMagic &&
+           memcmp(header.key, key, sizeof header.key) == 0 && header.size && header.size <= kProgBlobMax &&
+           (blob = malloc((size_t)header.size)) != NULL && fread(blob, 1, (size_t)header.size, f) == header.size;
+  fclose(f);
+  if (ok) {
+    prog_digest(blob, (size_t)header.size, check);
+    ok = memcmp(check, header.check, sizeof check) == 0;
+  }
+  if (ok) {
+    GLint status = GL_FALSE;
+    g_real_program_binary(program, header.format, blob, (GLsizei)header.size);
+    g_real_get_programiv(program, GL_LINK_STATUS, &status);
+    ok = status == GL_TRUE;
+  }
+  free(blob);
+  if (!ok) prog_queue(key, 0, NULL, 0);
+  return ok ? 1 : -1;
+}
+
+static void prog_link(void (BRIDGE_MS* real)(GLuint), GLuint program) {
+  const struct prog_object* p = prog_find(program);
+  unsigned char key[16];
+  if (!p || p->kind != kProgProgram || (p->flags & kProgSkip) || !p->count || !prog_key(p, key)) {
+    real(program);
+    return;
+  }
+  const int hinted = (p->flags & kProgHint) != 0;
+  if (prog_load(program, key) > 0) return;
+  GLint status = GL_FALSE, length = 0;
+  GLsizei size = 0;
+  GLenum format = 0;
+  if (!hinted) g_real_program_parameteri(program, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE);
+  real(program);
+  g_real_get_programiv(program, GL_LINK_STATUS, &status);
+  if (status == GL_TRUE) g_real_get_programiv(program, GL_PROGRAM_BINARY_LENGTH, &length);
+  void* blob = length > 0 && length <= kProgBlobMax ? malloc((size_t)length) : NULL;
+  if (blob) g_real_get_program_binary(program, length, &size, &format, blob);
+  if (!hinted) g_real_program_parameteri(program, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_FALSE);
+  if (size > 0 && size <= length) prog_queue(key, format, blob, (size_t)size);
+  else free(blob);
+}
 
 void gles_link_program(void (BRIDGE_MS* real)(GLuint), GLuint program) {
   const unsigned long long start = tex_stats_enabled() ? tex_now_ns() : 0;
-  real(program);
+  if (g_prog_on) prog_link(real, program);
+  else real(program);
   if (start) tex_note(kCallLinkProgram, 0, start);
 }
 
@@ -715,6 +1261,7 @@ void gles_window_reset(void) {
   g_copy_state = 0;
   g_marker_state = 0;
   copy_reset();
+  prog_reset();
 }
 
 static int has_extension(const char* list, const char* name) {
@@ -1551,6 +2098,46 @@ void gles_delete_vertex_arrays(void (BRIDGE_MS* real)(GLsizei, const GLuint*), G
   if (g_attrib_limit) attrib_read_back();
 }
 
+int gles_program_cache(const char* dir) {
+  static int off = -1;
+  if (off < 0) {
+    const char* value = getenv("BLOX7_GL_PROGRAM_CACHE");
+    off = value && (strcmp(value, "0") == 0 || strcmp(value, "false") == 0 || strcmp(value, "FALSE") == 0);
+  }
+  prog_reset();
+  if (off || !dir || !dir[0] || strlen(dir) >= sizeof g_prog_dir || !g_real_get_string || !g_real_get_integerv ||
+      !g_real_program_binary || !g_real_get_program_binary || !g_real_program_parameteri || !g_real_get_programiv)
+    return 0;
+  const char* vendor = (const char*)g_real_get_string(GL_VENDOR);
+  const char* renderer = (const char*)g_real_get_string(GL_RENDERER);
+  const char* version = (const char*)g_real_get_string(GL_VERSION);
+  GLint count = 0, formats[64];
+  if (!vendor || !renderer || !version || strstr(renderer, "ANGLE")) return 0;
+  g_real_get_integerv(GL_NUM_PROGRAM_BINARY_FORMATS, &count);
+  if (count <= 0 || count > 64) return 0;
+  g_real_get_integerv(GL_PROGRAM_BINARY_FORMATS, formats);
+  char partial[sizeof g_prog_dir];
+  for (size_t i = 1; dir[i - 1]; i++) {
+    if (dir[i] == '/' || dir[i] == '\0') {
+      memcpy(partial, dir, i);
+      partial[i] = '\0';
+      mkdir(partial, 0755);
+    }
+  }
+  struct stat st;
+  if (stat(dir, &st) != 0 || !S_ISDIR(st.st_mode)) return 0;
+  struct prog_hash h = {0};
+  prog_feed(&h, kProgVersion, sizeof kProgVersion);
+  prog_feed(&h, vendor, strlen(vendor) + 1);
+  prog_feed(&h, renderer, strlen(renderer) + 1);
+  prog_feed(&h, version, strlen(version) + 1);
+  prog_feed(&h, formats, (size_t)count * sizeof *formats);
+  prog_done(&h, g_prog_device);
+  snprintf(g_prog_dir, sizeof g_prog_dir, "%s", dir);
+  g_prog_on = 1;
+  return 1;
+}
+
 void gles_bridge_resolve_manual(void* (*lookup)(const char*)) {
   g_real_disable_attrib = (void (BRIDGE_MS*)(GLuint))lookup("glDisableVertexAttribArray");
   g_real_get_attrib_iv = (void (BRIDGE_MS*)(GLuint, GLenum, GLint*))lookup("glGetVertexAttribiv");
@@ -1562,6 +2149,10 @@ void gles_bridge_resolve_manual(void* (*lookup)(const char*)) {
   g_real_insert_marker = (void (BRIDGE_MS*)(GLsizei, const GLchar*))lookup("glInsertEventMarkerEXT");
   g_real_push_marker = (void (BRIDGE_MS*)(GLsizei, const GLchar*))lookup("glPushGroupMarkerEXT");
   g_real_pop_marker = (void (BRIDGE_MS*)(void))lookup("glPopGroupMarkerEXT");
+  g_real_program_binary = (void (BRIDGE_MS*)(GLuint, GLenum, const void*, GLsizei))lookup("glProgramBinary");
+  g_real_get_program_binary = (void (BRIDGE_MS*)(GLuint, GLsizei, GLsizei*, GLenum*, void*))lookup("glGetProgramBinary");
+  g_real_program_parameteri = (void (BRIDGE_MS*)(GLuint, GLenum, GLint))lookup("glProgramParameteri");
+  g_real_get_programiv = (void (BRIDGE_MS*)(GLuint, GLenum, GLint*))lookup("glGetProgramiv");
 }
 
 static void set_debug_callback(void (BRIDGE_MS* real)(void*, const void*), GLDEBUGPROC callback, const void* user) {

@@ -18,6 +18,7 @@ void gles_reset_status_source(void* status);
 void gles_device_source(void* current_display, void* display_attrib, void* device_attrib);
 void gles_end_if_context_lost(const char* failed);
 int gles_bridge_always_has(const char* name);
+int gles_program_cache(const char* dir);
 
 static void* real(const char* name) { return __w32_pe_symbol(bridge_module_kEntries, name); }
 
@@ -331,6 +332,8 @@ BRIDGE_EXPORT int blox7_angle_blob_cache(const char* dir) {
   set_funcs(display, blob_set, blob_get);
   return 1;
 }
+
+BRIDGE_EXPORT int blox7_gl_program_cache(const char* dir) { return gles_program_cache(dir); }
 
 BRIDGE_EXPORT bool SDL_Vulkan_LoadLibrary(const char* path) {
   static bool (BRIDGE_MS *load_library)(const char*);

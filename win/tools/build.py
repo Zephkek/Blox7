@@ -353,7 +353,16 @@ def build_bridge_sources():
                                   'glDisableVertexAttribArray=gles_disable_vertex_attrib_array,'
                                   'glBindVertexArray=gles_bind_vertex_array,glBindVertexArrayOES=gles_bind_vertex_array,'
                                   'glDeleteVertexArrays=gles_delete_vertex_arrays,'
-                                  'glDeleteVertexArraysOES=gles_delete_vertex_arrays',
+                                  'glDeleteVertexArraysOES=gles_delete_vertex_arrays,'
+                                  'glCreateShader=gles_create_shader,glDeleteShader=gles_delete_shader,'
+                                  'glShaderBinary=gles_shader_binary,glCreateProgram=gles_create_program,'
+                                  'glDeleteProgram=gles_delete_program,glAttachShader=gles_attach_shader,'
+                                  'glDetachShader=gles_detach_shader,glBindAttribLocation=gles_bind_attrib_location,'
+                                  'glTransformFeedbackVaryings=gles_transform_feedback_varyings,'
+                                  'glBindFragDataLocationEXT=gles_bind_frag_data_location,'
+                                  'glBindFragDataLocationIndexedEXT=gles_bind_frag_data_location_indexed,'
+                                  'glProgramParameteri=gles_program_parameteri,glProgramParameteriEXT=gles_program_parameteri,'
+                                  'glProgramBinary=gles_program_binary,glProgramBinaryOES=gles_program_binary',
                                   '--before', '^gl(Multi)?Draw(?!Buffers)=gles_attrib_flush,^glGetVertexAttrib=gles_attrib_flush',
                                   '--manual', 'glDebugMessageCallback,glDebugMessageCallbackKHR,'
                                   'glInsertEventMarkerEXT,glPushGroupMarkerEXT,glPopGroupMarkerEXT'])
