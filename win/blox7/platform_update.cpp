@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
 #include <string>
 #include <thread>
 #include <vector>
@@ -25,6 +26,9 @@ constexpr unsigned char kPackageDigest[br_sha256_SIZE] = {
     0x05, 0x12, 0x7e, 0x5c, 0xef, 0x08, 0x2b, 0xad, 0x20, 0xcf, 0xdb, 0x9e, 0x87, 0xeb, 0xe8, 0x9b,
     0x62, 0x85, 0xdb, 0xc0, 0xec, 0x43, 0xe7, 0xa6, 0xfb, 0x36, 0xa4, 0xb2, 0x94, 0xce, 0x07, 0x22};
 constexpr DWORD kAlreadyInstalled = 0x00240006;
+constexpr wchar_t kOffer[] =
+    L"Blox7's window needs Direct2D, which Windows Vista gets from Microsoft's Platform Update (KB971512).\n\n"
+    L"Download and install it now? Windows asks for permission, and for a restart at the end.";
 constexpr wchar_t kRestart[] = L"Restart Windows to finish the Platform Update, then start Blox7 again.";
 
 enum : int { kFetching, kFetched, kFailed };
@@ -55,7 +59,7 @@ bool fetch_from(Fetch& fetch, const char* scheme) {
   br_sha256_init(&fetch.hash);
   fetch.out = CreateFileW(fetch.file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
   if (fetch.out == INVALID_HANDLE_VALUE) {
-    _snprintf(fetch.error, sizeof fetch.error - 1, "the file couldn't be written (code %lu)", GetLastError());
+    std::snprintf(fetch.error, sizeof fetch.error, "the file couldn't be written (code %lu)", GetLastError());
     return false;
   }
   const bool got = http_get((std::string(scheme) + kPackage).c_str(), keep, &fetch, 0, &result) != FALSE;
@@ -63,13 +67,13 @@ bool fetch_from(Fetch& fetch, const char* scheme) {
   unsigned char digest[br_sha256_SIZE];
   br_sha256_out(&fetch.hash, digest);
   if (got && fetch.have == kPackageBytes && memcmp(digest, kPackageDigest, sizeof digest) == 0) return true;
-  if (got) _snprintf(fetch.error, sizeof fetch.error - 1, "the download isn't Microsoft's file");
-  else _snprintf(fetch.error, sizeof fetch.error - 1, "%s", result.error[0] ? result.error : "no answer");
+  if (got) std::snprintf(fetch.error, sizeof fetch.error, "the download isn't Microsoft's file");
+  else std::snprintf(fetch.error, sizeof fetch.error, "%s", result.error[0] ? result.error : "no answer");
   DeleteFileW(fetch.file.c_str());
   return false;
 }
 
-void fetch(Fetch* fetch) {
+void fetch_package(Fetch* fetch) {
   const bool ok = fetch_from(*fetch, "https://") || (!g_stop && fetch_from(*fetch, "http://"));
   fetch->state = ok ? kFetched : kFailed;
 }
@@ -151,18 +155,13 @@ DWORD install(const std::wstring& package) {
 bool fetch_stopped() { return g_stop; }
 
 bool offer_platform_update(bool (*ready)()) {
-  if (MessageBoxW(nullptr,
-                  L"Blox7's window needs Direct2D, which Windows Vista gets from Microsoft's Platform Update (KB971512).\n\n"
-                  L"Download and install it now? Windows asks for permission, and for a restart at the end.",
-                  L"Blox7", MB_YESNO | MB_ICONINFORMATION) != IDYES) {
-    return false;
-  }
+  if (MessageBoxW(nullptr, kOffer, L"Blox7", MB_YESNO | MB_ICONINFORMATION) != IDYES) return false;
   wchar_t temp[MAX_PATH];
   const DWORD n = GetTempPathW(MAX_PATH, temp);
   if (n == 0 || n >= MAX_PATH) return false;
   Fetch fetched;
   fetched.file = std::wstring(temp, n) + L"Windows6.0-KB971512-x64.msu";
-  std::thread worker(fetch, &fetched);
+  std::thread worker(fetch_package, &fetched);
   show_progress(fetched);
   worker.join();
   if (g_stop) {
@@ -183,8 +182,7 @@ bool offer_platform_update(bool (*ready)()) {
     return false;
   }
   wchar_t text[160];
-  _snwprintf(text, 159, L"The Platform Update couldn't be installed (error 0x%08lX).", static_cast<unsigned long>(code));
-  text[159] = 0;
+  std::swprintf(text, 160, L"The Platform Update couldn't be installed (error 0x%08lX).", static_cast<unsigned long>(code));
   MessageBoxW(nullptr, text, L"Blox7", MB_ICONERROR);
   return false;
 }
