@@ -94,7 +94,7 @@ static KAFFINITY system_mask(void) {
 BOOLEAN WINAPI b7_TryAcquireSRWLockExclusive(PSRWLOCK lock) {
     BOOLEAN(WINAPI * fn)(PSRWLOCK) = real(TRY_SRW_EXCLUSIVE, L"kernel32.dll", "TryAcquireSRWLockExclusive");
     if (fn) return fn(lock);
-    return _InterlockedCompareExchange64((volatile LONG64 *)&lock->Ptr, 1, 0) == 0;
+    return !_interlockedbittestandset64((LONG64 *)&lock->Ptr, 0);
 }
 
 BOOLEAN WINAPI b7_TryAcquireSRWLockShared(PSRWLOCK lock) {
