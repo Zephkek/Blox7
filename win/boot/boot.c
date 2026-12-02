@@ -276,6 +276,21 @@ static void pick_fs_mode(void) {
     g_boot.fs_guard_slot = guard_slot;
 }
 
+typedef BOOL (WINAPI *set_process_information_fn)(HANDLE, int, void *, DWORD);
+
+static void opt_out_of_power_throttling(void) {
+    static const ULONG masks[] = {0x1 | 0x4, 0x1};
+    HMODULE kernel32 = GetModuleHandleW(L"kernel32.dll");
+    set_process_information_fn set = (set_process_information_fn)(void *)GetProcAddress(kernel32, "SetProcessInformation");
+    size_t i;
+    if (!set) return;
+    for (i = 0; i < sizeof masks / sizeof masks[0]; i++) {
+        struct { ULONG version, control_mask, state_mask; } state = {1, masks[i], 0};
+        if (set(GetCurrentProcess(), 4, &state, sizeof state)) return;
+        boot_log("boot: power throttling opt-out 0x%lx refused (code %lu)", masks[i], GetLastError());
+    }
+}
+
 void boot_prepare(void) {
     const volatile uint32_t *nt = (const volatile uint32_t *)(uintptr_t)W32BOOT_NT_VERSION;
     wchar_t log_path[MAX_PATH];
@@ -293,6 +308,7 @@ void boot_prepare(void) {
     boot_log("boot: fs mode %s, slots %u %u",
              g_boot.fs_mode == W32BOOT_FS_GS ? "gs" : g_boot.fs_mode == W32BOOT_FS_TRAP ? "trap" : "auto",
              g_boot.fs_thread_slot, g_boot.fs_guard_slot);
+    opt_out_of_power_throttling();
 }
 
 int boot_run(const wchar_t *bin_dir, int argc, wchar_t **argv) {

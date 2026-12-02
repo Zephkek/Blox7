@@ -16,16 +16,6 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 
 namespace {
 
-void opt_out_of_power_throttling() {
-  struct {
-    ULONG version, control_mask, state_mask;
-  } state{1, 0x1 | 0x4, 0};
-  using SetProcessInformationFn = BOOL(WINAPI*)(HANDLE, int, void*, DWORD);
-  const auto set = reinterpret_cast<SetProcessInformationFn>(
-      GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetProcessInformation"));
-  if (set) set(GetCurrentProcess(), 4, &state, sizeof state);
-}
-
 bool starts_with(const wchar_t* text, const wchar_t* prefix) { return _wcsnicmp(text, prefix, wcslen(prefix)) == 0; }
 
 bool wants_play(int argc, wchar_t** argv) {
@@ -37,7 +27,6 @@ bool wants_play(int argc, wchar_t** argv) {
 int play(int argc, wchar_t** argv) {
   boot_set_product(L"Blox7");
   boot_prepare();
-  opt_out_of_power_throttling();
   const blox7::Paths paths = blox7::resolve_paths();
   if (wcscmp(argv[1], L"--w32-run") != 0) {
     wv2_vista_refresh();
