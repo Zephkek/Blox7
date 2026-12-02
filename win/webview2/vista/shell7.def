@@ -1,0 +1,32 @@
+LIBRARY shell7
+EXPORTS
+    b7_ordinal_2 = shell32.#2 @2 NONAME
+    b7_ordinal_4 = shell32.#4 @4 NONAME
+    b7_ordinal_155 = shell32.#155 @155 NONAME
+    b7_ordinal_190 = shell32.#190 @190 NONAME
+    b7_ordinal_680 = shell32.#680 @680 NONAME
+    CommandLineToArgvW = shell32.CommandLineToArgvW @681
+    DragQueryFileW = shell32.DragQueryFileW @682
+    SHAppBarMessage = shell32.SHAppBarMessage @683
+    SHChangeNotify = shell32.SHChangeNotify @684
+    SHCreateDirectoryExW = shell32.SHCreateDirectoryExW @685
+    SHCreateItemFromIDList = shell32.SHCreateItemFromIDList @686
+    SHCreateItemFromParsingName = shell32.SHCreateItemFromParsingName @687
+    SHGetDesktopFolder = shell32.SHGetDesktopFolder @688
+    SHGetFileInfoW = shell32.SHGetFileInfoW @689
+    SHGetFolderPathA = shell32.SHGetFolderPathA @690
+    SHGetFolderPathW = shell32.SHGetFolderPathW @691
+    SHGetKnownFolderPath = shell32.SHGetKnownFolderPath @692
+    SHGetMalloc = shell32.SHGetMalloc @693
+    SHGetPathFromIDListW = shell32.SHGetPathFromIDListW @694
+    SHGetPropertyStoreForWindow = b7vista.SHGetPropertyStoreForWindow @695
+    SHGetSpecialFolderLocation = shell32.SHGetSpecialFolderLocation @696
+    SHGetSpecialFolderPathW = shell32.SHGetSpecialFolderPathW @697
+    SHGetStockIconInfo = shell32.SHGetStockIconInfo @698
+    SHOpenFolderAndSelectItems = shell32.SHOpenFolderAndSelectItems @699
+    SHOpenWithDialog = shell32.SHOpenWithDialog @700
+    SHQueryUserNotificationState = shell32.SHQueryUserNotificationState @701
+    ShellExecuteA = shell32.ShellExecuteA @702
+    ShellExecuteExW = shell32.ShellExecuteExW @703
+    ShellExecuteW = shell32.ShellExecuteW @704
+    Shell_NotifyIconW = shell32.Shell_NotifyIconW @705

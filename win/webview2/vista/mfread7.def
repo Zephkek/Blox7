@@ -1,0 +1,3 @@
+LIBRARY mfread7
+EXPORTS
+    MFCreateSourceReaderFromMediaSource = b7vista.MFCreateSourceReaderFromMediaSource @1

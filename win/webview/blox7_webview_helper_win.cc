@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "../webview2/wv2setup.h"
+#include "../webview2/wv2vista.h"
 #include "WebView2.h"
 #include "delayload_guard.h"
 #include "runtime/display_size.h"
@@ -2217,6 +2218,7 @@ bool RuntimeSetting() {
 
 bool RuntimeInstalled() {
   if (!g_app.runtime_folder.empty()) return wv2_folder_usable(g_app.runtime_folder.c_str()) != 0;
+  if (wv2_vista()) return false;
   if (g_browser_version == nullptr) return true;
   LPWSTR version = nullptr;
   const HRESULT result = g_browser_version(nullptr, &version);
@@ -2680,6 +2682,15 @@ std::wstring FindRuntimeFolder() {
   return best.empty() ? OwnRuntimeFolder() : best;
 }
 
+void LoadVistaShims() {
+  if (!wv2_vista() || g_app.runtime_folder.empty()) return;
+  for (const wv2_vista_shim& shim : wv2_vista_shims) {
+    if (std::wstring_view(shim.folder) != L"EBWebView\\x64") continue;
+    const std::wstring path = g_app.runtime_folder + L"\\" + shim.folder + L"\\" + shim.name;
+    if (LoadLibraryW(path.c_str()) == nullptr) Log("%s didn't load: %lu", Utf8(shim.name).c_str(), GetLastError());
+  }
+}
+
 // chromium's blocklist turns the gpu off on every vmware adapter (entry 68), 109's didn't
 bool DisplayAdapterIsVmware() {
   DISPLAY_DEVICEW device{};
@@ -2755,6 +2766,7 @@ void PollSetup() {
     return;
   }
   g_app.runtime_folder = folder;
+  LoadVistaShims();
   if (DisplayAdapterIsVmware()) {
     g_app.browser_arguments += g_app.browser_arguments.empty() ? L"--ignore-gpu-blocklist" : L" --ignore-gpu-blocklist";
   }
@@ -3028,6 +3040,7 @@ int wmain(int argc, wchar_t** argv) {
     g_app.browser_arguments += g_app.browser_arguments.empty() ? L"--disable-gpu" : L" --disable-gpu";
   }
   g_app.runtime_folder = FindRuntimeFolder();
+  LoadVistaShims();
   if (!g_app.runtime_folder.empty() && DisplayAdapterIsVmware()) {
     g_app.browser_arguments += g_app.browser_arguments.empty() ? L"--ignore-gpu-blocklist" : L" --ignore-gpu-blocklist";
   }

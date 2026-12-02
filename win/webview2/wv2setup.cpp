@@ -618,6 +618,10 @@ int install(Job& job, const std::wstring& pkg, const std::wstring& folder) {
   const ULONGLONG started = GetTickCount64();
   DWORD win32 = 0;
   int result = wv2_unpack(pkg.c_str(), partial.c_str(), kAllFiles, unpacked, &job, &win32);
+  if (result == WV2_OK && wv2_vista()) {
+    result = wv2_vista_adapt(partial.c_str(), &win32);
+    note(job, result == WV2_OK ? "made ready for Windows Vista" : "couldn't be made ready for Windows Vista");
+  }
   if (result == WV2_OK) result = mark(partial, &win32);
   if (result == WV2_OK) result = move_in(partial, folder, &win32);
   if (result != WV2_OK) {
@@ -637,6 +641,13 @@ int setup(Job& job) {
   if (wv2_folder_complete()) {
     note(job, "already set up");
     return WV2_OK;
+  }
+  if (wv2_vista() && exists(folder + L"\\" + WV2_MARKER) && wv2_folder_usable(folder.c_str())) {
+    const int adapted = wv2_vista_adapt(folder.c_str(), &job.win32);
+    note(job, "set up before, made ready for Windows Vista: %s, error %lu", narrow(wv2_error_text(adapted)).c_str(),
+         job.win32);
+    if (adapted != WV2_ERROR_MISMATCH) return adapted;
+    job.win32 = 0;
   }
   if (exists(folder)) remove_tree(folder);
   if (!on_local_drive(job.home)) {

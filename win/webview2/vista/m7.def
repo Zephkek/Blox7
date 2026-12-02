@@ -1,0 +1,5 @@
+LIBRARY m7
+EXPORTS
+    MFCreateDeviceSource = b7vista.MFCreateDeviceSource @1
+    MFEnumDeviceSources = b7vista.MFEnumDeviceSources @2
+    MFGetService = mf.MFGetService @3

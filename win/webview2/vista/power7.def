@@ -1,0 +1,10 @@
+LIBRARY power7
+EXPORTS
+    PowerDeterminePlatformRoleEx = powrprof.PowerDeterminePlatformRoleEx @1
+    PowerGetActiveScheme = powrprof.PowerGetActiveScheme @2
+    PowerReadACValue = powrprof.PowerReadACValue @3
+    PowerReadDCValue = powrprof.PowerReadDCValue @4
+    PowerRegisterForEffectivePowerModeNotifications = powrprof.PowerRegisterForEffectivePowerModeNotifications @5
+    PowerSettingRegisterNotification = b7vista.PowerSettingRegisterNotification @6
+    PowerSettingUnregisterNotification = b7vista.PowerSettingUnregisterNotification @7
+    PowerUnregisterFromEffectivePowerModeNotifications = powrprof.PowerUnregisterFromEffectivePowerModeNotifications @8

@@ -456,7 +456,24 @@ def webview2_jobs(deps):
     flags = ['-std=c++20', '-municode', '-O2', '-Wall', '-Wextra', '-ffunction-sections', '-fdata-sections',
              f'-I{deps}/bearssl/inc', f'-I{lzma}']
     return jobs + [(norm(os.path.join(WIN, 'webview2', name + '.cpp')), obj_path(name, 'wv2'), flags)
-                   for name in ('wv2folder', 'wv2setup', 'wv2unpack')]
+                   for name in ('wv2folder', 'wv2setup', 'wv2unpack', 'wv2vista')]
+
+
+def build_vista_layer(out, rc):
+    os.makedirs(out, exist_ok=True)
+    cc = f'{MINGW}/bin/clang.exe'
+    src = os.path.join(WIN, 'webview2', 'vista')
+    obj = compile_all([(norm(os.path.join(src, 'b7vista.c')), obj_path('b7vista', 'vista'),
+                        ['-O2', '-Wall', '-Wextra', '-Werror', '-ffreestanding', '-fno-builtin', '-fno-stack-protector'])], cc)
+    names = sorted(os.path.splitext(os.path.basename(p))[0] for p in glob.glob(os.path.join(src, '*.def')))
+    with open(rc, encoding='utf-8') as f:
+        listed = sorted(re.findall(r'"vista/(\w+)\.dll"', f.read()))
+    if listed != names:
+        sys.exit(f'{rc} embeds {listed}, win/webview2/vista has {names}')
+    for name in names:
+        code = obj + ['-Wl,--entry=DllMain', '-lkernel32', '-luser32'] if name == 'b7vista' else ['-Wl,--entry=', '-lkernel32']
+        subprocess.check_call([cc, '-shared', '-nostdlib', '-Wl,--no-insert-timestamp', '-o', os.path.join(out, name + '.dll'),
+                               os.path.join(src, name + '.def')] + code + VISTA)
 
 
 def build_blox7():
@@ -468,6 +485,7 @@ def build_blox7():
     write_forced_flags(gen)
     write_roots()
     src = os.path.join(WIN, 'blox7')
+    build_vista_layer(os.path.join(gen, 'vista'), os.path.join(src, 'blox7.rc'))
     res = os.path.join(gen, 'blox7.res.o')
     subprocess.check_call([f'{MINGW}/bin/llvm-windres.exe', '-I', src, '-I', gen, '-O', 'coff',
                            os.path.join(src, 'blox7.rc'), res])

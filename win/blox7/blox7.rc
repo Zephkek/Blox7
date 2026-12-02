@@ -3,6 +3,17 @@
 1 ICON "blox7.ico"
 1 24 "blox7.manifest"
 PAYLOAD RCDATA "payload.cab"
+B7VISTA.DLL RCDATA "vista/b7vista.dll"
+CFGMGR7.DLL RCDATA "vista/cfgmgr7.dll"
+CRED7.DLL RCDATA "vista/cred7.dll"
+KERNEL7.DLL RCDATA "vista/kernel7.dll"
+M7.DLL RCDATA "vista/m7.dll"
+MFPLT7.DLL RCDATA "vista/mfplt7.dll"
+MFREAD7.DLL RCDATA "vista/mfread7.dll"
+POWER7.DLL RCDATA "vista/power7.dll"
+SECUR7.DLL RCDATA "vista/secur7.dll"
+SHELL7.DLL RCDATA "vista/shell7.dll"
+USER7.DLL RCDATA "vista/user7.dll"
 
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION 0,6,0,0

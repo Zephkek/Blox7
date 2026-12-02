@@ -1,0 +1,5 @@
+LIBRARY cred7
+EXPORTS
+    CredUIPromptForCredentialsW = credui.CredUIPromptForCredentialsW @1
+    CredUIPromptForWindowsCredentialsW = credui.CredUIPromptForWindowsCredentialsW @2
+    SspiPromptForCredentialsW = b7vista.SspiPromptForCredentialsW @3

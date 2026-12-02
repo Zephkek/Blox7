@@ -91,6 +91,11 @@ extern "C" {
 
 int wv2_windows_major(void) { return static_cast<int>(*reinterpret_cast<const volatile ULONG*>(0x7FFE026C)); }
 
+int wv2_vista(void) {
+  const volatile ULONG* nt = reinterpret_cast<const volatile ULONG*>(0x7FFE026C);
+  return nt[0] == 6 && nt[1] == 0;
+}
+
 int wv2_home(wchar_t* out, DWORD capacity) {
   const std::wstring path = home();
   return !path.empty() && copy_out(path, out, capacity);
@@ -112,10 +117,12 @@ int wv2_folder_complete(void) {
   const std::wstring base = home();
   if (base.empty()) return 0;
   const std::wstring folder = base + L"\\" + WV2_FOLDER;
-  return exists(folder + L"\\" + WV2_MARKER) && wv2_folder_usable(folder.c_str());
+  return exists(folder + L"\\" + WV2_MARKER) && wv2_folder_usable(folder.c_str()) &&
+         (!wv2_vista() || exists(folder + L"\\" + WV2_VISTA_MARKER));
 }
 
 int wv2_system_usable(void) {
+  if (wv2_vista()) return 0;
   struct Place {
     HKEY root;
     const wchar_t* software;

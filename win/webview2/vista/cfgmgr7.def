@@ -1,0 +1,6 @@
+LIBRARY cfgmgr7
+EXPORTS
+    CM_Get_DevNode_PropertyW = b7vista.CM_Get_DevNode_PropertyW @1
+    CM_Get_Device_IDW = cfgmgr32.CM_Get_Device_IDW @2
+    CM_Get_Parent = cfgmgr32.CM_Get_Parent @3
+    CM_Locate_DevNodeW = cfgmgr32.CM_Locate_DevNodeW @4

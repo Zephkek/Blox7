@@ -1,0 +1,21 @@
+LIBRARY secur7
+EXPORTS
+    AcquireCredentialsHandleA = secur32.AcquireCredentialsHandleA @1
+    AcquireCredentialsHandleW = secur32.AcquireCredentialsHandleW @2
+    CompleteAuthToken = secur32.CompleteAuthToken @3
+    DeleteSecurityContext = secur32.DeleteSecurityContext @4
+    FreeContextBuffer = secur32.FreeContextBuffer @5
+    FreeCredentialsHandle = secur32.FreeCredentialsHandle @6
+    GetUserNameExA = secur32.GetUserNameExA @7
+    GetUserNameExW = secur32.GetUserNameExW @8
+    InitializeSecurityContextA = secur32.InitializeSecurityContextA @9
+    InitializeSecurityContextW = secur32.InitializeSecurityContextW @10
+    LsaConnectUntrusted = secur32.LsaConnectUntrusted @11
+    LsaDeregisterLogonProcess = secur32.LsaDeregisterLogonProcess @12
+    LsaFreeReturnBuffer = secur32.LsaFreeReturnBuffer @13
+    LsaLogonUser = secur32.LsaLogonUser @14
+    QueryContextAttributesW = secur32.QueryContextAttributesW @15
+    QuerySecurityPackageInfoW = secur32.QuerySecurityPackageInfoW @16
+    SspiEncodeAuthIdentityAsStrings = b7vista.SspiEncodeAuthIdentityAsStrings @17
+    SspiFreeAuthIdentity = b7vista.SspiFreeAuthIdentity @18
+    SspiLocalFree = b7vista.SspiLocalFree @19

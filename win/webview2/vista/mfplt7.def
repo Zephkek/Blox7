@@ -1,0 +1,23 @@
+LIBRARY mfplt7
+EXPORTS
+    MFCreateAlignedMemoryBuffer = mfplat.MFCreateAlignedMemoryBuffer @1
+    MFCreateAsyncResult = mfplat.MFCreateAsyncResult @2
+    MFCreateAttributes = mfplat.MFCreateAttributes @3
+    MFCreateDXGIDeviceManager = mfplat.MFCreateDXGIDeviceManager @4
+    MFCreateDXGISurfaceBuffer = mfplat.MFCreateDXGISurfaceBuffer @5
+    MFCreateEventQueue = mfplat.MFCreateEventQueue @6
+    MFCreateMediaBufferWrapper = mfplat.MFCreateMediaBufferWrapper @7
+    MFCreateMediaEvent = mfplat.MFCreateMediaEvent @8
+    MFCreateMediaType = mfplat.MFCreateMediaType @9
+    MFCreateMemoryBuffer = mfplat.MFCreateMemoryBuffer @10
+    MFCreatePresentationDescriptor = mfplat.MFCreatePresentationDescriptor @11
+    MFCreateSample = mfplat.MFCreateSample @12
+    MFCreateStreamDescriptor = mfplat.MFCreateStreamDescriptor @13
+    MFFrameRateToAverageTimePerFrame = mfplat.MFFrameRateToAverageTimePerFrame @14
+    MFInitMediaTypeFromWaveFormatEx = mfplat.MFInitMediaTypeFromWaveFormatEx @15
+    MFLockDXGIDeviceManager = mfplat.MFLockDXGIDeviceManager @16
+    MFSerializeAttributesToStream = mfplat.MFSerializeAttributesToStream @17
+    MFShutdown = mfplat.MFShutdown @18
+    MFStartup = mfplat.MFStartup @19
+    MFTEnumEx = b7vista.MFTEnumEx @20
+    MFUnlockDXGIDeviceManager = mfplat.MFUnlockDXGIDeviceManager @21
