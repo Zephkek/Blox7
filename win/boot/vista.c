@@ -34,3 +34,10 @@ static DWORD WINAPI count_first(WORD group) {
     __imp_GetActiveProcessorCount = real ? real : count_vista;
     return __imp_GetActiveProcessorCount(group);
 }
+
+__attribute__((constructor)) static void bind_at_start(void) {
+    try_lock_fn lock = (try_lock_fn)(void *)kernel32("TryAcquireSRWLockExclusive");
+    count_fn count = (count_fn)(void *)kernel32("GetActiveProcessorCount");
+    __imp_TryAcquireSRWLockExclusive = lock ? lock : try_lock_vista;
+    __imp_GetActiveProcessorCount = count ? count : count_vista;
+}
