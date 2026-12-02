@@ -61,3 +61,13 @@ static const struct wv2_vista_shim wv2_vista_shims[] = {
     {L"WidevineCdm\\_platform_specific\\win_x64", L"b7vista.dll"},
     {L"WidevineCdm\\_platform_specific\\win_x64", L"kernel7.dll"},
 };
+
+struct wv2_vista_hook {
+  const wchar_t* module;
+  unsigned offset;
+  const char* dll;
+  const char* function;
+};
+
+static const struct wv2_vista_hook wv2_vista_thread_hook = {
+    L"msedgewebview2.exe", 3306128, "kernel32.dll", "BaseThreadInitThunk"};

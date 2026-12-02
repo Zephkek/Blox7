@@ -1,6 +1,8 @@
 """writes what webview2 109 needs to run on windows vista: win/webview2/vista/*.def (a forwarder dll for each
 system dll the runtime imports something vista lacks from, and b7vista.def, the functions b7vista.c implements)
-and win/webview2/wv2vista.h (the import names blox7 renames in the runtime's files, and where the dlls go)
+and win/webview2/wv2vista.h (the import names blox7 renames in the runtime's files, where the dlls go, and where
+msedgewebview2.exe names the dll its sandbox hooks kernel32!BaseThreadInitThunk in: blox7 writes there the dll that
+really holds that function, an extended kernel's kernel32 only forwards it)
 usage: webview2-vista.py <webview2 109 folder> <windows 7 sp1 system32> <vista sp2 system32>..."""
 import hashlib
 import os
@@ -16,6 +18,7 @@ SHIMS = {'kernel32': 'kernel7', 'user32': 'user7', 'shell32': 'shell7', 'cfgmgr3
          'secur32': 'secur7', 'credui': 'cred7', 'mf': 'm7', 'mfplat': 'mfplt7', 'mfreadwrite': 'mfread7'}
 WRAPPED = {'kernel32': {'FindFirstFileExA', 'FindFirstFileExW'}}
 OURS = 'b7vista'
+HOOK = ('msedgewebview2.exe', 'kernel32.dll', 'BaseThreadInitThunk')
 
 
 def fail(text):
@@ -36,6 +39,8 @@ class Pe:
         self.x64 = struct.unpack_from('<H', d, opt)[0] == 0x20B
         first = opt + struct.unpack_from('<H', d, pe + 20)[0]
         self.sections = [struct.unpack_from('<IIII', d, first + 40 * i + 8) for i in range(count)]
+        self.code = [s for i, s in enumerate(self.sections)
+                     if struct.unpack_from('<I', d, first + 40 * i + 36)[0] & 0x20000000]
         dirs = opt + (112 if self.x64 else 96)
         self.dirs = [struct.unpack_from('<II', d, dirs + 8 * i) for i in range(16)]
 
@@ -48,6 +53,22 @@ class Pe:
     def text(self, rva):
         start = self.at(rva)
         return self.d[start:self.d.index(b'\0', start)].decode('ascii')
+
+    def rva(self, offset):
+        for size, va, raw_size, raw in self.sections:
+            if raw <= offset < raw + raw_size:
+                return offset - raw + va
+        return None
+
+    def references(self):
+        out = {}
+        for size, va, raw_size, raw in self.code:
+            code = self.d[raw:raw + min(size, raw_size)]
+            for m in re.finditer(rb'[\x48\x4c]\x8d[\x05\x0d\x15\x1d\x25\x2d\x35\x3d]', code):
+                at = m.start()
+                target = va + at + 7 + struct.unpack_from('<i', code, at + 3)[0]
+                out.setdefault(target, []).append((va + at, code[at:at + 3]))
+        return out
 
     def names(self, table):
         out, step = [], 8 if self.x64 else 4
@@ -85,6 +106,28 @@ class Pe:
             return set()
         _, _, names, _, name_rvas = struct.unpack_from('<IIIII', self.d, self.at(rva) + 16)
         return {self.text(struct.unpack_from('<I', self.d, self.at(name_rvas) + 4 * i)[0]) for i in range(names)}
+
+
+def sandbox_hook(folder):
+    module, dll, function = HOOK
+    pe = Pe(os.path.join(folder, module))
+    refs = pe.references()
+    wanted = {pe.rva(m.start()) for m in re.finditer(re.escape(function.encode() + b'\0'), pe.d)}
+    hits = []
+    for m in re.finditer(re.escape(dll.encode('utf-16le') + b'\0\0'), pe.d):
+        rva = pe.rva(m.start())
+        if m.start() % 2 or rva is None:
+            continue
+        for at, opcode in refs.get(rva, []):
+            following = pe.d[pe.at(at + 7):pe.at(at + 7) + 7]
+            target = at + 14 + struct.unpack_from('<i', following, 3)[0]
+            if opcode == b'\x48\x8d\x15' and following[:3] == b'\x4c\x8d\x05' and target in wanted:
+                if len(refs[rva]) != 1:
+                    fail(f'{module}: the name the sandbox hooks {function} in is used elsewhere too')
+                hits.append(m.start())
+    if len(hits) != 1:
+        fail(f'{module}: found {len(hits)} places where the sandbox hooks {dll}!{function}')
+    return hits[0]
 
 
 def system_exports(folder):
@@ -180,7 +223,11 @@ def main():
         quoted = where.replace('\\', '\\\\')
         for shim in [OURS] + sorted(folders[where]):
             lines.append(f'    {{L"{quoted}", L"{shim}.dll"}},')
-    lines += ['};', '']
+    module, dll, function = HOOK
+    lines += ['};', '', 'struct wv2_vista_hook {', '  const wchar_t* module;', '  unsigned offset;', '  const char* dll;',
+              '  const char* function;', '};', '',
+              'static const struct wv2_vista_hook wv2_vista_thread_hook = {',
+              f'    L"{module}", {sandbox_hook(folder)}, "{dll}", "{function}"}};', '']
     if max(len(line) for line in lines) > 120:
         fail('a line of the header is over 120 columns')
     with open(OUT, 'w', encoding='utf-8', newline='\n') as f:
