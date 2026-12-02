@@ -61,6 +61,54 @@ static void* lookup_gl(const char* name) {
 #include "../test/gl_no_copy_image.h"
 #endif
 
+enum { kFormatFromSystem = 0x1000 };
+
+typedef uint32_t (BRIDGE_MS* format_message_fn)(uint32_t, const void*, uint32_t, uint32_t, uint16_t*, uint32_t, void*);
+
+static struct {
+  SDL_Window* window;
+  void* dc;
+  int (BRIDGE_MS* swap)(void*);
+  void* (BRIDGE_MS* module)(const uint16_t*);
+  uint32_t (BRIDGE_MS* last_error)(void);
+  format_message_fn format;
+} g_wgl;
+
+static void wgl_track(SDL_Window* window, SDL_GLContext context) {
+  if (!g_wgl.module) {
+    void* kernel = __w32_pe_open("kernel32.dll");
+    g_wgl.last_error = (uint32_t (BRIDGE_MS*)(void))__w32_pe_symbol(kernel, "GetLastError");
+    g_wgl.format = (format_message_fn)__w32_pe_symbol(kernel, "FormatMessageW");
+    g_wgl.module = (void* (BRIDGE_MS*)(const uint16_t*))__w32_pe_symbol(kernel, "GetModuleHandleW");
+  }
+  void* opengl = window && context && g_wgl.module && g_wgl.last_error ? g_wgl.module(u"opengl32.dll") : NULL;
+  void* (BRIDGE_MS *current_context)(void) = (void* (BRIDGE_MS*)(void))__w32_pe_symbol(opengl, "wglGetCurrentContext");
+  void* (BRIDGE_MS *current_dc)(void) = (void* (BRIDGE_MS*)(void))__w32_pe_symbol(opengl, "wglGetCurrentDC");
+  int (BRIDGE_MS *swap)(void*) = (int (BRIDGE_MS*)(void*))__w32_pe_symbol(opengl, "wglSwapBuffers");
+  void* dc = current_context && current_dc && swap && current_context() == context ? current_dc() : NULL;
+  if (dc && dc == SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HDC_POINTER, NULL)) {
+    g_wgl.dc = dc;
+    g_wgl.swap = swap;
+  } else {
+    window = NULL;
+  }
+  __atomic_store_n(&g_wgl.window, window, __ATOMIC_RELEASE);
+}
+
+__attribute__((noinline)) static bool wgl_swap_failed(void) {
+  const uint32_t error = g_wgl.last_error();
+  uint16_t text[1024];
+  const uint32_t length = g_wgl.format ? g_wgl.format(kFormatFromSystem, NULL, error, 0, text, 1024, NULL) : 0;
+  size_t end = 0;
+  text[length] = 0;
+  while (text[end] && text[end] != '\r') end++;
+  text[end] = 0;
+  char* message = SDL_iconv_string("UTF-8", "UTF-16LE", (const char*)text, (end + 1) * sizeof text[0]);
+  SDL_SetError("SwapBuffers(): %s", message);
+  SDL_free(message);
+  return false;
+}
+
 BRIDGE_EXPORT SDL_GLContext SDL_GL_CreateContext(SDL_Window* window) {
   static SDL_GLContext (BRIDGE_MS *create)(SDL_Window*);
   static void* implementation;
@@ -70,6 +118,7 @@ BRIDGE_EXPORT SDL_GLContext SDL_GL_CreateContext(SDL_Window* window) {
 #endif
   gles_attrib_flush();
   SDL_GLContext context = create(window);
+  wgl_track(window, context);
   if (context) {
     void* get_string = lookup_gl("glGetString");
     if (!implementation || get_string != implementation) {
@@ -95,6 +144,7 @@ BRIDGE_EXPORT bool SDL_GL_MakeCurrent(SDL_Window* window, SDL_GLContext context)
   if (!make_current) make_current = (bool (BRIDGE_MS*)(SDL_Window*, SDL_GLContext))real("SDL_GL_MakeCurrent");
   gles_attrib_flush();
   const bool ok = make_current(window, context);
+  wgl_track(ok ? window : NULL, context);
   if (ok && context) {
     gles_attrib_current();
     gles_window_current();
@@ -122,7 +172,9 @@ BRIDGE_EXPORT bool SDL_GL_SwapWindow(SDL_Window* window) {
 #ifdef BLOX7_GL_LOSE_CONTEXT
   losec_before_swap(lookup_gl);
 #endif
-  const bool ok = swap(window);
+  const bool ok = window && window == __atomic_load_n(&g_wgl.window, __ATOMIC_ACQUIRE)
+                      ? g_wgl.swap(g_wgl.dc) || wgl_swap_failed()
+                      : swap(window);
 #ifdef BLOX7_GL_LOSE_CONTEXT
   losec_after_swap(ok, lookup_gl);
 #endif
