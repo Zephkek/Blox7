@@ -1287,6 +1287,18 @@ bool w32_mem_run_at(uintptr_t a, uintptr_t* end, DWORD* protect, DWORD* state) {
   return r != nullptr;
 }
 
+size_t w32_mem_runs(W32Run* out, size_t cap) {
+  w32.AcquireSRWLockShared(&g_runs_lock);
+  size_t n = 0;
+  for (int i = 0; i < kRuns; i++) {
+    if (g_runs[i].end == 0) continue;
+    if (n < cap) out[n] = W32Run{g_runs[i].start, g_runs[i].end, g_runs[i].protect, g_runs[i].state};
+    n++;
+  }
+  w32.ReleaseSRWLockShared(&g_runs_lock);
+  return n;
+}
+
 void* w32_mem_map_image(int fd, size_t view, size_t span, bool patched) {
   if (!sections()) return nullptr;
   Image* slot = nullptr;

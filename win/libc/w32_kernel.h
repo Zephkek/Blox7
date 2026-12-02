@@ -171,6 +171,11 @@ struct W32AnonName {
 };
 size_t w32_mem_anon_names(W32AnonName* out, size_t cap);
 long w32_mem_set_anon_name(uintptr_t start, size_t length, const char* name);
+struct W32Run {
+  uintptr_t start, end;
+  DWORD protect, state;
+};
+size_t w32_mem_runs(W32Run* out, size_t cap);
 void w32_signal_masks(uint64_t* blocked, uint64_t* ignored, uint64_t* caught);
 extern const uintptr_t* w32_auxv;
 

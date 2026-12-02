@@ -555,6 +555,40 @@ void anon_lines(Text& t, uintptr_t start, uintptr_t end, const char* perms, cons
   }
 }
 
+int run_order(const void* a, const void* b) {
+  const uintptr_t x = static_cast<const W32Run*>(a)->start, y = static_cast<const W32Run*>(b)->start;
+  return x < y ? -1 : x > y;
+}
+
+W32Run* sorted_runs(size_t* count) {
+  const size_t cap = w32_mem_runs(nullptr, 0) + 16;
+  auto* runs = static_cast<W32Run*>(malloc(cap * sizeof(W32Run)));
+  if (!runs) return nullptr;
+  const size_t n = w32_mem_runs(runs, cap);
+  bool apart = n <= cap;
+  if (apart) qsort(runs, n, sizeof(W32Run), run_order);
+  for (size_t i = 1; apart && i < n; i++) apart = runs[i - 1].end <= runs[i].start;
+  if (!apart) {
+    free(runs);
+    return nullptr;
+  }
+  *count = n;
+  return runs;
+}
+
+bool run_at(const W32Run* runs, size_t count, uintptr_t a, uintptr_t* end, DWORD* protect, DWORD* state) {
+  size_t lo = 0, hi = count;
+  while (lo < hi) {
+    const size_t mid = lo + (hi - lo) / 2;
+    if (runs[mid].start <= a) lo = mid + 1; else hi = mid;
+  }
+  if (lo == 0 || a >= runs[lo - 1].end) return false;
+  *end = runs[lo - 1].end;
+  *protect = runs[lo - 1].protect;
+  *state = runs[lo - 1].state;
+  return true;
+}
+
 void maps(Text& t) {
   Ranges files;
   w32_loader_segments(add_segment, &files);
@@ -605,13 +639,16 @@ void maps(Text& t) {
   // our own runs skip VirtualQuery, asking about every region cost 70 ms a read
   uintptr_t run_end = 0;
   DWORD run_protect = 0, run_state = 0;
+  size_t run_count = 0;
+  W32Run* runs = sorted_runs(&run_count);
   unsigned queries = 0, reused = 0;
   int64_t query_ns = 0, slowest_ns = 0;
   W32_MEMORY_BASIC_INFORMATION slowest{};
   int64_t committed_queried = 0;
   for (;;) {
     if (a >= kUserEnd) break;
-    if (w32_mem_run_at(a, &run_end, &run_protect, &run_state)) {
+    if (runs ? run_at(runs, run_count, a, &run_end, &run_protect, &run_state)
+             : w32_mem_run_at(a, &run_end, &run_protect, &run_state)) {
       m = W32_MEMORY_BASIC_INFORMATION{reinterpret_cast<void*>(a), nullptr, 0, 0, run_end - a, run_state, run_protect,
                                        MEM_PRIVATE, 0};
       reused++;
@@ -669,6 +706,7 @@ void maps(Text& t) {
       at = piece_end;
     }
   }
+  free(runs);
   free(ids);
   free(names);
   free(views);
