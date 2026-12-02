@@ -26,8 +26,11 @@ struct Paths {
 struct OsInfo {
   DWORD major = 0, minor = 0, build = 0;
   bool windows7() const { return major == 6 && minor == 1; }
-  bool vista() const { return major == 6 && minor == 0; }
-  bool aero() const { return major == 6 && minor < 2; }
+  bool vista() const {
+    const volatile ULONG* kernel = reinterpret_cast<const volatile ULONG*>(0x7FFE026C);
+    return kernel[0] == 6 && kernel[1] == 0;
+  }
+  bool aero() const { return windows7() || vista(); }
 };
 
 struct UpdateState {
