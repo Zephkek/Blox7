@@ -1,5 +1,7 @@
 #define _WIN32_WINNT 0x0601
 #include <windows.h>
+#include <cfgmgr32.h>
+#include <setupapi.h>
 #include <intrin.h>
 #include <stddef.h>
 
@@ -22,7 +24,7 @@ enum {
     MF_ENUM_DEVICES, MFT_ENUM_EX, MF_SOURCE_READER, SLOTS
 };
 
-static void *g_slots[SLOTS];
+static void *volatile g_slots[SLOTS];
 static volatile LONG g_power[4];
 static HANDLE g_power_wake;
 static INIT_ONCE g_power_once = INIT_ONCE_STATIC_INIT;
@@ -490,53 +492,47 @@ HRESULT WINAPI b7_SHGetPropertyStoreForWindow(HWND window, REFIID id, void **out
     return E_NOTIMPL;
 }
 
-typedef struct {
-    DWORD cbSize;
-    GUID ClassGuid;
-    DWORD DevInst;
-    ULONG_PTR Reserved;
-} B7_DEVINFO_DATA;
-
-DWORD WINAPI b7_CM_Get_DevNode_PropertyW(DWORD node, const void *key, ULONG *type, BYTE *buffer, ULONG *size,
-                                        ULONG flags) {
-    DWORD(WINAPI * fn)(DWORD, const void *, ULONG *, BYTE *, ULONG *, ULONG) =
+CONFIGRET WINAPI b7_CM_Get_DevNode_PropertyW(DEVINST node, const DEVPROPKEY *key, DEVPROPTYPE *type, PBYTE buffer,
+                                             PULONG size, ULONG flags) {
+    CONFIGRET(WINAPI * fn)(DEVINST, const DEVPROPKEY *, DEVPROPTYPE *, PBYTE, PULONG, ULONG) =
         real(DEVNODE_CFGMGR, L"cfgmgr32.dll", "CM_Get_DevNode_PropertyW");
-    DWORD(WINAPI * device_id)(DWORD, wchar_t *, ULONG, ULONG);
-    HANDLE(WINAPI * create)(const GUID *, HWND);
-    BOOL(WINAPI * open)(HANDLE, const wchar_t *, HWND, DWORD, B7_DEVINFO_DATA *);
-    BOOL(WINAPI * get)(HANDLE, B7_DEVINFO_DATA *, const void *, ULONG *, BYTE *, DWORD, DWORD *, DWORD);
-    BOOL(WINAPI * destroy)(HANDLE);
-    wchar_t id[200];
-    B7_DEVINFO_DATA data;
-    HANDLE set;
-    DWORD need = 0, error = 0, result;
+    CONFIGRET(WINAPI * device_id)(DEVINST, PWSTR, ULONG, ULONG);
+    HDEVINFO(WINAPI * create)(const GUID *, HWND);
+    BOOL(WINAPI * open)(HDEVINFO, PCWSTR, HWND, DWORD, PSP_DEVINFO_DATA);
+    BOOL(WINAPI * get)(HDEVINFO, PSP_DEVINFO_DATA, const DEVPROPKEY *, DEVPROPTYPE *, PBYTE, DWORD, PDWORD, DWORD);
+    BOOL(WINAPI * destroy)(HDEVINFO);
+    wchar_t id[MAX_DEVICE_ID_LEN];
+    SP_DEVINFO_DATA data;
+    HDEVINFO set;
+    DWORD need = 0, error = 0;
+    CONFIGRET result;
     if (fn) return fn(node, key, type, buffer, size, flags);
     device_id = lookup(DEVICE_ID, L"setupapi.dll", "CM_Get_Device_IDW");
     create = lookup(DEVINFO_CREATE, L"setupapi.dll", "SetupDiCreateDeviceInfoList");
     open = lookup(DEVINFO_OPEN, L"setupapi.dll", "SetupDiOpenDeviceInfoW");
     get = lookup(DEVINFO_PROPERTY, L"setupapi.dll", "SetupDiGetDevicePropertyW");
     destroy = lookup(DEVINFO_DESTROY, L"setupapi.dll", "SetupDiDestroyDeviceInfoList");
-    if (!device_id || !create || !open || !get || !destroy) return 0x34;
-    if (key == NULL || type == NULL || size == NULL || (buffer == NULL && *size != 0)) return 0x03;
-    if (flags != 0) return 0x04;
-    result = device_id(node, id, 200, 0);
-    if (result != 0) return result;
+    if (!device_id || !create || !open || !get || !destroy) return CR_CALL_NOT_IMPLEMENTED;
+    if (key == NULL || type == NULL || size == NULL || (buffer == NULL && *size != 0)) return CR_INVALID_POINTER;
+    if (flags != 0) return CR_INVALID_FLAG;
+    result = device_id(node, id, MAX_DEVICE_ID_LEN, 0);
+    if (result != CR_SUCCESS) return result;
     set = create(NULL, NULL);
-    if (set == INVALID_HANDLE_VALUE) return 0x02;
+    if (set == INVALID_HANDLE_VALUE) return CR_OUT_OF_MEMORY;
     memset(&data, 0, sizeof data);
     data.cbSize = sizeof data;
     if (!open(set, id, NULL, 0, &data)) {
         destroy(set);
-        return 0x0D;
+        return CR_NO_SUCH_DEVNODE;
     }
     if (!get(set, &data, key, type, buffer, *size, &need, 0)) error = GetLastError();
     destroy(set);
     *size = need;
-    if (error == 0) return 0;
-    if (error == ERROR_INSUFFICIENT_BUFFER) return 0x1A;
-    if (error == ERROR_NOT_FOUND || error == 0xE0000209) return 0x25;
-    if (error == 0xE000020B) return 0x0D;
-    return 0x13;
+    if (error == 0) return CR_SUCCESS;
+    if (error == ERROR_INSUFFICIENT_BUFFER) return CR_BUFFER_SMALL;
+    if (error == ERROR_NOT_FOUND || error == ERROR_INVALID_REG_PROPERTY) return CR_NO_SUCH_VALUE;
+    if (error == ERROR_NO_SUCH_DEVINST) return CR_NO_SUCH_DEVNODE;
+    return CR_FAILURE;
 }
 
 DWORD WINAPI b7_PowerSettingRegisterNotification(LPCGUID setting, DWORD flags, HANDLE recipient, PVOID *handle) {
