@@ -74,6 +74,7 @@ int play(int argc, wchar_t** argv) {
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
+  SetErrorMode(GetErrorMode() | SEM_FAILCRITICALERRORS);
   int argc = 0;
   wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
   if (argv && argc >= 2 && wcscmp(argv[1], WV2_SETUP_SWITCH) == 0)

@@ -8,6 +8,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR command_line, 
     int argc;
     (void)instance; (void)previous; (void)command_line; (void)show;
 
+    SetErrorMode(GetErrorMode() | SEM_FAILCRITICALERRORS);
     boot_prepare();
     if (!GetModuleFileNameW(NULL, exe, MAX_PATH)) boot_fail(L"no module name", GetLastError());
     if (wcsncmp(exe, L"\\\\?\\", 4) == 0 && exe[5] == L':') memmove(exe, exe + 4, (wcslen(exe) - 3) * sizeof(wchar_t));
