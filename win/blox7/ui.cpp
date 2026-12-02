@@ -2194,7 +2194,7 @@ HRESULT frame() {
   HRESULT result = draw_frame();
   if (FAILED(result) && result != D2DERR_RECREATE_TARGET && !g.text_checked) {
     g.text_checked = true;
-    if (!d2d_draws_text()) {
+    if (os_info().vista() && !d2d_draws_text()) {
       g.glyph_text = true;
       g.dw->CreateRenderingParams(&g.text_params);
       result = draw_frame();
