@@ -583,9 +583,9 @@ bool LogWindowsGlesProvider() {
   const char* version = WindowsGlString(0x1F02);
   const bool angle =
       renderer != nullptr && std::strstr(renderer, "ANGLE") != nullptr;
-  g_vmware_gl.store(!angle && renderer != nullptr &&
-                        std::strncmp(renderer, "SVGA3D", 6) == 0,
-                    std::memory_order_relaxed);
+  g_vmware_gl.store(
+      !angle && renderer != nullptr && std::strncmp(renderer, "SVGA3D", 6) == 0,
+      std::memory_order_relaxed);
   fprintf(stderr, "  [window] OpenGL ES from %s: %s, %s\n",
           angle ? "ANGLE" : "the graphics driver",
           renderer != nullptr ? renderer : "(no renderer string)",
@@ -1282,7 +1282,8 @@ bool ApplySwapInterval(int interval, bool paced) {
   } else if (!paced) {
     g_compositor_paced.store(false, std::memory_order_relaxed);
   }
-  if (timed && g_timer_interval.exchange(interval, std::memory_order_relaxed) == 0) {
+  if (timed &&
+      g_timer_interval.exchange(interval, std::memory_order_relaxed) == 0) {
     std::fprintf(stderr,
                  "  [window] swap interval %d paced by Blox7, VMware's OpenGL "
                  "driver times it with a clock that overflows\n",
@@ -1325,8 +1326,9 @@ void WaitForCompositor() {
   if (CompositorClock().flush() < 0) {
     g_compositor_paced.store(false, std::memory_order_relaxed);
     (void)ApplySwapInterval(1, false);
-    std::fprintf(stderr, "  [window] desktop composition is off: %s paces swaps\n",
-                 g_vmware_gl.load(std::memory_order_relaxed) ? "Blox7" : "the driver");
+    std::fprintf(
+        stderr, "  [window] desktop composition is off: %s paces swaps\n",
+        g_vmware_gl.load(std::memory_order_relaxed) ? "Blox7" : "the driver");
   }
 }
 

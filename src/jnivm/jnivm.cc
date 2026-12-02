@@ -2062,8 +2062,8 @@ constexpr char kRobloxShowKeyboardSignature[] =
 constexpr char kRobloxLegacyTextBoxInfoConstructor[] = "(FFFFFZIIIIIIZZ)V";
 constexpr char kRobloxTextBoxInfoConstructor[] = "(FFFFFZIIIIIIZZZ)V";
 constexpr char kRobloxPaddedTextBoxInfoConstructor[] = "(FFFFFZIIIIIIZZZFFFF)V";
-constexpr const char* kRobloxTextBoxPaddingFields[] = {"paddingLeft", "paddingTop", "paddingRight",
-                                                       "paddingBottom"};
+constexpr const char* kRobloxTextBoxPaddingFields[] = {
+    "paddingLeft", "paddingTop", "paddingRight", "paddingBottom"};
 
 bool IsRobloxTextBoxInfoConstructor(jmethodID method_id) {
   if (std::strcmp(MethodName(method_id), "<init>") != 0) {
