@@ -127,7 +127,7 @@ int wv2_folder_complete(void) {
   if (base.empty()) return 0;
   const std::wstring folder = base + L"\\" + WV2_FOLDER;
   return exists(folder + L"\\" + WV2_MARKER) && wv2_folder_usable(folder.c_str()) &&
-         (!wv2_vista() || exists(folder + L"\\" + WV2_VISTA_MARKER));
+         (wv2_vista() != 0) == exists(folder + L"\\" + WV2_VISTA_MARKER);
 }
 
 int wv2_system_usable(void) {
