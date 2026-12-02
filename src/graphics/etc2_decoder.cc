@@ -286,29 +286,38 @@ struct DecodeBand {
   std::uint32_t block_row_count;
 };
 
+void RunBand(const DecodeBand& band) {
+  const EtcDecodeJob& job = *band.job;
+  if (job.rows != nullptr) {
+    job.rows(job, band.first_block_row, band.block_row_count);
+    return;
+  }
+  DecodeEtcImageBlockRows(job.format, job.source, job.source_bytes, job.width,
+                          job.height, band.first_block_row,
+                          band.block_row_count, job.destination,
+                          job.destination_bytes);
+}
+
 struct DecodeBandQueue {
-  std::vector<DecodeBand> bands;
+  const DecodeBand* bands = nullptr;
+  std::size_t count = 0;
   std::atomic<std::size_t> next{0};
+  std::atomic<std::size_t> done{0};
   std::mutex mutex;
   std::condition_variable completed;
-  unsigned workers = 0;
+  unsigned references = 0;
 
   void Run() {
     for (;;) {
       const std::size_t index = next.fetch_add(1, std::memory_order_relaxed);
-      if (index >= bands.size()) {
+      if (index >= count) {
         return;
       }
-      const DecodeBand& band = bands[index];
-      const EtcDecodeJob& job = *band.job;
-      if (job.rows != nullptr) {
-        job.rows(job, band.first_block_row, band.block_row_count);
-        continue;
+      RunBand(bands[index]);
+      if (done.fetch_add(1, std::memory_order_release) + 1 == count) {
+        std::lock_guard<std::mutex> lock(mutex);
+        completed.notify_one();
       }
-      DecodeEtcImageBlockRows(job.format, job.source, job.source_bytes,
-                              job.width, job.height, band.first_block_row,
-                              band.block_row_count, job.destination,
-                              job.destination_bytes);
     }
   }
 };
@@ -337,15 +346,28 @@ class DecodeWorkerPool {
     }
   }
 
-  void Run(DecodeBandQueue* queue, unsigned workers) {
+  void Run(const DecodeBand* bands, std::size_t count, unsigned workers) {
     const unsigned helpers = std::min(workers, worker_count_);
     if (helpers == 0) {
-      queue->Run();
+      for (std::size_t index = 0; index < count; ++index) {
+        RunBand(bands[index]);
+      }
       return;
     }
+    DecodeBandQueue* queue;
     {
       std::lock_guard<std::mutex> lock(mutex_);
-      queue->workers = helpers;
+      if (idle_.empty()) {
+        queue = &queues_.emplace_back();
+      } else {
+        queue = idle_.back();
+        idle_.pop_back();
+      }
+      queue->bands = bands;
+      queue->count = count;
+      queue->next.store(0, std::memory_order_relaxed);
+      queue->done.store(0, std::memory_order_relaxed);
+      queue->references = helpers + 1;
       for (unsigned index = 0; index < helpers; ++index) {
         pending_.push_back(queue);
       }
@@ -353,21 +375,24 @@ class DecodeWorkerPool {
     ready_.notify_all();
     queue->Run();
     // don't wait on helpers that never showed up, a busy vm can leave them asleep for ms
-    unsigned withdrawn = 0;
     {
       std::lock_guard<std::mutex> lock(mutex_);
       for (auto it = pending_.begin(); it != pending_.end();) {
         if (*it == queue) {
           it = pending_.erase(it);
-          ++withdrawn;
+          --queue->references;
         } else {
           ++it;
         }
       }
     }
-    std::unique_lock<std::mutex> lock(queue->mutex);
-    queue->workers -= withdrawn;
-    queue->completed.wait(lock, [queue] { return queue->workers == 0; });
+    if (queue->done.load(std::memory_order_acquire) != count) {
+      std::unique_lock<std::mutex> lock(queue->mutex);
+      queue->completed.wait(lock, [queue, count] {
+        return queue->done.load(std::memory_order_acquire) == count;
+      });
+    }
+    Release(queue);
   }
 
  private:
@@ -389,16 +414,22 @@ class DecodeWorkerPool {
         pending_.pop_front();
       }
       queue->Run();
-      std::lock_guard<std::mutex> lock(queue->mutex);
-      if (--queue->workers == 0) {
-        queue->completed.notify_one();
-      }
+      Release(queue);
+    }
+  }
+
+  void Release(DecodeBandQueue* queue) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (--queue->references == 0) {
+      idle_.push_back(queue);
     }
   }
 
   std::mutex mutex_;
   std::condition_variable ready_;
   std::deque<DecodeBandQueue*> pending_;
+  std::deque<DecodeBandQueue> queues_;
+  std::vector<DecodeBandQueue*> idle_;
   std::array<pthread_t, 7> workers_{};
   unsigned worker_count_ = 0;
   bool stopping_ = false;
@@ -411,8 +442,7 @@ void DecodeEtcJobs(EtcDecodeJob* jobs, std::size_t count,
   if (jobs == nullptr) {
     return;
   }
-  DecodeBandQueue queue;
-  std::vector<DecodeBand>& bands = queue.bands;
+  std::vector<DecodeBand> bands;
   std::uint64_t total_blocks = 0;
   for (std::size_t index = 0; index < count; ++index) {
     EtcDecodeJob& job = jobs[index];
@@ -443,10 +473,12 @@ void DecodeEtcJobs(EtcDecodeJob* jobs, std::size_t count,
           ? 1
           : std::min<std::size_t>(std::max(worker_count, 1U), bands.size());
   if (threads <= 1) {
-    queue.Run();
+    for (const DecodeBand& band : bands) {
+      RunBand(band);
+    }
   } else {
     static DecodeWorkerPool pool;
-    pool.Run(&queue, static_cast<unsigned>(threads - 1));
+    pool.Run(bands.data(), bands.size(), static_cast<unsigned>(threads - 1));
   }
 }
 
