@@ -477,7 +477,7 @@ void DecodeEtcJobs(EtcDecodeJob* jobs, std::size_t count,
       RunBand(band);
     }
   } else {
-    static DecodeWorkerPool pool;
+    static DecodeWorkerPool& pool = *new DecodeWorkerPool;
     pool.Run(bands.data(), bands.size(), static_cast<unsigned>(threads - 1));
   }
 }
