@@ -1720,7 +1720,7 @@ void page_about(const D2D1_RECT_F& page) {
   text(L"Version 0.6", g.fonts.body, rect(x + 60, y + 24, w - 60, 15), kSecondary);
   text(L"Roblox ported back to Windows 7.", g.fonts.body, rect(x + 60, y + 39, w - 60, 15), kText);
   y += 66;
-  text(L"Runs Roblox's Android app natively on Windows 7 through 11. Built on Mocktail by komaruworld.",
+  text(L"Runs Roblox's Android app natively on Windows Vista through 11. Built on Mocktail by komaruworld.",
        g.fonts.paragraph, rect(x, y, w, 32), kText);
   y += 40;
   text(L"Blox7 is not affiliated with or endorsed by Roblox Corporation or Microsoft. Roblox and the Roblox logo are "
