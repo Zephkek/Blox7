@@ -2061,6 +2061,9 @@ constexpr char kRobloxShowKeyboardSignature[] =
     "(JZ[BLcom/roblox/engine/jni/model/NativeTextBoxInfo;)V";
 constexpr char kRobloxLegacyTextBoxInfoConstructor[] = "(FFFFFZIIIIIIZZ)V";
 constexpr char kRobloxTextBoxInfoConstructor[] = "(FFFFFZIIIIIIZZZ)V";
+constexpr char kRobloxPaddedTextBoxInfoConstructor[] = "(FFFFFZIIIIIIZZZFFFF)V";
+constexpr const char* kRobloxTextBoxPaddingFields[] = {"paddingLeft", "paddingTop", "paddingRight",
+                                                       "paddingBottom"};
 
 bool IsRobloxTextBoxInfoConstructor(jmethodID method_id) {
   if (std::strcmp(MethodName(method_id), "<init>") != 0) {
@@ -2068,12 +2071,19 @@ bool IsRobloxTextBoxInfoConstructor(jmethodID method_id) {
   }
   const char* signature = MethodSignature(method_id);
   return std::strcmp(signature, kRobloxLegacyTextBoxInfoConstructor) == 0 ||
-         std::strcmp(signature, kRobloxTextBoxInfoConstructor) == 0;
+         std::strcmp(signature, kRobloxTextBoxInfoConstructor) == 0 ||
+         std::strcmp(signature, kRobloxPaddedTextBoxInfoConstructor) == 0;
 }
 
 bool HasRobloxTextBoxEditableArgument(jmethodID method_id) {
+  const char* signature = MethodSignature(method_id);
+  return std::strcmp(signature, kRobloxTextBoxInfoConstructor) == 0 ||
+         std::strcmp(signature, kRobloxPaddedTextBoxInfoConstructor) == 0;
+}
+
+bool HasRobloxTextBoxPaddingArguments(jmethodID method_id) {
   return std::strcmp(MethodSignature(method_id),
-                     kRobloxTextBoxInfoConstructor) == 0;
+                     kRobloxPaddedTextBoxInfoConstructor) == 0;
 }
 
 void ClearSensitiveString(std::string* value) {
@@ -3575,6 +3585,12 @@ jobject ConstructObjectV(jclass clazz, jmethodID methodID, va_list args) {
       SetBooleanFieldRaw(object, "editable",
                          static_cast<jboolean>(va_arg(args, jint)));
     }
+    if (HasRobloxTextBoxPaddingArguments(methodID)) {
+      for (const char *field : kRobloxTextBoxPaddingFields) {
+        SetFloatFieldRaw(object, field,
+                         static_cast<jfloat>(va_arg(args, double)));
+      }
+    }
   } else if (object_class->GetName() ==
                  "com/roblox/engine/jni/model/NativeTextBoxInfo" &&
              std::strcmp(MethodName(methodID), "<init>") == 0 &&
@@ -3585,6 +3601,9 @@ jobject ConstructObjectV(jclass clazz, jmethodID methodID, va_list args) {
     constexpr const char *kFloatFields[] = {"x", "y", "width", "height",
                                             "fontSize"};
     for (const char *field : kFloatFields) {
+      SetFloatFieldRaw(object, field, FloatFieldValue(source, field));
+    }
+    for (const char *field : kRobloxTextBoxPaddingFields) {
       SetFloatFieldRaw(object, field, FloatFieldValue(source, field));
     }
     constexpr const char *kIntFields[] = {"xAlignment",    "yAlignment",
@@ -3656,6 +3675,12 @@ jobject ConstructObjectA(jclass clazz, jmethodID methodID, const jvalue *args) {
     if (HasRobloxTextBoxEditableArgument(methodID)) {
       SetBooleanFieldRaw(object, "editable", args[14].z);
     }
+    if (HasRobloxTextBoxPaddingArguments(methodID)) {
+      for (std::size_t index = 0; index < 4; ++index) {
+        SetFloatFieldRaw(object, kRobloxTextBoxPaddingFields[index],
+                         args[index + 15].f);
+      }
+    }
   } else if (object_class->GetName() ==
                  "com/roblox/engine/jni/model/NativeTextBoxInfo" &&
              std::strcmp(MethodName(methodID), "<init>") == 0 &&
@@ -3666,6 +3691,9 @@ jobject ConstructObjectA(jclass clazz, jmethodID methodID, const jvalue *args) {
     constexpr const char *kFloatFields[] = {"x", "y", "width", "height",
                                             "fontSize"};
     for (const char *field : kFloatFields) {
+      SetFloatFieldRaw(object, field, FloatFieldValue(source, field));
+    }
+    for (const char *field : kRobloxTextBoxPaddingFields) {
       SetFloatFieldRaw(object, field, FloatFieldValue(source, field));
     }
     constexpr const char *kIntFields[] = {"xAlignment",    "yAlignment",
