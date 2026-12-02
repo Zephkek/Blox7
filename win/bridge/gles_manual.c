@@ -84,14 +84,16 @@ void gles_shader_source(void (BRIDGE_MS* real)(GLuint, GLsizei, const GLchar* co
 
 enum {
   kCallCompileShader = 0x7f001, kCallLinkProgram, kCallBufferData, kCallBufferSubData, kCallMapBufferRange,
-  kCallUnmapBuffer, kCallClientWaitSync, kCallFinish, kCallFlush, kCallReadPixels, kCallCopyImage,
+  kCallUnmapBuffer, kCallClientWaitSync, kCallFinish, kCallFlush, kCallReadPixels, kCallCopyImage, kCallProgramHit,
+  kCallProgramMiss, kCallProgramRefused,
 };
 
 static const char* call_name(GLenum code) {
   static const char* const names[] = {"glCompileShader", "glLinkProgram", "glBufferData", "glBufferSubData",
                                       "glMapBufferRange", "glUnmapBuffer", "glClientWaitSync", "glFinish", "glFlush",
-                                      "glReadPixels", "glCopyImageSubData"};
-  return code >= kCallCompileShader && code <= kCallCopyImage ? names[code - kCallCompileShader] : NULL;
+                                      "glReadPixels", "glCopyImageSubData", "program cache hit", "program cache miss",
+                                      "program cache refused"};
+  return code >= kCallCompileShader && code <= kCallProgramRefused ? names[code - kCallCompileShader] : NULL;
 }
 
 static int tex_stats_enabled(void);
@@ -1052,10 +1054,11 @@ static int prog_key(const struct prog_object* p, unsigned char key[16]) {
   return 1;
 }
 
-static int prog_load(GLuint program, const unsigned char key[16]) {
+static int prog_load(GLuint program, const unsigned char key[16], size_t* bytes) {
   char path[1024];
   prog_path(key, path, sizeof path);
   FILE* f = fopen(path, "rb");
+  *bytes = 0;
   if (!f) return 0;
   struct prog_file header;
   unsigned char check[16];
@@ -1074,12 +1077,13 @@ static int prog_load(GLuint program, const unsigned char key[16]) {
     g_real_get_programiv(program, GL_LINK_STATUS, &status);
     ok = status == GL_TRUE;
   }
+  if (blob) *bytes = (size_t)header.size;
   free(blob);
   if (!ok) prog_queue(key, 0, NULL, 0);
   return ok ? 1 : -1;
 }
 
-static void prog_link(void (BRIDGE_MS* real)(GLuint), GLuint program) {
+static void prog_link(void (BRIDGE_MS* real)(GLuint), GLuint program, unsigned long long start) {
   const struct prog_object* p = prog_find(program);
   unsigned char key[16];
   if (!p || p->kind != kProgProgram || (p->flags & kProgSkip) || !p->count || !prog_key(p, key)) {
@@ -1087,7 +1091,16 @@ static void prog_link(void (BRIDGE_MS* real)(GLuint), GLuint program) {
     return;
   }
   const int hinted = (p->flags & kProgHint) != 0;
-  if (prog_load(program, key) > 0) return;
+  size_t loaded = 0;
+  const int found = prog_load(program, key, &loaded);
+  if (found > 0) {
+    if (start) tex_note(kCallProgramHit, loaded, start);
+    return;
+  }
+  if (found < 0 && start) {
+    tex_note(kCallProgramRefused, loaded, start);
+    start = tex_now_ns();
+  }
   GLint status = GL_FALSE, length = 0;
   GLsizei size = 0;
   GLenum format = 0;
@@ -1100,11 +1113,12 @@ static void prog_link(void (BRIDGE_MS* real)(GLuint), GLuint program) {
   if (!hinted) g_real_program_parameteri(program, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_FALSE);
   if (size > 0 && size <= length) prog_queue(key, format, blob, (size_t)size);
   else free(blob);
+  if (start) tex_note(kCallProgramMiss, (unsigned long long)(size > 0 ? size : 0), start);
 }
 
 void gles_link_program(void (BRIDGE_MS* real)(GLuint), GLuint program) {
   const unsigned long long start = tex_stats_enabled() ? tex_now_ns() : 0;
-  if (g_prog_on) prog_link(real, program);
+  if (g_prog_on) prog_link(real, program, start);
   else real(program);
   if (start) tex_note(kCallLinkProgram, 0, start);
 }
