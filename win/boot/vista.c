@@ -16,28 +16,25 @@ static BOOLEAN WINAPI try_lock_vista(PSRWLOCK lock) {
 
 static DWORD WINAPI count_vista(WORD group) {
     SYSTEM_INFO info;
-    (void)group;
+    if (group != 0 && group != ALL_PROCESSOR_GROUPS) return 0;
     GetSystemInfo(&info);
     return info.dwNumberOfProcessors;
 }
 
-static FARPROC kernel32(const char *name) { return GetProcAddress(GetModuleHandleW(L"kernel32.dll"), name); }
+__attribute__((constructor)) static void bind_imports(void) {
+    HMODULE kernel32 = GetModuleHandleW(L"kernel32.dll");
+    try_lock_fn try_lock = (try_lock_fn)(void *)GetProcAddress(kernel32, "TryAcquireSRWLockExclusive");
+    count_fn count = (count_fn)(void *)GetProcAddress(kernel32, "GetActiveProcessorCount");
+    __imp_TryAcquireSRWLockExclusive = try_lock ? try_lock : try_lock_vista;
+    __imp_GetActiveProcessorCount = count ? count : count_vista;
+}
 
 static BOOLEAN WINAPI try_lock_first(PSRWLOCK lock) {
-    try_lock_fn real = (try_lock_fn)(void *)kernel32("TryAcquireSRWLockExclusive");
-    __imp_TryAcquireSRWLockExclusive = real ? real : try_lock_vista;
+    bind_imports();
     return __imp_TryAcquireSRWLockExclusive(lock);
 }
 
 static DWORD WINAPI count_first(WORD group) {
-    count_fn real = (count_fn)(void *)kernel32("GetActiveProcessorCount");
-    __imp_GetActiveProcessorCount = real ? real : count_vista;
+    bind_imports();
     return __imp_GetActiveProcessorCount(group);
-}
-
-__attribute__((constructor)) static void bind_at_start(void) {
-    try_lock_fn lock = (try_lock_fn)(void *)kernel32("TryAcquireSRWLockExclusive");
-    count_fn count = (count_fn)(void *)kernel32("GetActiveProcessorCount");
-    __imp_TryAcquireSRWLockExclusive = lock ? lock : try_lock_vista;
-    __imp_GetActiveProcessorCount = count ? count : count_vista;
 }
