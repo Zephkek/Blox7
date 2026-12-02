@@ -51,6 +51,7 @@ extern "C" void* __w32_pe_symbol(void* module, const char* name);
 extern "C" const char* __w32_exe_dir(void);
 extern "C" void __w32_present_priority_hold(int reason, int on);
 extern "C" int blox7_angle_blob_cache(const char* dir);
+extern "C" int blox7_gl_program_cache(const char* dir);
 extern "C" int blox7_egl_has_extension(void* display, const char* name);
 
 namespace blox7 {
@@ -624,6 +625,18 @@ void EnableAngleShaderCache() {
   }
 }
 
+void EnableGlProgramCache() {
+  const blox7::runtime::ProcessEnvironment environment;
+  const std::string dir =
+      (blox7::runtime::RuntimePaths::FromEnvironment(environment).cache_root() /
+       "gl")
+          .string();
+  if (blox7_gl_program_cache(dir.c_str())) {
+    fprintf(stderr, "  [window] linked shader programs are kept in %s\n",
+            dir.c_str());
+  }
+}
+
 bool ConfigureGraphicsBackendBeforeSDL() {
   WarnAboutUnknownWindowsAngleSettings();
   if (WindowsAngleForced()) {
@@ -1138,6 +1151,8 @@ bool Init(int width, int height, const char* title) {
   int context_minor = 0;
   if (LogWindowsGlesProvider()) {
     EnableAngleShaderCache();
+  } else {
+    EnableGlProgramCache();
   }
   const bool context_version_available =
       ReadWindowsGlesVersion(&context_major, &context_minor);
