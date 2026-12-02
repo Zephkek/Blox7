@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 
+#include "../webview2/wv2setup.h"
+
 extern "C" {
 __declspec(dllexport) extern DWORD NvOptimusEnablement;
 __declspec(dllexport) extern int AmdPowerXpressRequestHighPerformance;
@@ -26,10 +28,7 @@ struct Paths {
 struct OsInfo {
   DWORD major = 0, minor = 0, build = 0;
   bool windows7() const { return major == 6 && minor == 1; }
-  bool vista() const {
-    const volatile ULONG* kernel = reinterpret_cast<const volatile ULONG*>(0x7FFE026C);
-    return kernel[0] == 6 && kernel[1] == 0;
-  }
+  bool vista() const { return wv2_vista() != 0; }
   bool aero() const { return windows7() || vista(); }
 };
 
