@@ -1271,8 +1271,7 @@ std::atomic<bool> g_compositor_paced{false};
 std::atomic<int> g_timer_interval{0};
 std::atomic<uint64_t> g_timer_next_ns{0};
 
-bool SetWindowsSwapInterval(int interval) {
-  const bool paced = interval >= 1 && CompositorClock().Composited();
+bool ApplySwapInterval(int interval, bool paced) {
   const bool timed =
       interval >= 1 && !paced && g_vmware_gl.load(std::memory_order_relaxed);
   if (!SDL_GL_SetSwapInterval(paced || timed ? 0 : interval)) {
@@ -1292,6 +1291,11 @@ bool SetWindowsSwapInterval(int interval) {
     g_timer_interval.store(0, std::memory_order_relaxed);
   }
   return true;
+}
+
+bool SetWindowsSwapInterval(int interval) {
+  return ApplySwapInterval(interval,
+                           interval >= 1 && CompositorClock().Composited());
 }
 
 void WaitForSwapTimer() {
@@ -1320,7 +1324,7 @@ void WaitForCompositor() {
   }
   if (CompositorClock().flush() < 0) {
     g_compositor_paced.store(false, std::memory_order_relaxed);
-    (void)SetWindowsSwapInterval(1);
+    (void)ApplySwapInterval(1, false);
     std::fprintf(stderr, "  [window] desktop composition is off: %s paces swaps\n",
                  g_vmware_gl.load(std::memory_order_relaxed) ? "Blox7" : "the driver");
   }
