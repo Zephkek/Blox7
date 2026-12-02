@@ -576,11 +576,16 @@ bool ReadWindowsGlesVersion(int* major, int* minor) {
   return true;
 }
 
+std::atomic<bool> g_vmware_gl{false};
+
 bool LogWindowsGlesProvider() {
   const char* renderer = WindowsGlString(0x1F01);
   const char* version = WindowsGlString(0x1F02);
   const bool angle =
       renderer != nullptr && std::strstr(renderer, "ANGLE") != nullptr;
+  g_vmware_gl.store(!angle && renderer != nullptr &&
+                        std::strncmp(renderer, "SVGA3D", 6) == 0,
+                    std::memory_order_relaxed);
   fprintf(stderr, "  [window] OpenGL ES from %s: %s, %s\n",
           angle ? "ANGLE" : "the graphics driver",
           renderer != nullptr ? renderer : "(no renderer string)",
@@ -1263,10 +1268,14 @@ const DesktopCompositorClock& CompositorClock() {
 }
 
 std::atomic<bool> g_compositor_paced{false};
+std::atomic<int> g_timer_interval{0};
+std::atomic<uint64_t> g_timer_next_ns{0};
 
 bool SetWindowsSwapInterval(int interval) {
   const bool paced = interval >= 1 && CompositorClock().Composited();
-  if (!SDL_GL_SetSwapInterval(paced ? 0 : interval)) {
+  const bool timed =
+      interval >= 1 && !paced && g_vmware_gl.load(std::memory_order_relaxed);
+  if (!SDL_GL_SetSwapInterval(paced || timed ? 0 : interval)) {
     return false;
   }
   if (paced && !g_compositor_paced.exchange(true, std::memory_order_relaxed)) {
@@ -1274,7 +1283,35 @@ bool SetWindowsSwapInterval(int interval) {
   } else if (!paced) {
     g_compositor_paced.store(false, std::memory_order_relaxed);
   }
+  if (timed && g_timer_interval.exchange(interval, std::memory_order_relaxed) == 0) {
+    std::fprintf(stderr,
+                 "  [window] swap interval %d paced by Blox7, VMware's OpenGL "
+                 "driver times it with a clock that overflows\n",
+                 interval);
+  } else if (!timed) {
+    g_timer_interval.store(0, std::memory_order_relaxed);
+  }
   return true;
+}
+
+void WaitForSwapTimer() {
+  const int interval = g_timer_interval.load(std::memory_order_relaxed);
+  if (interval <= 0) {
+    return;
+  }
+  const double hz = g_state.display_refresh.valid() &&
+                            g_state.display_refresh.current_hz >= 1.0
+                        ? g_state.display_refresh.current_hz
+                        : 60.0;
+  const uint64_t period = static_cast<uint64_t>(interval * 1e9 / hz);
+  const uint64_t next = g_timer_next_ns.load(std::memory_order_relaxed);
+  const uint64_t now = SDL_GetTicksNS();
+  if (next > now && next - now <= period) {
+    SDL_DelayNS(next - now);
+    g_timer_next_ns.store(next + period, std::memory_order_relaxed);
+  } else {
+    g_timer_next_ns.store(now + period, std::memory_order_relaxed);
+  }
 }
 
 void WaitForCompositor() {
@@ -1283,8 +1320,9 @@ void WaitForCompositor() {
   }
   if (CompositorClock().flush() < 0) {
     g_compositor_paced.store(false, std::memory_order_relaxed);
-    (void)SDL_GL_SetSwapInterval(1);
-    std::fprintf(stderr, "  [window] desktop composition is off: the driver paces swaps\n");
+    (void)SetWindowsSwapInterval(1);
+    std::fprintf(stderr, "  [window] desktop composition is off: %s paces swaps\n",
+                 g_vmware_gl.load(std::memory_order_relaxed) ? "Blox7" : "the driver");
   }
 }
 
@@ -1531,6 +1569,7 @@ bool SwapBuffers() {
   }
   const uint64_t stall_swap_ns = stall_log ? SDL_GetTicksNS() : 0;
   WaitForCompositor();
+  WaitForSwapTimer();
   if (stall_log) {
     static uint64_t last_ns = 0;
     const uint64_t now_ns = SDL_GetTicksNS();
