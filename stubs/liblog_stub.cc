@@ -2,6 +2,7 @@
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 
 #include "blox7/platform/android_log_observer.h"
 
@@ -54,14 +55,31 @@ int __android_log_print(int prio, const char* tag, const char* fmt, ...) {
   va_start(args, fmt);
   va_list observer_args;
   va_copy(observer_args, args);
-  char message[4096] = {};
+  char line[64 + 4096] = {};
+  char* message = line + 64;
+  int length = 0;
   if (fmt != nullptr) {
-    (void)vsnprintf(message, sizeof(message), fmt, observer_args);
+    length = vsnprintf(message, 4096, fmt, observer_args);
   }
   va_end(observer_args);
-  fprintf(stderr, "[%s/%s] ", PriorityChar(prio), tag ? tag : "?");
-  int ret = fmt != nullptr ? vfprintf(stderr, fmt, args) : 0;
-  fprintf(stderr, "\n");
+  char prefix[64];
+  const int prefix_length = snprintf(prefix, sizeof(prefix), "[%s/%s] ",
+                                     PriorityChar(prio), tag ? tag : "?");
+  int ret = 0;
+  if (length >= 0 && length < 4096 && prefix_length > 0 &&
+      prefix_length < static_cast<int>(sizeof(prefix)) && !ferror(stderr)) {
+    char* start = message - prefix_length;
+    memcpy(start, prefix, prefix_length);
+    message[length] = '\n';
+    const size_t size = static_cast<size_t>(prefix_length + length + 1);
+    const bool written = fwrite(start, 1, size, stderr) == size;
+    message[length] = 0;
+    if (fmt != nullptr) ret = written ? length : -1;
+  } else {
+    fprintf(stderr, "[%s/%s] ", PriorityChar(prio), tag ? tag : "?");
+    ret = fmt != nullptr ? vfprintf(stderr, fmt, args) : 0;
+    fprintf(stderr, "\n");
+  }
   va_end(args);
   NotifyObserver(prio, tag, message);
   return ret;
