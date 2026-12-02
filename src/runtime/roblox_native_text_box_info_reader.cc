@@ -134,6 +134,22 @@ Status Snapshot(JNIEnv* env, jobject info,
     status = ReadBoolean(env, info_class, info, "textWrapped",
                          &candidate.text_wrapped);
   }
+  if (status.ok()) {
+    status = ReadFloat(env, info_class, info, "paddingLeft",
+                       &candidate.padding_left);
+  }
+  if (status.ok()) {
+    status =
+        ReadFloat(env, info_class, info, "paddingTop", &candidate.padding_top);
+  }
+  if (status.ok()) {
+    status = ReadFloat(env, info_class, info, "paddingRight",
+                       &candidate.padding_right);
+  }
+  if (status.ok()) {
+    status = ReadFloat(env, info_class, info, "paddingBottom",
+                       &candidate.padding_bottom);
+  }
 
   env->DeleteLocalRef(info_class);
   Status delete_status = CheckJni(env, "DeleteLocalRef(class)");

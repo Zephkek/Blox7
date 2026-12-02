@@ -31,12 +31,20 @@ struct RobloxTextOverlayGeometry {
   int width = 0;
   int height = 0;
   bool used_fallback = false;
+  int padding_left = 0;
+  int padding_top = 0;
+  int padding_right = 0;
+  int padding_bottom = 0;
 
   bool valid() const { return width > 0 && height > 0; }
 
   bool operator==(const RobloxTextOverlayGeometry& other) const {
     return x == other.x && y == other.y && width == other.width &&
-           height == other.height && used_fallback == other.used_fallback;
+           height == other.height && used_fallback == other.used_fallback &&
+           padding_left == other.padding_left &&
+           padding_top == other.padding_top &&
+           padding_right == other.padding_right &&
+           padding_bottom == other.padding_bottom;
   }
   bool operator!=(const RobloxTextOverlayGeometry& other) const {
     return !(*this == other);

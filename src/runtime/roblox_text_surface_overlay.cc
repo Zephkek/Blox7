@@ -577,10 +577,17 @@ Status RobloxTextSurfaceOverlay::RasterizeLocked() {
       static_cast<std::size_t>(width * height * 4), 0);
   const int frame_width = static_cast<int>(width);
   const int frame_height = static_cast<int>(height);
-  const int clip_left = 0;
-  const int clip_right = frame_width;
-  const int clip_top = 0;
-  const int clip_bottom = frame_height;
+  const RobloxTextOverlayGeometry& box = presentation.geometry;
+  const int clip_left = std::clamp(
+      Scaled(static_cast<float>(box.padding_left), scale), 0, frame_width - 1);
+  const int clip_right = std::clamp(
+      frame_width - Scaled(static_cast<float>(box.padding_right), scale),
+      clip_left + 1, frame_width);
+  const int clip_top = std::clamp(
+      Scaled(static_cast<float>(box.padding_top), scale), 0, frame_height - 1);
+  const int clip_bottom = std::clamp(
+      frame_height - Scaled(static_cast<float>(box.padding_bottom), scale),
+      clip_top + 1, frame_height);
   const int available_width = std::max(1, clip_right - clip_left);
   const bool wrapped_layout =
       presentation.multiline || presentation.text_wrapped;
@@ -682,7 +689,8 @@ Status RobloxTextSurfaceOverlay::RasterizeLocked() {
       text_offset = available_width - caret_margin - caret_position.x;
     }
     if (presentation.y_alignment == 1) {
-      text_y = std::max(clip_top, (frame_height - text_height) / 2);
+      text_y = std::max(clip_top,
+                        clip_top + (clip_bottom - clip_top - text_height) / 2);
     } else if (presentation.y_alignment == 2) {
       text_y = std::max(clip_top, clip_bottom - text_height);
     }

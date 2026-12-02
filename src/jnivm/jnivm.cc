@@ -2182,6 +2182,10 @@ bool SnapshotRobloxTextInputShow(jlong text_box, jboolean show_native_input,
   snapshot.info.manual_focus_release =
       BooleanFieldValue(info_object, "manualFocusRelease");
   snapshot.info.text_wrapped = BooleanFieldValue(info_object, "textWrapped");
+  snapshot.info.padding_left = FloatFieldValue(info_object, "paddingLeft");
+  snapshot.info.padding_top = FloatFieldValue(info_object, "paddingTop");
+  snapshot.info.padding_right = FloatFieldValue(info_object, "paddingRight");
+  snapshot.info.padding_bottom = FloatFieldValue(info_object, "paddingBottom");
   *request = std::move(snapshot);
   return true;
 }

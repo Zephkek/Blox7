@@ -186,8 +186,16 @@ RobloxTextOverlayGeometry ResolveRobloxTextOverlayGeometry(
     return {};
   }
 
-  return {update.area_x, update.area_y, update.area_width, update.area_height,
-          false};
+  RobloxTextOverlayGeometry geometry;
+  geometry.x = update.area_x;
+  geometry.y = update.area_y;
+  geometry.width = update.area_width;
+  geometry.height = update.area_height;
+  geometry.padding_left = update.padding_left;
+  geometry.padding_top = update.padding_top;
+  geometry.padding_right = update.padding_right;
+  geometry.padding_bottom = update.padding_bottom;
+  return geometry;
 }
 
 Status BuildRobloxTextOverlayPresentation(
