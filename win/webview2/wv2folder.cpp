@@ -96,6 +96,15 @@ int wv2_vista(void) {
   return nt[0] == 6 && nt[1] == 0;
 }
 
+int wv2_runs_here(void) {
+  if (!wv2_vista()) return 1;
+  wchar_t system[MAX_PATH];
+  const UINT length = GetSystemDirectoryW(system, MAX_PATH);
+  if (length == 0 || length >= MAX_PATH) return 0;
+  const std::wstring dir(system, length);
+  return exists(dir + L"\\d3d11.dll") && exists(dir + L"\\dwrite.dll");
+}
+
 int wv2_home(wchar_t* out, DWORD capacity) {
   const std::wstring path = home();
   return !path.empty() && copy_out(path, out, capacity);
@@ -140,7 +149,9 @@ int wv2_system_usable(void) {
   return 0;
 }
 
-int wv2_needs_setup(void) { return wv2_windows_major() < 10 && !wv2_folder_complete() && !wv2_system_usable(); }
+int wv2_needs_setup(void) {
+  return wv2_windows_major() < 10 && wv2_runs_here() && !wv2_folder_complete() && !wv2_system_usable();
+}
 
 int wv2_leftover(void) {
   const std::wstring base = home();

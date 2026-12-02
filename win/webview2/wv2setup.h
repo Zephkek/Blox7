@@ -51,6 +51,7 @@ typedef struct wv2_status {
 
 int wv2_windows_major(void);
 int wv2_vista(void);
+int wv2_runs_here(void);
 int wv2_home(wchar_t* out, DWORD capacity);
 int wv2_folder(wchar_t* out, DWORD capacity);
 int wv2_folder_usable(const wchar_t* folder);

@@ -2462,8 +2462,8 @@ bool IsSecurityCheck(const std::string& url) {
 
 bool NeedsSetup() {
   const wchar_t* chosen = _wgetenv(L"BLOX7_WEBVIEW2_RUNTIME");
-  return wv2_windows_major() < 10 && (chosen == nullptr || *chosen == 0) && g_app.runtime_folder.empty() &&
-         !RuntimeInstalled();
+  return wv2_windows_major() < 10 && wv2_runs_here() && (chosen == nullptr || *chosen == 0) &&
+         g_app.runtime_folder.empty() && !RuntimeInstalled();
 }
 
 void StartWebView2(const std::string& first_url) {
@@ -2642,7 +2642,7 @@ HRESULT LoadWebView2() {
 
 std::wstring OwnRuntimeFolder() {
   wchar_t folder[MAX_PATH];
-  if (wv2_windows_major() >= 10 || !wv2_folder(folder, MAX_PATH) || !wv2_folder_complete()) return {};
+  if (wv2_windows_major() >= 10 || !wv2_runs_here() || !wv2_folder(folder, MAX_PATH) || !wv2_folder_complete()) return {};
   return folder;
 }
 
@@ -2913,6 +2913,12 @@ std::wstring ExplanationText(const Explanation& explanation, bool* ask) {
     const wchar_t* folder = _wgetenv(L"BLOX7_WEBVIEW2_RUNTIME");
     return L"The webview2_runtime folder in launcher.ini isn't a WebView2 runtime:\n" +
            std::wstring(folder != nullptr ? folder : L"");
+  }
+  if (!wv2_runs_here()) {
+    const std::wstring vista =
+        L"This Roblox page needs Microsoft Edge WebView2, which needs the Platform Update for Windows Vista "
+        L"(KB971512). Open Blox7 and it will offer to install it.";
+    return offer_quick ? vista + L"\n\n" + quick : vista;
   }
   *ask = wv2_windows_major() >= 10;
   return std::wstring(L"This Roblox page needs Microsoft Edge WebView2, which isn't installed.") +
