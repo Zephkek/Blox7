@@ -7,7 +7,7 @@
 
 Roblox ended support for Windows 7 and 8.1 in January 2025. Blox7 gets them playing again by running the Android
 version of Roblox as an ordinary Windows process. There is no emulator or virtual machine involved, and it works on
-Windows 10 and 11 too.
+Windows Vista, 10 and 11 too.
 
 <p align="center">
   <img src="docs/windows7.jpg" alt="Roblox running on Windows 7 Ultimate">
@@ -31,12 +31,14 @@ Both are on the [latest release](https://github.com/Zephkek/Blox7/releases/lates
 to download them once, they update themselves.
 
 Run `Blox7.exe` and press Play. The first start downloads Roblox (about 150 MB), then you sign in inside the Roblox
-window. It needs 64-bit Windows 7 SP1 or newer and a Vulkan or OpenGL driver.
+window. It needs 64-bit Windows Vista SP2 or newer and a Vulkan or OpenGL driver. On Vista the first start offers
+to install Microsoft's Platform Update, and you don't need an extended kernel or VxKex.
 
 Run `Studio7.exe` and press Install. It downloads Roblox Studio (about 570 MB). It needs 64-bit Windows 7 SP1, 8 or 8.1.
 Windows 10 and 11 don't need it.
 
-Both need the WebView2 Runtime for the sign-in page. On Windows 7, 8 and 8.1 they set up WebView2 109 by themselves.
+Both need the WebView2 Runtime for the sign-in page. On Windows 7, 8 and 8.1 they set up WebView2 109 by themselves,
+and Blox7 does the same on Vista.
 
 ## The launchers
 
