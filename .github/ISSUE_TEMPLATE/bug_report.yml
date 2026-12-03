@@ -71,17 +71,21 @@ body:
   - type: markdown
     attributes:
       value: |
-        Latest log: Settings > About > Open the logs folder, or
-        `%LOCALAPPDATA%\Blox7\data\root\.local\state\blox7\logs\latest.log`
+        **Logs are required for crashes, performance problems and graphics problems.**
 
-        Older logs are in the `sessions` folder next to `latest.log`.
+        To get the log:
+
+        1. Open Blox7, click Settings..., go to the About tab and click "Open the logs folder". If Blox7 shows an error, Show details also has the link.
+        2. `latest.log` is from the last time you played. If you played again after the problem, take the right file from the `sessions` folder, the names are the date and time each session started.
+        3. Drag the file into the Logs box below. Attach the whole file, don't paste a few lines from it.
+
+        The folder is `%LOCALAPPDATA%\Blox7\data\root\.local\state\blox7\logs` if the link doesn't work.
 
   - type: textarea
     id: logs
     attributes:
       label: Logs
-      description: Paste the relevant part of latest.log.
-      render: text
+      description: Drag the log file here. Required for crashes, performance and graphics problems.
 
   - type: textarea
     id: additional-context
