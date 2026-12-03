@@ -29,6 +29,7 @@
 #include "window/input_pump_pacer.h"
 #include "window/main_thread_command_gate.h"
 #include "window/roblox_fullscreen_menu_request_gate.h"
+#include "window/swap_pacing_watch.h"
 #include "window/vulkan_present_progress_gate.h"
 #include "window/vulkan_surface_recovery_gate.h"
 #include "window/window_fullscreen_request_gate.h"
@@ -719,6 +720,37 @@ void ResolveNativeWindowHandle() {
   fprintf(stderr, "  [window] native window=%p\n", g_state.native_window);
 }
 
+std::atomic<uint64_t> g_refresh_period_ns{0};
+
+double WindowRefreshHz() {
+  SDL_Window* window = g_state.sdl_window;
+  if (window == nullptr) {
+    return 0.0;
+  }
+  const SDL_WindowFlags state =
+      SDL_GetWindowFlags(window) &
+      (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN);
+  const SDL_DisplayMode* mode = state == SDL_WINDOW_FULLSCREEN
+                                    ? SDL_GetWindowFullscreenMode(window)
+                                    : nullptr;
+  if (mode == nullptr) {
+    const SDL_DisplayID display = SDL_GetDisplayForWindow(window);
+    mode = display != 0 ? SDL_GetCurrentDisplayMode(display) : nullptr;
+  }
+  return mode != nullptr && mode->refresh_rate >= 1.0f ? mode->refresh_rate
+                                                       : 0.0;
+}
+
+void NoteRefreshRate() {
+  const double hz = WindowRefreshHz();
+  const uint64_t period_ns = hz > 0.0 ? static_cast<uint64_t>(1e9 / hz) : 0;
+  const uint64_t before =
+      g_refresh_period_ns.exchange(period_ns, std::memory_order_relaxed);
+  if (before != 0 && before != period_ns) {
+    std::fprintf(stderr, "  [window] refresh rate now %.2f Hz\n", hz);
+  }
+}
+
 bool ActivateWindowEventLifecycles() {
   g_state.display_refresh =
       platform::QuerySdlDisplayRefreshCapabilities(g_state.sdl_window);
@@ -729,6 +761,7 @@ bool ActivateWindowEventLifecycles() {
   } else {
     fprintf(stderr, "  [window] display refresh unavailable\n");
   }
+  NoteRefreshRate();
   int pixel_width = 0;
   int pixel_height = 0;
   SDL_GetWindowSizeInPixels(g_state.sdl_window, &pixel_width, &pixel_height);
@@ -1267,7 +1300,24 @@ const DesktopCompositorClock& CompositorClock() {
   return clock;
 }
 
+bool WindowsBefore8() {
+  static const bool before = [] {
+    const volatile uint32_t* version =
+        reinterpret_cast<const volatile uint32_t*>(0x7FFE026C);
+    return version[0] < 6 || (version[0] == 6 && version[1] < 2);
+  }();
+  return before;
+}
+
+bool DriverPacing() {
+  return !WindowsBefore8() && !g_vmware_gl.load(std::memory_order_relaxed);
+}
+
 std::atomic<bool> g_compositor_paced{false};
+enum { kPacingFixed, kPacingDriver, kPacingCompositor };
+std::atomic<int> g_pacing{kPacingFixed};
+std::atomic<uint64_t> g_paced_period_ns{0};
+std::atomic<int> g_requested_interval{-1};
 std::atomic<int> g_timer_interval{0};
 std::atomic<uint64_t> g_timer_next_ns{0};
 
@@ -1277,7 +1327,9 @@ bool ApplySwapInterval(int interval, bool paced) {
   if (!SDL_GL_SetSwapInterval(paced || timed ? 0 : interval)) {
     return false;
   }
-  if (paced && !g_compositor_paced.exchange(true, std::memory_order_relaxed)) {
+  static std::atomic<bool> told_paced{false};
+  if (paced && !g_compositor_paced.exchange(true, std::memory_order_relaxed) &&
+      !told_paced.exchange(true, std::memory_order_relaxed)) {
     std::fprintf(stderr, "  [window] swap interval 1 paced by the desktop compositor\n");
   } else if (!paced) {
     g_compositor_paced.store(false, std::memory_order_relaxed);
@@ -1294,9 +1346,39 @@ bool ApplySwapInterval(int interval, bool paced) {
   return true;
 }
 
-bool SetWindowsSwapInterval(int interval) {
-  return ApplySwapInterval(interval,
-                           interval >= 1 && CompositorClock().Composited());
+bool SetWindowsSwapInterval(int interval, bool driver) {
+  return ApplySwapInterval(interval, interval >= 1 && !driver &&
+                                         CompositorClock().Composited());
+}
+
+void WatchPacing(int pacing, uint64_t now_ns) {
+  static SwapPacingWatch watch;
+  static uint32_t told = 0;
+  const SwapPacingWatch::Verdict verdict = watch.Observe(
+      pacing == kPacingDriver ? SwapPacing::kDriver : SwapPacing::kCompositor,
+      g_refresh_period_ns.load(std::memory_order_relaxed), now_ns);
+  if (verdict == SwapPacingWatch::Verdict::kToCompositor &&
+      ApplySwapInterval(1, true)) {
+    g_pacing.store(kPacingCompositor, std::memory_order_relaxed);
+    if (told < 16) {
+      ++told;
+      std::fprintf(stderr,
+                   "  [window] frames come %.2f ms apart at the %.2f Hz refresh rate "
+                   "on the driver's vsync, the desktop compositor paces them now\n",
+                   static_cast<double>(watch.mean_interval_ns()) / 1e6,
+                   1e9 / static_cast<double>(watch.period_ns()));
+    }
+  } else if (verdict == SwapPacingWatch::Verdict::kToDriver &&
+             ApplySwapInterval(1, false)) {
+    g_pacing.store(kPacingDriver, std::memory_order_relaxed);
+    if (told < 16) {
+      ++told;
+      std::fprintf(stderr,
+                   "  [window] %u of %u frames missed the desktop compositor, the "
+                   "driver's vsync paces them now\n",
+                   watch.missed_frames(), watch.watched_frames());
+    }
+  }
 }
 
 void WaitForSwapTimer() {
@@ -1325,6 +1407,7 @@ void WaitForCompositor() {
   }
   if (CompositorClock().flush() < 0) {
     g_compositor_paced.store(false, std::memory_order_relaxed);
+    g_pacing.store(kPacingFixed, std::memory_order_relaxed);
     (void)ApplySwapInterval(1, false);
     std::fprintf(
         stderr, "  [window] desktop composition is off: %s paces swaps\n",
@@ -1518,27 +1601,47 @@ extern "C" void* blox7_gl_proc_address(const char* name) {
   return GetGLProcAddress(name);
 }
 
+double RefreshHz(uint64_t period_ns) {
+  if (period_ns != 0) {
+    return 1e9 / static_cast<double>(period_ns);
+  }
+  return SDL_IsMainThread() ? WindowRefreshHz() : 0.0;
+}
+
 bool SetSwapInterval(int interval) {
   if (g_state.egl_display == nullptr || g_state.egl_context == nullptr) {
     return false;
   }
+  g_requested_interval.store(interval, std::memory_order_relaxed);
+  const uint64_t period_ns = g_refresh_period_ns.load(std::memory_order_relaxed);
+  g_paced_period_ns.store(period_ns, std::memory_order_relaxed);
+  const double hz = RefreshHz(period_ns);
+  const bool driver =
+      DriverPacing() && hz > 0.0 && CompositorClock().Composited();
   const auto policy = graphics::CachedPresentModePolicy();
   const int requested = graphics::ResolveSwapInterval(policy, interval);
   int applied = std::clamp(requested, 0, 1);
-  if (!SetWindowsSwapInterval(applied)) {
-    if (applied != 0 || !SetWindowsSwapInterval(1)) {
+  if (!SetWindowsSwapInterval(applied, driver)) {
+    if (applied != 0 || !SetWindowsSwapInterval(1, driver)) {
       std::fprintf(stderr, "  [window] eglSwapInterval(%d) failed\n", applied);
       return false;
     }
     applied = 1;
   }
-  static std::atomic<bool> logged{false};
-  if (!logged.exchange(true, std::memory_order_relaxed)) {
-    std::fprintf(stderr, "  [window] present_mode=%s swap_interval=%d%s\n",
-                 graphics::PresentModePolicyName(policy), applied,
+  const bool watched = applied >= 1 && driver;
+  g_pacing.store(watched ? kPacingDriver : kPacingFixed,
+                 std::memory_order_relaxed);
+  static std::atomic<int> logged{-1};
+  const int shown = applied * 2 + (watched ? 1 : 0);
+  if (logged.exchange(shown, std::memory_order_relaxed) != shown) {
+    std::fprintf(stderr,
+                 "  [window] present_mode=%s swap_interval=%d refresh=%.2f Hz%s\n",
+                 graphics::PresentModePolicyName(policy), applied, hz,
                  policy == graphics::PresentModePolicy::kMailbox
                      ? " (EGL has no mailbox selection; using FIFO)"
-                     : applied != requested ? " (driver fallback)" : "");
+                 : applied != requested ? " (driver fallback)"
+                 : watched              ? " (driver vsync, watched)"
+                                        : "");
   }
   return true;
 }
@@ -1567,6 +1670,13 @@ bool SwapBuffers() {
   }
 
   static const bool stall_log = std::getenv("BLOX7_STALL_LOG") != nullptr;
+  const uint64_t period_ns = g_refresh_period_ns.load(std::memory_order_relaxed);
+  if (period_ns != g_paced_period_ns.load(std::memory_order_relaxed)) {
+    const int requested = g_requested_interval.load(std::memory_order_relaxed);
+    if (requested < 0 || !SetSwapInterval(requested)) {
+      g_paced_period_ns.store(period_ns, std::memory_order_relaxed);
+    }
+  }
   const uint64_t stall_start_ns = stall_log ? SDL_GetTicksNS() : 0;
   if (!SDL_GL_SwapWindow(g_state.sdl_window)) {
     fprintf(stderr, "  [window] SDL_GL_SwapWindow failed: %s\n",
@@ -1576,6 +1686,10 @@ bool SwapBuffers() {
   const uint64_t stall_swap_ns = stall_log ? SDL_GetTicksNS() : 0;
   WaitForCompositor();
   WaitForSwapTimer();
+  const int pacing = g_pacing.load(std::memory_order_relaxed);
+  if (pacing != kPacingFixed) {
+    WatchPacing(pacing, SDL_GetTicksNS());
+  }
   if (stall_log) {
     static uint64_t last_ns = 0;
     const uint64_t now_ns = SDL_GetTicksNS();
@@ -2006,6 +2120,18 @@ bool PumpEvents() {
         event.window.windowID != SDL_GetWindowID(g_state.sdl_window)) {
       continue;
     }
+    if (event.type == SDL_EVENT_WINDOW_SHOWN ||
+        event.type == SDL_EVENT_WINDOW_HIDDEN ||
+        event.type == SDL_EVENT_WINDOW_MINIMIZED ||
+        event.type == SDL_EVENT_WINDOW_RESTORED ||
+        event.type == SDL_EVENT_WINDOW_MOVED ||
+        event.type == SDL_EVENT_WINDOW_RESIZED ||
+        event.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED ||
+        event.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN ||
+        event.type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN ||
+        event.type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED) {
+      NoteRefreshRate();
+    }
     if (event.type == SDL_EVENT_QUIT) {
       if (!ShouldIgnoreCloseRequest()) {
         g_state.quit_requested = true;
@@ -2285,6 +2411,10 @@ void Shutdown() {
   g_state.native_window = nullptr;
   g_state.direct_vulkan = false;
   g_state.display_refresh = {};
+  g_refresh_period_ns.store(0, std::memory_order_relaxed);
+  g_paced_period_ns.store(0, std::memory_order_relaxed);
+  g_requested_interval.store(-1, std::memory_order_relaxed);
+  g_pacing.store(kPacingFixed, std::memory_order_relaxed);
   g_state.fullscreen_readiness_requested = false;
   g_state.fullscreen_readiness_return_requested = false;
   g_state.restored_fullscreen_sync_pending = false;
