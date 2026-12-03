@@ -46,6 +46,7 @@ bool KeepFullscreenComposited(void* game_window);
 extern "C" void* __w32_pe_open(const char* utf8_path);
 extern "C" void* __w32_pe_symbol(void* module, const char* name);
 extern "C" const char* __w32_exe_dir(void);
+extern "C" void __w32_present_priority_hold(int hold);
 extern "C" int blox7_angle_blob_cache(const char* dir);
 extern "C" int blox7_egl_has_extension(void* display, const char* name);
 
@@ -2188,6 +2189,14 @@ bool PumpEvents() {
       fprintf(stderr, "  [input] failed to restore pointer after focus gain\n");
     }
     NotifyPointerWarp();
+    if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST ||
+        event.type == SDL_EVENT_WINDOW_FOCUS_GAINED ||
+        event.type == SDL_EVENT_WINDOW_MINIMIZED ||
+        event.type == SDL_EVENT_WINDOW_RESTORED) {
+      const SDL_WindowFlags flags = SDL_GetWindowFlags(g_state.sdl_window);
+      __w32_present_priority_hold((flags & SDL_WINDOW_INPUT_FOCUS) == 0 ||
+                                  (flags & SDL_WINDOW_MINIMIZED) != 0);
+    }
 
     const bool geometry_changed = event.type == SDL_EVENT_WINDOW_MOVED ||
                                   event.type == SDL_EVENT_WINDOW_RESIZED ||

@@ -218,6 +218,7 @@ using AffinityFn = BOOL(WINAPI*)(HANDLE, uintptr_t*, uintptr_t*);
 
 bool g_present_priority;
 bool g_raise_present;
+bool g_present_held;
 SetThreadInformationFn g_set_thread_information;
 SetIdealProcessorFn g_set_ideal_processor;
 AffinityFn g_process_affinity;
@@ -326,13 +327,29 @@ void take_present_priority() {
 
 extern "C" __attribute__((visibility("default"))) void __w32_frame_beat() {
   w32_fs_rearm();
-  if (__builtin_expect(g_present_priority, 0)) take_present_priority();
+  if (__builtin_expect(g_present_priority, 0) && !__atomic_load_n(&g_present_held, __ATOMIC_RELAXED)) {
+    take_present_priority();
+  }
   __atomic_store_n(&g_present_thread, w32.GetCurrentThreadId(), __ATOMIC_RELAXED);
   if (g_frames_gap_ns) note_frame();
   if (!g_stall_on) return;
   __atomic_store_n(&g_beat_thread, w32.GetCurrentThreadId(), __ATOMIC_RELAXED);
   __atomic_store_n(&g_beat_ns, w32_monotonic_ns(), __ATOMIC_RELAXED);
   __atomic_fetch_add(&g_beat_count, 1, __ATOMIC_RELEASE);
+}
+
+extern "C" __attribute__((visibility("default"))) void __w32_present_priority_hold(int hold) {
+  if (!g_present_priority) return;
+  if (__atomic_exchange_n(&g_present_held, hold != 0, __ATOMIC_RELAXED) == (hold != 0)) return;
+  w32_debug("sched: presenting thread hints %s", hold ? "held, the window is minimized or in the background" : "back");
+  if (!hold) {
+    __atomic_store_n(&g_present_thread, 0, __ATOMIC_RELAXED);
+    return;
+  }
+  w32.AcquireSRWLockExclusive(&g_presenter_lock);
+  give_back(g_presenter);
+  g_presenter = Presenter{};
+  w32.ReleaseSRWLockExclusive(&g_presenter_lock);
 }
 
 void w32_stall_start() {
