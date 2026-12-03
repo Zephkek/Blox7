@@ -46,7 +46,7 @@ bool KeepFullscreenComposited(void* game_window);
 extern "C" void* __w32_pe_open(const char* utf8_path);
 extern "C" void* __w32_pe_symbol(void* module, const char* name);
 extern "C" const char* __w32_exe_dir(void);
-extern "C" void __w32_present_priority_hold(int hold);
+extern "C" void __w32_present_priority_hold(int reason, int on);
 extern "C" int blox7_angle_blob_cache(const char* dir);
 extern "C" int blox7_egl_has_extension(void* display, const char* name);
 
@@ -752,6 +752,8 @@ void NoteRefreshRate() {
   }
 }
 
+void NoteDesktopComposition();
+
 bool ActivateWindowEventLifecycles() {
   g_state.display_refresh =
       platform::QuerySdlDisplayRefreshCapabilities(g_state.sdl_window);
@@ -763,6 +765,7 @@ bool ActivateWindowEventLifecycles() {
     fprintf(stderr, "  [window] display refresh unavailable\n");
   }
   NoteRefreshRate();
+  NoteDesktopComposition();
   int pixel_width = 0;
   int pixel_height = 0;
   SDL_GetWindowSizeInPixels(g_state.sdl_window, &pixel_width, &pixel_height);
@@ -1320,6 +1323,9 @@ std::atomic<int> g_pacing{kPacingFixed};
 std::atomic<uint64_t> g_paced_period_ns{0};
 std::atomic<int> g_requested_interval{-1};
 std::atomic<int> g_timer_interval{0};
+std::atomic<bool> g_driver_vsync{false};
+int g_composited_seen = -1;
+uint64_t g_composition_check_ns = 0;
 std::atomic<uint64_t> g_timer_next_ns{0};
 
 bool ApplySwapInterval(int interval, bool paced) {
@@ -1328,6 +1334,7 @@ bool ApplySwapInterval(int interval, bool paced) {
   if (!SDL_GL_SetSwapInterval(paced || timed ? 0 : interval)) {
     return false;
   }
+  g_driver_vsync.store(interval >= 1 && !paced && !timed, std::memory_order_relaxed);
   static std::atomic<bool> told_paced{false};
   if (paced && !g_compositor_paced.exchange(true, std::memory_order_relaxed) &&
       !told_paced.exchange(true, std::memory_order_relaxed)) {
@@ -1345,6 +1352,37 @@ bool ApplySwapInterval(int interval, bool paced) {
     g_timer_interval.store(0, std::memory_order_relaxed);
   }
   return true;
+}
+
+constexpr int kHoldWindow = 1;
+constexpr int kHoldVsync = 2;
+constexpr int kHoldOldDesktop = 4;
+
+void HoldPriorityWhileVsyncSpins() {
+  __w32_present_priority_hold(
+      kHoldVsync, g_driver_vsync.load(std::memory_order_relaxed) &&
+                      g_pacing.load(std::memory_order_relaxed) == kPacingFixed);
+}
+
+void NoteDesktopComposition() {
+  if (!WindowsBefore8()) {
+    return;
+  }
+  const uint64_t now_ns = SDL_GetTicksNS();
+  if (now_ns < g_composition_check_ns) {
+    return;
+  }
+  g_composition_check_ns = now_ns + 500000000;
+  const int composited = CompositorClock().Composited() ? 1 : 0;
+  if (composited == g_composited_seen) {
+    return;
+  }
+  const bool changed = g_composited_seen >= 0;
+  g_composited_seen = composited;
+  __w32_present_priority_hold(kHoldOldDesktop, composited == 0);
+  if (changed) {
+    g_paced_period_ns.store(~uint64_t{0}, std::memory_order_relaxed);
+  }
 }
 
 bool SetWindowsSwapInterval(int interval, bool driver) {
@@ -1410,6 +1448,7 @@ void WaitForCompositor() {
     g_compositor_paced.store(false, std::memory_order_relaxed);
     g_pacing.store(kPacingFixed, std::memory_order_relaxed);
     (void)ApplySwapInterval(1, false);
+    HoldPriorityWhileVsyncSpins();
     std::fprintf(
         stderr, "  [window] desktop composition is off: %s paces swaps\n",
         g_vmware_gl.load(std::memory_order_relaxed) ? "Blox7" : "the driver");
@@ -1655,6 +1694,7 @@ bool SetSwapInterval(int interval) {
   const bool watched = applied >= 1 && driver;
   g_pacing.store(watched ? kPacingDriver : kPacingFixed,
                  std::memory_order_relaxed);
+  HoldPriorityWhileVsyncSpins();
   static std::atomic<int> logged{-1};
   const int shown = applied * 4 + (watched ? 2 : 0) + (mailbox ? 1 : 0);
   if (logged.exchange(shown, std::memory_order_relaxed) != shown) {
@@ -2135,6 +2175,7 @@ bool PumpEvents() {
   if (!g_in_live_resize_tick) {
     SDL_PumpEvents();
   }
+  NoteDesktopComposition();
   SDL_UpdateJoysticks();
   while (SDL_PeepEvents(&event, 1, SDL_GETEVENT, SDL_EVENT_FIRST,
                         SDL_EVENT_LAST) > 0) {
@@ -2194,7 +2235,8 @@ bool PumpEvents() {
         event.type == SDL_EVENT_WINDOW_MINIMIZED ||
         event.type == SDL_EVENT_WINDOW_RESTORED) {
       const SDL_WindowFlags flags = SDL_GetWindowFlags(g_state.sdl_window);
-      __w32_present_priority_hold((flags & SDL_WINDOW_INPUT_FOCUS) == 0 ||
+      __w32_present_priority_hold(kHoldWindow,
+                                  (flags & SDL_WINDOW_INPUT_FOCUS) == 0 ||
                                   (flags & SDL_WINDOW_MINIMIZED) != 0);
     }
 
@@ -2450,6 +2492,11 @@ void Shutdown() {
   g_paced_period_ns.store(0, std::memory_order_relaxed);
   g_requested_interval.store(-1, std::memory_order_relaxed);
   g_pacing.store(kPacingFixed, std::memory_order_relaxed);
+  g_driver_vsync.store(false, std::memory_order_relaxed);
+  __w32_present_priority_hold(kHoldVsync, 0);
+  __w32_present_priority_hold(kHoldOldDesktop, 0);
+  g_composited_seen = -1;
+  g_composition_check_ns = 0;
   g_state.fullscreen_readiness_requested = false;
   g_state.fullscreen_readiness_return_requested = false;
   g_state.restored_fullscreen_sync_pending = false;

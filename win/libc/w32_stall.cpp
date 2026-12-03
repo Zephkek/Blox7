@@ -190,6 +190,9 @@ constexpr int kThreadPowerThrottling = 3;
 constexpr DWORD kDuplicateSameAccess = 2;
 
 constexpr DWORD kRelationProcessorCore = 0;
+constexpr int kHoldWindow = 1;
+constexpr int kHoldVsync = 2;
+constexpr int kHoldOldDesktop = 4;
 constexpr int kMaxCores = 64;
 constexpr DWORD kMaxCpuSetIds = 256;
 
@@ -230,7 +233,7 @@ using ProcessorNumberFn = void(WINAPI*)(ProcessorNumber*);
 
 bool g_present_priority;
 int g_logical_count;
-bool g_present_held;
+int g_present_hold;
 DWORD g_raised_tid;
 SetThreadInformationFn g_set_thread_information;
 AffinityFn g_process_affinity;
@@ -366,7 +369,7 @@ void take_present_priority() {
   const DWORD tid = w32.GetCurrentThreadId();
   if (tid == __atomic_load_n(&g_raised_tid, __ATOMIC_RELAXED)) return;
   w32.AcquireSRWLockExclusive(&g_presenter_lock);
-  if (__atomic_load_n(&g_present_held, __ATOMIC_RELAXED)) {
+  if (__atomic_load_n(&g_present_hold, __ATOMIC_RELAXED)) {
     w32.ReleaseSRWLockExclusive(&g_presenter_lock);
     return;
   }
@@ -400,7 +403,7 @@ void take_present_priority() {
 
 extern "C" __attribute__((visibility("default"))) void __w32_frame_beat() {
   w32_fs_rearm();
-  if (__builtin_expect(g_present_priority, 0) && !__atomic_load_n(&g_present_held, __ATOMIC_RELAXED)) {
+  if (__builtin_expect(g_present_priority, 0) && !__atomic_load_n(&g_present_hold, __ATOMIC_RELAXED)) {
     take_present_priority();
   }
   __atomic_store_n(&g_present_thread, w32.GetCurrentThreadId(), __ATOMIC_RELAXED);
@@ -411,20 +414,25 @@ extern "C" __attribute__((visibility("default"))) void __w32_frame_beat() {
   __atomic_fetch_add(&g_beat_count, 1, __ATOMIC_RELEASE);
 }
 
-extern "C" __attribute__((visibility("default"))) void __w32_present_priority_hold(int hold) {
-  if (!g_present_priority) return;
+extern "C" __attribute__((visibility("default"))) void __w32_present_priority_hold(int reason, int on) {
+  if (!g_present_priority || reason == 0) return;
   w32.AcquireSRWLockExclusive(&g_presenter_lock);
-  const bool changed = __atomic_exchange_n(&g_present_held, hold != 0, __ATOMIC_RELAXED) != (hold != 0);
-  if (changed) {
+  const int before = __atomic_load_n(&g_present_hold, __ATOMIC_RELAXED);
+  const int after = on ? before | reason : before & ~reason;
+  __atomic_store_n(&g_present_hold, after, __ATOMIC_RELAXED);
+  if (after != before) {
     __atomic_store_n(&g_raised_tid, 0, __ATOMIC_RELAXED);
-    if (hold) {
+    if (!before) {
       give_back(g_presenter);
       g_presenter = Presenter{};
     }
   }
   w32.ReleaseSRWLockExclusive(&g_presenter_lock);
-  if (changed) {
-    w32_debug("sched: presenting thread hints %s", hold ? "held, the window is minimized or in the background" : "back");
+  if (after != before) {
+    w32_debug("sched: presenting thread hints %s%s%s%s", after ? "held" : "back",
+              (after & kHoldWindow) ? ", the window is minimized or in the background" : "",
+              (after & kHoldVsync) ? ", the driver's own vsync waits unwatched" : "",
+              (after & kHoldOldDesktop) ? ", vista or 7 without desktop composition" : "");
   }
 }
 
