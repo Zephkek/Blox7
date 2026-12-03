@@ -2,6 +2,7 @@
 #include <GLES3/gl32.h>
 #include <GLES2/gl2ext.h>
 #include <dirent.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -574,7 +575,7 @@ enum { kProgShader = 1, kProgProgram, kProgStages = 6 };
 enum { kProgSource = 1, kProgCompiled = 2, kProgDeleted = 4, kProgSkip = 8, kProgHint = 16 };
 enum { kProgMagic = 0x31504737, kProgBlobMax = 16 << 20, kProgFolderMax = 64 << 20 };
 
-static const char kProgVersion[] = "blox7 gl programs 1";
+static const char kProgVersion[] = "blox7 gl programs 2";
 
 struct prog_object {
   GLuint name;
@@ -601,6 +602,7 @@ struct prog_job {
   struct prog_job* next;
   unsigned char key[16];
   GLenum format;
+  int touch;
   size_t size;
   void* blob;
   char path[];
@@ -613,6 +615,8 @@ struct prog_aged {
 };
 
 static unsigned char g_prog_device[16];
+static GLint g_prog_formats[64];
+static int g_prog_format_count;
 static char g_prog_dir[768];
 static struct prog_object* g_prog;
 static size_t g_prog_cap, g_prog_used;
@@ -679,10 +683,18 @@ static void prog_done(struct prog_hash* h, unsigned char out[16]) {
   memcpy(out + 8, &h->h2, 8);
 }
 
-static void prog_digest(const void* data, size_t n, unsigned char out[16]) {
+static void prog_digest(GLenum format, const void* data, size_t n, unsigned char out[16]) {
   struct prog_hash h = {0};
+  const uint32_t tag = format;
+  prog_feed(&h, &tag, sizeof tag);
   prog_feed(&h, data, n);
   prog_done(&h, out);
+}
+
+static int prog_format_known(GLenum format) {
+  for (int i = 0; i < g_prog_format_count; i++)
+    if ((GLenum)g_prog_formats[i] == format) return 1;
+  return 0;
 }
 
 static size_t prog_slot(GLuint name) {
@@ -967,13 +979,17 @@ static long long prog_trim(const char* dir) {
 
 static long long prog_store(const struct prog_job* job) {
   static int serial;
+  if (job->touch) {
+    utimensat(AT_FDCWD, job->path, NULL, 0);
+    return 0;
+  }
   if (!job->blob) {
     remove(job->path);
     return 0;
   }
   struct prog_file header = {kProgMagic, job->format, job->size, {0}, {0}};
   memcpy(header.key, job->key, sizeof header.key);
-  prog_digest(job->blob, job->size, header.check);
+  prog_digest(job->format, job->blob, job->size, header.check);
   char temp[1100];
   snprintf(temp, sizeof temp, "%s.%d.%d.tmp", job->path, (int)getpid(), serial++);
   FILE* f = fopen(temp, "wb");
@@ -1005,7 +1021,7 @@ static void* prog_writer(void* unused) {
   }
 }
 
-static void prog_queue(const unsigned char key[16], GLenum format, void* blob, size_t size) {
+static void prog_queue(const unsigned char key[16], GLenum format, int touch, void* blob, size_t size) {
   char path[1024];
   prog_path(key, path, sizeof path);
   const size_t length = strlen(path) + 1;
@@ -1017,6 +1033,7 @@ static void prog_queue(const unsigned char key[16], GLenum format, void* blob, s
   job->next = NULL;
   memcpy(job->key, key, sizeof job->key);
   job->format = format;
+  job->touch = touch;
   job->size = size;
   job->blob = blob;
   memcpy(job->path, path, length);
@@ -1068,8 +1085,8 @@ static int prog_load(GLuint program, const unsigned char key[16], size_t* bytes)
            (blob = malloc((size_t)header.size)) != NULL && fread(blob, 1, (size_t)header.size, f) == header.size;
   fclose(f);
   if (ok) {
-    prog_digest(blob, (size_t)header.size, check);
-    ok = memcmp(check, header.check, sizeof check) == 0;
+    prog_digest(header.format, blob, (size_t)header.size, check);
+    ok = memcmp(check, header.check, sizeof check) == 0 && prog_format_known(header.format);
   }
   if (ok) {
     GLint status = GL_FALSE;
@@ -1079,7 +1096,7 @@ static int prog_load(GLuint program, const unsigned char key[16], size_t* bytes)
   }
   if (blob) *bytes = (size_t)header.size;
   free(blob);
-  if (!ok) prog_queue(key, 0, NULL, 0);
+  prog_queue(key, 0, ok, NULL, 0);
   return ok ? 1 : -1;
 }
 
@@ -1111,7 +1128,7 @@ static void prog_link(void (BRIDGE_MS* real)(GLuint), GLuint program, unsigned l
   void* blob = length > 0 && length <= kProgBlobMax ? malloc((size_t)length) : NULL;
   if (blob) g_real_get_program_binary(program, length, &size, &format, blob);
   if (!hinted) g_real_program_parameteri(program, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_FALSE);
-  if (size > 0 && size <= length) prog_queue(key, format, blob, (size_t)size);
+  if (size > 0 && size <= length) prog_queue(key, format, 0, blob, (size_t)size);
   else free(blob);
   if (start) tex_note(kCallProgramMiss, (unsigned long long)(size > 0 ? size : 0), start);
 }
@@ -2147,6 +2164,8 @@ int gles_program_cache(const char* dir) {
   prog_feed(&h, version, strlen(version) + 1);
   prog_feed(&h, formats, (size_t)count * sizeof *formats);
   prog_done(&h, g_prog_device);
+  memcpy(g_prog_formats, formats, (size_t)count * sizeof *formats);
+  g_prog_format_count = count;
   snprintf(g_prog_dir, sizeof g_prog_dir, "%s", dir);
   g_prog_on = 1;
   return 1;
