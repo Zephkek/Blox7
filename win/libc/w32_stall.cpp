@@ -1,5 +1,6 @@
 // stall dumps. keep the threshold in seconds, at 80 ms it froze the game for a minute
 
+#include <cpuid.h>
 #include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -188,6 +189,10 @@ constexpr int kPriorityError = 0x7fffffff;
 constexpr int kThreadPowerThrottling = 3;
 constexpr DWORD kDuplicateSameAccess = 2;
 
+constexpr DWORD kRelationProcessorCore = 0;
+constexpr int kMaxCores = 64;
+constexpr DWORD kMaxCpuSetIds = 256;
+
 struct PowerThrottling {
   DWORD version, control, state;
 };
@@ -197,37 +202,154 @@ struct Presenter {
   int priority;
   bool raised, high_qos;
 };
+struct CpuSet {
+  DWORD size, type, id;
+  uint16_t group;
+  uint8_t index, core, cache, node, efficiency, flags;
+  DWORD scheduling;
+  uint64_t tag;
+};
+static_assert(sizeof(CpuSet) == 32);
+struct CoreInfo {
+  uintptr_t mask;
+  DWORD relationship;
+  uint64_t data[2];
+};
+static_assert(sizeof(CoreInfo) == 32);
+struct ProcessorNumber {
+  uint16_t group;
+  uint8_t number, reserved;
+};
 
 using SetThreadInformationFn = BOOL(WINAPI*)(HANDLE, int, void*, DWORD);
 using AffinityFn = BOOL(WINAPI*)(HANDLE, uintptr_t*, uintptr_t*);
+using CoresFn = BOOL(WINAPI*)(void*, DWORD*);
+using CpuSetsFn = BOOL(WINAPI*)(void*, DWORD, DWORD*, HANDLE, DWORD);
+using DefaultCpuSetsFn = BOOL(WINAPI*)(HANDLE, DWORD*, DWORD, DWORD*);
+using ProcessorNumberFn = void(WINAPI*)(ProcessorNumber*);
 
 bool g_present_priority;
-bool g_raise_present;
+int g_logical_count;
 bool g_present_held;
 DWORD g_raised_tid;
 SetThreadInformationFn g_set_thread_information;
 AffinityFn g_process_affinity;
+DefaultCpuSetsFn g_default_cpu_sets;
+ProcessorNumberFn g_processor_number;
+uintptr_t g_core_masks[kMaxCores];
+int g_core_count;
+uint8_t* g_cpu_sets;
+DWORD g_cpu_sets_bytes;
 W32_SRWLOCK g_presenter_lock;
 Presenter g_presenter;
+
+void read_cores(CoresFn cores) {
+  DWORD bytes = 0;
+  cores(nullptr, &bytes);
+  auto* list = bytes ? static_cast<CoreInfo*>(malloc(bytes)) : nullptr;
+  if (!list) return;
+  if (cores(list, &bytes)) {
+    for (DWORD i = 0; i < bytes / sizeof(CoreInfo) && g_core_count < kMaxCores; i++) {
+      if (list[i].relationship == kRelationProcessorCore && list[i].mask) g_core_masks[g_core_count++] = list[i].mask;
+    }
+  }
+  free(list);
+}
+
+void read_cpu_sets(CpuSetsFn cpu_sets) {
+  DWORD bytes = 0;
+  cpu_sets(nullptr, 0, &bytes, nullptr, 0);
+  auto* list = bytes ? static_cast<uint8_t*>(malloc(bytes)) : nullptr;
+  if (!list) return;
+  if (!cpu_sets(list, bytes, &bytes, nullptr, 0)) {
+    free(list);
+    return;
+  }
+  g_cpu_sets = list;
+  g_cpu_sets_bytes = bytes;
+}
+
+uintptr_t cpu_set_mask() {
+  constexpr uintptr_t kAll = ~uintptr_t{0};
+  if (!g_default_cpu_sets || !g_cpu_sets) return kAll;
+  DWORD ids[kMaxCpuSetIds];
+  DWORD count = 0;
+  if (!g_default_cpu_sets(w32.GetCurrentProcess(), ids, kMaxCpuSetIds, &count) || count == 0 || count > kMaxCpuSetIds) {
+    return kAll;
+  }
+  ProcessorNumber here{};
+  if (g_processor_number) g_processor_number(&here);
+  uintptr_t mask = 0;
+  for (DWORD at = 0; at + sizeof(CpuSet) <= g_cpu_sets_bytes;) {
+    const auto* set = reinterpret_cast<const CpuSet*>(g_cpu_sets + at);
+    if (set->size < sizeof(CpuSet)) break;
+    if (set->type == 0 && set->group == here.group && set->index < 64) {
+      for (DWORD i = 0; i < count; i++) {
+        if (ids[i] == set->id) {
+          mask |= uintptr_t{1} << set->index;
+          break;
+        }
+      }
+    }
+    at += set->size;
+  }
+  return mask ? mask : kAll;
+}
+
+int usable_cores() {
+  constexpr uintptr_t kAll = ~uintptr_t{0};
+  uintptr_t process_mask = 0, system_mask = 0;
+  uintptr_t usable = kAll;
+  if (g_process_affinity && g_process_affinity(w32.GetCurrentProcess(), &process_mask, &system_mask) && process_mask) {
+    usable = process_mask;
+  }
+  usable &= cpu_set_mask();
+  int cores = 0;
+  if (g_core_count) {
+    for (int i = 0; i < g_core_count; i++) {
+      if (g_core_masks[i] & usable) cores++;
+    }
+  } else if (usable == kAll) {
+    cores = g_logical_count;
+  } else {
+    for (; usable; usable &= usable - 1) cores++;
+  }
+  return cores;
+}
+
+bool amd_module_cores() {
+  unsigned a, b, c, d;
+  __cpuid(0, a, b, c, d);
+  char vendor[12];
+  memcpy(vendor, &b, 4);
+  memcpy(vendor + 4, &d, 4);
+  memcpy(vendor + 8, &c, 4);
+  if (memcmp(vendor, "AuthenticAMD", sizeof vendor) != 0) return false;
+  __cpuid(1, a, b, c, d);
+  const unsigned base = (a >> 8) & 0xf;
+  return base + (base == 0xf ? (a >> 20) & 0xff : 0) == 0x15;
+}
 
 void start_present_priority() {
   void* kernel32 = w32_boot->GetModuleHandleW(reinterpret_cast<const uint16_t*>(u"kernel32.dll"));
   g_set_thread_information =
       reinterpret_cast<SetThreadInformationFn>(w32_boot->GetProcAddress(kernel32, "SetThreadInformation"));
   g_process_affinity = reinterpret_cast<AffinityFn>(w32_boot->GetProcAddress(kernel32, "GetProcessAffinityMask"));
+  g_default_cpu_sets =
+      reinterpret_cast<DefaultCpuSetsFn>(w32_boot->GetProcAddress(kernel32, "GetProcessDefaultCpuSets"));
+  g_processor_number =
+      reinterpret_cast<ProcessorNumberFn>(w32_boot->GetProcAddress(kernel32, "GetCurrentProcessorNumberEx"));
+  const auto cores = reinterpret_cast<CoresFn>(w32_boot->GetProcAddress(kernel32, "GetLogicalProcessorInformation"));
+  const auto cpu_sets = reinterpret_cast<CpuSetsFn>(w32_boot->GetProcAddress(kernel32, "GetSystemCpuSetInformation"));
+  const bool modules = amd_module_cores();
+  if (cores && !modules) read_cores(cores);
+  if (cpu_sets && g_default_cpu_sets) read_cpu_sets(cpu_sets);
   W32_SYSTEM_INFO si;
   w32.GetSystemInfo(&si);
-  g_raise_present = si.processor_count >= 2;
+  g_logical_count = static_cast<int>(si.processor_count);
   g_present_priority = true;
-  w32_debug("sched: presenting thread hints on, %u cpus", si.processor_count);
-}
-
-bool may_use_two_cpus() {
-  uintptr_t process_mask = 0, system_mask = 0;
-  if (g_process_affinity && g_process_affinity(w32.GetCurrentProcess(), &process_mask, &system_mask)) {
-    return __builtin_popcountll(process_mask) >= 2;
-  }
-  return g_raise_present;
+  w32_debug("sched: presenting thread hints on, %d cores%s, %u cpus", g_core_count,
+            modules ? " (amd modules, every cpu counts as a core)" : "", si.processor_count);
 }
 
 void give_back(const Presenter& p) {
@@ -258,14 +380,15 @@ void take_present_priority() {
     if (w32.DuplicateHandle(process, w32.GetCurrentThread(), process, &thread, 0, 0, kDuplicateSameAccess)) {
       p.thread = thread;
       p.priority = w32.GetThreadPriority(thread);
-      p.raised = may_use_two_cpus() && p.priority != kPriorityError && p.priority < kAboveNormal &&
+      const int cores = usable_cores();
+      p.raised = cores >= 2 && p.priority != kPriorityError && p.priority < kAboveNormal &&
                  w32.SetThreadPriority(thread, kAboveNormal);
       PowerThrottling state{1, 1, 0};
       p.high_qos = g_set_thread_information != nullptr &&
                    g_set_thread_information(thread, kThreadPowerThrottling, &state, sizeof state);
-      w32_debug("sched: thread %lu '%s' presents after %lu, priority %d to %d, high qos %s",
-                static_cast<unsigned long>(tid), w32_thread_comm(), static_cast<unsigned long>(before), p.priority,
-                p.raised ? kAboveNormal : p.priority, p.high_qos ? "on" : "off");
+      w32_debug("sched: thread %lu '%s' presents after %lu, %d cores usable, priority %d to %d, high qos %s",
+                static_cast<unsigned long>(tid), w32_thread_comm(), static_cast<unsigned long>(before), cores,
+                p.priority, p.raised ? kAboveNormal : p.priority, p.high_qos ? "on" : "off");
     }
     g_presenter = p;
   }
