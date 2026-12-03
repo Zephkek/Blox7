@@ -1608,6 +1608,23 @@ double RefreshHz(uint64_t period_ns) {
   return SDL_IsMainThread() ? WindowRefreshHz() : 0.0;
 }
 
+bool FrameLimitAboveRefreshRate(double hz) {
+  const char* vsync = std::getenv("BLOX7_VSYNC");
+  if (vsync != nullptr &&
+      (std::strcmp(vsync, "on") == 0 || std::strcmp(vsync, "1") == 0)) {
+    return false;
+  }
+  const char* limit = std::getenv("BLOX7_FRAME_RATE_LIMIT");
+  if (limit == nullptr || hz <= 0.0) {
+    return false;
+  }
+  double fps = std::strtod(limit, nullptr);
+  if (const char* saved = std::getenv("BLOX7_ROBLOX_FRAMERATE_CAP")) {
+    fps = std::min(fps, std::strtod(saved, nullptr));
+  }
+  return fps > hz + 1.0;
+}
+
 bool SetSwapInterval(int interval) {
   if (g_state.egl_display == nullptr || g_state.egl_context == nullptr) {
     return false;
@@ -1616,11 +1633,17 @@ bool SetSwapInterval(int interval) {
   const uint64_t period_ns = g_refresh_period_ns.load(std::memory_order_relaxed);
   g_paced_period_ns.store(period_ns, std::memory_order_relaxed);
   const double hz = RefreshHz(period_ns);
-  const bool driver =
-      DriverPacing() && hz > 0.0 && CompositorClock().Composited();
+  const bool composited = CompositorClock().Composited();
+  const bool driver = DriverPacing() && hz > 0.0 && composited;
   const auto policy = graphics::CachedPresentModePolicy();
   const int requested = graphics::ResolveSwapInterval(policy, interval);
-  int applied = std::clamp(requested, 0, 1);
+  const bool mailbox =
+      !WindowsBefore8() && requested >= 1 && composited &&
+      (policy == graphics::PresentModePolicy::kMailbox ||
+       (policy == graphics::PresentModePolicy::kVsync &&
+        FrameLimitAboveRefreshRate(hz)));
+  const int wanted = mailbox ? 0 : std::clamp(requested, 0, 1);
+  int applied = wanted;
   if (!SetWindowsSwapInterval(applied, driver)) {
     if (applied != 0 || !SetWindowsSwapInterval(1, driver)) {
       std::fprintf(stderr, "  [window] eglSwapInterval(%d) failed\n", applied);
@@ -1632,16 +1655,19 @@ bool SetSwapInterval(int interval) {
   g_pacing.store(watched ? kPacingDriver : kPacingFixed,
                  std::memory_order_relaxed);
   static std::atomic<int> logged{-1};
-  const int shown = applied * 2 + (watched ? 1 : 0);
+  const int shown = applied * 4 + (watched ? 2 : 0) + (mailbox ? 1 : 0);
   if (logged.exchange(shown, std::memory_order_relaxed) != shown) {
     std::fprintf(stderr,
                  "  [window] present_mode=%s swap_interval=%d refresh=%.2f Hz%s\n",
                  graphics::PresentModePolicyName(policy), applied, hz,
-                 policy == graphics::PresentModePolicy::kMailbox
+                 mailbox && applied == 0
+                     ? " (composited: the desktop shows the newest frame, like "
+                       "Vulkan's mailbox)"
+                 : policy == graphics::PresentModePolicy::kMailbox
                      ? " (EGL has no mailbox selection; using FIFO)"
-                 : applied != requested ? " (driver fallback)"
-                 : watched              ? " (driver vsync, watched)"
-                                        : "");
+                 : applied != wanted ? " (driver fallback)"
+                 : watched           ? " (driver vsync, watched)"
+                                     : "");
   }
   return true;
 }

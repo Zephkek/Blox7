@@ -770,10 +770,17 @@ int main(int argc, char* argv[]) {
       std::cerr << "  [runtime] Roblox frame-rate setting unchanged: "
                 << frame_rate_error << '\n';
     }
+    const int saved_roblox_cap =
+        blox7::runtime::ReadRobloxFramerateCap(app_data).value_or(0);
+    if (saved_roblox_cap > 0) {
+      setenv("BLOX7_ROBLOX_FRAMERATE_CAP",
+             std::to_string(saved_roblox_cap).c_str(), 1);
+    } else {
+      unsetenv("BLOX7_ROBLOX_FRAMERATE_CAP");
+    }
     frame_rate.cap_above_scheduler =
         frame_rate.held_by_roblox_setting ||
-        blox7::runtime::ReadRobloxFramerateCap(app_data).value_or(0) >
-            blox7::runtime::kMaximumSupportedRobloxSchedulerFps;
+        saved_roblox_cap > blox7::runtime::kMaximumSupportedRobloxSchedulerFps;
     if (frame_rate.cap_above_scheduler) {
       std::cout << "  [runtime] dynamic resolution follows Roblox's frame-time "
                    "target, not the frame cap\n";
