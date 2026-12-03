@@ -214,11 +214,13 @@ struct Presenter {
 using SetThreadInformationFn = BOOL(WINAPI*)(HANDLE, int, void*, DWORD);
 using SetIdealProcessorFn = BOOL(WINAPI*)(HANDLE, ProcessorNumber*, ProcessorNumber*);
 using CpuSetsFn = BOOL(WINAPI*)(void*, DWORD, DWORD*, HANDLE, DWORD);
+using AffinityFn = BOOL(WINAPI*)(HANDLE, uintptr_t*, uintptr_t*);
 
 bool g_present_priority;
 bool g_raise_present;
 SetThreadInformationFn g_set_thread_information;
 SetIdealProcessorFn g_set_ideal_processor;
+AffinityFn g_process_affinity;
 bool g_fast_cpu_known;
 ProcessorNumber g_fast_cpu;
 W32_SRWLOCK g_presenter_lock;
@@ -255,6 +257,7 @@ void start_present_priority() {
   g_set_ideal_processor =
       reinterpret_cast<SetIdealProcessorFn>(w32_boot->GetProcAddress(kernel32, "SetThreadIdealProcessorEx"));
   const auto cpu_sets = reinterpret_cast<CpuSetsFn>(w32_boot->GetProcAddress(kernel32, "GetSystemCpuSetInformation"));
+  g_process_affinity = reinterpret_cast<AffinityFn>(w32_boot->GetProcAddress(kernel32, "GetProcessAffinityMask"));
   if (cpu_sets && g_set_ideal_processor) find_fast_cpu(cpu_sets);
   W32_SYSTEM_INFO si;
   w32.GetSystemInfo(&si);
@@ -266,6 +269,14 @@ void start_present_priority() {
              static_cast<unsigned>(g_fast_cpu.number));
   }
   w32_debug("sched: presenting thread hints on, %u cpus, fast cpu %s", si.processor_count, fast);
+}
+
+bool may_use_two_cpus() {
+  uintptr_t process_mask = 0, system_mask = 0;
+  if (g_process_affinity && g_process_affinity(w32.GetCurrentProcess(), &process_mask, &system_mask)) {
+    return __builtin_popcountll(process_mask) >= 2;
+  }
+  return g_raise_present;
 }
 
 void give_back(const Presenter& p) {
@@ -296,7 +307,7 @@ void take_present_priority() {
     if (w32.DuplicateHandle(process, w32.GetCurrentThread(), process, &thread, 0, 0, kDuplicateSameAccess)) {
       p.thread = thread;
       p.priority = w32.GetThreadPriority(thread);
-      p.raised = g_raise_present && p.priority != kPriorityError && p.priority < kAboveNormal &&
+      p.raised = may_use_two_cpus() && p.priority != kPriorityError && p.priority < kAboveNormal &&
                  w32.SetThreadPriority(thread, kAboveNormal);
       PowerThrottling state{1, 1, 0};
       p.high_qos = g_set_thread_information != nullptr &&
