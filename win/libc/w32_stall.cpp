@@ -188,18 +188,6 @@ constexpr int kPriorityError = 0x7fffffff;
 constexpr int kThreadPowerThrottling = 3;
 constexpr DWORD kDuplicateSameAccess = 2;
 
-struct ProcessorNumber {
-  uint16_t group;
-  uint8_t number, reserved;
-};
-struct CpuSet {
-  DWORD size, type, id;
-  uint16_t group;
-  uint8_t index, core, cache, node, efficiency, flags;
-  DWORD scheduling;
-  uint64_t tag;
-};
-static_assert(sizeof(CpuSet) == 32);
 struct PowerThrottling {
   DWORD version, control, state;
 };
@@ -207,69 +195,30 @@ struct Presenter {
   DWORD tid;
   HANDLE thread;
   int priority;
-  bool raised, high_qos, moved;
-  ProcessorNumber ideal;
+  bool raised, high_qos;
 };
 
 using SetThreadInformationFn = BOOL(WINAPI*)(HANDLE, int, void*, DWORD);
-using SetIdealProcessorFn = BOOL(WINAPI*)(HANDLE, ProcessorNumber*, ProcessorNumber*);
-using CpuSetsFn = BOOL(WINAPI*)(void*, DWORD, DWORD*, HANDLE, DWORD);
 using AffinityFn = BOOL(WINAPI*)(HANDLE, uintptr_t*, uintptr_t*);
 
 bool g_present_priority;
 bool g_raise_present;
 bool g_present_held;
 SetThreadInformationFn g_set_thread_information;
-SetIdealProcessorFn g_set_ideal_processor;
 AffinityFn g_process_affinity;
-bool g_fast_cpu_known;
-ProcessorNumber g_fast_cpu;
 W32_SRWLOCK g_presenter_lock;
 Presenter g_presenter;
-
-void find_fast_cpu(CpuSetsFn cpu_sets) {
-  DWORD bytes = 0;
-  cpu_sets(nullptr, 0, &bytes, nullptr, 0);
-  auto* list = bytes ? static_cast<uint8_t*>(malloc(bytes)) : nullptr;
-  if (!list) return;
-  if (cpu_sets(list, bytes, &bytes, nullptr, 0)) {
-    int slowest = 256, fastest = -1;
-    for (DWORD at = 0; at + sizeof(CpuSet) <= bytes;) {
-      const auto* set = reinterpret_cast<const CpuSet*>(list + at);
-      if (set->size < sizeof(CpuSet)) break;
-      if (set->type == 0) {
-        if (set->efficiency < slowest) slowest = set->efficiency;
-        if (set->efficiency >= fastest) {
-          fastest = set->efficiency;
-          g_fast_cpu = ProcessorNumber{set->group, set->index, 0};
-        }
-      }
-      at += set->size;
-    }
-    g_fast_cpu_known = fastest > slowest;
-  }
-  free(list);
-}
 
 void start_present_priority() {
   void* kernel32 = w32_boot->GetModuleHandleW(reinterpret_cast<const uint16_t*>(u"kernel32.dll"));
   g_set_thread_information =
       reinterpret_cast<SetThreadInformationFn>(w32_boot->GetProcAddress(kernel32, "SetThreadInformation"));
-  g_set_ideal_processor =
-      reinterpret_cast<SetIdealProcessorFn>(w32_boot->GetProcAddress(kernel32, "SetThreadIdealProcessorEx"));
-  const auto cpu_sets = reinterpret_cast<CpuSetsFn>(w32_boot->GetProcAddress(kernel32, "GetSystemCpuSetInformation"));
   g_process_affinity = reinterpret_cast<AffinityFn>(w32_boot->GetProcAddress(kernel32, "GetProcessAffinityMask"));
-  if (cpu_sets && g_set_ideal_processor) find_fast_cpu(cpu_sets);
   W32_SYSTEM_INFO si;
   w32.GetSystemInfo(&si);
   g_raise_present = si.processor_count >= 2;
   g_present_priority = true;
-  char fast[24] = "none";
-  if (g_fast_cpu_known) {
-    snprintf(fast, sizeof fast, "%u:%u", static_cast<unsigned>(g_fast_cpu.group),
-             static_cast<unsigned>(g_fast_cpu.number));
-  }
-  w32_debug("sched: presenting thread hints on, %u cpus, fast cpu %s", si.processor_count, fast);
+  w32_debug("sched: presenting thread hints on, %u cpus", si.processor_count);
 }
 
 bool may_use_two_cpus() {
@@ -286,10 +235,6 @@ void give_back(const Presenter& p) {
   if (p.high_qos) {
     PowerThrottling state{1, 0, 0};
     g_set_thread_information(p.thread, kThreadPowerThrottling, &state, sizeof state);
-  }
-  if (p.moved) {
-    ProcessorNumber ideal = p.ideal;
-    g_set_ideal_processor(p.thread, &ideal, nullptr);
   }
   w32.CloseHandle(p.thread);
 }
@@ -313,10 +258,9 @@ void take_present_priority() {
       PowerThrottling state{1, 1, 0};
       p.high_qos = g_set_thread_information != nullptr &&
                    g_set_thread_information(thread, kThreadPowerThrottling, &state, sizeof state);
-      p.moved = g_fast_cpu_known && g_set_ideal_processor(thread, &g_fast_cpu, &p.ideal);
-      w32_debug("sched: thread %lu '%s' presents after %lu, priority %d to %d, high qos %s, ideal cpu %s",
+      w32_debug("sched: thread %lu '%s' presents after %lu, priority %d to %d, high qos %s",
                 static_cast<unsigned long>(tid), w32_thread_comm(), static_cast<unsigned long>(before), p.priority,
-                p.raised ? kAboveNormal : p.priority, p.high_qos ? "on" : "off", p.moved ? "fast" : "as it was");
+                p.raised ? kAboveNormal : p.priority, p.high_qos ? "on" : "off");
     }
     g_presenter = p;
   }
