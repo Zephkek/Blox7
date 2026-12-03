@@ -204,6 +204,7 @@ using AffinityFn = BOOL(WINAPI*)(HANDLE, uintptr_t*, uintptr_t*);
 bool g_present_priority;
 bool g_raise_present;
 bool g_present_held;
+DWORD g_raised_tid;
 SetThreadInformationFn g_set_thread_information;
 AffinityFn g_process_affinity;
 W32_SRWLOCK g_presenter_lock;
@@ -241,8 +242,12 @@ void give_back(const Presenter& p) {
 
 void take_present_priority() {
   const DWORD tid = w32.GetCurrentThreadId();
-  if (tid == __atomic_load_n(&g_present_thread, __ATOMIC_RELAXED)) return;
+  if (tid == __atomic_load_n(&g_raised_tid, __ATOMIC_RELAXED)) return;
   w32.AcquireSRWLockExclusive(&g_presenter_lock);
+  if (__atomic_load_n(&g_present_held, __ATOMIC_RELAXED)) {
+    w32.ReleaseSRWLockExclusive(&g_presenter_lock);
+    return;
+  }
   if (g_presenter.tid != tid) {
     const DWORD before = g_presenter.tid;
     give_back(g_presenter);
@@ -264,6 +269,7 @@ void take_present_priority() {
     }
     g_presenter = p;
   }
+  __atomic_store_n(&g_raised_tid, tid, __ATOMIC_RELAXED);
   w32.ReleaseSRWLockExclusive(&g_presenter_lock);
 }
 
@@ -284,16 +290,19 @@ extern "C" __attribute__((visibility("default"))) void __w32_frame_beat() {
 
 extern "C" __attribute__((visibility("default"))) void __w32_present_priority_hold(int hold) {
   if (!g_present_priority) return;
-  if (__atomic_exchange_n(&g_present_held, hold != 0, __ATOMIC_RELAXED) == (hold != 0)) return;
-  w32_debug("sched: presenting thread hints %s", hold ? "held, the window is minimized or in the background" : "back");
-  if (!hold) {
-    __atomic_store_n(&g_present_thread, 0, __ATOMIC_RELAXED);
-    return;
-  }
   w32.AcquireSRWLockExclusive(&g_presenter_lock);
-  give_back(g_presenter);
-  g_presenter = Presenter{};
+  const bool changed = __atomic_exchange_n(&g_present_held, hold != 0, __ATOMIC_RELAXED) != (hold != 0);
+  if (changed) {
+    __atomic_store_n(&g_raised_tid, 0, __ATOMIC_RELAXED);
+    if (hold) {
+      give_back(g_presenter);
+      g_presenter = Presenter{};
+    }
+  }
   w32.ReleaseSRWLockExclusive(&g_presenter_lock);
+  if (changed) {
+    w32_debug("sched: presenting thread hints %s", hold ? "held, the window is minimized or in the background" : "back");
+  }
 }
 
 void w32_stall_start() {
