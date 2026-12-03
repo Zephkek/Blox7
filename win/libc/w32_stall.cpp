@@ -326,7 +326,7 @@ extern "C" __attribute__((visibility("default"))) void __w32_frame_beat() {
 
 void w32_stall_start() {
   const char* present = getenv("BLOX7_W32_PRESENT_PRIORITY");
-  if (present && strcmp(present, "1") == 0) start_present_priority();
+  if (!present || strcmp(present, "0") != 0) start_present_priority();
   if (const char* frames = getenv("BLOX7_W32_FRAMES")) {
     const int ms = atoi(frames);
     g_frames_gap_ns = static_cast<int64_t>(ms > 0 ? ms : 25) * 1000000;
