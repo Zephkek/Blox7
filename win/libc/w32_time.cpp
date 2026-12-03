@@ -43,6 +43,8 @@ struct TscClock {
 TscClock g_tsc;
 bool g_use_tsc;
 bool g_rdtscp;
+bool g_cycle_clocks;
+int64_t g_qpc_offset_ns;
 
 // ordered rdtsc, a plain one runs ahead and time went backwards by 3 us
 uint64_t ordered_tsc() {
@@ -54,8 +56,21 @@ uint64_t ordered_tsc() {
   return __rdtsc();
 }
 
+__attribute__((noinline, cold)) int64_t tsc_went_back() {
+  const int64_t now = qpc_ns();
+  const int64_t mine = (now > g_tsc.ns0 ? (now - g_tsc.ns0) / 4096 : 0) + 1000000;
+  int64_t offset = 0;
+  const bool first =
+      __atomic_compare_exchange_n(&g_qpc_offset_ns, &offset, mine, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+  if (first) offset = mine;
+  __atomic_store_n(&g_use_tsc, false, __ATOMIC_RELEASE);
+  if (first) w32_debug("clock: the tsc went back, qpc from now on, %lld us ahead", static_cast<long long>(mine / 1000));
+  return now + offset;
+}
+
 int64_t tsc_ns() {
   const uint64_t ticks = ordered_tsc() - g_tsc.tsc0;
+  if (static_cast<int64_t>(ticks) < 0) return tsc_went_back();
   return g_tsc.ns0 + static_cast<int64_t>((static_cast<unsigned __int128>(ticks) * g_tsc.ns_per_tick_32) >> 32);
 }
 
@@ -95,6 +110,7 @@ void init_tsc_clock() {
   g_tsc = TscClock{before + (after - before) / 2, ns,
                    static_cast<uint64_t>((static_cast<unsigned __int128>(1000000000) << 32) / hz)};
   g_use_tsc = true;
+  g_cycle_clocks = true;
 }
 
 using CyclesFn = BOOL(WINAPI*)(HANDLE, uint64_t*);
@@ -131,7 +147,7 @@ long gettime(int clock, timespec* ts) {
       to_timespec(w32_monotonic_ns(), ts);
       return 0;
     case CLOCK_PROCESS_CPUTIME_ID:
-      if (g_use_tsc && g_process_cycles && g_process_cycles(w32.GetCurrentProcess(), &cycles)) {
+      if (g_cycle_clocks && g_process_cycles && g_process_cycles(w32.GetCurrentProcess(), &cycles)) {
         to_timespec(cycles_ns(cycles), ts);
         return 0;
       }
@@ -139,7 +155,7 @@ long gettime(int clock, timespec* ts) {
       to_timespec(filetime_sum_ns(k, u), ts);
       return 0;
     case CLOCK_THREAD_CPUTIME_ID:
-      if (g_use_tsc && w32.QueryThreadCycleTime(w32.GetCurrentThread(), &cycles)) {
+      if (g_cycle_clocks && w32.QueryThreadCycleTime(w32.GetCurrentThread(), &cycles)) {
         to_timespec(cycles_ns(cycles), ts);
         return 0;
       }
@@ -338,7 +354,10 @@ void w32_init_clock_source() {
   if (!g_precise_time) init_wall_clock();
 }
 
-int64_t w32_monotonic_ns() { return g_use_tsc ? tsc_ns() : qpc_ns(); }
+int64_t w32_monotonic_ns() {
+  if (__builtin_expect(__atomic_load_n(&g_use_tsc, __ATOMIC_ACQUIRE), 1)) return tsc_ns();
+  return qpc_ns() + __atomic_load_n(&g_qpc_offset_ns, __ATOMIC_RELAXED);
+}
 
 int64_t w32_realtime_ns() {
   if (!g_precise_time) return anchored_realtime_ns();
