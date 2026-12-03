@@ -257,6 +257,11 @@ class SdlAudioSink final : public AudioSink {
       return Status::Error(StatusCode::kFailedPrecondition,
                            "audio sink is shut down");
     }
+    const SDL_ThreadID feeding = SDL_GetCurrentThreadID();
+    if (feeding_thread_.exchange(feeding, std::memory_order_relaxed) !=
+        feeding) {
+      SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_HIGH);
+    }
 
     if (converting_.load(std::memory_order_acquire)) {
       const Status status = EnqueueConverted(stream, buffer);
@@ -787,6 +792,7 @@ class SdlAudioSink final : public AudioSink {
   std::atomic<bool> paused_{false};
   std::atomic<float> gain_{1.0F};
   std::atomic<bool> detached_{false};
+  std::atomic<SDL_ThreadID> feeding_thread_{0};
   std::vector<std::uint8_t> discarded_;
 };
 
