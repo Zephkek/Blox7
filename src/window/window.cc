@@ -2233,7 +2233,9 @@ bool PumpEvents() {
     if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST ||
         event.type == SDL_EVENT_WINDOW_FOCUS_GAINED ||
         event.type == SDL_EVENT_WINDOW_MINIMIZED ||
-        event.type == SDL_EVENT_WINDOW_RESTORED) {
+        event.type == SDL_EVENT_WINDOW_RESTORED ||
+        event.type == SDL_EVENT_WINDOW_SHOWN ||
+        event.type == SDL_EVENT_WINDOW_HIDDEN) {
       const SDL_WindowFlags flags = SDL_GetWindowFlags(g_state.sdl_window);
       __w32_present_priority_hold(kHoldWindow,
                                   (flags & SDL_WINDOW_INPUT_FOCUS) == 0 ||
