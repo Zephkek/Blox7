@@ -264,27 +264,30 @@ constexpr std::time_t kVoiceWaitSeconds = 6 * 60 * 60;
 bool VoiceWaitOver(const nlohmann::json& state, std::uint64_t version_code) {
   const auto wait = state.find("voice_wait");
   if (wait == state.end() || !wait->is_object()) return false;
-  const auto code = wait->find("version_code");
-  const auto since = wait->find("since");
-  if (code == wait->end() || !code->is_number_unsigned() ||
-      code->get<std::uint64_t>() != version_code || since == wait->end() ||
-      !since->is_number_integer())
-    return false;
+  const auto since = wait->find(std::to_string(version_code));
+  if (since == wait->end() || !since->is_number_integer()) return false;
   const std::int64_t waited = std::time(nullptr) - since->get<std::int64_t>();
   return waited < 0 || waited >= kVoiceWaitSeconds;
 }
 
-void NoteVoiceWait(nlohmann::json* state, std::uint64_t version_code) {
-  const auto wait = state->find("voice_wait");
-  if (wait != state->end() && wait->is_object()) {
-    const auto code = wait->find("version_code");
-    if (code != wait->end() && code->is_number_unsigned() &&
-        code->get<std::uint64_t>() == version_code)
-      return;
+void NoteVoiceWait(nlohmann::json* state, std::uint64_t version_code,
+                   std::uint64_t installed_code) {
+  nlohmann::json& wait = (*state)["voice_wait"];
+  if (!wait.is_object()) wait = nlohmann::json::object();
+  for (auto entry = wait.begin(); entry != wait.end();) {
+    const std::string& key = entry.key();
+    std::uint64_t code = 0;
+    const auto parsed =
+        std::from_chars(key.data(), key.data() + key.size(), code);
+    if (parsed.ec != std::errc() || parsed.ptr != key.data() + key.size() ||
+        code <= installed_code || !entry.value().is_number_integer())
+      entry = wait.erase(entry);
+    else
+      ++entry;
   }
-  (*state)["voice_wait"] = {
-      {"version_code", version_code},
-      {"since", static_cast<std::int64_t>(std::time(nullptr))}};
+  const std::string key = std::to_string(version_code);
+  if (!wait.contains(key))
+    wait[key] = static_cast<std::int64_t>(std::time(nullptr));
 }
 
 void RemoveOlderArchives(const std::filesystem::path& archives,
@@ -1015,7 +1018,8 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
     }
     if (!candidate) {
       if (candidate.only_voiceless)
-        NoteVoiceWait(&state, plan.identity.version_code);
+        NoteVoiceWait(&state, plan.identity.version_code,
+                      current ? current.version_code : 0);
       save_phase("blocked");
       blocked = description +
                 (candidate.only_voiceless
