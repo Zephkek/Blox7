@@ -21,6 +21,7 @@
 #include <new>
 #include <string>
 #include <sys/epoll.h>
+#include <sys/eventfd.h>
 #include <unordered_map>
 #include <vector>
 
@@ -484,6 +485,7 @@ int32_t AConfiguration_getNavHidden(AConfiguration*) {
 
 namespace {
 
+constexpr int kPollWake = -1;
 constexpr int kPollCallback = -2;
 constexpr int kPollTimeout = -3;
 constexpr int kPollError = -4;
@@ -509,19 +511,31 @@ struct ALooper {
   explicit ALooper(int requested_opts)
       : allow_non_callbacks(
             (requested_opts & kPrepareAllowNonCallbacks) != 0),
-        epoll_fd(::epoll_create1(EPOLL_CLOEXEC)) {}
+        epoll_fd(::epoll_create1(EPOLL_CLOEXEC)),
+        wake_fd(::eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK)) {
+    epoll_event event{};
+    event.events = EPOLLIN;
+    event.data.u64 = 0;
+    if (epoll_fd >= 0 && wake_fd >= 0 &&
+        ::epoll_ctl(epoll_fd, EPOLL_CTL_ADD, wake_fd, &event) != 0) {
+      ::close(wake_fd);
+      wake_fd = -1;
+    }
+  }
 
   ~ALooper() {
+    if (wake_fd >= 0) ::close(wake_fd);
     if (epoll_fd >= 0) ::close(epoll_fd);
   }
 
   ALooper(const ALooper&) = delete;
   ALooper& operator=(const ALooper&) = delete;
 
-  bool valid() const { return epoll_fd >= 0; }
+  bool valid() const { return epoll_fd >= 0 && wake_fd >= 0; }
 
   const bool allow_non_callbacks;
   int epoll_fd = -1;
+  int wake_fd = -1;
   std::atomic<uint32_t> refs{1};
   std::mutex mutex;
   std::unordered_map<int, uint64_t> token_by_fd;
@@ -811,6 +825,7 @@ int ALooper_pollOnce(int timeout_ms, int* out_fd, int* out_events,
 
     std::vector<LooperResponse> responses;
     responses.reserve(static_cast<std::size_t>(ready));
+    bool woke = false;
 
     {
       std::scoped_lock lock(looper->mutex);
@@ -818,6 +833,10 @@ int ALooper_pollOnce(int timeout_ms, int* out_fd, int* out_events,
         const epoll_event& event =
             looper->epoll_scratch[static_cast<std::size_t>(i)];
         const uint64_t token = event.data.u64;
+        if (token == 0) {
+          woke = true;
+          continue;
+        }
         const auto registration_it =
             looper->registrations_by_token.find(token);
         if (registration_it == looper->registrations_by_token.end()) {
@@ -826,6 +845,10 @@ int ALooper_pollOnce(int timeout_ms, int* out_fd, int* out_events,
         responses.push_back({registration_it->second,
                              AndroidEventsFromEpoll(event.events)});
       }
+    }
+    if (woke) {
+      uint64_t count = 0;
+      (void)::read(looper->wake_fd, &count, sizeof(count));
     }
 
     bool invoked_callback = false;
@@ -854,9 +877,16 @@ int ALooper_pollOnce(int timeout_ms, int* out_fd, int* out_events,
     }
 
     if (invoked_callback) return kPollCallback;
+    if (woke) return kPollWake;
 
     wait_timeout = RemainingPollTimeout(timeout_ms, deadline);
   }
+}
+
+void ALooper_wake(ALooper* looper) {
+  if (looper == nullptr || looper->wake_fd < 0) return;
+  const uint64_t one = 1;
+  (void)::write(looper->wake_fd, &one, sizeof(one));
 }
 
 struct ANativeWindow {
