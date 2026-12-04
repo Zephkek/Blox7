@@ -169,6 +169,7 @@ bool RemovePayloadTree(const std::filesystem::path& payload,
       payload, std::filesystem::directory_options::none, error);
   const std::filesystem::recursive_directory_iterator end;
   std::uintmax_t bytes = 0;
+  std::set<std::pair<dev_t, ino_t>> counted;
   while (!error && iterator != end) {
     std::error_code entry_error;
     const auto status = iterator->symlink_status(entry_error);
@@ -179,7 +180,12 @@ bool RemovePayloadTree(const std::filesystem::path& payload,
                                      std::filesystem::perm_options::add,
                                      entry_error);
       } else if (std::filesystem::is_regular_file(status)) {
-        bytes += std::filesystem::file_size(iterator->path(), entry_error);
+        struct stat identity = {};
+        if (lstat(iterator->path().c_str(), &identity) == 0 &&
+            (identity.st_nlink < 2 ||
+             counted.emplace(identity.st_dev, identity.st_ino).second)) {
+          bytes += static_cast<std::uintmax_t>(identity.st_size);
+        }
       }
     }
     iterator.increment(error);
