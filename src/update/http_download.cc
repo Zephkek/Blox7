@@ -526,14 +526,15 @@ HttpDownloadResult DownloadFileAttempt(const HttpTransferRequest& request,
       } else {
         result.error = CurlFailure(status, error_buffer);
         *retryable = RetryableTransport(status);
+        return result;
       }
-      if (!*retryable) std::filesystem::remove(temporary, filesystem_error);
+      std::filesystem::remove(temporary, filesystem_error);
+      std::filesystem::remove(state_path, filesystem_error);
       return result;
     }
     if ((http_status != 200 && http_status != 206) || writer.written == 0) {
       result.error = StatusFailure("download", current, http_status);
       *retryable = RetryableStatus(http_status);
-      if (!*retryable) std::filesystem::remove(temporary, filesystem_error);
       return result;
     }
     if (http_status == 206 && writer.written != response.total) {
@@ -656,13 +657,7 @@ HttpDownloadResult DownloadFile(const HttpTransferRequest& request,
     bool retryable = false;
     result = DownloadFileAttempt(request, temporary, &retryable);
     if (result) break;
-    if (!retryable || attempt >= attempts) {
-      if (!retryable) {
-        std::filesystem::remove(temporary, filesystem_error);
-        std::filesystem::remove(state_path, filesystem_error);
-      }
-      return result;
-    }
+    if (!retryable || attempt >= attempts) return result;
     Sleep(request.retry_delay_ms * attempt);
   }
   std::filesystem::rename(temporary, destination, filesystem_error);

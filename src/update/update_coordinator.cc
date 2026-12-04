@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <charconv>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -257,6 +258,31 @@ Candidate AddVoiceLibrary(const UpdatePaths& paths, PayloadStore* store,
   return result;
 }
 
+void RemoveOlderArchives(const std::filesystem::path& archives,
+                         std::uint64_t version_code) {
+  const std::string prefix = std::string(compat::kGuestAbi) + "-";
+  std::vector<std::filesystem::path> older;
+  std::error_code error;
+  std::filesystem::directory_iterator iterator(archives, error);
+  while (!error && iterator != std::filesystem::directory_iterator{}) {
+    const std::string name = iterator->path().filename().string();
+    std::uint64_t code = 0;
+    if (name.size() > prefix.size() &&
+        name.compare(0, prefix.size(), prefix) == 0) {
+      const auto parsed = std::from_chars(name.data() + prefix.size(),
+                                          name.data() + name.size(), code);
+      if (parsed.ec == std::errc() &&
+          parsed.ptr == name.data() + name.size() && code < version_code)
+        older.push_back(iterator->path());
+    }
+    iterator.increment(error);
+  }
+  for (const std::filesystem::path& path : older) {
+    std::error_code ignored;
+    std::filesystem::remove_all(path, ignored);
+  }
+}
+
 std::filesystem::path RejectionMarker(
     const UpdatePaths& paths, const Candidate& candidate,
     CanaryGraphicsBackend graphics_backend) {
@@ -335,10 +361,12 @@ Candidate DownloadCandidate(const ApkProvider* provider, PayloadStore* store,
   result.identity = identity;
   result.exact_supported = exact_supported;
   StageTimer download_timer("download-and-verify");
+  const std::filesystem::path archives =
+      paths.cache_root / "downloads/native-updater/archives";
+  RemoveOlderArchives(archives, identity.version_code);
   const std::filesystem::path download_directory =
-      paths.cache_root / "downloads/native-updater/archives" /
-      (std::string(compat::kGuestAbi) + "-" +
-       std::to_string(identity.version_code));
+      archives / (std::string(compat::kGuestAbi) + "-" +
+                  std::to_string(identity.version_code));
   PreparedPayload prepared;
   PreparedPayload voiceless;
   bool have_voiceless = false;
@@ -365,8 +393,6 @@ Candidate DownloadCandidate(const ApkProvider* provider, PayloadStore* store,
                  identity.version_name.c_str());
     prepared = voiceless;
   } else if (!downloaded) {
-    std::error_code ignored;
-    std::filesystem::remove_all(download_directory, ignored);
     result.error = downloaded.error;
     return result;
   }
