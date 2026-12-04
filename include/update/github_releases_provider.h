@@ -33,6 +33,7 @@ struct GitHubReleaseAsset {
   std::string name;
   std::string url;
   std::uint64_t size = 0;
+  std::string sha256;
 };
 
 struct GitHubRelease {

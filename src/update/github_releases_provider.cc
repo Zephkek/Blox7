@@ -13,6 +13,7 @@
 
 #include "compat/guest_abi.h"
 #include "update/http_download.h"
+#include "update/payload_integrity.h"
 
 namespace blox7::update {
 namespace {
@@ -44,6 +45,19 @@ std::string StringField(const nlohmann::json& object, const char* key) {
   const auto found = object.find(key);
   return found != object.end() && found->is_string() ? found->get<std::string>()
                                                      : std::string();
+}
+
+std::string Sha256Digest(std::string_view digest) {
+  constexpr std::string_view prefix = "sha256:";
+  if (digest.size() != prefix.size() + 64 ||
+      digest.substr(0, prefix.size()) != prefix)
+    return {};
+  digest.remove_prefix(prefix.size());
+  if (!std::all_of(digest.begin(), digest.end(), [](unsigned char c) {
+        return std::isdigit(c) || (c >= 'a' && c <= 'f');
+      }))
+    return {};
+  return std::string(digest);
 }
 
 std::uint64_t NumberField(const nlohmann::json& object, const char* key) {
@@ -102,7 +116,8 @@ bool HasWholeAsset(const std::filesystem::path& path,
                    const GitHubReleaseAsset& asset) {
   std::error_code error;
   const auto size = std::filesystem::file_size(path, error);
-  return !error && asset.size != 0 && size == asset.size && ZipMagic(path);
+  return !error && asset.size != 0 && size == asset.size && ZipMagic(path) &&
+         (asset.sha256.empty() || HashRegularFile(path) == asset.sha256);
 }
 
 }  // namespace
@@ -151,7 +166,8 @@ std::vector<GitHubRelease> ParseGitHubReleases(std::string_view json,
       if (!asset.is_object()) continue;
       GitHubReleaseAsset entry{StringField(asset, "name"),
                                StringField(asset, "browser_download_url"),
-                               NumberField(asset, "size")};
+                               NumberField(asset, "size"),
+                               Sha256Digest(StringField(asset, "digest"))};
       if (!AssetName(entry.name) || !IsTrustedHttpsUrl(entry.url, kDownloadHosts))
         continue;
       if (const std::uint64_t code = CodeAfter(entry.name, base_prefix))
