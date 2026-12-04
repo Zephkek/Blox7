@@ -11,7 +11,9 @@
 #include <utility>
 
 #include "compat/guest_abi.h"
+#include "update/apk_signature.h"
 #include "update/http_download.h"
+#include "update/state_file.h"
 
 namespace blox7::update {
 namespace {
@@ -149,6 +151,14 @@ bool ZipMagic(const std::filesystem::path& path) {
          (magic[3] == 4 || magic[3] == 6 || magic[3] == 8);
 }
 
+bool SameOrigin(const std::filesystem::path& origin, std::string_view source) {
+  const nlohmann::json state = ReadStateFile(origin);
+  if (!state.is_object()) return false;
+  const auto url = state.find("url");
+  return url != state.end() && url->is_string() &&
+         url->get<std::string>() == source;
+}
+
 }  // namespace
 
 ProviderVersion ParseApkPureLatestMetadata(std::string_view metadata) {
@@ -267,16 +277,25 @@ ProviderDownloadResult ApkPureProvider::DownloadVerified(
     request.allowed_hosts = kDownloadHosts;
     request.maximum_bytes = kMaximumArchiveBytes;
     request.transfer_timeout_ms = 0;
+    const std::filesystem::path origin = destination.string() + ".origin.json";
+    const std::string source =
+        urls[index].substr(0, urls[index].find_first_of("?#"));
     const auto accept = [&]() {
       result.archives = {destination};
       result.error.clear();
       if (validate) result.error = validate(result);
       if (result) return true;
       result.archives.clear();
-      std::filesystem::remove(destination, filesystem_error);
       return false;
     };
-    if (ZipMagic(destination) && accept()) return result;
+    if (ZipMagic(destination)) {
+      if (accept()) return result;
+      if (!xapk && SameOrigin(origin, source) &&
+          VerifyApkSignature(destination))
+        continue;
+      std::filesystem::remove(destination, filesystem_error);
+    }
+    std::filesystem::remove(origin, filesystem_error);
     const auto downloaded = DownloadFile(request, destination);
     if (!downloaded || !ZipMagic(destination)) {
       std::filesystem::remove(destination, filesystem_error);
@@ -284,8 +303,8 @@ ProviderDownloadResult ApkPureProvider::DownloadVerified(
                                 : downloaded.error;
       continue;
     }
+    (void)WriteStateFile(origin, {{"url", source}});
     if (accept()) return result;
-    std::filesystem::remove(destination, filesystem_error);
   }
   if (result.error.empty()) result.error = "APKPure returned no usable APK";
   return result;
