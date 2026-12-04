@@ -218,6 +218,7 @@ std::string TimestampSuffix() {
 bool QuarantinePayloadCollision(const std::filesystem::path& root,
                                 const std::filesystem::path& payload,
                                 std::string_view payload_id,
+                                std::filesystem::path* moved_to,
                                 std::string* error) {
   std::error_code filesystem_error;
   const std::filesystem::path quarantine =
@@ -273,6 +274,7 @@ bool QuarantinePayloadCollision(const std::filesystem::path& root,
                                  std::filesystem::perm_options::replace,
                                  ignored);
   }
+  *moved_to = quarantine;
   return true;
 }
 
@@ -595,16 +597,15 @@ PayloadStoreResult PayloadStore::Stage(
   result.version_code = verified.metadata.version_code;
   result.build_id = verified.metadata.build_id;
   std::error_code filesystem_error;
-  if (std::filesystem::exists(result.payload_directory, filesystem_error)) {
+  const bool collision =
+      std::filesystem::exists(result.payload_directory, filesystem_error);
+  if (collision) {
     const PayloadIntegrityResult existing =
         VerifyPreparedPayload(result.payload_directory);
     if (existing && existing.payload_id == result.payload_id &&
         SamePayloadContent(existing.metadata, verified.metadata)) {
       return result;
     }
-    if (!QuarantinePayloadCollision(root_, result.payload_directory,
-                                    result.payload_id, &result.error))
-      return result;
   }
   const std::filesystem::path staging =
       root_ / "payloads" /
@@ -620,9 +621,23 @@ PayloadStoreResult PayloadStore::Stage(
     result.error = staged ? "staged payload identity changed" : staged.error;
     return result;
   }
+  std::filesystem::path quarantined;
+  if (collision &&
+      !QuarantinePayloadCollision(root_, result.payload_directory,
+                                  result.payload_id, &quarantined,
+                                  &result.error)) {
+    RemovePayloadTree(staging, nullptr);
+    return result;
+  }
   std::filesystem::rename(staging, result.payload_directory, filesystem_error);
   if (filesystem_error) {
     result.error = "cannot publish immutable payload";
+    if (!quarantined.empty()) {
+      std::error_code restore_error;
+      std::filesystem::rename(quarantined, result.payload_directory,
+                              restore_error);
+      if (!restore_error) RemovePayloadTree(staging, nullptr);
+    }
   }
   return result;
 }
