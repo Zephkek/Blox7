@@ -134,6 +134,7 @@ struct DownloadHeaders {
   std::size_t offset = 0;
   std::size_t maximum = 0;
   std::size_t total = 0;
+  std::size_t length = 0;
   bool restart = false;
   bool failed = false;
   bool complete = false;
@@ -182,6 +183,7 @@ std::size_t ReadDownloadHeaders(char* data, std::size_t size, std::size_t count,
     headers->etag.clear();
     headers->encoding.clear();
     headers->range.clear();
+    headers->length = 0;
     headers->status = 0;
     const auto space = line.find(' ');
     if (space != std::string_view::npos) {
@@ -204,11 +206,14 @@ std::size_t ReadDownloadHeaders(char* data, std::size_t size, std::size_t count,
       headers->restart = true;
       return 0;
     }
-    if (headers->offset == 0 && StrongEtag(headers->etag) &&
-        !WriteStateFile(headers->state_path,
-                        {{"url", headers->url}, {"etag", headers->etag}})) {
-      headers->failed = true;
-      return 0;
+    if (headers->offset == 0 && StrongEtag(headers->etag)) {
+      nlohmann::json state = {{"url", headers->url}, {"etag", headers->etag}};
+      if (headers->status == 200 && headers->length > 0)
+        state["size"] = headers->length;
+      if (!WriteStateFile(headers->state_path, state)) {
+        headers->failed = true;
+        return 0;
+      }
     }
   } else if (!headers->complete) {
     const auto colon = line.find(':');
@@ -223,6 +228,13 @@ std::size_t ReadDownloadHeaders(char* data, std::size_t size, std::size_t count,
     if (key == "etag") headers->etag = line;
     if (key == "content-encoding") headers->encoding = Lower(std::string(line));
     if (key == "content-range") headers->range = line;
+    if (key == "content-length") {
+      std::size_t length = 0;
+      const auto parsed =
+          std::from_chars(line.data(), line.data() + line.size(), length);
+      if (parsed.ec == std::errc() && parsed.ptr == line.data() + line.size())
+        headers->length = length;
+    }
   }
   return bytes;
 }
@@ -413,11 +425,14 @@ HttpDownloadResult DownloadFileAttempt(const HttpTransferRequest& request,
   const std::filesystem::path state_path = temporary.string() + ".json";
   const auto state = ReadStateFile(state_path);
   std::string etag;
+  std::uintmax_t size = 0;
   if (state.is_object() && state.contains("url") && state["url"].is_string() &&
       WithoutQuery(state["url"].get<std::string>()) ==
           WithoutQuery(request.url) &&
       state.contains("etag") && state["etag"].is_string()) {
     etag = state["etag"].get<std::string>();
+    if (state.contains("size") && state["size"].is_number_unsigned())
+      size = state["size"].get<std::uintmax_t>();
   }
   std::uintmax_t existing =
       std::filesystem::file_size(temporary, filesystem_error);
@@ -428,6 +443,7 @@ HttpDownloadResult DownloadFileAttempt(const HttpTransferRequest& request,
     existing = 0;
     etag.clear();
   }
+  if (existing > 0 && existing == size) return result;
   std::string current = request.url;
   for (int redirect = 0; redirect <= request.maximum_redirects; ++redirect) {
     const bool resuming = existing > 0;
