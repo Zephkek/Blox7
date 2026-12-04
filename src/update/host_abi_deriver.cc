@@ -1318,6 +1318,41 @@ bool HasFmodInputMethodContracts(const ElfImage& image,
   return true;
 }
 
+bool SameMethodWithMovedFields(const std::vector<Instruction>& reference,
+                               const std::vector<Instruction>& candidate,
+                               std::map<std::int64_t, std::int64_t>* fields) {
+  if (reference.size() != candidate.size()) return false;
+  for (std::size_t index = 0; index < reference.size(); ++index) {
+    const Instruction& left = reference[index];
+    const Instruction& right = candidate[index];
+    if (left.mnemonic != right.mnemonic ||
+        left.operands.size() != right.operands.size()) {
+      return false;
+    }
+    for (std::size_t operand = 0; operand < left.operands.size(); ++operand) {
+      const Operand& before = left.operands[operand];
+      Operand after = right.operands[operand];
+      if (before.type == Operand::Type::kMemory &&
+          after.type == Operand::Type::kMemory && !before.rip_relative &&
+          !left.control_flow && !before.base_name.empty() &&
+          before.base_name != "rsp" && before.base_name != "rbp") {
+        const auto field = fields->emplace(before.value, after.value).first;
+        if (field->second != after.value) return false;
+        after.value = before.value;
+      }
+      if (!SameSemanticOperand(before, after, left.control_flow, false)) {
+        return false;
+      }
+    }
+  }
+  std::optional<std::int64_t> previous;
+  for (const auto& [from, to] : *fields) {
+    if (previous.has_value() && to <= *previous) return false;
+    previous = to;
+  }
+  return true;
+}
+
 bool HasFmodDeviceListsSelectContract(const ElfImage& image,
                                       std::uint64_t rva) {
   constexpr std::size_t kSize =
@@ -1532,6 +1567,7 @@ std::optional<Json> DeriveRuntimeCompatibility(
     constexpr std::array<std::size_t, 4> lengths = {4, 16, 12, 16};
     const auto old_slots = old.input_indexes();
     const auto new_slots = derived.input_indexes();
+    std::map<std::int64_t, std::int64_t> moved_fields;
     for (std::size_t i = 0; i < fields.size(); ++i) {
       const auto old_method =
           reference_relocations->find(old.vtable + old_slots[i] * 8);
@@ -1543,16 +1579,15 @@ std::optional<Json> DeriveRuntimeCompatibility(
         *error = "FMOD input vtable does not match its methods";
         return std::nullopt;
       }
-      const auto matches = FindSignatureMatches(
-          reference, candidate, disassembler,
-          {std::string(fields[i]), old.input_methods[i], lengths[i], false, 3},
-          true, error);
-      if (!matches || !std::any_of(matches->begin(), matches->end(),
-                                   [&](const auto &match) {
-                                     return match.rva == new_method->second;
-                                   })) {
-        if (error->empty())
-          *error = "candidate FMOD input contract changed";
+      const auto before = disassembler.Decode(
+          reference, old.input_methods[i], lengths[i], 4096, error);
+      if (!before) return std::nullopt;
+      std::string decode_error;
+      const auto after = disassembler.Decode(
+          candidate, new_method->second, lengths[i], 4096, &decode_error);
+      if (!after || !SameMethodWithMovedFields(*before, *after, &moved_fields)) {
+        *error = "candidate FMOD input contract changed: " +
+                 std::string(fields[i]);
         return std::nullopt;
       }
       result["fmod_output_device_bridge"][fields[i]] =
