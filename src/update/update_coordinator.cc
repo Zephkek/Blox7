@@ -289,6 +289,8 @@ Candidate DownloadCandidate(const ApkProvider* provider, PayloadStore* store,
       (std::string(compat::kGuestAbi) + "-" +
        std::to_string(identity.version_code));
   PreparedPayload prepared;
+  PreparedPayload voiceless;
+  bool have_voiceless = false;
   std::size_t preparation = 0;
   const ProviderDownloadResult downloaded = provider->DownloadVerified(
       ProviderVersion{identity.version_name, identity.version_code, {}},
@@ -298,9 +300,20 @@ Candidate DownloadCandidate(const ApkProvider* provider, PayloadStore* store,
             archives.archives, identity, paths.signing_trust_manifest,
             workspace / ("prepare-" + std::to_string(++preparation)),
             archives.source + "-native");
+        if (prepared && prepared.missing_voice_library) {
+          if (!have_voiceless) voiceless = prepared;
+          have_voiceless = true;
+          return std::string("APKs without librobloxwebrtc.so");
+        }
         return prepared.error;
       });
-  if (!downloaded) {
+  if (!downloaded && have_voiceless) {
+    std::fprintf(stderr,
+                 "  [update] no source had librobloxwebrtc.so for Roblox %s, "
+                 "voice chat stays off\n",
+                 identity.version_name.c_str());
+    prepared = voiceless;
+  } else if (!downloaded) {
     std::error_code ignored;
     std::filesystem::remove_all(download_directory, ignored);
     result.error = downloaded.error;

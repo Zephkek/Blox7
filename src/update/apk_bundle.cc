@@ -440,6 +440,27 @@ bool ValidateElf(const std::filesystem::path& path, std::string* build_id,
   return true;
 }
 
+bool FileContains(const std::filesystem::path& path, std::string_view needle) {
+  const int descriptor = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+  if (descriptor < 0 || needle.empty()) {
+    if (descriptor >= 0) close(descriptor);
+    return false;
+  }
+  std::string window;
+  std::array<char, 1U << 20> buffer{};
+  bool found = false;
+  while (!found) {
+    const ssize_t bytes = read(descriptor, buffer.data(), buffer.size());
+    if (bytes < 0 && errno == EINTR) continue;
+    if (bytes <= 0) break;
+    window.append(buffer.data(), static_cast<std::size_t>(bytes));
+    found = window.find(needle) != std::string::npos;
+    window.erase(0, window.size() - std::min(window.size(), needle.size() - 1));
+  }
+  close(descriptor);
+  return found;
+}
+
 bool ValidateCompanionElf(const std::filesystem::path& path,
                           std::string* error) {
   const int descriptor = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
@@ -521,6 +542,18 @@ PreparedPayload PreparePayloadFromArchives(
   const std::vector<std::string> accepted = CommonTrustedCertificates(
       base->path, split->path, trusted, &result.error);
   if (!result.error.empty()) return result;
+  const ApkCandidate* voice = split->has_guest_webrtc  ? split
+                              : base->has_guest_webrtc ? base
+                                                       : nullptr;
+  for (const ApkCandidate& candidate : candidates) {
+    if (voice != nullptr || !candidate.has_guest_webrtc) continue;
+    std::string voice_error;
+    if (!CommonTrustedCertificates(base->path, candidate.path, trusted,
+                                   &voice_error)
+             .empty()) {
+      voice = &candidate;
+    }
+  }
 
   const std::filesystem::path prepared = workspace / "prepared";
   std::filesystem::create_directories(prepared / "sober_apk", filesystem_error);
@@ -545,8 +578,8 @@ PreparedPayload PreparePayloadFromArchives(
                        &result.error)) {
     return result;
   }
-  if (split->has_guest_webrtc &&
-      (!ExtractZipEntry(split->path, GuestWebrtcEntryName(),
+  if (voice != nullptr &&
+      (!ExtractZipEntry(voice->path, GuestWebrtcEntryName(),
                         prepared / "librobloxwebrtc.so", kMaximumApkBytes,
                         &result.error) ||
        !ValidateCompanionElf(prepared / "librobloxwebrtc.so", &result.error))) {
@@ -568,6 +601,9 @@ PreparedPayload PreparePayloadFromArchives(
     result.error = "downloaded Roblox Build ID is not exact-supported";
     return result;
   }
+  result.missing_voice_library =
+      voice == nullptr &&
+      FileContains(prepared / "libroblox.so", "librobloxwebrtc.so");
   std::string hash_error;
   std::size_t asset_count_verified = 0;
   const std::string asset_tree_hash =
@@ -583,7 +619,7 @@ PreparedPayload PreparePayloadFromArchives(
   const std::string split_hash = HashRegularFile(
       prepared / "sober_apk" / compat::kGuestSplitApkFile, &hash_error);
   const std::string webrtc_hash =
-      split->has_guest_webrtc
+      voice != nullptr
           ? HashRegularFile(prepared / "librobloxwebrtc.so", &hash_error)
           : std::string();
   if (!hash_error.empty()) {

@@ -18,6 +18,7 @@ struct PreparedPayload {
   std::string version_name;
   std::uint64_t version_code = 0;
   std::string build_id;
+  bool missing_voice_library = false;
   std::string error;
 
   explicit operator bool() const { return error.empty(); }
