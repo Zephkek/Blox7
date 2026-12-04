@@ -71,7 +71,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        **Logs are required for crashes, performance problems and graphics problems.**
+        **Logs are required.**
 
         To get the log:
 
@@ -85,7 +85,9 @@ body:
     id: logs
     attributes:
       label: Logs
-      description: Drag the log file here. Required for crashes, performance and graphics problems.
+      description: Drag the log file here.
+    validations:
+      required: true
 
   - type: textarea
     id: additional-context
