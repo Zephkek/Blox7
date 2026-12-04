@@ -288,7 +288,8 @@ void NoteVoiceWait(nlohmann::json* state, std::uint64_t version_code) {
 }
 
 void RemoveOlderArchives(const std::filesystem::path& archives,
-                         std::uint64_t version_code) {
+                         std::uint64_t newest,
+                         const std::vector<std::uint64_t>& needed) {
   const std::string prefix = std::string(compat::kGuestAbi) + "-";
   std::vector<std::filesystem::path> older;
   std::error_code error;
@@ -301,7 +302,8 @@ void RemoveOlderArchives(const std::filesystem::path& archives,
       const auto parsed = std::from_chars(name.data() + prefix.size(),
                                           name.data() + name.size(), code);
       if (parsed.ec == std::errc() &&
-          parsed.ptr == name.data() + name.size() && code < version_code)
+          parsed.ptr == name.data() + name.size() && code < newest &&
+          std::find(needed.begin(), needed.end(), code) == needed.end())
         older.push_back(iterator->path());
     }
     iterator.increment(error);
@@ -393,7 +395,6 @@ Candidate DownloadCandidate(const ApkProvider* provider, PayloadStore* store,
   StageTimer download_timer("download-and-verify");
   const std::filesystem::path archives =
       paths.cache_root / "downloads/native-updater/archives";
-  RemoveOlderArchives(archives, identity.version_code);
   const std::filesystem::path download_directory =
       archives / (std::string(compat::kGuestAbi) + "-" +
                   std::to_string(identity.version_code));
@@ -961,6 +962,18 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
   }
 
   RemoveStaleWorkspaces(paths.cache_root / "downloads/native-updater");
+  std::uint64_t newest = StoredVersion(state["latest_seen"]).version_code;
+  std::vector<std::uint64_t> needed;
+  for (const UpdateCandidatePlan& plan : plans) {
+    newest = std::max(newest, plan.identity.version_code);
+    needed.push_back(plan.identity.version_code);
+  }
+  if (const std::optional<SupportedPayloadProfile> reference =
+          ResolveReferenceProfile(paths.host_abi_reference_profile,
+                                  catalog.profiles, nullptr))
+    needed.push_back(reference->version_code);
+  RemoveOlderArchives(paths.cache_root / "downloads/native-updater/archives",
+                      newest, needed);
   const std::filesystem::path workspace = UniqueDirectory(
       paths.cache_root / "downloads/native-updater", &result.error);
   if (!result.error.empty()) return finish();
