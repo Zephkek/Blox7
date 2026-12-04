@@ -161,6 +161,7 @@ struct Candidate {
   std::filesystem::path profile;
   std::filesystem::path compatibility;
   bool voice_unchecked = false;
+  bool only_voiceless = false;
   std::string error;
 
   explicit operator bool() const { return error.empty() && staged; }
@@ -256,6 +257,34 @@ Candidate AddVoiceLibrary(const UpdatePaths& paths, PayloadStore* store,
                "APK\n",
                identity.version_name.c_str());
   return result;
+}
+
+constexpr std::time_t kVoiceWaitSeconds = 6 * 60 * 60;
+
+bool VoiceWaitOver(const nlohmann::json& state, std::uint64_t version_code) {
+  const auto wait = state.find("voice_wait");
+  if (wait == state.end() || !wait->is_object()) return false;
+  const auto code = wait->find("version_code");
+  const auto since = wait->find("since");
+  if (code == wait->end() || !code->is_number_unsigned() ||
+      code->get<std::uint64_t>() != version_code || since == wait->end() ||
+      !since->is_number_integer())
+    return false;
+  const std::int64_t waited = std::time(nullptr) - since->get<std::int64_t>();
+  return waited < 0 || waited >= kVoiceWaitSeconds;
+}
+
+void NoteVoiceWait(nlohmann::json* state, std::uint64_t version_code) {
+  const auto wait = state->find("voice_wait");
+  if (wait != state->end() && wait->is_object()) {
+    const auto code = wait->find("version_code");
+    if (code != wait->end() && code->is_number_unsigned() &&
+        code->get<std::uint64_t>() == version_code)
+      return;
+  }
+  (*state)["voice_wait"] = {
+      {"version_code", version_code},
+      {"since", static_cast<std::int64_t>(std::time(nullptr))}};
 }
 
 void RemoveOlderArchives(const std::filesystem::path& archives,
@@ -356,7 +385,8 @@ ProviderChain BuildProviderChain(const UpdateConfig& config, const std::filesyst
 Candidate DownloadCandidate(const ApkProvider* provider, PayloadStore* store,
                             const ExpectedPayloadIdentity& identity,
                             bool exact_supported, const UpdatePaths& paths,
-                            const std::filesystem::path& workspace) {
+                            const std::filesystem::path& workspace,
+                            bool accept_voiceless) {
   Candidate result;
   result.identity = identity;
   result.exact_supported = exact_supported;
@@ -386,13 +416,14 @@ Candidate DownloadCandidate(const ApkProvider* provider, PayloadStore* store,
         }
         return prepared.error;
       });
-  if (!downloaded && have_voiceless) {
+  if (!downloaded && have_voiceless && accept_voiceless) {
     std::fprintf(stderr,
                  "  [update] no source had librobloxwebrtc.so for Roblox %s, "
                  "voice chat stays off\n",
                  identity.version_name.c_str());
     prepared = voiceless;
   } else if (!downloaded) {
+    result.only_voiceless = have_voiceless;
     result.error = downloaded.error;
     return result;
   }
@@ -517,7 +548,7 @@ ReferenceProfile ResolveReference(
   }
   Candidate downloaded =
       DownloadCandidate(provider, store, ExactPayloadIdentity(reference), true,
-                        paths, workspace / "reference");
+                        paths, workspace / "reference", true);
   if (!downloaded) {
     result.error = "cannot obtain HostAbi derivation reference " +
                    reference.version_name + ": " + downloaded.error;
@@ -577,7 +608,7 @@ UpdateResult RunUnsafeLatest(
   }
   if (!candidate) {
     candidate = DownloadCandidate(&provider, store, identity, exact.has_value(),
-                                  paths, workspace / "candidate");
+                                  paths, workspace / "candidate", true);
   }
   if (!candidate) {
     result.error = "cannot prepare latest Roblox for unsafe launch: " +
@@ -965,12 +996,19 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
         save_phase("downloading");
         candidate = DownloadCandidate(
             &provider, &store, plan.identity, plan.exact_supported, paths,
-            workspace / ("candidate-" + std::to_string(attempt)));
+            workspace / ("candidate-" + std::to_string(attempt)),
+            !current || VoiceWaitOver(state, plan.identity.version_code));
       }
     }
     if (!candidate) {
+      if (candidate.only_voiceless)
+        NoteVoiceWait(&state, plan.identity.version_code);
       save_phase("blocked");
-      blocked = description + " could not be prepared: " + candidate.error;
+      blocked = description +
+                (candidate.only_voiceless
+                     ? " waits for a source with librobloxwebrtc.so: "
+                     : " could not be prepared: ") +
+                candidate.error;
       continue;
     }
     examined.push_back(candidate.staged.payload_id);
