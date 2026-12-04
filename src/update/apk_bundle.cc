@@ -524,12 +524,19 @@ PreparedPayload PreparePayloadFromArchives(
 
   const std::filesystem::path prepared = workspace / "prepared";
   std::filesystem::create_directories(prepared / "sober_apk", filesystem_error);
+  const std::filesystem::path prepared_split =
+      prepared / "sober_apk" / compat::kGuestSplitApkFile;
+  const auto link_split = [&] {
+    std::error_code link_error;
+    std::filesystem::create_hard_link(prepared / "sober_apk/base.apk",
+                                      prepared_split, link_error);
+    return !link_error;
+  };
   if (filesystem_error ||
       !CopyRegular(base->path, prepared / "sober_apk/base.apk",
                    &result.error) ||
-      !CopyRegular(split->path,
-                   prepared / "sober_apk" / compat::kGuestSplitApkFile,
-                   &result.error)) {
+      !((base->path == split->path && link_split()) ||
+        CopyRegular(split->path, prepared_split, &result.error))) {
     if (result.error.empty()) result.error = "cannot create prepared payload";
     return result;
   }

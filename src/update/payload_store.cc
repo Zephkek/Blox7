@@ -15,6 +15,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <nlohmann/json.hpp>
 #include <set>
 #include <string>
@@ -331,6 +332,7 @@ bool CopyTree(const std::filesystem::path& source,
   std::filesystem::recursive_directory_iterator iterator(
       source, std::filesystem::directory_options::none, filesystem_error);
   const std::filesystem::recursive_directory_iterator end;
+  std::map<std::pair<dev_t, ino_t>, std::filesystem::path> linked;
   while (!filesystem_error && iterator != end) {
     const auto status = iterator->symlink_status(filesystem_error);
     if (filesystem_error) break;
@@ -345,10 +347,23 @@ bool CopyTree(const std::filesystem::path& source,
     }
     if (std::filesystem::is_directory(status)) {
       std::filesystem::create_directory(output, filesystem_error);
-    } else if (!CloneOrCopyFile(iterator->path(), output)) {
-      std::filesystem::copy_file(iterator->path(), output,
-                                 std::filesystem::copy_options::none,
-                                 filesystem_error);
+    } else {
+      struct stat identity = {};
+      const bool shared = lstat(iterator->path().c_str(), &identity) == 0 &&
+                          identity.st_nlink > 1;
+      const auto key = std::make_pair(identity.st_dev, identity.st_ino);
+      const auto first = shared ? linked.find(key) : linked.end();
+      std::error_code link_error;
+      if (first != linked.end()) {
+        std::filesystem::create_hard_link(first->second, output, link_error);
+      }
+      if ((first == linked.end() || link_error) &&
+          !CloneOrCopyFile(iterator->path(), output)) {
+        std::filesystem::copy_file(iterator->path(), output,
+                                   std::filesystem::copy_options::none,
+                                   filesystem_error);
+      }
+      if (shared && !filesystem_error) linked.emplace(key, output);
     }
     if (filesystem_error) break;
     iterator.increment(filesystem_error);
