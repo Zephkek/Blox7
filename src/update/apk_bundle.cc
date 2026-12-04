@@ -172,12 +172,18 @@ struct ApkCandidate {
   std::filesystem::path path;
   AndroidManifestIdentity identity;
   bool has_guest_library = false;
+  bool has_guest_webrtc = false;
   bool has_assets = false;
 };
 
 std::string GuestLibEntryName() {
   return std::string(compat::kGuestLibApkEntryPrefix) +
          std::string(compat::kGuestAbi) + "/libroblox.so";
+}
+
+std::string GuestWebrtcEntryName() {
+  return std::string(compat::kGuestLibApkEntryPrefix) +
+         std::string(compat::kGuestAbi) + "/librobloxwebrtc.so";
 }
 
 bool CollectCandidates(const std::vector<std::filesystem::path>& archives,
@@ -254,6 +260,7 @@ bool InspectCandidates(const std::vector<std::filesystem::path>& paths,
     candidate.path = path;
     candidate.identity = std::move(identity);
     candidate.has_guest_library = HasEntry(list, GuestLibEntryName());
+    candidate.has_guest_webrtc = HasEntry(list, GuestWebrtcEntryName());
     candidate.has_assets = std::any_of(
         list.entries.begin(), list.entries.end(), [](const ZipEntry& entry) {
           return entry.name.size() > 7 && entry.name.substr(0, 7) == "assets/";
@@ -433,6 +440,30 @@ bool ValidateElf(const std::filesystem::path& path, std::string* build_id,
   return true;
 }
 
+bool ValidateCompanionElf(const std::filesystem::path& path,
+                          std::string* error) {
+  const int descriptor = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+  if (descriptor < 0) {
+    *error = "cannot open extracted " + path.filename().string();
+    return false;
+  }
+  std::unique_ptr<Elf, ElfCloser> elf(
+      elf_begin(descriptor, ELF_C_READ, nullptr));
+  GElf_Ehdr header{};
+  const bool valid = elf && elf_kind(elf.get()) == ELF_K_ELF &&
+                     gelf_getclass(elf.get()) == ELFCLASS64 &&
+                     gelf_getehdr(elf.get(), &header) != nullptr &&
+                     header.e_machine == compat::kGuestElfMachine &&
+                     header.e_type == ET_DYN;
+  elf.reset();
+  close(descriptor);
+  if (!valid) {
+    *error = path.filename().string() + " is not a " +
+             std::string(compat::kGuestAbi) + " shared library";
+  }
+  return valid;
+}
+
 }  // namespace
 
 PreparedPayload PreparePayloadFromArchives(
@@ -507,6 +538,13 @@ PreparedPayload PreparePayloadFromArchives(
                        &result.error)) {
     return result;
   }
+  if (split->has_guest_webrtc &&
+      (!ExtractZipEntry(split->path, GuestWebrtcEntryName(),
+                        prepared / "librobloxwebrtc.so", kMaximumApkBytes,
+                        &result.error) ||
+       !ValidateCompanionElf(prepared / "librobloxwebrtc.so", &result.error))) {
+    return result;
+  }
   std::size_t asset_count = 0;
   if (!ExtractZipPrefix(base->path, "assets/", prepared / "assets",
                         kMaximumAssetBytes, &asset_count, &result.error) ||
@@ -537,6 +575,10 @@ PreparedPayload PreparePayloadFromArchives(
       HashRegularFile(prepared / "sober_apk/base.apk", &hash_error);
   const std::string split_hash = HashRegularFile(
       prepared / "sober_apk" / compat::kGuestSplitApkFile, &hash_error);
+  const std::string webrtc_hash =
+      split->has_guest_webrtc
+          ? HashRegularFile(prepared / "librobloxwebrtc.so", &hash_error)
+          : std::string();
   if (!hash_error.empty()) {
     result.error = hash_error;
     return result;
@@ -563,6 +605,7 @@ PreparedPayload PreparePayloadFromArchives(
                                    : "verified-candidate"},
       {"apk_layout", base->path == split->path ? "monolithic" : "split"},
   };
+  if (!webrtc_hash.empty()) metadata["sha256"]["librobloxwebrtc"] = webrtc_hash;
   if (!WritePrivateFile(prepared / "roblox_payload.json",
                         metadata.dump(2) + "\n", &result.error)) {
     return result;

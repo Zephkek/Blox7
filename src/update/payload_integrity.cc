@@ -335,6 +335,8 @@ PayloadIntegrityResult InspectPreparedPayload(
   result.metadata.base_apk_sha256 = document["sha256"].value("base_apk", "");
   result.metadata.split_apk_sha256 =
       document["sha256"].value(std::string(compat::kGuestSplitApkHashKey), "");
+  result.metadata.webrtc_sha256 =
+      document["sha256"].value("librobloxwebrtc", "");
   if (!document["assets"].contains("file_count") ||
       !document["assets"]["file_count"].is_number_unsigned()) {
     result.error = "payload metadata asset count is invalid";
@@ -351,9 +353,20 @@ PayloadIntegrityResult InspectPreparedPayload(
       !LowerHex(result.metadata.library_sha256, 64) ||
       !LowerHex(result.metadata.base_apk_sha256, 64) ||
       !LowerHex(result.metadata.split_apk_sha256, 64) ||
-      !LowerHex(result.metadata.asset_tree_sha256, 64)) {
+      !LowerHex(result.metadata.asset_tree_sha256, 64) ||
+      (!result.metadata.webrtc_sha256.empty() &&
+       !LowerHex(result.metadata.webrtc_sha256, 64))) {
     result.error = "payload metadata identity or hashes are invalid";
     return result;
+  }
+  if (!result.metadata.webrtc_sha256.empty()) {
+    const auto status = std::filesystem::symlink_status(
+        directory / "librobloxwebrtc.so", filesystem_error);
+    if (filesystem_error || !std::filesystem::is_regular_file(status) ||
+        std::filesystem::is_symlink(status)) {
+      result.error = "payload is missing regular file: librobloxwebrtc.so";
+      return result;
+    }
   }
   result.payload_id = std::to_string(result.metadata.version_code) + "-" +
                       result.metadata.build_id;
@@ -378,6 +391,13 @@ PayloadIntegrityResult VerifyPreparedPayload(
       result.error = "payload hash mismatch: " + relative.string();
       return result;
     }
+  }
+  if (!result.metadata.webrtc_sha256.empty() &&
+      HashRegularFile(directory / "librobloxwebrtc.so", &result.error) !=
+          result.metadata.webrtc_sha256) {
+    if (result.error.empty())
+      result.error = "payload hash mismatch: librobloxwebrtc.so";
+    return result;
   }
   std::size_t count = 0;
   const std::string tree =

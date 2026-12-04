@@ -39,6 +39,7 @@ struct PayloadMetadata {
   std::string library_sha256;
   std::string base_apk_sha256;
   std::string split_apk_sha256;
+  std::string webrtc_sha256;
   std::size_t asset_file_count = 0;
   std::string asset_tree_sha256;
 };

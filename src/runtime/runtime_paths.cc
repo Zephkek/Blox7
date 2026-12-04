@@ -602,6 +602,20 @@ bool PrepareManagedPayloadWorkingDirectory(const RuntimePaths& paths,
       return false;
     }
   }
+  ManagedPayloadBinding webrtc{active.root / "librobloxwebrtc.so",
+                               rbx_root / "librobloxwebrtc.so",
+                               "WebRTC library", false};
+  std::error_code webrtc_error;
+  if (std::filesystem::is_regular_file(
+          std::filesystem::symlink_status(webrtc.target, webrtc_error))) {
+    if (!ResolveManagedPayloadBinding(&webrtc, error) ||
+        !PublishManagedPayloadBinding(webrtc, error)) {
+      return false;
+    }
+  } else if (std::filesystem::is_symlink(
+                 std::filesystem::symlink_status(webrtc.link, webrtc_error))) {
+    std::filesystem::remove(webrtc.link, webrtc_error);
+  }
 
   std::filesystem::current_path(paths.data_root(), filesystem_error);
   if (filesystem_error) {
