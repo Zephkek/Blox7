@@ -337,6 +337,14 @@ PayloadIntegrityResult InspectPreparedPayload(
       document["sha256"].value(std::string(compat::kGuestSplitApkHashKey), "");
   result.metadata.webrtc_sha256 =
       document["sha256"].value("librobloxwebrtc", "");
+  const auto voice_library = document.find("voice_library");
+  result.metadata.voice_library_missing =
+      result.metadata.webrtc_sha256.empty() &&
+      voice_library != document.end() && voice_library->is_string() &&
+      voice_library->get<std::string>() == "missing";
+  const auto source = document.find("source");
+  if (source != document.end() && source->is_string())
+    result.metadata.source = source->get<std::string>();
   if (!document["assets"].contains("file_count") ||
       !document["assets"]["file_count"].is_number_unsigned()) {
     result.error = "payload metadata asset count is invalid";

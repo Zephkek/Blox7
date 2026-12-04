@@ -602,8 +602,7 @@ PreparedPayload PreparePayloadFromArchives(
     return result;
   }
   result.missing_voice_library =
-      voice == nullptr &&
-      FileContains(prepared / "libroblox.so", "librobloxwebrtc.so");
+      voice == nullptr && NeedsVoiceLibrary(prepared / "libroblox.so");
   std::string hash_error;
   std::size_t asset_count_verified = 0;
   const std::string asset_tree_hash =
@@ -649,6 +648,7 @@ PreparedPayload PreparePayloadFromArchives(
       {"apk_layout", base->path == split->path ? "monolithic" : "split"},
   };
   if (!webrtc_hash.empty()) metadata["sha256"]["librobloxwebrtc"] = webrtc_hash;
+  if (result.missing_voice_library) metadata["voice_library"] = "missing";
   if (!WritePrivateFile(prepared / "roblox_payload.json",
                         metadata.dump(2) + "\n", &result.error)) {
     return result;
@@ -671,6 +671,15 @@ PreparedPayload PreparePayloadFromArchives(
 ExpectedPayloadIdentity ExactPayloadIdentity(
     const SupportedPayloadProfile& profile) {
   return {profile.version_name, profile.version_code, profile.elf_build_id};
+}
+
+bool NeedsVoiceLibrary(const std::filesystem::path& library) {
+  return FileContains(library, "librobloxwebrtc.so");
+}
+
+bool CarriesVoiceLibrary(const std::filesystem::path& archive) {
+  const ZipListResult list = ListZipEntries(archive);
+  return list && HasEntry(list, GuestWebrtcEntryName());
 }
 
 }  // namespace blox7::update

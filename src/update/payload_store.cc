@@ -203,7 +203,9 @@ bool SamePayloadContent(const PayloadMetadata& left,
          left.base_apk_sha256 == right.base_apk_sha256 &&
          left.split_apk_sha256 == right.split_apk_sha256 &&
          left.asset_tree_sha256 == right.asset_tree_sha256 &&
-         left.asset_file_count == right.asset_file_count;
+         left.asset_file_count == right.asset_file_count &&
+         left.webrtc_sha256 == right.webrtc_sha256 &&
+         left.voice_library_missing == right.voice_library_missing;
 }
 
 std::string TimestampSuffix() {

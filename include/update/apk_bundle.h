@@ -39,6 +39,10 @@ PreparedPayload PreparePayloadFromArchives(
 ExpectedPayloadIdentity ExactPayloadIdentity(
     const SupportedPayloadProfile& profile);
 
+bool NeedsVoiceLibrary(const std::filesystem::path& library);
+
+bool CarriesVoiceLibrary(const std::filesystem::path& archive);
+
 }  // namespace blox7::update
 
 #endif  // BLOX7_UPDATE_APK_BUNDLE_H_
