@@ -162,6 +162,7 @@ struct Candidate {
   std::filesystem::path compatibility;
   bool voice_unchecked = false;
   bool only_voiceless = false;
+  bool skip_download = false;
   std::string error;
 
   explicit operator bool() const { return error.empty() && staged; }
@@ -217,46 +218,62 @@ Candidate FindStagedCandidate(const UpdatePaths& paths,
 
 Candidate AddVoiceLibrary(const UpdatePaths& paths, PayloadStore* store,
                           const Candidate& candidate,
-                          const std::filesystem::path& workspace) {
+                          const std::filesystem::path& workspace,
+                          bool accept_voiceless) {
+  const auto waiting = [&](std::string reason, bool skip_download) {
+    Candidate result;
+    result.identity = candidate.identity;
+    result.exact_supported = candidate.exact_supported;
+    result.only_voiceless = true;
+    result.skip_download = skip_download;
+    result.error = std::move(reason);
+    return result;
+  };
   const PayloadIntegrityResult payload =
       InspectPreparedPayload(candidate.staged.payload_directory);
-  if (!payload) return candidate;
+  if (!payload) return {};
   const std::filesystem::path apks =
       candidate.staged.payload_directory / "sober_apk";
   std::vector<std::filesystem::path> archives = {apks / "base.apk"};
   if (payload.metadata.split_apk_sha256 != payload.metadata.base_apk_sha256)
     archives.push_back(apks / compat::kGuestSplitApkFile);
   if (std::none_of(archives.begin(), archives.end(), CarriesVoiceLibrary))
-    return candidate;
+    return accept_voiceless
+               ? candidate
+               : waiting("its APKs have no librobloxwebrtc.so", false);
   ExpectedPayloadIdentity identity = candidate.identity;
   identity.exact_build_id = candidate.staged.build_id;
   const PreparedPayload prepared = PreparePayloadFromArchives(
       archives, identity, paths.signing_trust_manifest, workspace,
       payload.metadata.source.empty() ? "staged-native"
                                       : payload.metadata.source);
-  if (!prepared || prepared.missing_voice_library) {
-    std::fprintf(stderr,
-                 "  [update] cannot add librobloxwebrtc.so to Roblox %s: %s\n",
-                 identity.version_name.c_str(),
-                 prepared ? "no usable copy in its APK"
-                          : prepared.error.c_str());
-    return candidate;
-  }
-  Candidate result = candidate;
-  result.voice_unchecked = false;
-  result.staged = store->Stage(prepared.directory);
-  if (!result.staged) {
-    std::fprintf(stderr,
-                 "  [update] cannot add librobloxwebrtc.so to Roblox %s: %s\n",
-                 identity.version_name.c_str(), result.staged.error.c_str());
-    return FindStagedCandidate(paths, candidate.identity,
-                               candidate.exact_supported);
+  std::string failure = prepared ? std::string() : prepared.error;
+  if (prepared && prepared.missing_voice_library)
+    failure = "no usable copy in its APK";
+  if (failure.empty()) {
+    Candidate result = candidate;
+    result.voice_unchecked = false;
+    result.staged = store->Stage(prepared.directory);
+    if (result.staged) {
+      std::fprintf(stderr,
+                   "  [update] added librobloxwebrtc.so to Roblox %s from its "
+                   "own APK\n",
+                   identity.version_name.c_str());
+      return result;
+    }
+    failure = result.staged.error;
   }
   std::fprintf(stderr,
-               "  [update] added librobloxwebrtc.so to Roblox %s from its own "
-               "APK\n",
-               identity.version_name.c_str());
-  return result;
+               "  [update] cannot add librobloxwebrtc.so to Roblox %s: %s\n",
+               identity.version_name.c_str(), failure.c_str());
+  std::error_code error;
+  if (!std::filesystem::is_directory(candidate.staged.payload_directory,
+                                     error))
+    return {};
+  return accept_voiceless
+             ? candidate
+             : waiting("cannot add librobloxwebrtc.so from its APK: " + failure,
+                       true);
 }
 
 constexpr std::time_t kVoiceWaitSeconds = 6 * 60 * 60;
@@ -608,7 +625,8 @@ UpdateResult RunUnsafeLatest(
   Candidate candidate = FindStagedCandidate(paths, identity, exact.has_value());
   if (candidate.voice_unchecked &&
       candidate.staged.payload_id != installed.payload_id) {
-    candidate = AddVoiceLibrary(paths, store, candidate, workspace / "voice");
+    candidate =
+        AddVoiceLibrary(paths, store, candidate, workspace / "voice", true);
   }
   if (!candidate) {
     candidate = DownloadCandidate(&provider, store, identity, exact.has_value(),
@@ -993,6 +1011,7 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
     const std::string description = PlanDescription(plan);
     ++attempt;
     Candidate candidate;
+    bool sources_tried = false;
     if (plan.reuse_installed) {
       candidate.staged = installed;
       candidate.identity = plan.identity;
@@ -1002,22 +1021,30 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
     } else {
       candidate =
           FindStagedCandidate(paths, plan.identity, plan.exact_supported);
+      const bool accept_voiceless =
+          !current || VoiceWaitOver(state, plan.identity.version_code);
       if (candidate.voice_unchecked &&
           candidate.staged.payload_id != installed.payload_id) {
         candidate = AddVoiceLibrary(
             paths, &store, candidate,
-            workspace / ("voice-" + std::to_string(attempt)));
+            workspace / ("voice-" + std::to_string(attempt)),
+            accept_voiceless);
       }
-      if (!candidate) {
+      if (!candidate && !candidate.skip_download &&
+          !(candidate.only_voiceless && request.startup_preflight)) {
+        const bool staged_voiceless = candidate.only_voiceless;
         save_phase("downloading");
         candidate = DownloadCandidate(
             &provider, &store, plan.identity, plan.exact_supported, paths,
             workspace / ("candidate-" + std::to_string(attempt)),
-            !current || VoiceWaitOver(state, plan.identity.version_code));
+            accept_voiceless);
+        sources_tried = true;
+        if (!candidate && staged_voiceless) candidate.only_voiceless = true;
       }
     }
     if (!candidate) {
-      if (candidate.only_voiceless)
+      if (candidate.only_voiceless &&
+          (sources_tried || candidate.skip_download))
         NoteVoiceWait(&state, plan.identity.version_code,
                       current ? current.version_code : 0);
       save_phase("blocked");
