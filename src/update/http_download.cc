@@ -401,6 +401,10 @@ HttpBytesResult DownloadBytesAttempt(const HttpTransferRequest& request,
   return result;
 }
 
+std::string_view WithoutQuery(std::string_view url) {
+  return url.substr(0, url.find_first_of("?#"));
+}
+
 HttpDownloadResult DownloadFileAttempt(const HttpTransferRequest& request,
                                        const std::filesystem::path& temporary,
                                        bool* retryable) {
@@ -409,9 +413,10 @@ HttpDownloadResult DownloadFileAttempt(const HttpTransferRequest& request,
   const std::filesystem::path state_path = temporary.string() + ".json";
   const auto state = ReadStateFile(state_path);
   std::string etag;
-  if (state.is_object() && state.contains("url") &&
-      state["url"] == request.url && state.contains("etag") &&
-      state["etag"].is_string()) {
+  if (state.is_object() && state.contains("url") && state["url"].is_string() &&
+      WithoutQuery(state["url"].get<std::string>()) ==
+          WithoutQuery(request.url) &&
+      state.contains("etag") && state["etag"].is_string()) {
     etag = state["etag"].get<std::string>();
   }
   std::uintmax_t existing =
