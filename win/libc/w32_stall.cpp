@@ -189,7 +189,6 @@ constexpr int kPriorityError = 0x7fffffff;
 constexpr int kThreadPowerThrottling = 3;
 constexpr DWORD kDuplicateSameAccess = 2;
 
-constexpr DWORD kRelationProcessorCore = 0;
 constexpr int kHoldWindow = 1;
 constexpr int kHoldVsync = 2;
 constexpr int kHoldOldDesktop = 4;
@@ -213,12 +212,6 @@ struct CpuSet {
   uint64_t tag;
 };
 static_assert(sizeof(CpuSet) == 32);
-struct CoreInfo {
-  uintptr_t mask;
-  DWORD relationship;
-  uint64_t data[2];
-};
-static_assert(sizeof(CoreInfo) == 32);
 struct ProcessorNumber {
   uint16_t group;
   uint8_t number, reserved;
@@ -249,11 +242,13 @@ Presenter g_presenter;
 void read_cores(CoresFn cores) {
   DWORD bytes = 0;
   cores(nullptr, &bytes);
-  auto* list = bytes ? static_cast<CoreInfo*>(malloc(bytes)) : nullptr;
+  auto* list = bytes ? static_cast<W32_LOGICAL_PROCESSOR_INFORMATION*>(malloc(bytes)) : nullptr;
   if (!list) return;
   if (cores(list, &bytes)) {
-    for (DWORD i = 0; i < bytes / sizeof(CoreInfo) && g_core_count < kMaxCores; i++) {
-      if (list[i].relationship == kRelationProcessorCore && list[i].mask) g_core_masks[g_core_count++] = list[i].mask;
+    for (DWORD i = 0; i < bytes / sizeof(W32_LOGICAL_PROCESSOR_INFORMATION) && g_core_count < kMaxCores; i++) {
+      if (list[i].relationship == W32_RELATION_PROCESSOR_CORE && list[i].mask) {
+        g_core_masks[g_core_count++] = list[i].mask;
+      }
     }
   }
   free(list);
@@ -400,6 +395,8 @@ void take_present_priority() {
 }
 
 }  // namespace
+
+bool w32_amd_module_cores() { return amd_module_cores(); }
 
 extern "C" __attribute__((visibility("default"))) void __w32_frame_beat() {
   w32_fs_rearm();

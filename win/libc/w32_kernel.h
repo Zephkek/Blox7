@@ -38,6 +38,12 @@ struct W32_SYSTEM_INFO {
   DWORD processor_count, processor_type, allocation_granularity;
   uint16_t level, revision;
 };
+struct W32_LOGICAL_PROCESSOR_INFORMATION {
+  uintptr_t mask;
+  DWORD relationship;
+  uint64_t data[2];
+};
+static_assert(sizeof(W32_LOGICAL_PROCESSOR_INFORMATION) == 32);
 struct W32_MEMORY_BASIC_INFORMATION {
   void* base;
   void* allocation_base;
@@ -82,6 +88,7 @@ enum : DWORD {
   W32_ERROR_ALREADY_EXISTS = 183, W32_ERROR_NO_DATA = 232, W32_ERROR_DIRECTORY = 267,
   W32_ERROR_IO_PENDING = 997, W32_ERROR_TIMEOUT = 1460, W32_WAIT_TIMEOUT = 258,
 };
+enum : DWORD { W32_RELATION_PROCESSOR_CORE = 0, W32_RELATION_PROCESSOR_PACKAGE = 3 };
 
 struct W32Api {
 #define W32_FN(ret, name, ...) ret(WINAPI* name)(__VA_ARGS__);
@@ -155,6 +162,7 @@ bool w32_mem_both(uintptr_t a, uintptr_t end, uintptr_t* until);
 void w32_mem_keep(uintptr_t start, uintptr_t end);
 void w32_mem_unkeep(uintptr_t start, uintptr_t end);
 DWORD w32_present_thread();
+bool w32_amd_module_cores();
 void w32_note_thread_name(const char* comm);
 const char* w32_thread_name_of(DWORD id);
 const char* w32_process_comm();

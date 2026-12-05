@@ -734,6 +734,118 @@ void sys_cpu_range(Text& t) {
   w32.GetSystemInfo(&si);
   if (si.processor_count > 1) t.add("0-%u\n", si.processor_count - 1); else t.add("0\n");
 }
+
+struct CpuTopology {
+  unsigned count;
+  int core[64], package[64];
+  uint64_t core_mask[64], package_mask[64];
+};
+
+void read_topology(CpuTopology* t) {
+  W32_SYSTEM_INFO si;
+  w32.GetSystemInfo(&si);
+  t->count = si.processor_count < 64 ? si.processor_count : 64;
+  const uint64_t all = t->count == 64 ? ~uint64_t{0} : (uint64_t{1} << t->count) - 1;
+  for (unsigned c = 0; c < t->count; c++) {
+    t->core[c] = static_cast<int>(c);
+    t->package[c] = 0;
+    t->core_mask[c] = uint64_t{1} << c;
+    t->package_mask[c] = all;
+  }
+  if (w32_amd_module_cores()) return;
+  void* kernel32 = w32_boot->GetModuleHandleW(reinterpret_cast<const uint16_t*>(u"kernel32.dll"));
+  const auto read = reinterpret_cast<BOOL(WINAPI*)(void*, DWORD*)>(
+      w32_boot->GetProcAddress(kernel32, "GetLogicalProcessorInformation"));
+  DWORD bytes = 0;
+  if (!read) return;
+  read(nullptr, &bytes);
+  auto* list = bytes ? static_cast<W32_LOGICAL_PROCESSOR_INFORMATION*>(malloc(bytes)) : nullptr;
+  if (list && read(list, &bytes)) {
+    int cores = 0, packages = 0;
+    for (DWORD i = 0; i < bytes / sizeof *list; i++) {
+      const W32_LOGICAL_PROCESSOR_INFORMATION& p = list[i];
+      const bool core = p.relationship == W32_RELATION_PROCESSOR_CORE;
+      if (!core && p.relationship != W32_RELATION_PROCESSOR_PACKAGE) continue;
+      for (unsigned c = 0; c < t->count; c++) {
+        if (!((p.mask >> c) & 1)) continue;
+        if (core) {
+          t->core[c] = cores;
+          t->core_mask[c] = p.mask;
+        } else {
+          t->package[c] = packages;
+          t->package_mask[c] = p.mask;
+        }
+      }
+      if (core) cores++;
+      else packages++;
+    }
+  }
+  free(list);
+}
+
+const CpuTopology& topology() {
+  static CpuTopology t;
+  static int state;
+  int expected = 0;
+  if (__atomic_load_n(&state, __ATOMIC_ACQUIRE) == 2) return t;
+  if (__atomic_compare_exchange_n(&state, &expected, 1, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+    read_topology(&t);
+    __atomic_store_n(&state, 2, __ATOMIC_RELEASE);
+  }
+  while (__atomic_load_n(&state, __ATOMIC_ACQUIRE) != 2) w32.Sleep(0);
+  return t;
+}
+
+void cpu_list(Text& t, uint64_t mask) {
+  const char* comma = "";
+  for (unsigned c = 0; c < 64; c++) {
+    if (!((mask >> c) & 1)) continue;
+    unsigned e = c;
+    while (e + 1 < 64 && ((mask >> (e + 1)) & 1)) e++;
+    if (e > c) t.add("%s%u-%u", comma, c, e);
+    else t.add("%s%u", comma, c);
+    comma = ",";
+    c = e;
+  }
+  t.add("\n");
+}
+
+constexpr char kCpuDir[] = "/sys/devices/system/cpu/cpu";
+const char* const kTopologyFiles[] = {"core_id", "physical_package_id", "thread_siblings_list", "core_siblings_list"};
+constexpr int kCpuDirectory = -2, kTopologyDirectory = -1;
+
+W32ProcNode cpu_node(const char* abs, unsigned* cpu, int* file) {
+  if (strncmp(abs, kCpuDir, sizeof kCpuDir - 1) != 0) return W32ProcNode::kNone;
+  const char* p = abs + sizeof kCpuDir - 1;
+  if (*p < '0' || *p > '9' || (p[0] == '0' && p[1] >= '0' && p[1] <= '9')) return W32ProcNode::kNone;
+  char* end;
+  const unsigned long n = strtoul(p, &end, 10);
+  if (n >= topology().count) return W32ProcNode::kNone;
+  *cpu = static_cast<unsigned>(n);
+  *file = kCpuDirectory;
+  if (*end == 0) return W32ProcNode::kDirectory;
+  if (is(end, "/topology")) {
+    *file = kTopologyDirectory;
+    return W32ProcNode::kDirectory;
+  }
+  if (strncmp(end, "/topology/", 10) != 0) return W32ProcNode::kNone;
+  for (size_t i = 0; i < sizeof kTopologyFiles / sizeof *kTopologyFiles; i++) {
+    if (is(end + 10, kTopologyFiles[i])) {
+      *file = static_cast<int>(i);
+      return W32ProcNode::kFile;
+    }
+  }
+  return W32ProcNode::kNone;
+}
+
+void cpu_file(Text& t, unsigned cpu, int file) {
+  const CpuTopology& top = topology();
+  if (file == 0) t.add("%d\n", top.core[cpu]);
+  else if (file == 1) t.add("%d\n", top.package[cpu]);
+  else if (file == 2) cpu_list(t, top.core_mask[cpu]);
+  else cpu_list(t, top.package_mask[cpu]);
+}
+
 void comm(Text& t) { t.add("%s\n", w32_process_comm()); }
 void cgroup(Text& t) { t.add("0::/\n"); }
 void zero(Text& t) { t.add("0\n"); }
@@ -837,15 +949,20 @@ W32ProcNode w32_proc_node(const char* abs) {
   if (const Entry* e = find(abs)) return e->node;
   int fd;
   if (fd_link(abs, &fd)) return W32ProcNode::kLink;
-  return W32ProcNode::kNone;
+  unsigned cpu;
+  int file;
+  return cpu_node(abs, &cpu, &file);
 }
 
 bool w32_proc_read(const char* abs, char** data, size_t* size) {
   const Entry* e = find(abs);
-  if (!e || e->node != W32ProcNode::kFile) return false;
+  unsigned cpu = 0;
+  int file = 0;
+  if (e ? e->node != W32ProcNode::kFile : cpu_node(abs, &cpu, &file) != W32ProcNode::kFile) return false;
   Text t;
   const int64_t began = w32_monotonic_ns();
-  e->fill(t);
+  if (e) e->fill(t);
+  else cpu_file(t, cpu, file);
   static int slow_left = 300;
   const double ms = static_cast<double>(w32_monotonic_ns() - began) / 1e6;
   if (ms >= 2.0 && __atomic_fetch_sub(&slow_left, 1, __ATOMIC_RELAXED) > 0) {
@@ -892,9 +1009,26 @@ bool w32_proc_readlink(const char* abs, char* out, size_t cap) {
 
 bool w32_proc_list(const char* abs, void (*add)(void*, const char*, unsigned char), void* ctx) {
   const Entry* dir = find(abs);
-  if (!dir || dir->node != W32ProcNode::kDirectory) return false;
+  unsigned cpu = 0;
+  int file = 0;
+  if ((dir ? dir->node : cpu_node(abs, &cpu, &file)) != W32ProcNode::kDirectory) return false;
   add(ctx, ".", DT_DIR);
   add(ctx, "..", DT_DIR);
+  if (!dir) {
+    if (file == kCpuDirectory) {
+      add(ctx, "topology", DT_DIR);
+    } else {
+      for (const char* name : kTopologyFiles) add(ctx, name, DT_REG);
+    }
+    return true;
+  }
+  if (is(abs, "/sys/devices/system/cpu")) {
+    for (unsigned c = 0; c < topology().count; c++) {
+      char name[16];
+      snprintf(name, sizeof name, "cpu%u", c);
+      add(ctx, name, DT_DIR);
+    }
+  }
   if (is(abs, "/proc")) {
     char name[24];
     snprintf(name, sizeof name, "%lu", pid());
