@@ -676,7 +676,32 @@ def build_studio7():
                            os.path.join(test, 'WebView2Loader.dll'), '-static'] + WIN7)
     subprocess.check_call([cc, '-O2', '-Wall', '-Wextra', '-mconsole', os.path.join(WIN, 'test', 's7layer.c'), '-o',
                            os.path.join(test, 's7layer.exe')] + dlls + ['-lgdi32', '-lole32', '-static'] + WIN7)
-    print('built', os.path.join(gen, 's7tool.exe'), 'and', os.path.join(test, 's7layer.exe'))
+
+    vista_test = os.path.join(gen, 'test-vista')
+    os.makedirs(vista_test, exist_ok=True)
+    vista_dlls = [os.path.join(gen, 'layer-vista', name + '.dll') for name, _, _, _ in S7_VISTA_LAYER]
+    for dll in vista_dlls:
+        shutil.copyfile(dll, os.path.join(vista_test, os.path.basename(dll)))
+    shutil.copyfile(os.path.join(test, 'WebView2Loader.dll'), os.path.join(vista_test, 'WebView2Loader.dll'))
+    dep = os.path.join(vista_test, 'dep')
+    os.makedirs(dep, exist_ok=True)
+    make_dll = [cc, '-O2', '-Wall', '-Wextra', '-shared', '-nostdlib', '-Wl,--entry=', '-Wl,--no-insert-timestamp']
+    subprocess.check_call(make_dll + ['-DS7_DEP_REAL', os.path.join(WIN, 'test', 's7dep.c'), '-o', os.path.join(dep, 'b7vista.dll')] +
+                          VISTA)
+    subprocess.check_call(make_dll + ['-DS7_DEP_REAL', os.path.join(WIN, 'test', 's7dep.c'), '-o', os.path.join(dep, 's7depdelay.dll')] +
+                          VISTA)
+    subprocess.check_call(make_dll + [os.path.join(WIN, 'test', 's7dep.c'), os.path.join(WIN, 'test', 's7depvalue.def'), '-o',
+                                      os.path.join(dep, 's7depvalue.dll')] + VISTA)
+    forwarder = os.path.join(gen, 's7depvalue.a')
+    subprocess.check_call([f'{MINGW}/bin/llvm-dlltool.exe', '-m', 'i386:x86-64', '-d', os.path.join(WIN, 'test', 's7depvalue.def'),
+                           '-l', forwarder])
+    subprocess.check_call(make_dll + ['-DS7_DEP_TOP', os.path.join(WIN, 'test', 's7dep.c'), '-o',
+                                      os.path.join(dep, 'EmbeddedBrowserWebView.dll'), forwarder] + VISTA)
+    subprocess.check_call([cc, '-O2', '-Wall', '-Wextra', '-mconsole', os.path.join(WIN, 'test', 's7layer.c'), '-o',
+                           os.path.join(vista_test, 's7layer.exe')] + vista_dlls + ['-lgdi32', '-lole32', '-static'] + VISTA)
+    subprocess.check_call([cc, '-O2', '-Wall', '-Wextra', '-mconsole', os.path.join(WIN, 'test', 's7vista.c'), '-o',
+                           os.path.join(vista_test, 's7vista.exe')] + vista_dlls + ['-lole32', '-static'] + VISTA)
+    print('built', os.path.join(gen, 's7tool.exe'), 'and the layer tests in', test, 'and', vista_test)
 
 
 if __name__ == '__main__':

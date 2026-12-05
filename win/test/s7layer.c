@@ -699,7 +699,8 @@ static void test_misc(void) {
     eleven = at_least(VerifyVersionInfoW, 11, 0, 0);
     eight = at_least(VerifyVersionInfoW, 6, 2, 0);
     seven = at_least(VerifyVersionInfoW, 6, 1, 0);
-    check(ten && seven && ten_build == at_least(windows, 10, 0, 16299) && eleven == at_least(windows, 11, 0, 0) &&
+    check(ten && seven == at_least(windows, 6, 1, 0) && ten_build == at_least(windows, 10, 0, 16299) &&
+              eleven == at_least(windows, 11, 0, 0) &&
               eight == at_least(windows, 6, 2, 0),
           "version questions", "at least 10.0: %d (Windows says %d), 10.0 build 16299: %d, 11: %d, 6.2: %d, 6.1: %d", ten,
           at_least(windows, 10, 0, 0), ten_build, eleven, eight, seven);

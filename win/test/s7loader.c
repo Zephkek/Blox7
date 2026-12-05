@@ -12,6 +12,16 @@ __declspec(dllexport) HMODULE WINAPI s7_load_as_loader(LPCWSTR name, DWORD flags
     return module;
 }
 
+__declspec(dllexport) HMODULE WINAPI s7_load_plain_as_loader(LPCWSTR name) {
+    HMODULE(WINAPI * ours)(LPCWSTR) = (HMODULE(WINAPI *)(LPCWSTR))(void *)GetProcAddress(GetModuleHandleW(L"s7kernel.dll"), "LoadLibraryW");
+    HMODULE module;
+
+    if (!ours) return NULL;
+    module = ours(name);
+    __asm__ volatile("" ::: "memory");
+    return module;
+}
+
 BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID reserved) {
     (void)module;
     (void)reason;

@@ -1,0 +1,3 @@
+LIBRARY s7depvalue
+EXPORTS
+    s7_dep_value = b7vista.s7_dep_real
