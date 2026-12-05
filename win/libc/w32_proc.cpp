@@ -301,14 +301,15 @@ void status(Text& t) {
         "NStgid:\t%lu\nNSpid:\t%lu\nNSpgid:\t%lu\nNSsid:\t%lu\n",
         w32_process_comm(), current_umask(), p, p, p, p, p, p);
   const unsigned long long size_kb = vsize / 1024, peak_kb = pmc.peak_pagefile_usage / 1024 > size_kb ? pmc.peak_pagefile_usage / 1024 : size_kb;
+  const unsigned long long swap_kb = pmc.pagefile_usage > pmc.working_set ? (pmc.pagefile_usage - pmc.working_set) / 1024 : 0;
   t.add("VmPeak:\t%8llu kB\nVmSize:\t%8llu kB\nVmLck:\t%8u kB\nVmPin:\t%8u kB\nVmHWM:\t%8llu kB\nVmRSS:\t%8llu kB\n"
         "RssAnon:\t%8llu kB\nRssFile:\t%8u kB\nRssShmem:\t%8u kB\nVmData:\t%8llu kB\nVmStk:\t%8llu kB\nVmExe:\t%8llu kB\n"
-        "VmLib:\t%8llu kB\nVmPTE:\t%8u kB\nVmSwap:\t%8u kB\nHugetlbPages:\t%8u kB\nCoreDumping:\t0\nTHP_enabled:\t1\n",
+        "VmLib:\t%8llu kB\nVmPTE:\t%8u kB\nVmSwap:\t%8llu kB\nHugetlbPages:\t%8u kB\nCoreDumping:\t0\nTHP_enabled:\t1\n",
         peak_kb, size_kb, 0u, 0u, static_cast<unsigned long long>(pmc.peak_working_set / 1024),
         static_cast<unsigned long long>(pmc.working_set / 1024), static_cast<unsigned long long>(pmc.working_set / 1024),
         0u, 0u, static_cast<unsigned long long>(pmc.pagefile_usage / 1024), static_cast<unsigned long long>(stack / 1024),
         static_cast<unsigned long long>((code.end - code.start) / 1024), static_cast<unsigned long long>(code.lib_bytes / 1024),
-        0u, 0u, 0u);
+        0u, swap_kb, 0u);
   t.add("Threads:\t%u\nSigQ:\t0/63432\nSigPnd:\t0000000000000000\nShdPnd:\t0000000000000000\nSigBlk:\t%016llx\n"
         "SigIgn:\t%016llx\nSigCgt:\t%016llx\nCapInh:\t0000000000000000\nCapPrm:\t0000000000000000\n"
         "CapEff:\t0000000000000000\nCapBnd:\t000001ffffffffff\nCapAmb:\t0000000000000000\nNoNewPrivs:\t0\nSeccomp:\t0\n"
