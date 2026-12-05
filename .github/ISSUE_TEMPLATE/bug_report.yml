@@ -76,18 +76,21 @@ body:
         To get the log:
 
         1. Open Blox7, click Settings..., go to the About tab and click "Open the logs folder". If Blox7 shows an error, Show details also has the link.
-        2. `latest.log` is from the last time you played. If you played again after the problem, take the right file from the `sessions` folder, the names are the date and time each session started.
-        3. Drag the file into the Logs box below. Attach the whole file, don't paste a few lines from it.
+        2. Open the `sessions` folder. Each file is named after the date and time the session started, take the one from when the problem happened (usually the newest).
+        3. Drag the file into the Log file box below.
+
+        Send logs as files here and in comments, never paste their text. GitHub cuts long posts off and the end of the log goes missing.
 
         The folder is `%LOCALAPPDATA%\Blox7\data\root\.local\state\blox7\logs` if the link doesn't work.
 
-  - type: textarea
+  - type: upload
     id: logs
     attributes:
-      label: Logs
-      description: Drag the log file here.
+      label: Log file
+      description: The .log file from the sessions folder. If there is more than one, zip them.
     validations:
       required: true
+      accept: ".log,.txt,.zip"
 
   - type: textarea
     id: additional-context
