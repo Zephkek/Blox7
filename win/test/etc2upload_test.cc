@@ -8,6 +8,7 @@
 #include <cstring>
 #include <vector>
 
+#include "angle_window.h"
 #include "blox7/graphics/etc2_decoder.h"
 
 namespace {
@@ -217,19 +218,9 @@ void Refused() {
 
 int main(int argc, char** argv) {
   setvbuf(stdout, nullptr, _IONBF, 0);
-  if (argc > 1) {
-    char path[1024];
-    SDL_SetHint(SDL_HINT_VIDEO_FORCE_EGL, "1");
-    SDL_SetHint(SDL_HINT_OPENGL_ES_DRIVER, "1");
-    std::snprintf(path, sizeof path, "%s\\libGLESv2.dll", argv[1]);
-    SDL_SetHint(SDL_HINT_OPENGL_LIBRARY, path);
-    std::snprintf(path, sizeof path, "%s\\libEGL.dll", argv[1]);
-    SDL_SetHint(SDL_HINT_EGL_LIBRARY, path);
-    std::snprintf(path, sizeof path, "%s\\d3dcompiler_47.dll", argv[1]);
-    SDL_SetHint(SDL_HINT_VIDEO_WIN_D3DCOMPILER, path);
-  }
+  if (argc > 1) angle_before_init(argv[1]);
   if (!SDL_Init(SDL_INIT_VIDEO)) return std::printf("FAILED: SDL_Init: %s\n", SDL_GetError()), 1;
-  if (argc > 1) SDL_GL_SetAttribute(SDL_GL_EGL_PLATFORM, 0x3202);
+  if (argc > 1) angle_after_init();
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
