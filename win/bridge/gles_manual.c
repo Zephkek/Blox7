@@ -255,7 +255,9 @@ void gles_tex_sub_image_2d(void (BRIDGE_MS* real)(GLenum, GLint, GLint, GLint, G
 // vmware has no etc2 so mesa decodes it texel by texel on the render thread. 4 threads go brrr
 
 GLenum gles_etc_storage_format(GLenum format, int* decoder);
-void* gles_etc_decode(int decoder, const void* data, size_t size, int w, int h, int layers);
+int gles_etc_strip_rows(int w, int h, int layers);
+int gles_etc_reserve(int w, int h, int layers);
+void* gles_etc_decode(int decoder, const void* data, size_t size, int w, int h, int layers, int row, int rows);
 
 
 struct unpack_state {
@@ -404,22 +406,56 @@ static int etc_sub_valid(GLenum target, GLenum format, GLsizei w, GLsizei h, GLs
   return 1;
 }
 
-static void* etc_texels(int decoder, const void* data, GLsizei size, GLsizei w, GLsizei h, GLsizei layers,
-                        struct unpack_state* s) {
-  s->buffer = 0;
-  glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &s->buffer);
-  if (!s->buffer) {
-    if (!data) return NULL;
-    const unsigned long long start = tex_stats_enabled() ? tex_now_ns() : 0;
-    void* texels = gles_etc_decode(decoder, data, (size_t)size, w, h, layers);
-    if (start) tex_note((GLenum)decoder | 0x60000u, (unsigned long long)size, start);
-    return texels;
+struct etc_upload {
+  struct unpack_state unpack;
+  const void* source;
+  int decoder;
+  GLsizei size, w, h, d;
+};
+
+static int etc_begin(struct etc_upload* u, int decoder, const void* data, GLsizei size, GLsizei w, GLsizei h, GLsizei d,
+                     int empty_ok) {
+  u->unpack.buffer = 0;
+  glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &u->unpack.buffer);
+  u->decoder = decoder;
+  u->size = size;
+  u->w = w;
+  u->h = h;
+  u->d = d;
+  u->source = u->unpack.buffer
+                  ? glMapBufferRange(GL_PIXEL_UNPACK_BUFFER, (GLintptr)(uintptr_t)data, size, GL_MAP_READ_BIT)
+                  : data;
+  if (!u->source && (u->unpack.buffer || !empty_ok)) return 0;
+  if (u->source && !gles_etc_reserve(w, h, d)) {
+    if (u->unpack.buffer) glUnmapBuffer(GL_PIXEL_UNPACK_BUFFER);
+    return 0;
   }
-  const void* mapped = glMapBufferRange(GL_PIXEL_UNPACK_BUFFER, (GLintptr)(uintptr_t)data, size, GL_MAP_READ_BIT);
-  if (!mapped) return NULL;
-  void* texels = gles_etc_decode(decoder, mapped, (size_t)size, w, h, layers);
-  glUnmapBuffer(GL_PIXEL_UNPACK_BUFFER);
-  return texels;
+  unpack_tight(&u->unpack);
+  g_tex_nested = 1;
+  return 1;
+}
+
+static void etc_put(const struct etc_upload* u, GLenum target, GLint level, GLint x, GLint y, GLint z, int volume) {
+  const GLsizei strip = gles_etc_strip_rows(u->w, u->h, u->d);
+  if (!u->source || strip <= 0) return;
+  const int stats = tex_stats_enabled() && !u->unpack.buffer;
+  unsigned long long decode_ns = 0;
+  for (GLsizei row = 0; row < u->h; row += strip) {
+    const GLsizei rows = u->h - row < strip ? u->h - row : strip;
+    const unsigned long long decode_start = stats ? tex_now_ns() : 0;
+    const void* texels = gles_etc_decode(u->decoder, u->source, (size_t)u->size, u->w, u->h, u->d, row, rows);
+    if (stats) decode_ns += tex_now_ns() - decode_start;
+    if (!texels) break;
+    if (volume) glTexSubImage3D(target, level, x, y + row, z, u->w, rows, u->d, GL_RGBA, GL_UNSIGNED_BYTE, texels);
+    else glTexSubImage2D(target, level, x, y + row, u->w, rows, GL_RGBA, GL_UNSIGNED_BYTE, texels);
+  }
+  if (stats) tex_note((GLenum)u->decoder | 0x60000u, (unsigned long long)u->size, tex_now_ns() - decode_ns);
+}
+
+static void etc_end(const struct etc_upload* u) {
+  g_tex_nested = 0;
+  unpack_restore(&u->unpack);
+  if (u->unpack.buffer) glUnmapBuffer(GL_PIXEL_UNPACK_BUFFER);
 }
 
 void gles_compressed_tex_image_2d(void (BRIDGE_MS* real)(GLenum, GLint, GLenum, GLsizei, GLsizei, GLint, GLsizei, const void*),
@@ -428,21 +464,16 @@ void gles_compressed_tex_image_2d(void (BRIDGE_MS* real)(GLenum, GLint, GLenum, 
   const unsigned long long start = tex_stats_enabled() ? tex_now_ns() : 0;
   int decoder;
   const GLenum storage = gles_etc_storage_format(internal, &decoder);
-  if (storage && etc_size_valid(internal, w, h, 1, size) && etc_source_valid(data, size)) {
-    struct unpack_state s;
-    void* texels = etc_texels(decoder, data, size, w, h, 1, &s);
-    if (texels || (!data && !s.buffer)) {
-      unpack_tight(&s);
-      g_tex_nested = 1;
-      glTexImage2D(target, level, (GLint)storage, w, h, border, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-      if (texels) glTexSubImage2D(target, level, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, texels);
-      g_tex_nested = 0;
-      unpack_restore(&s);
-      etc_set(bound_texture(target), internal);
-      copy_track_image(target, level, internal, storage, w, h, 1);
-      if (start) tex_note(internal | 0x40000u, (unsigned long long)size, start);
-      return;
-    }
+  struct etc_upload u;
+  if (storage && etc_size_valid(internal, w, h, 1, size) && etc_source_valid(data, size) &&
+      etc_begin(&u, decoder, data, size, w, h, 1, 1)) {
+    glTexImage2D(target, level, (GLint)storage, w, h, border, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    etc_put(&u, target, level, 0, 0, 0, 0);
+    etc_end(&u);
+    etc_set(bound_texture(target), internal);
+    copy_track_image(target, level, internal, storage, w, h, 1);
+    if (start) tex_note(internal | 0x40000u, (unsigned long long)size, start);
+    return;
   }
   if (!storage && g_etc_live) etc_set(bound_texture(target), 0);
   copy_track_image(target, level, internal, 0, w, h, 1);
@@ -460,18 +491,12 @@ void gles_compressed_tex_sub_image_2d(void (BRIDGE_MS* real)(GLenum, GLint, GLin
   if (gles_etc_storage_format(format, &decoder) && !etc_sub_valid(target, format, w, h, 1, size, data, &use_driver) &&
       !use_driver)
     return;
-  if (!use_driver) {
-    struct unpack_state s;
-    void* texels = etc_texels(decoder, data, size, w, h, 1, &s);
-    if (texels) {
-      unpack_tight(&s);
-      g_tex_nested = 1;
-      glTexSubImage2D(target, level, x, y, w, h, GL_RGBA, GL_UNSIGNED_BYTE, texels);
-      g_tex_nested = 0;
-      unpack_restore(&s);
-      if (start) tex_note(format | 0x40000u, (unsigned long long)size, start);
-      return;
-    }
+  struct etc_upload u;
+  if (!use_driver && etc_begin(&u, decoder, data, size, w, h, 1, 0)) {
+    etc_put(&u, target, level, x, y, 0, 0);
+    etc_end(&u);
+    if (start) tex_note(format | 0x40000u, (unsigned long long)size, start);
+    return;
   }
   real(target, level, x, y, w, h, format, size, data);
   if (start) tex_note(format, (unsigned long long)size, start);
@@ -484,21 +509,16 @@ void gles_compressed_tex_image_3d(void (BRIDGE_MS* real)(GLenum, GLint, GLenum, 
   const unsigned long long start = tex_stats_enabled() ? tex_now_ns() : 0;
   int decoder;
   const GLenum storage = gles_etc_storage_format(internal, &decoder);
-  if (storage && d > 0 && etc_size_valid(internal, w, h, d, size) && etc_source_valid(data, size)) {
-    struct unpack_state s;
-    void* texels = etc_texels(decoder, data, size, w, h, d, &s);
-    if (texels || (!data && !s.buffer)) {
-      unpack_tight(&s);
-      g_tex_nested = 1;
-      glTexImage3D(target, level, (GLint)storage, w, h, d, border, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-      if (texels) glTexSubImage3D(target, level, 0, 0, 0, w, h, d, GL_RGBA, GL_UNSIGNED_BYTE, texels);
-      g_tex_nested = 0;
-      unpack_restore(&s);
-      etc_set(bound_texture(target), internal);
-      copy_track_image(target, level, internal, storage, w, h, d);
-      if (start) tex_note(internal | 0x50000u, (unsigned long long)size, start);
-      return;
-    }
+  struct etc_upload u;
+  if (storage && d > 0 && etc_size_valid(internal, w, h, d, size) && etc_source_valid(data, size) &&
+      etc_begin(&u, decoder, data, size, w, h, d, 1)) {
+    glTexImage3D(target, level, (GLint)storage, w, h, d, border, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    etc_put(&u, target, level, 0, 0, 0, 1);
+    etc_end(&u);
+    etc_set(bound_texture(target), internal);
+    copy_track_image(target, level, internal, storage, w, h, d);
+    if (start) tex_note(internal | 0x50000u, (unsigned long long)size, start);
+    return;
   }
   if (!storage && g_etc_live) etc_set(bound_texture(target), 0);
   copy_track_image(target, level, internal, 0, w, h, d);
@@ -516,18 +536,12 @@ void gles_compressed_tex_sub_image_3d(void (BRIDGE_MS* real)(GLenum, GLint, GLin
   if (gles_etc_storage_format(format, &decoder) && d > 0 &&
       !etc_sub_valid(target, format, w, h, d, size, data, &use_driver) && !use_driver)
     return;
-  if (!use_driver) {
-    struct unpack_state s;
-    void* texels = etc_texels(decoder, data, size, w, h, d, &s);
-    if (texels) {
-      unpack_tight(&s);
-      g_tex_nested = 1;
-      glTexSubImage3D(target, level, x, y, z, w, h, d, GL_RGBA, GL_UNSIGNED_BYTE, texels);
-      g_tex_nested = 0;
-      unpack_restore(&s);
-      if (start) tex_note(format | 0x50000u, (unsigned long long)size, start);
-      return;
-    }
+  struct etc_upload u;
+  if (!use_driver && etc_begin(&u, decoder, data, size, w, h, d, 0)) {
+    etc_put(&u, target, level, x, y, z, 1);
+    etc_end(&u);
+    if (start) tex_note(format | 0x50000u, (unsigned long long)size, start);
+    return;
   }
   real(target, level, x, y, z, w, h, d, format, size, data);
   if (start) tex_note(format | 0x20000u, (unsigned long long)size, start);
