@@ -156,7 +156,11 @@ bool UpdateLatestLink(const std::filesystem::path& logs_root,
       return false;
     }
   }
-  if (rename(temporary.c_str(), latest.c_str()) != 0) {
+  bool replaced = rename(temporary.c_str(), latest.c_str()) == 0;
+  if (!replaced && errno == EACCES && unlink(latest.c_str()) == 0) {
+    replaced = rename(temporary.c_str(), latest.c_str()) == 0;
+  }
+  if (!replaced) {
     *warning =
         "cannot replace latest.log: " + std::string(std::strerror(errno));
     (void)unlink(temporary.c_str());
