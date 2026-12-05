@@ -390,6 +390,7 @@ SessionLog& SessionLog::operator=(SessionLog&& other) noexcept {
   active_ = other.active_;
   original_stdout_ = other.original_stdout_;
   original_stderr_ = other.original_stderr_;
+  latest_descriptor_ = other.latest_descriptor_;
   logger_thread_ = std::move(other.logger_thread_);
   started_at_ = other.started_at_;
   path_ = std::move(other.path_);
@@ -399,6 +400,7 @@ SessionLog& SessionLog::operator=(SessionLog&& other) noexcept {
   other.active_ = false;
   other.original_stdout_ = -1;
   other.original_stderr_ = -1;
+  other.latest_descriptor_ = -1;
   return *this;
 }
 
@@ -500,7 +502,11 @@ SessionLog SessionLog::Start(const Environment& environment,
   (void)setvbuf(stdout, nullptr, _IOLBF, BUFSIZ);
 
   result.active_ = true;
-  (void)UpdateLatestLink(paths.logs_root(), result.path_, &result.warning_);
+  if (UpdateLatestLink(paths.logs_root(), result.path_, &result.warning_)) {
+    result.latest_descriptor_ =
+        open((paths.logs_root() / "latest.log").c_str(),
+             O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+  }
   return result;
 }
 
@@ -556,6 +562,8 @@ void SessionLog::Stop() {
   original_stdout_ = -1;
   original_stderr_ = -1;
   if (logger_thread_.joinable()) logger_thread_.join();
+  if (latest_descriptor_ >= 0) close(latest_descriptor_);
+  latest_descriptor_ = -1;
   active_ = false;
 }
 

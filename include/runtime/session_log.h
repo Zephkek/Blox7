@@ -43,6 +43,7 @@ class SessionLog final {
   bool active_ = false;
   int original_stdout_ = -1;
   int original_stderr_ = -1;
+  int latest_descriptor_ = -1;
   std::thread logger_thread_;
   std::chrono::system_clock::time_point started_at_{};
   std::filesystem::path path_;
