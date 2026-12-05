@@ -1,4 +1,5 @@
-"""writes the export lists of studio7's shim dlls (win/studio7/layer/s7*.def) from a windows 7 system32
+"""writes the export lists of studio7's shim dlls (win/studio7/layer/s7*.def, and win/studio7/layer/vista/s7*.def
+for the windows vista build) from a windows 7 system32
 usage: studio7-exports.py <system32 dir>"""
 import os
 import struct
@@ -17,6 +18,16 @@ OURS = {
     'mfplat': ('s7mf', ['MFCreateDXGIDeviceManager', 'MFCreateDXGISurfaceBuffer'], [], ['MFTEnumEx']),
     'bcryptprimitives': ('s7bcp', ['ProcessPrng'], [], []),
     'advapi32': ('s7adv', ['EventSetInformation'], [], []),
+}
+VISTA = {
+    'kernel32': ('s7kernel', ['TryAcquireSRWLockExclusive', 'TryAcquireSRWLockShared', 'GetActiveProcessorCount',
+                              'GetCurrentProcessorNumberEx', 'GetLogicalProcessorInformationEx', 'GetThreadGroupAffinity',
+                              'SetThreadGroupAffinity', 'FindFirstFileExW', 'FindFirstFileExA', 'LoadLibraryW'],
+                 ('K32', 'psapi')),
+    'user32': ('s7user', ['ChangeWindowMessageFilterEx', 'CloseTouchInputHandle', 'GetTouchInputInfo', 'IsTouchWindow',
+                          'RegisterTouchWindow', 'UnregisterTouchWindow'], None),
+    'shell32': ('s7shell', ['Shell_NotifyIconGetRect'], None),
+    'ole32': ('s7ole', ['CoGetApartmentType'], None),
 }
 
 
@@ -46,20 +57,35 @@ def exports(path):
     return out
 
 
+def write_def(folder, dll, shim, added, plain, replaced, real, moved=None):
+    def target(name):
+        if name in replaced:
+            return 's7_' + name
+        if moved and name.startswith(moved[0]):
+            return f'{moved[1]}.{name[len(moved[0]):]}'
+        return f'{dll}.{name}'
+
+    lines = [f'LIBRARY {shim}', 'EXPORTS']
+    lines += [f'    {name} = {target(name)} @{ordinal}' for name, ordinal in real if name not in added]
+    free = max(ordinal for _, ordinal in real) + 1000
+    lines += [f'    {name} = s7_{name} @{free + i}' for i, name in enumerate(added)]
+    lines += [f'    {name} @{free + len(added) + i}' for i, name in enumerate(plain)]
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, shim + '.def'), 'w', encoding='ascii', newline='\n') as f:
+        f.write('\n'.join(lines) + '\n')
+    print(f'{os.path.relpath(os.path.join(folder, shim), LAYER)}.def: {len(real)} names from {dll}.dll, '
+          f'{len(added) + len(replaced)} of our own')
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     for dll, (shim, added, plain, replaced) in OURS.items():
-        real = exports(os.path.join(sys.argv[1], dll + '.dll'))
-        lines = [f'LIBRARY {shim}', 'EXPORTS']
-        lines += [f'    {name} = {"s7_" if name in replaced else dll + "."}{name} @{ordinal}' for name, ordinal in real
-                  if name not in added]
-        free = max(ordinal for _, ordinal in real) + 1000
-        lines += [f'    {name} = s7_{name} @{free + i}' for i, name in enumerate(added)]
-        lines += [f'    {name} @{free + len(added) + i}' for i, name in enumerate(plain)]
-        with open(os.path.join(LAYER, shim + '.def'), 'w', encoding='ascii', newline='\n') as f:
-            f.write('\n'.join(lines) + '\n')
-        print(f'{shim}.def: {len(real)} names from {dll}.dll, {len(added) + len(replaced)} of our own')
+        write_def(LAYER, dll, shim, added, plain, replaced, exports(os.path.join(sys.argv[1], dll + '.dll')))
+    for dll, (shim, more, moved) in VISTA.items():
+        _, added, plain, replaced = OURS.get(dll, (shim, [], [], []))
+        write_def(os.path.join(LAYER, 'vista'), dll, shim, added, plain, replaced + more,
+                  exports(os.path.join(sys.argv[1], dll + '.dll')), moved)
 
 
 if __name__ == '__main__':

@@ -102,7 +102,11 @@ HRESULT WINAPI s7_SetRestrictedErrorInfo(void *info) {
 
 void WINAPI s7_RoFailFastWithErrorContext(HRESULT error) {
     (void)error;
+#ifdef S7_VISTA
+    TerminateProcess(GetCurrentProcess(), 0xC0000602);
+#else
     RaiseFailFastException(NULL, NULL, 0);
+#endif
 }
 
 HRESULT WINAPI s7_WindowsCreateString(const WCHAR *text, UINT32 length, StringHeader **out) {

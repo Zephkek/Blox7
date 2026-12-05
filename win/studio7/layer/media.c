@@ -4,6 +4,19 @@ typedef struct {
     GUID major, subtype;
 } TypeInfo;
 
+#ifdef S7_VISTA
+HRESULT WINAPI s7_MFTEnumEx(GUID category, UINT32 flags, const TypeInfo *input, const TypeInfo *output, void ***activates,
+                            UINT32 *count) {
+    (void)category;
+    (void)flags;
+    (void)input;
+    (void)output;
+    if (!activates || !count) return E_POINTER;
+    *activates = NULL;
+    *count = 0;
+    return S_OK;
+}
+#else
 typedef struct {
     void *const *vtable;
     void *inner;
@@ -147,6 +160,7 @@ HRESULT WINAPI s7_MFTEnumEx(GUID category, UINT32 flags, const TypeInfo *input, 
     }
     return hr;
 }
+#endif
 
 HRESULT WINAPI s7_MFCreateDXGIDeviceManager(UINT *token, void **manager) {
     if (token) *token = 0;

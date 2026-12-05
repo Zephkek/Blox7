@@ -530,6 +530,16 @@ S7_LAYER = (('s7kernel', ('kernel', 'sync', 'time', 'file', 'version', 'crt'), (
             ('s7bcp', ('rng',), ('bcrypt',), ''),
             ('s7rt', ('winrt', 'crt'), ('ole32', 'kernel32'), ''),
             ('s7adv', ('adv',), ('kernel32',), ''))
+S7_VISTA_LAYER = (('s7kernel', ('kernel', 'sync', 'time', 'file', 'version', 'crt', 'vista'), ('kernel32', 'bcrypt', 'ntdll'),
+                   'DllMain'),
+                  ('s7user', ('user', 'touch'), ('user32', 'gdi32', 'kernel32'), ''),
+                  ('s7ws2', ('net', 'crt'), ('ws2_32', 'kernel32'), ''),
+                  ('s7mf', ('media',), ('mfplat', 'kernel32'), ''),
+                  ('s7bcp', ('rng',), ('bcrypt',), ''),
+                  ('s7rt', ('winrt', 'crt'), ('ole32', 'kernel32'), ''),
+                  ('s7adv', ('adv',), ('kernel32',), ''),
+                  ('s7shell', ('shell',), ('kernel32',), ''),
+                  ('s7ole', ('ole',), ('ole32',), ''))
 
 
 S7_NOTICES = """Studio7 third-party notices
@@ -585,6 +595,23 @@ def build_studio7_layer(out):
                               [os.path.join(src, dll + '.def'), primitives] + ['-l' + lib for lib in libs] + WIN7)
 
 
+def build_studio7_vista_layer(out):
+    src = os.path.join(WIN, 'studio7', 'layer')
+    os.makedirs(out, exist_ok=True)
+    cc = f'{MINGW}/bin/clang.exe'
+    flags = ['-O2', '-Wall', '-Wextra', '-Werror', '-ffreestanding', '-fno-builtin', '-fno-stack-protector', '-DS7_VISTA']
+    names = sorted({name for _, parts, _, _ in S7_VISTA_LAYER for name in parts})
+    objs = dict(zip(names, compile_all([(norm(os.path.join(src, name + '.c')), obj_path(name, 's7layer-vista'), flags)
+                                        for name in names], cc)))
+    for dll, parts, libs, entry in S7_VISTA_LAYER:
+        definition = os.path.join(src, 'vista', dll + '.def')
+        if not os.path.exists(definition):
+            definition = os.path.join(src, dll + '.def')
+        subprocess.check_call([cc, '-shared', '-nostdlib', f'-Wl,--entry={entry}', '-Wl,--no-insert-timestamp', '-o',
+                               os.path.join(out, dll + '.dll')] + [objs[name] for name in parts] +
+                              [definition] + ['-l' + lib for lib in libs] + VISTA)
+
+
 def build_studio7():
     deps = os.environ.get('BLOX7_DEPS_SRC', 'D:/toolchains/src')
     src = os.path.join(WIN, 'studio7')
@@ -592,6 +619,7 @@ def build_studio7():
     layer = os.path.join(gen, 'layer')
     cc, cxx = f'{MINGW}/bin/clang.exe', f'{MINGW}/bin/clang++.exe'
     build_studio7_layer(layer)
+    build_studio7_vista_layer(os.path.join(gen, 'layer-vista'))
     write_roots()
     rule = '=' * 110
     root = os.path.dirname(WIN)
