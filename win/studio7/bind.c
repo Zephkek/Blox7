@@ -1,7 +1,7 @@
 #include "studio7.h"
 
 #define MAX_UNITS 1024
-#define MAX_SHIMS 8
+#define MAX_SHIMS 16
 #define MAX_STUBS 128
 #define MAX_PATCHES 256
 #define MAX_DESCRIPTORS 512
@@ -55,7 +55,7 @@ typedef struct {
     SchemaValue *values;
     int set_count, value_count;
     DWORD schema;
-    BOOL seven;
+    BOOL seven, vista;
 } World;
 
 static const char *g_homes[] = {"kernel32.dll", "advapi32.dll", "ole32.dll", "user32.dll", "gdi32.dll", "shlwapi.dll",
@@ -332,8 +332,10 @@ static BOOL side_by_side(const char *dll) {
 static BOOL always_ours(const World *w, const char *function, const char *module) {
     if (!strcmp(function, "VerifyVersionInfoW")) return !strcmp(module, "robloxstudiobeta.exe");
     if (!strcmp(function, "SendMessageW") || !strcmp(function, "RegisterClassExW")) return !strcmp(module, "qwindows.dll");
+    if (!strcmp(function, "LoadLibraryW")) return w->vista && !strcmp(module, "webview2loader.dll");
+    if (!strcmp(function, "LoadLibraryExW")) return w->seven && !strcmp(module, "webview2loader.dll");
+    if (w->vista) return TRUE;
     if (!w->seven) return FALSE;
-    if (!strcmp(function, "LoadLibraryExW")) return !strcmp(module, "webview2loader.dll");
     return !strcmp(function, "GetAddrInfoExW") || !strcmp(function, "WakeConditionVariable") ||
            !strcmp(function, "WakeAllConditionVariable");
 }
@@ -344,6 +346,64 @@ static BOOL needs_stub(World *w, const char *dll) {
     if (is_crt_set(dll) || shim_named(w, dll) || side_by_side(dll)) return FALSE;
     if (is_set(dll)) return !schema_host(w, dll, NULL);
     return !local_unit(w, dll) && !system_unit(w, dll);
+}
+
+static const struct {
+    const char *module, *name, *hidden;
+} g_hidden[] = {
+    {"qtitanbase.dll", "AdjustWindowRectExForDpi", "adjustWindowRectExForDpi"},
+};
+
+static BOOL find_name(const Pe *pe, const char *name, DWORD *offset) {
+    size_t length = strlen(name) + 1;
+    DWORD i, found = 0, at = 0;
+
+    for (i = 1; pe->size > length && i <= pe->size - length; i++)
+        if (!pe->data[i - 1] && !memcmp(pe->data + i, name, length)) {
+            found++;
+            at = i;
+        }
+    *offset = at;
+    return found == 1;
+}
+
+static void hide_names(World *w, Unit *u) {
+    DWORD offset;
+    int i;
+
+    for (i = 0; i < (int)(sizeof(g_hidden) / sizeof(g_hidden[0])); i++) {
+        Patch *p;
+
+        if (strcmp(u->name, g_hidden[i].module) || !find_name(&u->pe, g_hidden[i].name, &offset)) continue;
+        if (w->patch_count == MAX_PATCHES) {
+            w->failures++;
+            continue;
+        }
+        p = &w->patches[w->patch_count++];
+        lstrcpynW(p->path, u->path, MAX_PATH);
+        p->offset = offset;
+        strcpy(p->to, g_hidden[i].hidden);
+        strcpy(p->from, g_hidden[i].name);
+    }
+}
+
+static void show_names(World *w, Unit *u) {
+    DWORD offset;
+    int i;
+
+    for (i = 0; i < (int)(sizeof(g_hidden) / sizeof(g_hidden[0])); i++) {
+        Patch *p;
+
+        if (strcmp(u->name, g_hidden[i].module) || w->patch_count == MAX_PATCHES ||
+            !find_name(&u->pe, g_hidden[i].hidden, &offset))
+            continue;
+        p = &w->patches[w->patch_count];
+        if (!journal_find(w->job, u->path, offset, p->to, sizeof(p->to))) continue;
+        lstrcpynW(p->path, u->path, MAX_PATH);
+        p->offset = offset;
+        p->from[0] = 0;
+        w->patch_count++;
+    }
 }
 
 static void plan_module(World *w, Unit *u) {
@@ -488,7 +548,7 @@ static BOOL load_schema(World *w) {
     Pe pe;
 
     join(path, w->job->system, "apisetschema.dll");
-    if (!pe_open(path, &pe)) return FALSE;
+    if (!pe_open(path, &pe)) return w->vista && !exists(path);
     for (k = 0; k < pe.section_count; k++) {
         const IMAGE_SECTION_HEADER *s = &pe.sections[k];
 
@@ -550,29 +610,32 @@ static BOOL load_schema(World *w) {
     return w->set_count > 0;
 }
 
-static BOOL seven_loader(const LayerJob *job) {
+static DWORD loader_version(const LayerJob *job) {
     WCHAR path[MAX_PATH];
     VS_FIXEDFILEINFO *info;
-    DWORD size, ignored;
+    DWORD size, ignored, version = 0;
     UINT length;
     void *data;
-    BOOL seven = TRUE;
 
     wide_format(path, MAX_PATH, L"%ls\\ntdll.dll", job->system);
     size = GetFileVersionInfoSizeW(path, &ignored);
     data = size ? malloc(size) : NULL;
     if (data && GetFileVersionInfoW(path, 0, size, data) && VerQueryValueW(data, L"\\", (void **)&info, &length) &&
         length >= sizeof(*info))
-        seven = info->dwFileVersionMS <= MAKELONG(1, 6);
+        version = info->dwFileVersionMS;
     free(data);
-    return seven;
+    return version;
 }
 
 static World *world_new(const LayerJob *job, BOOL with_shims) {
     World *w = calloc(1, sizeof(World));
+    DWORD version;
 
     if (!w) return NULL;
     w->job = job;
+    version = loader_version(job);
+    w->seven = !version || version <= MAKELONG(1, 6);
+    w->vista = version && version < MAKELONG(1, 6);
     w->units = calloc(MAX_UNITS, sizeof(Unit));
     if (!w->units || (with_shims && !load_shims(w)) || !load_schema(w)) {
         if (!w->units) say(job, "out of memory");
@@ -584,7 +647,6 @@ static World *world_new(const LayerJob *job, BOOL with_shims) {
         free(w);
         return NULL;
     }
-    w->seven = seven_loader(job);
     scan(w, job->studio, 0);
     return w;
 }
@@ -754,6 +816,7 @@ int layer_bind(const LayerJob *job) {
 
         if (!open_unit(u) || is_ours(u)) continue;
         plan_module(w, u);
+        if (w->vista) hide_names(w, u);
     }
     for (i = 0; i < w->shim_count; i++) {
         WCHAR to[MAX_PATH];
@@ -815,6 +878,7 @@ int layer_unbind(const LayerJob *job) {
                 strcpy(w->patches[w->patch_count].to, bound->system);
             w->patch_count++;
         }
+        show_names(w, u);
     }
     for (i = 0; i < total; i++) {
         Unit *u = &w->units[i];
