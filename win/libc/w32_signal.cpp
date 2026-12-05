@@ -1,10 +1,13 @@
 // win8+ gives 64-bit threads a 0 fs base, so the canary reads fault and get emulated here. cursed
 
+#include <elf.h>
 #include <errno.h>
 #include <signal.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ucontext.h>
+#include <unistd.h>
 #include <dlfcn.h>
 
 #include "platform/bionic/tls.h"
@@ -472,7 +475,62 @@ DWORD WINAPI profiler(void*) {
   return 0;
 }
 
+bool readable(uintptr_t start, size_t bytes) {
+  for (uintptr_t p = start & ~uintptr_t{4095}; p < start + bytes; p += 4096) {
+    W32_MEMORY_BASIC_INFORMATION m;
+    if (!w32.VirtualQuery(reinterpret_cast<void*>(p), &m, sizeof m) || m.state != 0x1000 || !(m.protect & 0xee) ||
+        (m.protect & 0x101))
+      return false;
+  }
+  return true;
+}
+
+const char* elf_name(uintptr_t addr, uintptr_t* offset) {
+  W32_MEMORY_BASIC_INFORMATION m;
+  if (!w32.VirtualQuery(reinterpret_cast<void*>(addr), &m, sizeof m) || !m.allocation_base) return nullptr;
+  const auto base = reinterpret_cast<uintptr_t>(m.allocation_base);
+  const auto* eh = reinterpret_cast<const Elf64_Ehdr*>(base);
+  if (!readable(base, sizeof *eh) || memcmp(eh->e_ident, ELFMAG, SELFMAG) != 0) return nullptr;
+  *offset = addr - base;
+  const auto* ph = reinterpret_cast<const Elf64_Phdr*>(base + eh->e_phoff);
+  if (eh->e_phnum > 64 || !readable(reinterpret_cast<uintptr_t>(ph), eh->e_phnum * sizeof *ph)) return "";
+  for (int i = 0; i < eh->e_phnum; i++) {
+    if (ph[i].p_type != PT_DYNAMIC) continue;
+    const auto* d = reinterpret_cast<const Elf64_Dyn*>(base + ph[i].p_vaddr);
+    uint64_t strtab = 0, soname = 0;
+    for (int k = 0; k < 256 && readable(reinterpret_cast<uintptr_t>(d + k), sizeof *d) && d[k].d_tag != DT_NULL; k++) {
+      if (d[k].d_tag == DT_STRTAB) strtab = d[k].d_un.d_ptr;
+      if (d[k].d_tag == DT_SONAME) soname = d[k].d_un.d_val;
+    }
+    const uintptr_t name = (strtab >= base ? strtab : base + strtab) + soname;
+    if (strtab && soname && readable(name, 64)) return reinterpret_cast<const char*>(name);
+  }
+  return "";
+}
+
+void crash_line(const WinExceptionRecord* r, const WinContext* c) {
+  static int told;
+  if (__atomic_exchange_n(&told, 1, __ATOMIC_ACQ_REL)) return;
+  char line[320];
+  int n = snprintf(line, sizeof line, "[crash] exception 0x%08x", r->code);
+  if (r->code == kAccessViolation || r->code == kInPageError)
+    n += snprintf(line + n, sizeof line - n, " %s %p",
+                  r->information[0] == 1 ? "writing" : r->information[0] == 8 ? "running" : "reading",
+                  reinterpret_cast<void*>(r->information[1]));
+  uintptr_t offset = 0;
+  const char* name = elf_name(c->rip, &offset);
+  if (name && !*name) {
+    const char* slash = strrchr(w32_program, '/');
+    name = slash ? slash + 1 : w32_program;
+  }
+  if (name) n += snprintf(line + n, sizeof line - n, " at %.64s+0x%lx", name, static_cast<unsigned long>(offset));
+  else n += snprintf(line + n, sizeof line - n, " at %p", reinterpret_cast<void*>(c->rip));
+  n += snprintf(line + n, sizeof line - n, " on thread %lu\n", static_cast<unsigned long>(w32.GetCurrentThreadId()));
+  if (write(2, line, static_cast<size_t>(n)) > 0) w32.Sleep(50);
+}
+
 void crash_report(const WinExceptionRecord* r, const WinContext* c, int sig) {
+  crash_line(r, c);
   w32_debug("crash: signal %d (exception 0x%08x), fault address %p, thread %lu", sig, r->code,
             reinterpret_cast<void*>(r->information[1]), static_cast<unsigned long>(w32.GetCurrentThreadId()));
   describe("at", c->rip);
