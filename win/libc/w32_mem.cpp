@@ -942,24 +942,42 @@ void release_views(uintptr_t start, uintptr_t end, bool views, uintptr_t* later 
   if (copies) w32.ReleaseSRWLockExclusive(&g_copies_lock);
 }
 
-struct ViewPiece {
-  uintptr_t start, end;
-  uint64_t offset;
-};
+void put_back_views(const FileView* pieces, size_t n) {
+  w32.AcquireSRWLockExclusive(&g_views_lock);
+  for (size_t i = 0; i < n && reserve_views_locked(); i++) {
+    g_views[g_view_count++] = pieces[i];
+    g_view_pieces++;
+  }
+  w32.ReleaseSRWLockExclusive(&g_views_lock);
+}
 
-__attribute__((noinline)) bool view_to_copies(uintptr_t base, size_t size, bool writable, const char* path, const ViewPiece* pieces, int n) {
-  struct Protect {
-    uintptr_t start, end;
-    DWORD protect;
-  } protects[32];
-  int protect_count = 0;
+__attribute__((noinline)) bool view_to_copies(const FileView* pieces, size_t n) {
+  const uintptr_t base = pieces[0].base;
+  const size_t size = pieces[0].size;
   size_t total = 0;
-  for (int i = 0; i < n; i++) total += pieces[i].end - pieces[i].start;
-  auto* keep = total ? static_cast<uint8_t*>(w32.VirtualAlloc(nullptr, total, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)) : nullptr;
-  for (size_t i = 0, at = 0; keep && i < static_cast<size_t>(n); i++) {
-    const ViewPiece& p = pieces[i];
+  for (size_t i = 0; i < n; i++) total += pieces[i].end - pieces[i].start;
+  auto* keep = static_cast<uint8_t*>(
+      w32.VirtualAlloc(nullptr, total + total / kPage * sizeof(DWORD), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+  HANDLE file = nullptr;
+  WCHAR name[W32_PATH_MAX];
+  if (keep && pieces[0].writable && view_file(base, name, W32_PATH_MAX)) {
+    file = w32.CreateFileW(name, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_ALL, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE) file = nullptr;
+  }
+  auto* hashes = file ? static_cast<uint64_t*>(w32.VirtualAlloc(nullptr, size / kPage * sizeof(uint64_t),
+                                                                MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE))
+                      : nullptr;
+  if (!keep || (file && !hashes)) {
+    if (file) w32.CloseHandle(file);
+    if (keep) w32.VirtualFree(keep, 0, MEM_RELEASE);
+    put_back_views(pieces, n);
+    return false;
+  }
+  auto* protects = reinterpret_cast<DWORD*>(keep + total);
+  for (size_t i = 0, at = 0; i < n; i++) {
+    const FileView& p = pieces[i];
     for_regions(p.start, p.end, [&](uintptr_t s, uintptr_t e, const W32_MEMORY_BASIC_INFORMATION& m) {
-      if (protect_count < 32) protects[protect_count++] = Protect{s, e, m.protect};
+      for (uintptr_t q = s; q < e; q += kPage) protects[(at + q - p.start) / kPage] = m.protect;
       DWORD old;
       if ((m.protect & 0xff) == PAGE_NOACCESS) w32.VirtualProtect(reinterpret_cast<void*>(s), e - s, PAGE_READONLY, &old);
       return true;
@@ -967,51 +985,42 @@ __attribute__((noinline)) bool view_to_copies(uintptr_t base, size_t size, bool 
     memcpy(keep + at, reinterpret_cast<void*>(p.start), p.end - p.start);
     at += p.end - p.start;
   }
-  HANDLE file = nullptr;
-  WCHAR name[W32_PATH_MAX];
-  if (writable && n && view_file(base, name, W32_PATH_MAX)) {
-    file = w32.CreateFileW(name, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_ALL, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (file == INVALID_HANDLE_VALUE) file = nullptr;
-  }
   unmap_view(base);
-  uint64_t* hashes = nullptr;
+  size_t live = n;
   const bool kept = w32.VirtualAlloc(reinterpret_cast<void*>(base), size, MEM_RESERVE, PAGE_NOACCESS) != nullptr;
   if (!kept) {
     w32_debug("mmap: lost the address space of the view at %p to another thread", reinterpret_cast<void*>(base));
-    n = 0;
-  } else if (file) {
-    hashes = static_cast<uint64_t*>(w32.VirtualAlloc(nullptr, size / kPage * sizeof(uint64_t), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+    live = 0;
   }
   w32_mem_forget_runs(base, base + size);
   const uint64_t id = new_view_id();
   bool taken = false;
-  for (size_t i = 0, at = 0; i < static_cast<size_t>(n); i++) {
-    const ViewPiece& p = pieces[i];
+  for (size_t i = 0, at = 0; i < live; i++) {
+    const FileView& p = pieces[i];
     const size_t len = p.end - p.start;
-    const bool ok = w32.VirtualAlloc(reinterpret_cast<void*>(p.start), len, MEM_COMMIT, PAGE_READWRITE) != nullptr;
-    if (ok && keep) memcpy(reinterpret_cast<void*>(p.start), keep + at, len);
+    if (!commit_or_wait(p.start, len, PAGE_READWRITE)) out_of_memory();
+    memcpy(reinterpret_cast<void*>(p.start), keep + at, len);
     at += len;
-    if (!ok) continue;
     for (uintptr_t q = p.start; hashes && q < p.end; q += kPage) hashes[(q - base) / kPage] = page_hash(q);
-    FileView v{};
-    v.start = p.start;
-    v.end = p.end;
-    v.offset = p.offset;
+    FileView v = p;
     v.id = id;
-    v.base = base;
-    v.size = size;
     v.file = hashes ? file : nullptr;
     v.hashes = hashes;
     v.kind = kSharedCopy;
     v.writable = hashes != nullptr;
-    memcpy(v.path, path, sizeof v.path);
     if (add_view(v)) taken = true;
   }
-  for (int i = 0; i < protect_count && n; i++) {
-    DWORD old;
-    w32.VirtualProtect(reinterpret_cast<void*>(protects[i].start), protects[i].end - protects[i].start, protects[i].protect, &old);
+  for (size_t i = 0, page = 0; i < live; i++) {
+    for (uintptr_t q = pieces[i].start; q < pieces[i].end;) {
+      const DWORD protect = protects[page];
+      uintptr_t r = q;
+      for (; r < pieces[i].end && protects[page] == protect; r += kPage) page++;
+      DWORD old;
+      w32.VirtualProtect(reinterpret_cast<void*>(q), r - q, protect, &old);
+      q = r;
+    }
   }
-  if (keep) w32.VirtualFree(keep, 0, MEM_RELEASE);
+  w32.VirtualFree(keep, 0, MEM_RELEASE);
   if (!taken || !hashes) {
     if (file) w32.CloseHandle(file);
     if (hashes) w32.VirtualFree(hashes, 0, MEM_RELEASE);
@@ -1023,36 +1032,33 @@ __attribute__((noinline)) bool view_to_copies(uintptr_t base, size_t size, bool 
 bool vacate_views(uintptr_t start, uintptr_t end) {
   for (;;) {
     if (__atomic_load_n(&g_view_pieces, __ATOMIC_RELAXED) == 0) return true;
-    ViewPiece pieces[16];
-    int n = 0, dropped = 0;
+    FileView* pieces = nullptr;
+    size_t count = 0, n = 0;
     uintptr_t base = 0;
-    size_t size = 0;
-    bool writable = false;
-    char path[sizeof(FileView::path)];
     w32.AcquireSRWLockExclusive(&g_views_lock);
     for (size_t i = 0; i < g_view_count && !base; i++) {
       const FileView& v = g_views[i];
-      if (v.kind == kView && v.base < end && v.base + v.size > start) {
-        base = v.base;
-        size = v.size;
-        writable = v.writable;
-        memcpy(path, v.path, sizeof path);
-      }
+      if (v.kind == kView && v.base < end && v.base + v.size > start) base = v.base;
     }
-    for (size_t i = 0; base && i < g_view_count;) {
+    for (size_t i = 0; base && i < g_view_count; i++) count += g_views[i].kind == kView && g_views[i].base == base;
+    if (count)
+      pieces = static_cast<FileView*>(
+          w32.VirtualAlloc(nullptr, count * sizeof(FileView), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+    for (size_t i = 0; pieces && i < g_view_count;) {
       if (g_views[i].kind != kView || g_views[i].base != base) {
         i++;
         continue;
       }
-      if (n < 16) pieces[n++] = ViewPiece{g_views[i].start, g_views[i].end, g_views[i].offset};
-      else dropped++;
+      pieces[n++] = g_views[i];
       g_views[i] = g_views[--g_view_count];
       g_view_pieces--;
     }
     w32.ReleaseSRWLockExclusive(&g_views_lock);
     if (!base) return true;
-    if (dropped) w32_debug("mmap: the view at %p was in more than 16 pieces; %d are lost", reinterpret_cast<void*>(base), dropped);
-    if (!view_to_copies(base, size, writable, path, pieces, n)) return false;
+    if (!pieces) return false;
+    const bool converted = view_to_copies(pieces, n);
+    w32.VirtualFree(pieces, 0, MEM_RELEASE);
+    if (!converted) return false;
   }
 }
 
