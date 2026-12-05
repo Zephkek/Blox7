@@ -18,7 +18,7 @@ std::wstring widen(const char* text) {
 bool windows_before_ten() {
   DWORD major = 0, minor = 0, build = 0;
   windows_version(&major, &minor, &build);
-  return major == 6 && minor >= 1;
+  return major == 6;
 }
 
 void start_background() {

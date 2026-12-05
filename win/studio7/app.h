@@ -9,6 +9,7 @@ namespace studio7 {
 
 std::wstring widen(const char* text);
 bool windows_before_ten();
+bool offer_platform_update(bool (*ready)());
 bool launcher_open();
 bool hand_over(const std::wstring& arguments);
 void start_background();

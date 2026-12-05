@@ -692,7 +692,7 @@ std::wstring headline() {
     case Stage::Starting: return L"Starting Roblox Studio";
     case Stage::Running: return L"Roblox Studio is running";
     case Stage::Failed: return g.failed_start ? L"Roblox Studio didn't start" : L"Roblox Studio couldn't be set up";
-    case Stage::Unsupported: return L"Studio7 is for Windows 7, 8 and 8.1";
+    case Stage::Unsupported: return L"Studio7 is for Windows Vista, 7, 8 and 8.1";
     default: return L"Roblox Studio " + g.version + L" is ready";
   }
 }
@@ -978,9 +978,9 @@ void page_about(const D2D1_RECT_F& page) {
   draw_logo(x + 24, y + 24, 36);
   text(L"Studio7", g.fonts.instruction, rect(x + 60, y, w - 60, 21), kInstruction);
   text(L"Version " + widen(S7_VERSION), g.fonts.body, rect(x + 60, y + 24, w - 60, 15), kSecondary);
-  text(L"Roblox Studio ported back to Windows 7, 8 and 8.1.", g.fonts.body, rect(x + 60, y + 39, w - 60, 15), kText);
+  text(L"Roblox Studio ported back to Windows Vista, 7, 8 and 8.1.", g.fonts.body, rect(x + 60, y + 39, w - 60, 15), kText);
   y += 66;
-  text(L"Runs Roblox's own Studio on Windows 7, 8 and 8.1 by giving it the Windows functions it looks for. "
+  text(L"Runs Roblox's own Studio on Windows Vista, 7, 8 and 8.1 by giving it the Windows functions it looks for. "
        L"Part of Blox7.",
        g.fonts.paragraph, rect(x, y, w, 32), kText);
   y += 40;
@@ -1816,8 +1816,12 @@ int run_launcher(HINSTANCE instance, int show, const Paths& paths, const std::ws
     return 0;
   }
   if (!init_graphics()) {
-    MessageBoxW(nullptr, L"Studio7 needs Direct2D (Windows 7 SP1 or newer).", L"Studio7", MB_ICONERROR);
-    return 1;
+    if (wv2_vista()) {
+      if (!offer_platform_update(init_graphics)) return 1;
+    } else {
+      MessageBoxW(nullptr, L"Studio7 needs Direct2D (Windows 7 SP1 or newer).", L"Studio7", MB_ICONERROR);
+      return 1;
+    }
   }
   g.paths = paths;
   g.arguments = arguments;

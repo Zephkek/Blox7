@@ -356,6 +356,7 @@ BOOL webview_lend(void) {
     WCHAR folder[MAX_PATH];
 
     if (wv2_windows_major() >= 10) return FALSE;
+    wv2_vista_refresh();
     g_lent_folder = !own_webview() && !wv2_system_usable() && wv2_folder_complete() && wv2_folder(folder, MAX_PATH) &&
                     SetEnvironmentVariableW(S7_WEBVIEW_FOLDER, folder);
     lend_switches();

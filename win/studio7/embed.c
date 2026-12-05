@@ -1,6 +1,7 @@
 #include "studio7.h"
 
 #define RESOURCE_DATA MAKEINTRESOURCEW(10)
+#define RESOURCE_VISTA L"S7VISTA"
 
 static BOOL same_content(const WCHAR *path, const void *data, DWORD size) {
     HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
@@ -31,8 +32,8 @@ static BOOL write_file(const WCHAR *path, const void *data, DWORD size) {
     return ok;
 }
 
-static const void *resource(const WCHAR *name, DWORD *size) {
-    HRSRC found = FindResourceW(NULL, name, RESOURCE_DATA);
+static const void *resource(const WCHAR *type, const WCHAR *name, DWORD *size) {
+    HRSRC found = FindResourceW(NULL, name, type);
     HGLOBAL loaded = found ? LoadResource(NULL, found) : NULL;
 
     *size = found ? SizeofResource(NULL, found) : 0;
@@ -47,11 +48,10 @@ static BOOL CALLBACK write_shim(HMODULE module, LPCWSTR type, LPWSTR name, LONG_
     size_t i, length;
 
     (void)module;
-    (void)type;
     if (IS_INTRESOURCE(name)) return TRUE;
     length = wcslen(name);
-    if (length < 5 || length > 60 || _wcsicmp(name + length - 4, L".dll")) return TRUE;
-    data = resource(name, &size);
+    if (length < 5 || length > 60 || _wcsnicmp(name, L"S7", 2) || _wcsicmp(name + length - 4, L".dll")) return TRUE;
+    data = resource(type, name, &size);
     if (!data || !size) return FALSE;
     for (i = 0; i <= length; i++) lower[i] = (WCHAR)(name[i] >= L'A' && name[i] <= L'Z' ? name[i] + 32 : name[i]);
     wide_format(path, MAX_PATH, L"%ls\\%ls", folder, lower);
@@ -60,7 +60,7 @@ static BOOL CALLBACK write_shim(HMODULE module, LPCWSTR type, LPWSTR name, LONG_
 
 BOOL layer_unpack(const WCHAR *folder) {
     CreateDirectoryW(folder, NULL);
-    return EnumResourceNamesW(NULL, RESOURCE_DATA, write_shim, (LONG_PTR)folder) != 0;
+    return EnumResourceNamesW(NULL, wv2_vista() ? RESOURCE_VISTA : RESOURCE_DATA, write_shim, (LONG_PTR)folder) != 0;
 }
 
 static BOOL same_files(const WCHAR *a, const WCHAR *b) {
@@ -99,7 +99,7 @@ BOOL layer_current(const Paths *paths, const char *version) {
 
 BOOL notices_write(const Paths *paths, WCHAR *file) {
     DWORD size;
-    const void *text = resource(L"NOTICES", &size);
+    const void *text = resource(RESOURCE_DATA, L"NOTICES", &size);
 
     wide_format(file, MAX_PATH, L"%ls\\licenses.txt", paths->base);
     return text && write_file(file, text, size);

@@ -565,8 +565,8 @@ Studio7.exe contains the software below, each under its own license.
     certificates Mozilla revoked in OneCRL.
 
  4. Microsoft Edge WebView2 Runtime - https://developer.microsoft.com/microsoft-edge/webview2/
-    It isn't part of Studio7.exe: on Windows 7, 8 and 8.1 Studio7 downloads WebView2 Runtime 109.0.1518.140 from
-    Microsoft and sets it up for Roblox Studio. It includes Microsoft Defender SmartScreen, which collects and
+    It isn't part of Studio7.exe: on Windows Vista, 7, 8 and 8.1 Studio7 downloads WebView2 Runtime 109.0.1518.140
+    from Microsoft and sets it up for Roblox Studio. It includes Microsoft Defender SmartScreen, which collects and
     sends your information to Microsoft as disclosed in Microsoft's Privacy Statement at https://aka.ms/privacy
     and the Microsoft Edge Privacy Whitepaper at
     https://learn.microsoft.com/en-us/microsoft-edge/privacy-whitepaper#smartscreen. On Windows 7 and 8.1 it may
@@ -620,6 +620,7 @@ def build_studio7():
     cc, cxx = f'{MINGW}/bin/clang.exe', f'{MINGW}/bin/clang++.exe'
     build_studio7_layer(layer)
     build_studio7_vista_layer(os.path.join(gen, 'layer-vista'))
+    build_vista_layer(os.path.join(gen, 'vista'), os.path.join(src, 'studio7.rc'))
     write_roots()
     rule = '=' * 110
     root = os.path.dirname(WIN)
@@ -647,13 +648,13 @@ def build_studio7():
              for name in ('adler32', 'crc32', 'inffast', 'inflate', 'inftrees', 'zutil')]
     jobs += [(norm(os.path.join(src, name + '.c')), obj_path(name, 's7'), flags) for name in engine]
     jobs += [(norm(os.path.join(src, name + '.cpp')), obj_path(name, 's7'), ['-std=c++20', '-municode'] + flags)
-             for name in ('main', 'ui', 'pick')]
+             for name in ('main', 'ui', 'pick', 'platform_update')]
     objs = compile_all(jobs, cc, cxx)
-    tool, window = objs[-4], objs[-3:]
+    tool, window = objs[-5], objs[-4:]
     shared = os.path.join(gen, 'shared.rsp')
     with open(shared, 'w', encoding='utf-8') as f:
-        f.write('\n'.join(f'"{o}"' for o in objs[:-4]))
-    libs = ['-lws2_32', '-lcrypt32', '-ladvapi32', '-lshell32', '-lversion', '-static', '-Wl,--gc-sections'] + WIN7
+        f.write('\n'.join(f'"{o}"' for o in objs[:-5]))
+    libs = ['-lws2_32', '-lcrypt32', '-ladvapi32', '-lshell32', '-lversion', '-static', '-Wl,--gc-sections'] + VISTA
     release = os.path.join(OUT, 'release')
     os.makedirs(release, exist_ok=True)
     exe = os.path.join(release, 'Studio7.exe')
