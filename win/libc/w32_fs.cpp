@@ -533,14 +533,21 @@ void w32_init_files() {
 
 namespace {
 
+constexpr int64_t kProcRefreshNs = 10000000;
+
 struct MemoryFile {
   char* data;
   size_t size;
+  char* path;
+  int64_t made_ns;
 };
 
 void destroy_memory(W32File* f) {
   MemoryFile* m = static_cast<MemoryFile*>(f->extra);
-  if (m) free(m->data);
+  if (m) {
+    free(m->data);
+    free(m->path);
+  }
   free(m);
 }
 
@@ -570,13 +577,15 @@ long open_special(const char* abs, int flags, bool* handled) {
         if (!w32_proc_read(abs, &data, &size)) return -ENOMEM;
         f = w32_file_new(W32Kind::kMemory, nullptr, flags);
         MemoryFile* m = static_cast<MemoryFile*>(malloc(sizeof(MemoryFile)));
-        if (!f || !m) {
+        char* path = strdup(abs);
+        if (!f || !m || !path) {
+          free(path);
           free(m);
           free(data);
           w32_file_put(f);
           return -ENOMEM;
         }
-        *m = MemoryFile{data, size};
+        *m = MemoryFile{data, size, path, w32_monotonic_ns()};
         f->extra = m;
         f->destroy = destroy_memory;
         break;
@@ -908,6 +917,17 @@ long do_read(W32File* f, void* buf, size_t len, int64_t offset) {
       MemoryFile* m = static_cast<MemoryFile*>(f->extra);
       Lock lock(&f->lock);
       int64_t at = offset >= 0 ? offset : f->pos;
+      if (at == 0) {
+        const int64_t now = w32_monotonic_ns();
+        char* fresh = nullptr;
+        size_t fresh_size = 0;
+        if (now - m->made_ns >= kProcRefreshNs && w32_proc_read(m->path, &fresh, &fresh_size)) {
+          free(m->data);
+          m->data = fresh;
+          m->size = fresh_size;
+          m->made_ns = now;
+        }
+      }
       if (at >= static_cast<int64_t>(m->size)) return 0;
       size_t n = m->size - static_cast<size_t>(at);
       if (n > len) n = len;
