@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cwchar>
@@ -135,6 +136,11 @@ struct Fonts {
                     *mono = nullptr;
 };
 
+struct Mask {
+  ID2D1Bitmap* bitmap = nullptr;
+  D2D1_RECT_F at{};
+};
+
 struct Canvas {
   HWND hwnd = nullptr;
   float dpi = 96, width = 0, height = 0;
@@ -142,6 +148,7 @@ struct Canvas {
   ID2D1HwndRenderTarget* window_rt = nullptr;
   ID2D1SolidColorBrush* brush = nullptr;
   std::map<uint64_t, ID2D1LinearGradientBrush*> gradients;
+  std::unordered_map<std::wstring, std::vector<Mask>> masks;
   std::vector<Hit> hits;
   std::map<int, Spring> springs;
   int hot = 0, pressed = 0;
@@ -162,6 +169,9 @@ struct App {
   Paths paths{};
   ID2D1Factory* d2d = nullptr;
   IDWriteFactory* dw = nullptr;
+  IDWriteRenderingParams* text_params = nullptr;
+  bool glyph_text = false;
+  bool text_checked = false;
   ID2D1StrokeStyle* round = nullptr;
   ID2D1PathGeometry* logo[4] = {};
   Fonts fonts;
@@ -236,9 +246,16 @@ void create_fonts() {
   f.mono = make_font(12, normal, lead, false, true, L"Consolas");
 }
 
+void drop_masks(Canvas& canvas) {
+  for (auto& entry : canvas.masks)
+    for (Mask& mask : entry.second) release(mask.bitmap);
+  canvas.masks.clear();
+}
+
 void drop_device(Canvas& canvas) {
   for (auto& entry : canvas.gradients) release(entry.second);
   canvas.gradients.clear();
+  drop_masks(canvas);
   release(canvas.brush);
   canvas.rt = nullptr;
   release(canvas.window_rt);
@@ -398,10 +415,151 @@ const std::wstring& fitted(const std::wstring& s, IDWriteTextFormat* format, flo
   return g_fitted.emplace(std::move(key), std::move(shown)).first->second;
 }
 
+float pixels_per_dip() {
+  FLOAT x = 96, y = 96;
+  c->rt->GetDpi(&x, &y);
+  return x / 96;
+}
+
+void rasterize(std::vector<Mask>& out, float x, float y, DWRITE_MEASURING_MODE measuring, const DWRITE_GLYPH_RUN* run) {
+  D2D1_MATRIX_3X2_F t;
+  c->rt->GetTransform(&t);
+  const float scale = pixels_per_dip();
+  if (t._12 == 0 && t._21 == 0 && t._22 != 0) {
+    const float pixel_y = (y * t._22 + t._32) * scale;
+    y += (std::floor(pixel_y + 0.5f) - pixel_y) / (t._22 * scale);
+  }
+  const DWRITE_MATRIX m{t._11, t._12, t._21, t._22, t._31 * scale, t._32 * scale};
+  DWRITE_RENDERING_MODE mode = DWRITE_RENDERING_MODE_CLEARTYPE_NATURAL_SYMMETRIC;
+  if (g.text_params) run->fontFace->GetRecommendedRenderingMode(run->fontEmSize, scale, measuring, g.text_params, &mode);
+  if (mode == DWRITE_RENDERING_MODE_DEFAULT || mode == DWRITE_RENDERING_MODE_OUTLINE)
+    mode = DWRITE_RENDERING_MODE_CLEARTYPE_NATURAL_SYMMETRIC;
+  const DWRITE_TEXTURE_TYPE type = mode == DWRITE_RENDERING_MODE_ALIASED ? DWRITE_TEXTURE_ALIASED_1x1 : DWRITE_TEXTURE_CLEARTYPE_3x1;
+  IDWriteGlyphRunAnalysis* analysis = nullptr;
+  if (FAILED(g.dw->CreateGlyphRunAnalysis(run, scale, &m, mode, measuring, x, y, &analysis))) return;
+  RECT b{};
+  std::vector<BYTE> texture;
+  const UINT32 depth = type == DWRITE_TEXTURE_CLEARTYPE_3x1 ? 3 : 1;
+  bool ok = SUCCEEDED(analysis->GetAlphaTextureBounds(type, &b)) && b.right > b.left && b.bottom > b.top;
+  const UINT32 w = ok ? static_cast<UINT32>(b.right - b.left) : 0, h = ok ? static_cast<UINT32>(b.bottom - b.top) : 0;
+  if (ok) {
+    texture.resize(size_t{w} * h * depth);
+    ok = SUCCEEDED(analysis->CreateAlphaTexture(type, &b, texture.data(), static_cast<UINT32>(texture.size())));
+  }
+  analysis->Release();
+  if (!ok) return;
+  const UINT32 pitch = (w + 3) & ~3u;
+  std::vector<BYTE> alpha(size_t{pitch} * h);
+  for (UINT32 row = 0; row < h; ++row)
+    for (UINT32 col = 0; col < w; ++col) {
+      const BYTE* p = &texture[(size_t{row} * w + col) * depth];
+      alpha[size_t{row} * pitch + col] = depth == 3 ? static_cast<BYTE>((p[0] + p[1] + p[2] + 1) / 3) : p[0];
+    }
+  Mask mask;
+  const D2D1_BITMAP_PROPERTIES props =
+      D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96 * scale, 96 * scale);
+  if (FAILED(c->rt->CreateBitmap(D2D1::SizeU(w, h), alpha.data(), pitch, props, &mask.bitmap))) return;
+  mask.at = D2D1::RectF(static_cast<float>(b.left), static_cast<float>(b.top), static_cast<float>(b.right),
+                        static_cast<float>(b.bottom));
+  out.push_back(mask);
+}
+
+void bar(std::vector<Mask>& out, float x, float y, float width, float thickness) {
+  D2D1_MATRIX_3X2_F t;
+  c->rt->GetTransform(&t);
+  const float scale = pixels_per_dip();
+  const auto at = [&](float px, float py) { return pt((px * t._11 + py * t._21 + t._31) * scale, (px * t._12 + py * t._22 + t._32) * scale); };
+  const D2D1_POINT_2F a = at(x, y), b = at(x + width, y + thickness);
+  Mask mask;
+  mask.at = D2D1::RectF(std::min(a.x, b.x), std::min(a.y, b.y), std::max(a.x, b.x), std::max(a.y, b.y));
+  out.push_back(mask);
+}
+
+class MaskRenderer final : public IDWriteTextRenderer {
+ public:
+  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** out) override {
+    *out = id == __uuidof(IUnknown) || id == __uuidof(IDWritePixelSnapping) || id == __uuidof(IDWriteTextRenderer) ? this : nullptr;
+    return *out ? S_OK : E_NOINTERFACE;
+  }
+  ULONG STDMETHODCALLTYPE AddRef() override { return 1; }
+  ULONG STDMETHODCALLTYPE Release() override { return 1; }
+  HRESULT STDMETHODCALLTYPE IsPixelSnappingDisabled(void*, BOOL* disabled) override {
+    *disabled = FALSE;
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE GetCurrentTransform(void*, DWRITE_MATRIX* m) override {
+    D2D1_MATRIX_3X2_F t;
+    c->rt->GetTransform(&t);
+    *m = {t._11, t._12, t._21, t._22, t._31, t._32};
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE GetPixelsPerDip(void*, FLOAT* scale) override {
+    *scale = pixels_per_dip();
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE DrawGlyphRun(void* out, FLOAT x, FLOAT y, DWRITE_MEASURING_MODE measuring, const DWRITE_GLYPH_RUN* run,
+                                         const DWRITE_GLYPH_RUN_DESCRIPTION*, IUnknown*) override {
+    rasterize(*static_cast<std::vector<Mask>*>(out), x, y, measuring, run);
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE DrawUnderline(void* out, FLOAT x, FLOAT y, const DWRITE_UNDERLINE* line, IUnknown*) override {
+    bar(*static_cast<std::vector<Mask>*>(out), x, y + line->offset, line->width, line->thickness);
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE DrawStrikethrough(void* out, FLOAT x, FLOAT y, const DWRITE_STRIKETHROUGH* line, IUnknown*) override {
+    bar(*static_cast<std::vector<Mask>*>(out), x, y + line->offset, line->width, line->thickness);
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE DrawInlineObject(void* out, FLOAT x, FLOAT y, IDWriteInlineObject* object, BOOL sideways, BOOL rtl,
+                                             IUnknown* effect) override {
+    return object->Draw(out, this, x, y, sideways, rtl, effect);
+  }
+};
+
+MaskRenderer g_masks;
+
+const std::vector<Mask>& masks_for(const std::wstring& s, IDWriteTextFormat* format, float x, float y, float w, float h) {
+  D2D1_MATRIX_3X2_F t;
+  c->rt->GetTransform(&t);
+  std::wstring key = s;
+  for (const float v : {x, y, w, h, t._11, t._12, t._21, t._22, t._31, t._32, pixels_per_dip()})
+    key += L'\x1f' + std::to_wstring(std::bit_cast<uint32_t>(v));
+  key += L'\x1f' + std::to_wstring(reinterpret_cast<uintptr_t>(format));
+  if (const auto found = c->masks.find(key); found != c->masks.end()) return found->second;
+  std::vector<Mask>& out = c->masks[key];
+  IDWriteTextLayout* layout = nullptr;
+  if (SUCCEEDED(g.dw->CreateTextLayout(s.c_str(), static_cast<UINT32>(s.size()), format, w, h, &layout))) {
+    layout->Draw(&out, &g_masks, x, y);
+    layout->Release();
+  }
+  return out;
+}
+
+void draw_masks(const std::vector<Mask>& masks, ID2D1Brush* brush) {
+  D2D1_MATRIX_3X2_F saved;
+  c->rt->GetTransform(&saved);
+  const float scale = pixels_per_dip();
+  const D2D1_ANTIALIAS_MODE aa = c->rt->GetAntialiasMode();
+  c->rt->SetTransform(D2D1::Matrix3x2F::Scale(1 / scale, 1 / scale));
+  c->rt->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+  for (const Mask& mask : masks) {
+    if (mask.bitmap) c->rt->FillOpacityMask(mask.bitmap, brush, D2D1_OPACITY_MASK_CONTENT_TEXT_NATURAL, &mask.at, nullptr);
+    else c->rt->FillRectangle(mask.at, brush);
+  }
+  c->rt->SetAntialiasMode(aa);
+  c->rt->SetTransform(saved);
+}
+
 void text(const std::wstring& s, IDWriteTextFormat* format, const D2D1_RECT_F& area, uint32_t color, float alpha = 1) {
   if (!format) return;
   const std::wstring& shown =
       format->GetWordWrapping() == DWRITE_WORD_WRAPPING_NO_WRAP ? fitted(s, format, area.right - area.left) : s;
+  if (g.glyph_text) {
+    c->rt->PushAxisAlignedClip(&area, D2D1_ANTIALIAS_MODE_ALIASED);
+    draw_masks(masks_for(shown, format, area.left, area.top, area.right - area.left, area.bottom - area.top), ink(color, alpha));
+    c->rt->PopAxisAlignedClip();
+    return;
+  }
   c->rt->DrawText(shown.c_str(), static_cast<UINT32>(shown.size()), format, &area, ink(color, alpha),
                   D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
@@ -1064,19 +1222,64 @@ void draw_dialog() {
   }, true);
 }
 
+bool d2d_draws_text() {
+  ID2D1DCRenderTarget* rt = nullptr;
+  const D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+      D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE));
+  if (!g.fonts.body || FAILED(g.d2d->CreateDCRenderTarget(&props, &rt))) return true;
+  BITMAPINFO info{};
+  info.bmiHeader.biSize = sizeof info.bmiHeader;
+  info.bmiHeader.biWidth = 8;
+  info.bmiHeader.biHeight = -8;
+  info.bmiHeader.biPlanes = 1;
+  info.bmiHeader.biBitCount = 32;
+  void* bits = nullptr;
+  HDC dc = CreateCompatibleDC(nullptr);
+  HBITMAP pixels = dc ? CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0) : nullptr;
+  HGDIOBJ previous = pixels ? SelectObject(dc, pixels) : nullptr;
+  ID2D1SolidColorBrush* brush = nullptr;
+  const RECT area{0, 0, 8, 8};
+  bool drawn = true;
+  if (previous && SUCCEEDED(rt->BindDC(dc, &area)) && SUCCEEDED(rt->CreateSolidColorBrush(rgb(kText), &brush))) {
+    rt->BeginDraw();
+    rt->DrawText(L"x", 1, g.fonts.body, D2D1::RectF(0, 0, 8, 8), brush);
+    drawn = SUCCEEDED(rt->EndDraw());
+  }
+  release(brush);
+  release(rt);
+  if (previous) SelectObject(dc, previous);
+  if (pixels) DeleteObject(pixels);
+  if (dc) DeleteDC(dc);
+  return drawn;
+}
+
 HRESULT draw_frame() {
   c->hits.clear();
   for (auto& entry : c->springs) entry.second.target = 0;
+  if (c->masks.size() > 512) drop_masks(*c);
   c->rt->BeginDraw();
   c->rt->SetTransform(D2D1::Matrix3x2F::Identity());
   if (c->draw) c->draw();
   return c->rt->EndDraw();
 }
 
+HRESULT frame() {
+  HRESULT result = draw_frame();
+  if (FAILED(result) && result != D2DERR_RECREATE_TARGET && !g.text_checked) {
+    g.text_checked = true;
+    if (wv2_vista() && !d2d_draws_text()) {
+      g.glyph_text = true;
+      g.dw->CreateRenderingParams(&g.text_params);
+      result = draw_frame();
+    }
+  }
+  return result;
+}
+
 void paint() {
   g.clock = static_cast<float>(GetTickCount64() % 3600000) / 1000.0f;
   if (!create_device(*c)) return;
-  if (draw_frame() == D2DERR_RECREATE_TARGET) drop_device(*c);
+  if (frame() == D2DERR_RECREATE_TARGET) drop_device(*c);
   sync_timer();
 }
 
