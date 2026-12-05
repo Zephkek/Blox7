@@ -16,6 +16,7 @@
 #include <initializer_list>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -33,6 +34,7 @@ constexpr wchar_t kDialogClass[] = L"Blox7.Settings";
 constexpr UINT kUnpackProgress = WM_APP + 1;
 constexpr UINT kUnpackDone = WM_APP + 2;
 constexpr UINT kSelfUpdated = WM_APP + 3;
+constexpr UINT kCrashRecord = WM_APP + 4;
 constexpr UINT_PTR kAnimTimer = 1;
 constexpr UINT_PTR kWatchTimer = 2;
 constexpr UINT_PTR kCaretTimer = 3;
@@ -267,6 +269,10 @@ struct App {
   bool window_seen = false;
   bool minimized_by_us = false;
   FILETIME launched{};
+  unsigned runs = 0;
+  bool crashed = false;
+  std::wstring crash_module;
+  std::wstring fatal;
 
   wv2_status webview2{};
   bool webview2_job = false;
@@ -1048,7 +1054,8 @@ std::wstring headline() {
     case Stage::Unpacking: return L"Setting up Blox7";
     case Stage::Launching: return L"Starting Roblox";
     case Stage::Running: return L"Roblox is running";
-    case Stage::Failed: return g.unpack_error.empty() ? L"Roblox didn't start" : L"Couldn't set up Blox7";
+    case Stage::Failed:
+      return !g.unpack_error.empty() ? L"Couldn't set up Blox7" : g.crashed ? L"Roblox crashed" : L"Roblox didn't start";
     default: return g.version.empty() ? L"Ready to download Roblox" : L"Roblox " + g.version + L" is ready to play";
   }
 }
@@ -1075,6 +1082,15 @@ std::wstring wrong_clock_date(const std::vector<std::wstring>& lines) {
 }
 
 bool nvidia_ended(DWORD code) { return (code >> 16) == 0x6E76; }
+
+constexpr DWORD kFatalExit = 127;
+
+bool exception_exit(DWORD code) { return (code & 0xC0000000u) == 0xC0000000u || code == 0x80000003u || code == 0xE06D7363u; }
+
+bool crash_exit(DWORD code) {
+  return exception_exit(code) || code == kFatalExit || code == 128 + 4 || code == 128 + 5 || code == 128 + 6 ||
+         code == 128 + 7 || code == 128 + 8 || code == 128 + 11 || code == 128 + 31;
+}
 
 const wchar_t* nvidia_ended_line() {
   return g.backend == L"OpenGL ES" ? L"NVIDIA's driver closed Roblox. Vulkan in Settings survives driver restarts."
@@ -1158,9 +1174,18 @@ std::wstring status_line() {
     case Stage::Running: return g.detail.empty() ? L"Close Roblox to come back here." : g.detail;
     case Stage::Failed:
       if (!g.unpack_error.empty()) return g.unpack_error;
+      if (g.crashed) {
+        if (!g.fatal.empty()) return g.fatal;
+        if (!g.crash_module.empty())
+          std::swprintf(line, 160, L"It crashed in %ls (exception 0x%08lX).", g.crash_module.c_str(), g.exit_code);
+        else if (exception_exit(g.exit_code)) std::swprintf(line, 160, L"It crashed (exception 0x%08lX).", g.exit_code);
+        else std::swprintf(line, 160, L"It stopped with code %lu.", g.exit_code);
+        return line;
+      }
       if (!g.wrong_date.empty()) return L"Windows says it's " + g.wrong_date + L". Set the right date and try again.";
       if (g.gpu_too_old) return L"Update the graphics driver, Roblox needs a DirectX 10 card or newer.";
       if (nvidia_ended(g.exit_code)) return nvidia_ended_line();
+      if (!g.fatal.empty()) return g.fatal;
       if (g.backend != L"Vulkan") std::swprintf(line, 160, L"It exited with code %lu.", g.exit_code);
       else std::swprintf(line, 160, L"It exited with code %lu. Try OpenGL ES in Settings if it keeps happening.", g.exit_code);
       return line;
@@ -2382,9 +2407,13 @@ bool child_has_window() {
 
 void launch() {
   if (!can_play()) return;
+  g.runs++;
   g.wrong_date.clear();
   g.unpack_error.clear();
   g.gpu_too_old = false;
+  g.crashed = false;
+  g.crash_module.clear();
+  g.fatal.clear();
   if (!runtime_ready(g.paths)) {
     start_unpack();
     return;
@@ -2431,6 +2460,40 @@ void watch_shader() {
   repaint(g.main);
 }
 
+void read_error_lines(bool startup) {
+  FILETIME written{};
+  const std::vector<std::wstring> log = session_log_lines(g.paths, &written);
+  const bool fresh = CompareFileTime(&written, &g.launched) >= 0;
+  g.error_lines.assign(log.end() - static_cast<long>(std::min<size_t>(10, log.size())), log.end());
+  g.wrong_date = startup ? wrong_clock_date(fresh ? g.error_lines : std::vector<std::wstring>()) : L"";
+  g.gpu_too_old = startup && fresh && std::any_of(log.begin(), log.end(), [](const std::wstring& line) {
+    return line.find(L"no OpenGL ES 3.0 from the graphics driver or from ANGLE") != std::wstring::npos;
+  });
+  g.fatal.clear();
+  if (!fresh || g.exit_code != kFatalExit) return;
+  const auto said = std::find_if(log.rbegin(), log.rend(), [](const std::wstring& line) { return line.rfind(L"blox7: ", 0) == 0; });
+  if (said == log.rend()) return;
+  const std::wstring message = said->substr(7);
+  g.fatal = message.substr(0, std::min(message.find(L". "), message.size() - 1) + 1);
+}
+
+void find_crash_record(DWORD pid, FILETIME created) {
+  FILETIME written{};
+  std::wstring log = newest_session_log(g.paths, &written);
+  if (CompareFileTime(&written, &g.launched) < 0) log.clear();
+  std::thread([pid, created, log, run = g.runs, hwnd = g.main.hwnd] {
+    CrashRecord record;
+    for (int tries = 0; tries < 20 && record.line.empty(); tries++) {
+      if (tries) Sleep(250);
+      record = windows_crash_record(pid, created);
+    }
+    if (record.line.empty()) return;
+    if (!log.empty()) append_line(log, record.line);
+    auto* module = new std::wstring(record.module);
+    if (!PostMessageW(hwnd, kCrashRecord, run, reinterpret_cast<LPARAM>(module))) delete module;
+  }).detach();
+}
+
 void watch_child() {
   if (!g.child.hProcess) {
     KillTimer(g.main.hwnd, kWatchTimer);
@@ -2450,6 +2513,9 @@ void watch_child() {
   if (WaitForSingleObject(g.child.hProcess, 0) == WAIT_OBJECT_0) {
     DWORD code = 0;
     GetExitCodeProcess(g.child.hProcess, &code);
+    FILETIME created{}, exited{}, kernel{}, user{};
+    GetProcessTimes(g.child.hProcess, &created, &exited, &kernel, &user);
+    const DWORD pid = g.child.dwProcessId;
     CloseHandle(g.child.hProcess);
     CloseHandle(g.child.hThread);
     g.child = {};
@@ -2457,14 +2523,12 @@ void watch_child() {
     g.exit_code = code;
     if (!g.window_seen && code != 0) {
       g.stage = Stage::Failed;
-      FILETIME written{};
-      const std::vector<std::wstring> log = session_log_lines(g.paths, &written);
-      const bool fresh = CompareFileTime(&written, &g.launched) >= 0;
-      g.error_lines.assign(log.end() - static_cast<long>(std::min<size_t>(10, log.size())), log.end());
-      g.wrong_date = wrong_clock_date(fresh ? g.error_lines : std::vector<std::wstring>());
-      g.gpu_too_old = fresh && std::any_of(log.begin(), log.end(), [](const std::wstring& line) {
-        return line.find(L"no OpenGL ES 3.0 from the graphics driver or from ANGLE") != std::wstring::npos;
-      });
+      read_error_lines(true);
+    } else if (crash_exit(code)) {
+      g.stage = Stage::Failed;
+      g.crashed = true;
+      read_error_lines(false);
+      if (exception_exit(code)) find_crash_record(pid, created);
     } else {
       g.stage = Stage::Ready;
       g.detail = !g.window_seen       ? L"Roblox closed before it opened a window."
@@ -2760,6 +2824,16 @@ LRESULT handle(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
     case kSelfUpdated:
       restart_if_idle();
       return 0;
+    case kCrashRecord: {
+      std::unique_ptr<std::wstring> module(reinterpret_cast<std::wstring*>(lp));
+      if (static_cast<unsigned>(wp) == g.runs && g.stage == Stage::Failed && g.crashed) {
+        g.crash_module = *module;
+        read_error_lines(false);
+        fit_main_window();
+        repaint(g.main);
+      }
+      return 0;
+    }
     case kUnpackDone: {
       std::wstring* error = reinterpret_cast<std::wstring*>(lp);
       if (error->empty()) {
@@ -3005,6 +3079,8 @@ int render_ui(const std::wstring& dir) {
                {L"main-launching", Stage::Launching, false, 0},
                {L"main-running", Stage::Running, false, 0},
                {L"main-failed", Stage::Failed, true, kDetailsButton},
+               {L"main-crashed", Stage::Failed, true, kDetailsButton},
+               {L"main-fatal", Stage::Failed, true, kDetailsButton},
                {L"main-clock", Stage::Failed, false, 0},
                {L"main-old-gpu", Stage::Failed, false, 0},
                {L"main-no-space", Stage::Failed, false, 0},
@@ -3038,13 +3114,28 @@ int render_ui(const std::wstring& dir) {
                  {L"settings-flags", Tab::Flags, kFlagRowFirst + 1, -1},
                  {L"settings-device", Tab::Device, option_id(kProfile, 1), -1},
                  {L"settings-about", Tab::About, kDataLink, -1}};
+  const std::vector<std::wstring> startup_lines = g.error_lines;
+  const std::vector<std::wstring> crash_lines = {
+      L"[FLog::CreatorOutput] [FrozenCrossing] Preloading 3/9 batches",
+      L"[FLog::CreatorOutput] [FrozenCrossing] Preloading 4/9 batches",
+      L"[crash] Windows: exception 0xc0000005 in nvwgf2umx.dll 23.21.13.9135 at offset 0x12a4f0"};
+  const std::vector<std::wstring> fatal_lines = {
+      L"[FLog::CreatorOutput] [FrozenCrossing] Preloading 4/9 batches",
+      L"[gles] out of graphics memory: glTexSubImage2D failed and the context is lost (reset status 0x8253)",
+      L"blox7: Roblox ran out of memory for its graphics and can't draw anymore. Close other programs or pick Low in "
+      L"Settings, then start it again."};
   for (const float scale : {1.0f, 1.5f}) {
     for (const MainShot& shot : mains) {
       g.stage = shot.stage;
       g.details = shot.details;
       g.unpacked = 0.42;
       g.clock = 0.9f;
-      g.exit_code = 1;
+      const bool fatal = wcscmp(shot.name, L"main-fatal") == 0;
+      g.crashed = fatal || wcscmp(shot.name, L"main-crashed") == 0;
+      g.crash_module = g.crashed && !fatal ? L"nvwgf2umx.dll" : L"";
+      g.fatal = fatal ? L"Roblox ran out of memory for its graphics and can't draw anymore." : L"";
+      g.exit_code = fatal ? kFatalExit : g.crashed ? 0xC0000005u : 1;
+      g.error_lines = fatal ? fatal_lines : g.crashed ? crash_lines : startup_lines;
       g.wrong_date = wcscmp(shot.name, L"main-clock") == 0 ? L"1 January 2018" : L"";
       g.gpu_too_old = wcscmp(shot.name, L"main-old-gpu") == 0;
       g.unpack_error = wcscmp(shot.name, L"main-no-space") == 0

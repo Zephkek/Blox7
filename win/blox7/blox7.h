@@ -178,7 +178,14 @@ std::wstring roblox_version(const Paths& paths);
 std::wstring graphics_backend(const Paths& paths);
 UpdateState update_state(const Paths& paths);
 std::vector<std::wstring> session_log_lines(const Paths& paths, FILETIME* written = nullptr);
+std::wstring newest_session_log(const Paths& paths, FILETIME* written = nullptr);
+bool append_line(const std::wstring& path, const std::wstring& line);
 std::wstring logs_dir(const Paths& paths);
+
+struct CrashRecord {
+  std::wstring module, line;
+};
+CrashRecord windows_crash_record(DWORD pid, const FILETIME& created);
 
 std::wstring widen(const std::string& text);
 std::string narrow(const std::wstring& text);

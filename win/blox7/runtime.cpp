@@ -650,7 +650,7 @@ UpdateState update_state(const Paths& paths) {
 
 std::wstring logs_dir(const Paths& paths) { return blox7_dir(paths, L".local\\state\\blox7\\logs"); }
 
-std::vector<std::wstring> session_log_lines(const Paths& paths, FILETIME* written) {
+std::wstring newest_session_log(const Paths& paths, FILETIME* written) {
   const std::wstring dir = logs_dir(paths) + L"\\sessions";
   WIN32_FIND_DATAW found;
   HANDLE search = FindFirstFileW((dir + L"\\*.log").c_str(), &found);
@@ -665,8 +665,95 @@ std::vector<std::wstring> session_log_lines(const Paths& paths, FILETIME* writte
   } while (FindNextFileW(search, &found));
   FindClose(search);
   if (written) *written = newest_time;
+  return newest.empty() ? newest : dir + L"\\" + newest;
+}
+
+bool append_line(const std::wstring& path, const std::wstring& line) {
+  HANDLE file = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                            OPEN_EXISTING, 0, nullptr);
+  if (file == INVALID_HANDLE_VALUE) return false;
+  const std::string text = narrow(line) + "\n";
+  DWORD done = 0;
+  const bool ok = WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &done, nullptr) && done == text.size();
+  CloseHandle(file);
+  return ok;
+}
+
+static std::vector<std::wstring> event_data(const std::wstring& xml) {
+  std::vector<std::wstring> values;
+  const size_t data = xml.find(L"<EventData>");
+  for (size_t at = data == std::wstring::npos ? data : xml.find(L"<Data", data); at != std::wstring::npos;
+       at = xml.find(L"<Data", at)) {
+    const size_t close = xml.find(L'>', at);
+    if (close == std::wstring::npos) break;
+    if (xml[close - 1] == L'/') {
+      values.emplace_back();
+      at = close;
+      continue;
+    }
+    const size_t end = xml.find(L"</Data>", close);
+    if (end == std::wstring::npos) break;
+    std::wstring value = xml.substr(close + 1, end - close - 1);
+    for (const auto& [escaped, plain] : {std::pair<const wchar_t*, wchar_t>{L"&lt;", L'<'}, {L"&gt;", L'>'}, {L"&quot;", L'"'},
+                                         {L"&apos;", L'\''}, {L"&amp;", L'&'}})
+      for (size_t p = value.find(escaped); p != std::wstring::npos; p = value.find(escaped, p + 1))
+        value.replace(p, wcslen(escaped), 1, plain);
+    values.push_back(value);
+    at = end;
+  }
+  return values;
+}
+
+CrashRecord windows_crash_record(DWORD pid, const FILETIME& created) {
+  using Query = HANDLE(WINAPI*)(HANDLE, const wchar_t*, const wchar_t*, DWORD);
+  using Next = BOOL(WINAPI*)(HANDLE, DWORD, HANDLE*, DWORD, DWORD, DWORD*);
+  using Render = BOOL(WINAPI*)(HANDLE, HANDLE, DWORD, DWORD, void*, DWORD*, DWORD*);
+  using Close = BOOL(WINAPI*)(HANDLE);
+  CrashRecord record;
+  HMODULE wevt = system_library(L"wevtapi.dll");
+  if (!wevt) return record;
+  const auto query = reinterpret_cast<Query>(reinterpret_cast<void*>(GetProcAddress(wevt, "EvtQuery")));
+  const auto next = reinterpret_cast<Next>(reinterpret_cast<void*>(GetProcAddress(wevt, "EvtNext")));
+  const auto render = reinterpret_cast<Render>(reinterpret_cast<void*>(GetProcAddress(wevt, "EvtRender")));
+  const auto close = reinterpret_cast<Close>(reinterpret_cast<void*>(GetProcAddress(wevt, "EvtClose")));
+  HANDLE results = query && next && render && close
+                       ? query(nullptr, L"Application", L"*[System[Provider[@Name='Application Error'] and EventID=1000]]",
+                               0x1 | 0x200)
+                       : nullptr;
+  const unsigned long long start = (static_cast<unsigned long long>(created.dwHighDateTime) << 32) | created.dwLowDateTime;
+  std::vector<wchar_t> xml(16384);
+  for (int seen = 0; results && seen < 64 && record.line.empty();) {
+    HANDLE events[16];
+    DWORD got = 0;
+    if (!next(results, 16, events, INFINITE, 0, &got) || got == 0) break;
+    for (DWORD i = 0; i < got; i++, seen++) {
+      DWORD used = 0, count = 0;
+      bool rendered = render(nullptr, events[i], 1, static_cast<DWORD>(xml.size() * sizeof(wchar_t)), xml.data(), &used, &count);
+      if (!rendered && GetLastError() == ERROR_INSUFFICIENT_BUFFER) {
+        xml.resize(used / sizeof(wchar_t) + 1);
+        rendered = render(nullptr, events[i], 1, static_cast<DWORD>(xml.size() * sizeof(wchar_t)), xml.data(), &used, &count);
+      }
+      close(events[i]);
+      if (!rendered || !record.line.empty()) continue;
+      const std::vector<std::wstring> d = event_data(xml.data());
+      if (d.size() < 10 || wcstoul(d[8].c_str(), nullptr, 16) != pid || wcstoull(d[9].c_str(), nullptr, 16) != start) continue;
+      const bool known = !d[3].empty() && _wcsicmp(d[3].c_str(), L"unknown") != 0;
+      record.module = known ? d[3] : L"";
+      record.line = L"[crash] Windows: exception 0x" + d[6] +
+                    (known ? L" in " + d[3] + L" " + d[4] + L" at offset 0x" + d[7]
+                           : L" at 0x" + d[7] + L", outside any Windows module");
+    }
+  }
+  if (results) close(results);
+  FreeLibrary(wevt);
+  return record;
+}
+
+std::vector<std::wstring> session_log_lines(const Paths& paths, FILETIME* written) {
+  const std::wstring path = newest_session_log(paths, written);
+  if (path.empty()) return {};
   std::vector<std::wstring> lines;
-  for (const std::wstring& line : lines_of(widen(read_file(dir + L"\\" + newest, 256 << 10)))) {
+  for (const std::wstring& line : lines_of(widen(read_file(path, 256 << 10)))) {
     std::wstring lower = line;
     for (auto& c : lower) c = static_cast<wchar_t>(towlower(c));
     if (trim(line).empty() || lower.find(L"password") != std::wstring::npos || lower.find(L"token") != std::wstring::npos ||
