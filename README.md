@@ -19,7 +19,7 @@ Windows Vista, 10 and 11 too.
   <img src="docs/lobby.jpg" width="32%" alt="A murder mystery lobby">
 </p>
 
-Studio7 is the second program here, and it runs Roblox Studio on Windows 7, 8 and 8.1.
+Studio7 is the second program here, and it runs Roblox Studio on Windows Vista, 7, 8 and 8.1.
 
 <p align="center">
   <img src="docs/studio7fanart.jpg" alt="Roblox Studio running on Windows 7">
@@ -34,11 +34,11 @@ Run `Blox7.exe` and press Play. The first start downloads Roblox (about 150 MB),
 window. It needs 64-bit Windows Vista SP2 or newer and a Vulkan or OpenGL driver. On Vista the first start offers
 to install Microsoft's Platform Update, and you don't need an extended kernel or VxKex.
 
-Run `Studio7.exe` and press Install. It downloads Roblox Studio (about 570 MB). It needs 64-bit Windows 7 SP1, 8 or 8.1.
-Windows 10 and 11 don't need it.
+Run `Studio7.exe` and press Install. It downloads Roblox Studio (about 570 MB). It needs 64-bit Windows Vista SP2, 7 SP1,
+8 or 8.1, and on Vista it offers the Platform Update first, same as Blox7. Windows 10 and 11 don't need it.
 
-Both need the WebView2 Runtime for the sign-in page. On Windows 7, 8 and 8.1 they set up WebView2 109 by themselves,
-and Blox7 does the same on Vista.
+Both need the WebView2 Runtime for the sign-in page. On Windows Vista, 7, 8 and 8.1 they set up WebView2 109 by
+themselves.
 
 ## The launchers
 
