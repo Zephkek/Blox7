@@ -668,6 +668,28 @@ std::wstring newest_session_log(const Paths& paths, FILETIME* written) {
   return newest.empty() ? newest : dir + L"\\" + newest;
 }
 
+void refresh_log_sizes(const Paths& paths) {
+  const DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+  const std::wstring dir = logs_dir(paths);
+  HANDLE latest = CreateFileW((dir + L"\\latest.log").c_str(), FILE_READ_ATTRIBUTES, share, nullptr, OPEN_EXISTING, 0, nullptr);
+  if (latest == INVALID_HANDLE_VALUE) return;
+  BY_HANDLE_FILE_INFORMATION info{};
+  const bool known = GetFileInformationByHandle(latest, &info);
+  CloseHandle(latest);
+  if (!known) return;
+  WIN32_FIND_DATAW found;
+  HANDLE search = FindFirstFileW((dir + L"\\sessions\\*.log").c_str(), &found);
+  if (search == INVALID_HANDLE_VALUE) return;
+  do {
+    if (CompareFileTime(&found.ftCreationTime, &info.ftCreationTime) != 0) continue;
+    HANDLE session = CreateFileW((dir + L"\\sessions\\" + found.cFileName).c_str(), FILE_READ_ATTRIBUTES, share, nullptr,
+                                 OPEN_EXISTING, 0, nullptr);
+    if (session != INVALID_HANDLE_VALUE) CloseHandle(session);
+    break;
+  } while (FindNextFileW(search, &found));
+  FindClose(search);
+}
+
 bool append_line(const std::wstring& path, const std::wstring& line) {
   HANDLE file = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                             OPEN_EXISTING, 0, nullptr);

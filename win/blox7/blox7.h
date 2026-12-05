@@ -179,6 +179,7 @@ std::wstring graphics_backend(const Paths& paths);
 UpdateState update_state(const Paths& paths);
 std::vector<std::wstring> session_log_lines(const Paths& paths, FILETIME* written = nullptr);
 std::wstring newest_session_log(const Paths& paths, FILETIME* written = nullptr);
+void refresh_log_sizes(const Paths& paths);
 bool append_line(const std::wstring& path, const std::wstring& line);
 std::wstring logs_dir(const Paths& paths);
 

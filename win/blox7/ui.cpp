@@ -1277,6 +1277,7 @@ void draw_main() {
       ly += 15;
     }
     link(kLogsLink, kMargin, box.bottom + 7, L"Open the logs folder", [] {
+      refresh_log_sizes(g.paths);
       ShellExecuteW(g.main.hwnd, L"open", logs_dir(g.paths).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     });
   }
@@ -1753,8 +1754,10 @@ void page_about(const D2D1_RECT_F& page) {
        g.fonts.paragraph, rect(x, y, w, 46), kSecondary);
   y += 58;
   link(kDataLink, x, y, L"Open the data folder", [] { ShellExecuteW(g.dialog.hwnd, L"open", g.paths.data.c_str(), nullptr, nullptr, SW_SHOWNORMAL); });
-  link(kLogsLink, x + 140, y, L"Open the logs folder",
-       [] { ShellExecuteW(g.dialog.hwnd, L"open", logs_dir(g.paths).c_str(), nullptr, nullptr, SW_SHOWNORMAL); });
+  link(kLogsLink, x + 140, y, L"Open the logs folder", [] {
+    refresh_log_sizes(g.paths);
+    ShellExecuteW(g.dialog.hwnd, L"open", logs_dir(g.paths).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+  });
   link(kLicensesLink, x + 280, y, L"View licenses", [] {
     const std::wstring notices = g.paths.runtime + L"\\THIRD-PARTY-NOTICES.txt";
     ShellExecuteW(g.dialog.hwnd, L"open", notices.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
@@ -2481,14 +2484,17 @@ void find_crash_record(DWORD pid, FILETIME created) {
   FILETIME written{};
   std::wstring log = newest_session_log(g.paths, &written);
   if (CompareFileTime(&written, &g.launched) < 0) log.clear();
-  std::thread([pid, created, log, run = g.runs, hwnd = g.main.hwnd] {
+  std::thread([pid, created, log, paths = g.paths, run = g.runs, hwnd = g.main.hwnd] {
     CrashRecord record;
     for (int tries = 0; tries < 20 && record.line.empty(); tries++) {
       if (tries) Sleep(250);
       record = windows_crash_record(pid, created);
     }
     if (record.line.empty()) return;
-    if (!log.empty()) append_line(log, record.line);
+    if (!log.empty()) {
+      append_line(log, record.line);
+      refresh_log_sizes(paths);
+    }
     auto* module = new std::wstring(record.module);
     if (!PostMessageW(hwnd, kCrashRecord, run, reinterpret_cast<LPARAM>(module))) delete module;
   }).detach();
