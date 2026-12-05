@@ -40,6 +40,11 @@ Run `Studio7.exe` and press Install. It downloads Roblox Studio (about 570 MB). 
 Both need the WebView2 Runtime for the sign-in page. On Windows Vista, 7, 8 and 8.1 they set up WebView2 109 by
 themselves.
 
+## Discord
+
+There's a [Discord server](https://discord.gg/UnCqMfBW6A) for Blox7 and Studio7. Come by if something doesn't work,
+or if you want to try test builds before they're released.
+
 ## The launchers
 
 <p align="center">
