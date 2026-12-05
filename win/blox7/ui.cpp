@@ -639,15 +639,15 @@ void draw_masks(const std::vector<Mask>& masks, ID2D1Brush* brush) {
 
 void text(const std::wstring& s, IDWriteTextFormat* format, const D2D1_RECT_F& area, uint32_t color, float alpha = 1) {
   if (!format) return;
-  const std::wstring& shown =
-      format->GetWordWrapping() == DWRITE_WORD_WRAPPING_NO_WRAP ? fitted(s, format, area.right - area.left) : s;
-  if (!g.glyph_text) {
-    c->rt->DrawText(shown.c_str(), static_cast<UINT32>(shown.size()), format, &area, ink(color, alpha),
-                    D2D1_DRAW_TEXT_OPTIONS_CLIP);
-    return;
-  }
-  c->rt->PushAxisAlignedClip(&area, D2D1_ANTIALIAS_MODE_ALIASED);
-  draw_masks(masks_for(shown, format, area.left, area.top, area.right - area.left, area.bottom - area.top), ink(color, alpha));
+  const bool one_line = format->GetWordWrapping() == DWRITE_WORD_WRAPPING_NO_WRAP;
+  const std::wstring& shown = one_line ? fitted(s, format, area.right - area.left) : s;
+  const float height = area.bottom - area.top;
+  const D2D1_RECT_F clip = one_line ? D2D1::RectF(area.left, area.top - height, area.right, area.bottom + height) : area;
+  c->rt->PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
+  if (g.glyph_text)
+    draw_masks(masks_for(shown, format, area.left, area.top, area.right - area.left, area.bottom - area.top), ink(color, alpha));
+  else
+    c->rt->DrawText(shown.c_str(), static_cast<UINT32>(shown.size()), format, &area, ink(color, alpha));
   c->rt->PopAxisAlignedClip();
 }
 
