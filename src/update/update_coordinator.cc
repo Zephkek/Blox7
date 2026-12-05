@@ -241,14 +241,14 @@ Candidate AddVoiceLibrary(const UpdatePaths& paths, PayloadStore* store,
     return accept_voiceless
                ? candidate
                : waiting("its APKs have no librobloxwebrtc.so", false);
-  ExpectedPayloadIdentity identity = candidate.identity;
-  identity.exact_build_id = candidate.staged.build_id;
   const PreparedPayload prepared = PreparePayloadFromArchives(
-      archives, identity, paths.signing_trust_manifest, workspace,
+      archives, candidate.identity, paths.signing_trust_manifest, workspace,
       payload.metadata.source.empty() ? "staged-native"
                                       : payload.metadata.source);
   std::string failure = prepared ? std::string() : prepared.error;
-  if (prepared && prepared.missing_voice_library)
+  if (failure.empty() && prepared.payload_id != candidate.staged.payload_id)
+    failure = "its APK holds another Roblox build";
+  if (failure.empty() && prepared.missing_voice_library)
     failure = "no usable copy in its APK";
   if (failure.empty()) {
     Candidate result = candidate;
@@ -258,14 +258,14 @@ Candidate AddVoiceLibrary(const UpdatePaths& paths, PayloadStore* store,
       std::fprintf(stderr,
                    "  [update] added librobloxwebrtc.so to Roblox %s from its "
                    "own APK\n",
-                   identity.version_name.c_str());
+                   candidate.identity.version_name.c_str());
       return result;
     }
     failure = result.staged.error;
   }
   std::fprintf(stderr,
                "  [update] cannot add librobloxwebrtc.so to Roblox %s: %s\n",
-               identity.version_name.c_str(), failure.c_str());
+               candidate.identity.version_name.c_str(), failure.c_str());
   std::error_code error;
   if (!std::filesystem::is_directory(candidate.staged.payload_directory,
                                      error))
