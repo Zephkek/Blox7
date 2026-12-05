@@ -55,6 +55,7 @@
 #include "runtime/display_size.h"
 #include "runtime/environment.h"
 #include "runtime/jnivm_platform_web_callbacks.h"
+#include "runtime/memory_pressure.h"
 #include "runtime/owned_pthread.h"
 #include "runtime/platform_cache_migration.h"
 #include "runtime/roblox_app_lifecycle.h"
@@ -3873,6 +3874,26 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         if (!tick->failed && !tick->run()) tick->failed = true;
       },
       &live_resize_tick);
+  const blox7::runtime::RobloxTrimMemorySymbols trim_memory =
+      blox7::runtime::ResolveRobloxTrimMemorySymbols(
+          blox7::runtime::RobloxSymbolLookup(&ResolveRobloxCapabilitySymbol,
+                                             &roblox_handle));
+  blox7::runtime::MemoryPressureWatcher memory_pressure;
+  std::string memory_pressure_error;
+  if (trim_memory.on_low_memory_for_render_view != nullptr &&
+      !memory_pressure.Start(&memory_pressure_error)) {
+    std::cerr << "  [memory] " << memory_pressure_error << '\n';
+  }
+  const auto deliver_memory_trim = [&]() {
+    blox7::runtime::MemoryTrim trim;
+    if (!memory_pressure.Take(&trim)) return;
+    const blox7::runtime::GameSessionSnapshot session =
+        experience_composition->Snapshot();
+    const bool in_game = session.game_running || session.game_paused;
+    blox7::runtime::DeliverTrimMemory(trim_memory, AttachMainThreadJniEnv(),
+                                      g_native_gl_class_for_main_thread,
+                                      in_game, trim);
+  };
   while (true) {
     const bool keep_window_open = blox7::window::PumpEvents();
     game_surface_events_completed = drain_game_surface_events();
@@ -3885,6 +3906,7 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
       break;
     }
     RunPendingMainThreadTaskSchedulerForeground();
+    deliver_memory_trim();
     const blox7::Status platform_event_status =
         experience_composition->DrainPlatformEvents();
     if (!platform_event_status.ok()) {
@@ -3906,6 +3928,7 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
     }
     blox7::window::PaceInputPump();
   }
+  memory_pressure.Stop();
   blox7::window::SetLiveResizeTick(nullptr, nullptr);
   std::cout << "  [main] window closed, shutting down\n" << std::flush;
   const bool real_frame_presented = blox7::window::HasPresentedFrame();
