@@ -11,6 +11,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cwchar>
 #include <functional>
 #include <initializer_list>
@@ -112,6 +113,7 @@ enum : int {
   kAdvancedOk,
   kAdvancedCancel,
   kAdvancedReset,
+  kDiscordLink,
   kTabFirst = 100,
   kFlagRowFirst = 200,
   kBackdrop = 899,
@@ -235,6 +237,7 @@ struct App {
   bool text_checked = false;
   ID2D1StrokeStyle* round = nullptr;
   ID2D1PathGeometry* logo[4] = {};
+  ID2D1PathGeometry* discord = nullptr;
   Fonts fonts;
   Canvas main, dialog, advanced;
   Settings advanced_before;
@@ -718,6 +721,95 @@ void draw_logo(float cx, float cy, float size) {
   c->rt->SetTransform(saved);
 }
 
+constexpr wchar_t kDiscordInvite[] = L"https://discord.gg/UnCqMfBW6A";
+constexpr char kDiscordMark[] =
+    "M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495"
+    "-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00"
+    "-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561"
+    "c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942"
+    "a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923"
+    ".3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246"
+    ".1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719"
+    " 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552"
+    "c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286z"
+    "M8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568"
+    " 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189z"
+    "m7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568"
+    " 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z";
+
+ID2D1PathGeometry* svg_path(const char* d) {
+  ID2D1PathGeometry* geometry = nullptr;
+  ID2D1GeometrySink* sink = nullptr;
+  if (FAILED(g.d2d->CreatePathGeometry(&geometry)) || FAILED(geometry->Open(&sink))) {
+    release(geometry);
+    return nullptr;
+  }
+  const auto skip = [&d] {
+    while (*d == ' ' || *d == ',') ++d;
+  };
+  const auto number = [&] {
+    skip();
+    char* end = nullptr;
+    const float v = std::strtof(d, &end);
+    d = end;
+    return v;
+  };
+  const auto flag = [&] {
+    skip();
+    return *d++ == '1';
+  };
+  D2D1_POINT_2F at = pt(0, 0), start = at;
+  char op = 0;
+  for (skip(); *d; skip()) {
+    if ((*d | 32) >= 'a' && (*d | 32) <= 'z') op = *d++;
+    const auto to = [&, rel = op >= 'a'](float x, float y) { return rel ? pt(at.x + x, at.y + y) : pt(x, y); };
+    switch (op | 32) {
+      case 'm': {
+        const float x = number(), y = number();
+        at = start = to(x, y);
+        sink->BeginFigure(at, D2D1_FIGURE_BEGIN_FILLED);
+        break;
+      }
+      case 'c': {
+        const float x1 = number(), y1 = number(), x2 = number(), y2 = number(), x = number(), y = number();
+        const D2D1_BEZIER_SEGMENT curve = {to(x1, y1), to(x2, y2), to(x, y)};
+        sink->AddBezier(curve);
+        at = curve.point3;
+        break;
+      }
+      case 'a': {
+        const float rx = number(), ry = number(), angle = number();
+        const bool large = flag(), sweep = flag();
+        const float x = number(), y = number();
+        at = to(x, y);
+        sink->AddArc(D2D1::ArcSegment(at, D2D1::SizeF(rx, ry), angle,
+                                      sweep ? D2D1_SWEEP_DIRECTION_CLOCKWISE : D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
+                                      large ? D2D1_ARC_SIZE_LARGE : D2D1_ARC_SIZE_SMALL));
+        break;
+      }
+      case 'z':
+        sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+        at = start;
+        break;
+      default: d = "";
+    }
+  }
+  const bool ok = SUCCEEDED(sink->Close());
+  sink->Release();
+  if (!ok) release(geometry);
+  return geometry;
+}
+
+void discord_mark(float x, float y, float width) {
+  if (!g.discord) return;
+  D2D1_MATRIX_3X2_F saved;
+  c->rt->GetTransform(&saved);
+  const float k = width / 24;
+  c->rt->SetTransform(D2D1::Matrix3x2F::Scale(k, k) * D2D1::Matrix3x2F::Translation(x, y) * saved);
+  c->rt->FillGeometry(g.discord, ink(0x5865F2));
+  c->rt->SetTransform(saved);
+}
+
 void draw_glyph(Glyph glyph, float x, float y, float size) {
   D2D1_MATRIX_3X2_F saved;
   c->rt->GetTransform(&saved);
@@ -887,6 +979,17 @@ void link(int id, float x, float y, const std::wstring& label, std::function<voi
   text(label, g.fonts.body, rect(x, y, w + 2, 15), mix(kLink, kLinkHot, hv));
   if (hv > 0.5f) hline(x, x + w, y + 13.5f, kLinkHot);
   clickable(id, rect(x, y, w, 15), std::move(action), Cursor::Hand);
+}
+
+void discord_link(float x, float y) {
+  const float hv = hover(kDiscordLink);
+  const std::wstring label = L"Join our Discord";
+  const float w = text_width(label, g.fonts.body);
+  discord_mark(x, y - 0.5f, 16);
+  text(label, g.fonts.body, rect(x + 21, y, w + 2, 15), mix(kLink, kLinkHot, hv));
+  if (hv > 0.5f) hline(x + 21, x + 21 + w, y + 13.5f, kLinkHot);
+  clickable(kDiscordLink, rect(x, y, 21 + w, 15),
+            [] { ShellExecuteW(g.main.hwnd, L"open", kDiscordInvite, nullptr, nullptr, SW_SHOWNORMAL); }, Cursor::Hand);
 }
 
 void check_mark(float x, float y, bool checked, float hv) {
@@ -1286,7 +1389,9 @@ void draw_main() {
   fill_rect(bar, ink(kFace));
   hline(0, w, bar.top, kSeparator);
   const float by = bar.top + kMargin;
+  float discord_x = kMargin;
   if (g.stage == Stage::Failed && g.unpack_error.empty()) {
+    discord_x += 27 + std::max(text_width(L"Show details", g.fonts.body), text_width(L"Hide details", g.fonts.body)) + 18;
     const int id = kDetailsButton;
     const float hv = hover(id);
     const D2D1_POINT_2F center = pt(kMargin + 9.5f, by + 11.5f);
@@ -1302,6 +1407,7 @@ void draw_main() {
       fit_main_window();
     });
   }
+  discord_link(discord_x, by + 4);
   const float right = w - kMargin;
   push_button(kSettingsButton, rect(right - kButtonWidth, by, kButtonWidth, kButtonHeight), L"Settings...", true,
               [] { open_settings(Tab::Graphics); });
@@ -2978,6 +3084,7 @@ bool init_graphics() {
       D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND);
   g.d2d->CreateStrokeStyle(round, nullptr, 0, &g.round);
   build_logo();
+  g.discord = svg_path(kDiscordMark);
   create_fonts();
   return true;
 }
