@@ -209,6 +209,29 @@ bool replace_pages(uintptr_t start, uintptr_t end, int prot) {
   return w32.VirtualAlloc(reinterpret_cast<void*>(start), len, MEM_COMMIT, protection(prot)) != nullptr;
 }
 
+constexpr DWORD kNotEnoughMemory = 8, kOutOfMemory = 14, kCommitmentLimit = 1455;
+
+bool commit_or_wait(uintptr_t start, size_t len, DWORD protect) {
+  for (DWORD wait = 1;; wait *= 2) {
+    if (w32.VirtualAlloc(reinterpret_cast<void*>(start), len, MEM_COMMIT, protect)) return true;
+    const DWORD error = w32.GetLastError();
+    if ((error != kCommitmentLimit && error != kNotEnoughMemory && error != kOutOfMemory) || wait > 1024) return false;
+    w32.Sleep(wait);
+  }
+}
+
+[[noreturn]] void out_of_memory() {
+  static int told;
+  if (__atomic_exchange_n(&told, 1, __ATOMIC_ACQ_REL))
+    for (;;) w32.Sleep(0xffffffff);
+  w32_fatal("Windows ran out of memory. Close other programs or make the page file bigger, then try again.");
+}
+
+void zero_pages(uintptr_t start, uintptr_t end, DWORD protect) {
+  w32.VirtualFree(reinterpret_cast<void*>(start), end - start, MEM_DECOMMIT);
+  if (!commit_or_wait(start, end - start, protect)) out_of_memory();
+}
+
 struct Sections {
   HANDLE(WINAPI* create)(HANDLE, void*, DWORD, DWORD, DWORD, const WCHAR*);
   void*(WINAPI* map)(HANDLE, DWORD, DWORD, DWORD, size_t, void*);
@@ -1229,15 +1252,13 @@ void advise(uintptr_t addr, uintptr_t end, long advice) {
     // linux hands out zero pages on the next touch: decommit and commit again
     DWORD protect;
     if (cached_run(addr, end, &protect)) {
-      w32.VirtualFree(reinterpret_cast<void*>(addr), end - addr, MEM_DECOMMIT);
-      w32.VirtualAlloc(reinterpret_cast<void*>(addr), end - addr, MEM_COMMIT, protect);
+      zero_pages(addr, end, protect);
       return;
     }
     const uint64_t seen = run_generation();
     for_regions(addr, end, [seen](uintptr_t s, uintptr_t e, const W32_MEMORY_BASIC_INFORMATION& m) {
       if (m.state == MEM_COMMIT && m.type != MEM_MAPPED) {
-        w32.VirtualFree(reinterpret_cast<void*>(s), e - s, MEM_DECOMMIT);
-        w32.VirtualAlloc(reinterpret_cast<void*>(s), e - s, MEM_COMMIT, m.protect);
+        zero_pages(s, e, m.protect);
         if (m.type == MEM_PRIVATE)
           remember_run(s, reinterpret_cast<uintptr_t>(m.base) + m.region_size,
                        reinterpret_cast<uintptr_t>(m.allocation_base), m.protect, seen);
