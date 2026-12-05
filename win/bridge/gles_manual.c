@@ -564,12 +564,38 @@ void gles_buffer_sub_data(void (BRIDGE_MS* real)(GLenum, GLintptr, GLsizeiptr, c
 }
 
 static GLenum (BRIDGE_MS* g_reset_status)(void);
+static void* (BRIDGE_MS* g_current_display)(void);
+static unsigned (BRIDGE_MS* g_display_attrib)(void*, int, intptr_t*);
+static unsigned (BRIDGE_MS* g_device_attrib)(void*, int, intptr_t*);
 
 void gles_reset_status_source(void* status) { g_reset_status = (GLenum (BRIDGE_MS*)(void))status; }
+
+void gles_device_source(void* current_display, void* display_attrib, void* device_attrib) {
+  g_current_display = (void* (BRIDGE_MS*)(void))current_display;
+  g_display_attrib = (unsigned (BRIDGE_MS*)(void*, int, intptr_t*))display_attrib;
+  g_device_attrib = (unsigned (BRIDGE_MS*)(void*, int, intptr_t*))device_attrib;
+}
+
+static int device_still_there(void) {
+  enum { kEglDevice = 0x322C, kEglD3D11Device = 0x33A1, kGetDeviceRemovedReason = 39 };
+  void* display = g_current_display && g_display_attrib && g_device_attrib ? g_current_display() : NULL;
+  intptr_t device = 0, d3d11 = 0;
+  if (!display || !g_display_attrib(display, kEglDevice, &device) || !device ||
+      !g_device_attrib((void*)device, kEglD3D11Device, &d3d11) || !d3d11)
+    return 0;
+  long (BRIDGE_MS* removed_reason)(void*) = (*(long (BRIDGE_MS***)(void*))d3d11)[kGetDeviceRemovedReason];
+  return removed_reason((void*)d3d11) == 0;
+}
 
 void gles_end_if_context_lost(const char* failed) {
   const GLenum status = g_reset_status ? g_reset_status() : GL_NO_ERROR;
   if (status == GL_NO_ERROR) return;
+  if (device_still_there()) {
+    fprintf(stderr, "[gles] out of graphics memory: %s failed and the context is lost (reset status 0x%04x)\n", failed,
+            status);
+    __w32_fatal("Roblox ran out of memory for its graphics and can't draw anymore. Close other programs or pick Low in "
+                "Settings, then start it again.");
+  }
   fprintf(stderr, "[gles] the graphics driver was reset: %s failed and the context is lost (reset status 0x%04x)\n", failed,
           status);
   __w32_fatal("The graphics driver restarted, Roblox can't draw anymore. Start it again.");

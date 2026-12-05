@@ -15,6 +15,7 @@ void gles_window_reset(void);
 void gles_attrib_flush(void);
 void gles_attrib_current(void);
 void gles_reset_status_source(void* status);
+void gles_device_source(void* current_display, void* display_attrib, void* device_attrib);
 void gles_end_if_context_lost(const char* failed);
 int gles_bridge_always_has(const char* name);
 
@@ -133,6 +134,8 @@ BRIDGE_EXPORT SDL_GLContext SDL_GL_CreateContext(SDL_Window* window) {
     if (!status) status = lookup_gl("glGetGraphicsResetStatusKHR");
     if (!status) status = lookup_gl("glGetGraphicsResetStatusEXT");
     gles_reset_status_source(status);
+    gles_device_source(lookup_gl("eglGetCurrentDisplay"), lookup_gl("eglQueryDisplayAttribEXT"),
+                       lookup_gl("eglQueryDeviceAttribEXT"));
     gles_window_reset();
     gles_attrib_current();
   }
