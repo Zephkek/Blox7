@@ -1012,6 +1012,7 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
     ++attempt;
     Candidate candidate;
     bool sources_tried = false;
+    std::string waited_on;
     if (plan.reuse_installed) {
       candidate.staged = installed;
       candidate.identity = plan.identity;
@@ -1021,6 +1022,7 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
     } else {
       candidate =
           FindStagedCandidate(paths, plan.identity, plan.exact_supported);
+      waited_on = candidate.staged.payload_id;
       const bool accept_voiceless =
           !current || VoiceWaitOver(state, plan.identity.version_code);
       if (candidate.voice_unchecked &&
@@ -1047,6 +1049,8 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
           (sources_tried || candidate.skip_download))
         NoteVoiceWait(&state, plan.identity.version_code,
                       current ? current.version_code : 0);
+      if (candidate.only_voiceless && !waited_on.empty())
+        examined.push_back(waited_on);
       save_phase("blocked");
       blocked = description +
                 (candidate.only_voiceless
