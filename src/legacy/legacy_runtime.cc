@@ -67,7 +67,6 @@
 #include "runtime/roblox_text_input_jni_bridge.h"
 #include "runtime/runtime_config.h"
 #include "runtime/runtime_paths.h"
-#include "runtime/texture_memory_policy.h"
 #include "services/client_settings_service.h"
 #include "services/http_client.h"
 #include "window/window.h"
@@ -1394,13 +1393,8 @@ jobject BuildDeviceParams(JNIEnv* env) {
   SetStringField(env, params, "appBuildVariant", "googleProdRelease");
   SetStringField(env, params, "testDeviceName", device_name.c_str());
 
-  std::uint64_t host_memory_bytes = blox7::runtime::DetectHostMemoryBytes();
-  if (IsEnabled("BLOX7_DISABLE_LOW_RAM_DEVICE")) {
-    host_memory_bytes =
-        std::max<std::uint64_t>(host_memory_bytes, 4096ULL * 1024ULL * 1024ULL);
-  }
   const blox7::runtime::DeviceMemoryProfile memory =
-      blox7::runtime::BuildDeviceMemoryProfile(host_memory_bytes);
+      blox7::runtime::DetectDeviceMemoryProfile();
   SetIntField(env, params, "deviceTotalMemoryMB", memory.total_memory_mb);
   SetIntField(env, params, "displayPhysicalWidthPixels", display_size.width);
   SetIntField(env, params, "displayPhysicalHeightPixels",

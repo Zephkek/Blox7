@@ -16,6 +16,7 @@ struct DeviceMemoryProfile {
 };
 
 DeviceMemoryProfile BuildDeviceMemoryProfile(std::uint64_t host_memory_bytes);
+DeviceMemoryProfile DetectDeviceMemoryProfile();
 
 }  // namespace runtime
 }  // namespace blox7

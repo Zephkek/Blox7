@@ -30,6 +30,7 @@
 #include "runtime/auth_runtime_composition.h"
 #include "runtime/command_line.h"
 #include "runtime/crash_report_policy.h"
+#include "runtime/device_memory_profile.h"
 #include "runtime/environment.h"
 #include "runtime/external_launch_broker.h"
 #include "runtime/fleasion.h"
@@ -716,6 +717,16 @@ int main(int argc, char* argv[]) {
     if (version.empty()) unsetenv("BLOX7_USER_AGENT");
     else setenv("BLOX7_USER_AGENT",
                 blox7::runtime::FillRobloxVersion(user_agent, version).c_str(), 1);
+  }
+  if (const char* user_agent = std::getenv("BLOX7_USER_AGENT")) {
+    const blox7::runtime::DeviceMemoryProfile memory =
+        blox7::runtime::DetectDeviceMemoryProfile();
+    if (memory.low_ram_device) {
+      setenv("BLOX7_USER_AGENT",
+             blox7::runtime::WithDeviceMemory(user_agent, memory.total_memory_mb)
+                 .c_str(),
+             1);
+    }
   }
   if (!environment.HasNonEmpty("BLOX7_NATIVE_SET_DEFAULT_POLICY_FILE") &&
       setenv("BLOX7_NATIVE_SET_DEFAULT_POLICY_FILE", "1", 1) != 0) {
