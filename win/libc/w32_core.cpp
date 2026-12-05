@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "w32_kernel.h"
+#include "w32_syscalls.h"
 
 W32Api w32;
 struct w32boot* w32_boot;
@@ -129,12 +130,17 @@ void w32_fatal(const char* message) {
   log_write("fatal: ", 7);
   log_write(message, strlen(message));
   log_write("\n", 1);
-  HANDLE err = w32.GetStdHandle(0xfffffff4);
-  DWORD done;
-  if (err && err != INVALID_HANDLE_VALUE) {
-    w32.WriteFile(err, "blox7: ", 7, &done, nullptr);
-    w32.WriteFile(err, message, static_cast<DWORD>(strlen(message)), &done, nullptr);
-    w32.WriteFile(err, "\n", 1, &done, nullptr);
+  char line[1024];
+  const size_t len = strlen(message) < sizeof line - 8 ? strlen(message) : sizeof line - 8;
+  memcpy(line, "blox7: ", 7);
+  memcpy(line + 7, message, len);
+  line[7 + len] = '\n';
+  if (sys_write(2, reinterpret_cast<long>(line), static_cast<long>(len + 8), 0, 0, 0) > 0) {
+    w32.Sleep(50);
+  } else {
+    HANDLE err = w32.GetStdHandle(0xfffffff4);
+    DWORD done;
+    if (err && err != INVALID_HANDLE_VALUE) w32.WriteFile(err, line, static_cast<DWORD>(len + 8), &done, nullptr);
   }
   if (dialogs_allowed()) {
     WCHAR text[1024];
