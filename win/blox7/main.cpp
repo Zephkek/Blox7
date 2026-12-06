@@ -24,40 +24,10 @@ bool wants_play(int argc, wchar_t** argv) {
          starts_with(argv[1], L"roblox-player:");
 }
 
-bool play_as(const std::wstring& exe, DWORD* code) {
-  const wchar_t* rest = GetCommandLineW();
-  if (*rest == L'"') {
-    ++rest;
-    while (*rest && *rest != L'"') ++rest;
-    if (*rest) ++rest;
-  } else {
-    while (*rest && *rest != L' ' && *rest != L'\t') ++rest;
-  }
-  std::wstring command = L"\"" + exe + L"\"" + rest;
-  STARTUPINFOW startup{};
-  startup.cb = sizeof startup;
-  startup.dwFlags = STARTF_USESTDHANDLES;
-  startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-  startup.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
-  startup.hStdError = GetStdHandle(STD_ERROR_HANDLE);
-  PROCESS_INFORMATION process{};
-  if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &startup, &process)) return false;
-  CloseHandle(process.hThread);
-  WaitForSingleObject(process.hProcess, INFINITE);
-  if (!GetExitCodeProcess(process.hProcess, code)) *code = 1;
-  CloseHandle(process.hProcess);
-  return true;
-}
-
 int play(int argc, wchar_t** argv) {
   boot_set_product(L"Blox7");
   boot_prepare();
   const blox7::Paths paths = blox7::resolve_paths();
-  if (wcscmp(argv[1], L"--w32-run") != 0 && !blox7::named_for_boosters(paths.exe) && blox7::load_settings(paths).boosters) {
-    const std::wstring booster = blox7::booster_exe(paths);
-    DWORD code = 0;
-    if (!booster.empty() && play_as(booster, &code)) return static_cast<int>(code);
-  }
   if (wcscmp(argv[1], L"--w32-run") != 0) {
     wv2_vista_refresh();
     if (blox7::webview2_setup_wanted(paths)) wv2_setup_spawn(paths.exe.c_str(), 0);

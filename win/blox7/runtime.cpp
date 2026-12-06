@@ -20,7 +20,6 @@ constexpr wchar_t kFileList[] = L".blox7-files";
 constexpr wchar_t kRemoved[] = L"an antivirus removed part of Blox7, allow Blox7 in it and try again";
 constexpr wchar_t kBlocked[] = L"an antivirus is blocking Blox7, allow Blox7 in it and try again";
 constexpr wchar_t kInUse[] = L"a Blox7 file is still in use, close Roblox or restart Windows and try again";
-constexpr wchar_t kBoosterName[] = L"RobloxPlayerBeta.exe";
 
 std::wstring env(const wchar_t* name) {
   std::wstring value(32767, L'\0');
@@ -31,24 +30,6 @@ std::wstring env(const wchar_t* name) {
 }
 
 bool exists(const std::wstring& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
-
-bool file_info(const std::wstring& path, BY_HANDLE_FILE_INFORMATION* info) {
-  HANDLE file = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                            OPEN_EXISTING, 0, nullptr);
-  if (file == INVALID_HANDLE_VALUE) return false;
-  const bool known = GetFileInformationByHandle(file, info) != FALSE;
-  CloseHandle(file);
-  return known;
-}
-
-bool same_program(const std::wstring& a, const std::wstring& b) {
-  BY_HANDLE_FILE_INFORMATION x{}, y{};
-  if (!file_info(a, &x) || !file_info(b, &y)) return false;
-  return (x.dwVolumeSerialNumber == y.dwVolumeSerialNumber && x.nFileIndexHigh == y.nFileIndexHigh &&
-          x.nFileIndexLow == y.nFileIndexLow) ||
-         (x.nFileSizeHigh == y.nFileSizeHigh && x.nFileSizeLow == y.nFileSizeLow &&
-          CompareFileTime(&x.ftLastWriteTime, &y.ftLastWriteTime) == 0);
-}
 
 std::wstring parent_of(const std::wstring& path) {
   const size_t slash = path.find_last_of(L"\\/");
@@ -555,30 +536,6 @@ void prepare_data(const Paths& paths) {
 
 void hold_runtime(const Paths& paths) {
   CreateFileW((paths.runtime + L"\\" + kComplete).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
-}
-
-std::wstring booster_path(const Paths& paths) { return paths.home + L"\\booster\\" + kBoosterName; }
-
-bool named_for_boosters(const std::wstring& exe) {
-  const size_t slash = exe.find_last_of(L"\\/");
-  return _wcsicmp(exe.c_str() + (slash == std::wstring::npos ? 0 : slash + 1), kBoosterName) == 0;
-}
-
-std::wstring booster_exe(const Paths& paths) {
-  const std::wstring exe = booster_path(paths), old = exe + L".old";
-  DeleteFileW(old.c_str());
-  if (same_program(paths.exe, exe)) return exe;
-  make_dirs(parent_of(exe));
-  if (exists(exe) && !DeleteFileW(exe.c_str()) && !MoveFileExW(exe.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING)) return {};
-  if (!CreateHardLinkW(exe.c_str(), paths.exe.c_str(), nullptr) && !CopyFileW(paths.exe.c_str(), exe.c_str(), TRUE)) return {};
-  return same_program(paths.exe, exe) ? exe : std::wstring();
-}
-
-void remove_booster_exe(const Paths& paths) {
-  const std::wstring exe = booster_path(paths);
-  DeleteFileW((exe + L".old").c_str());
-  DeleteFileW(exe.c_str());
-  RemoveDirectoryW(parent_of(exe).c_str());
 }
 
 static bool runtime_busy(const std::wstring& dir) {

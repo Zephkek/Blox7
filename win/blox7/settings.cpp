@@ -836,29 +836,24 @@ int windows_gpu_preference(const std::wstring& id) {
   return preference;
 }
 
-void set_windows_gpu_preference(const Paths& paths, int preference, bool boosters, std::map<std::string, std::string>& ini) {
-  const std::pair<const char*, std::wstring> exes[] = {{"gpu_preference", paths.exe},
-                                                       {"gpu_preference_booster", boosters ? booster_path(paths) : L""}};
+void set_windows_gpu_preference(const Paths& paths, int preference, std::map<std::string, std::string>& ini) {
+  const std::wstring written = widen(ini["gpu_preference"]);
+  if (!preference && written.empty()) return;
   HKEY key = nullptr;
-  for (const auto& [name, exe] : exes) {
-    const std::wstring written = widen(ini[name]);
-    const bool wanted = preference && !exe.empty();
-    if (!wanted && written.empty()) continue;
-    if (!key && RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\DirectX\\UserGpuPreferences", 0, nullptr, 0,
-                                KEY_SET_VALUE, nullptr, &key, nullptr) != ERROR_SUCCESS)
-      return;
-    if (!written.empty() && (!wanted || written != exe)) {
-      RegDeleteValueW(key, written.c_str());
-      ini[name] = "";
-    }
-    if (wanted) {
-      const std::wstring value = L"GpuPreference=" + std::to_wstring(preference) + L";";
-      if (RegSetValueExW(key, exe.c_str(), 0, REG_SZ, reinterpret_cast<const BYTE*>(value.c_str()),
-                         static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS)
-        ini[name] = narrow(exe);
-    }
+  if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\DirectX\\UserGpuPreferences", 0, nullptr, 0, KEY_SET_VALUE,
+                      nullptr, &key, nullptr) != ERROR_SUCCESS)
+    return;
+  if (!written.empty() && (!preference || written != paths.exe)) {
+    RegDeleteValueW(key, written.c_str());
+    ini["gpu_preference"] = "";
   }
-  if (key) RegCloseKey(key);
+  if (preference) {
+    const std::wstring value = L"GpuPreference=" + std::to_wstring(preference) + L";";
+    if (RegSetValueExW(key, paths.exe.c_str(), 0, REG_SZ, reinterpret_cast<const BYTE*>(value.c_str()),
+                       static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS)
+      ini["gpu_preference"] = narrow(paths.exe);
+  }
+  RegCloseKey(key);
 }
 
 // HKCU so no admin, whoever had the links before gets parked till we let go
@@ -1112,6 +1107,25 @@ std::map<std::string, std::string> read_ini(const std::wstring& path) {
   return values;
 }
 
+void forget_boosters(const Paths& paths) {
+  auto ini = read_ini(ini_path(paths));
+  if (ini["boosters"].empty() && ini["gpu_preference_booster"].empty()) return;
+  const std::wstring dir = paths.home + L"\\booster";
+  DeleteFileW((dir + L"\\RobloxPlayerBeta.exe.old").c_str());
+  DeleteFileW((dir + L"\\RobloxPlayerBeta.exe").c_str());
+  if (!RemoveDirectoryW(dir.c_str()) && GetFileAttributesW(dir.c_str()) != INVALID_FILE_ATTRIBUTES) return;
+  const std::wstring written = widen(ini["gpu_preference_booster"]);
+  HKEY key = nullptr;
+  if (!written.empty() && RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\DirectX\\UserGpuPreferences", 0, KEY_SET_VALUE,
+                                        &key) == ERROR_SUCCESS) {
+    RegDeleteValueW(key, written.c_str());
+    RegCloseKey(key);
+  }
+  ini["boosters"] = "";
+  ini["gpu_preference_booster"] = "";
+  write_ini(ini_path(paths), ini);
+}
+
 Settings load_settings(const Paths& paths) {
   Settings s;
   const std::string config = read_all(config_path(paths));
@@ -1205,7 +1219,6 @@ Settings load_settings(const Paths& paths) {
   s.window_icon = widen(text("window_icon"));
   s.self_update = text("updates") != "off";
   s.aero_off = text("aero") == "off";
-  s.boosters = text("boosters") == "on";
   return s;
 }
 
@@ -1328,9 +1341,8 @@ std::wstring save_settings(const Paths& paths, const Settings& s) {
   ini["window_icon"] = narrow(s.window_icon);
   ini["updates"] = s.self_update ? "" : "off";
   ini["aero"] = s.aero_off ? "off" : "";
-  ini["boosters"] = s.boosters ? "on" : "";
   const bool vulkan = uses_vulkan(s.backend);
-  set_windows_gpu_preference(paths, !vulkan && !s.gpu.empty() ? windows_gpu_preference(s.gpu) : 0, s.boosters, ini);
+  set_windows_gpu_preference(paths, !vulkan && !s.gpu.empty() ? windows_gpu_preference(s.gpu) : 0, ini);
   std::wstring links = set_join_links(paths, s.join_links, ini);
   if (!write_ini(ini_path(paths), ini)) return L"cannot write launcher.ini";
   return links;
