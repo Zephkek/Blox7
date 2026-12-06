@@ -50,6 +50,9 @@ bool ApplyRobloxThemeCacheOverride(
 bool ForgetOtherRobloxAccount(const std::filesystem::path& app_storage_file,
                               std::int64_t user_id, std::string* error);
 
+bool RememberKeyboardAndMouse(const std::filesystem::path& app_storage_file,
+                              bool* written, std::string* error);
+
 }  // namespace runtime
 }  // namespace blox7
 

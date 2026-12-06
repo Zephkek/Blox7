@@ -482,5 +482,37 @@ bool ForgetOtherRobloxAccount(const std::filesystem::path& app_storage_file,
   return AtomicWriteJson(app_storage_file, storage.value, error);
 }
 
+bool RememberKeyboardAndMouse(const std::filesystem::path& app_storage_file,
+                              bool* written, std::string* error) {
+  if (error == nullptr || written == nullptr ||
+      !app_storage_file.is_absolute()) {
+    if (error != nullptr) {
+      *error = "Roblox app storage path is invalid";
+    }
+    return false;
+  }
+  *written = false;
+  JsonReadResult storage = ReadJson(app_storage_file);
+  if (storage.status == ReadStatus::kInvalid) {
+    *error = storage.error;
+    return false;
+  }
+  if (storage.status == ReadStatus::kMissing) {
+    storage.value = nlohmann::json::object();
+  }
+  constexpr char kSession[] = "SessionWithKeyboardAndMouse";
+  const auto session = storage.value.find(kSession);
+  if (session != storage.value.end() && session->is_string() &&
+      session->get_ref<const std::string&>() == "True") {
+    return true;
+  }
+  storage.value[kSession] = "True";
+  if (!AtomicWriteJson(app_storage_file, storage.value, error)) {
+    return false;
+  }
+  *written = true;
+  return true;
+}
+
 }  // namespace runtime
 }  // namespace blox7

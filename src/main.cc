@@ -620,6 +620,18 @@ int main(int argc, char* argv[]) {
                 << "refreshable identity and policy caches invalidated="
                 << (cache_migration.app_storage_updated ? 1 : 0) << '\n';
     }
+    if (input.keyboard_enabled && input.mouse_enabled && !input.touch_enabled) {
+      bool remembered = false;
+      std::string input_error;
+      if (!blox7::runtime::RememberKeyboardAndMouse(app_storage_file,
+                                                     &remembered,
+                                                     &input_error)) {
+        std::cerr << "  [input] Roblox's saved input mode unchanged: "
+                  << input_error << '\n';
+      } else if (remembered) {
+        std::cout << "  [input] Roblox starts on keyboard and mouse\n";
+      }
+    }
   }
   const bool needs_active_library =
       !environment.HasNonEmpty("ROBLOX_LIB_PATH") &&
