@@ -75,6 +75,7 @@ struct Settings {
   std::wstring window_icon;
   bool self_update = true;
   bool aero_off = false;
+  bool boosters = false;
 };
 
 enum class DeviceKind { kPhone, kPc };
@@ -171,6 +172,10 @@ std::wstring install_runtime(const Paths& paths, const Progress& progress);
 void prepare_data(const Paths& paths);
 void remove_old_runtimes(const Paths& paths);
 void hold_runtime(const Paths& paths);
+std::wstring booster_path(const Paths& paths);
+std::wstring booster_exe(const Paths& paths);
+bool named_for_boosters(const std::wstring& exe);
+void remove_booster_exe(const Paths& paths);
 void set_runtime_environment(const Paths& paths);
 bool webview2_setup_wanted(const Paths& paths);
 std::string posix_path(const std::wstring& path);

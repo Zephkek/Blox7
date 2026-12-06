@@ -151,6 +151,7 @@ enum Control : int {
   kDateLink,
   kAeroOff,
   kTextures,
+  kBoosters,
   kAdvancedFirst = 40,
 };
 
@@ -1628,6 +1629,13 @@ void page_performance(const D2D1_RECT_F& page) {
   });
   y += 74 + kMargin;
 
+  group(rect(x, y, w, 44), L"Network");
+  checkbox(kBoosters, ix, y + 16, iw, g.pending.boosters, L"Let game boosters find Roblox", [] {
+    g.pending.boosters = !g.pending.boosters;
+    mark_dirty();
+  });
+  y += 44 + kMargin;
+
   if (!g.os.aero()) return;
   group(rect(x, y, w, 44), L"Screen sharing");
   checkbox(kAeroOff, ix, y + 16, iw, g.pending.aero_off, L"Turn off Aero while Roblox runs", [] {
@@ -2542,10 +2550,12 @@ void launch() {
     start_unpack();
     return;
   }
-  std::wstring command = L"\"" + g.paths.exe + L"\" --play";
+  const std::wstring booster = g.settings.boosters ? booster_exe(g.paths) : std::wstring();
+  const std::wstring& exe = booster.empty() ? g.paths.exe : booster;
+  std::wstring command = L"\"" + exe + L"\" --play";
   STARTUPINFOW startup{};
   startup.cb = sizeof startup;
-  if (!CreateProcessW(g.paths.exe.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &g.child)) {
+  if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &g.child)) {
     g.stage = Stage::Failed;
     g.exit_code = GetLastError();
     g.error_lines = {L"Blox7 could not start its own play process."};
@@ -3415,9 +3425,10 @@ int run_launcher(HINSTANCE instance, int show) {
   UpdateWindow(hwnd);
 
   if (g.stage == Stage::Unpacking) start_unpack();
-  else std::thread([] {
+  else std::thread([boosters = g.settings.boosters] {
     prepare_data(g.paths);
     remove_old_runtimes(g.paths);
+    if (!boosters) remove_booster_exe(g.paths);
   }).detach();
   if (g.settings.self_update) std::thread([hwnd] {
     if (update_self(g.paths)) PostMessageW(hwnd, kSelfUpdated, 0, 0);
