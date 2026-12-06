@@ -2459,6 +2459,9 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(
       host_get_properties != nullptr ? &properties.limits : nullptr,
       queue_families.data(), static_cast<std::uint32_t>(queue_families.size()),
       etc2_bc);
+  if (properties.vendorID == 0x8086) {
+    State().etc2.PadCompressedCopies(*device);
+  }
   std::uint32_t graphics_family = UINT32_MAX;
   for (std::uint32_t index = 0; index < create_info->queueCreateInfoCount;
        ++index) {

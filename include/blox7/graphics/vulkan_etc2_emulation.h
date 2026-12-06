@@ -46,6 +46,17 @@ std::uint32_t SmallTextureUpscale(const char* value);
 inline constexpr VkDeviceSize kEtc2StagingBlockBytes = VkDeviceSize{16} << 20;
 inline constexpr VkDeviceSize kEtc2StagingAlignment = 256;
 
+struct CompressedBlock {
+  std::uint32_t width = 1;
+  std::uint32_t height = 1;
+};
+
+bool CompressedBlockExtent(VkFormat format, CompressedBlock* block);
+bool PadCompressedCopyRows(const CompressedBlock& block,
+                           VkBufferImageCopy* region);
+bool PadCompressedCopyRows(const CompressedBlock& block,
+                           VkBufferImageCopy2* region);
+
 class VulkanEtc2Emulation final {
  public:
   VulkanEtc2Emulation();
@@ -70,6 +81,7 @@ class VulkanEtc2Emulation final {
                       EtcToBcEncoder bc_reference = EncodeEtcImageToBc);
   void RegisterQueue(VkDevice device, VkQueue queue,
                      std::uint32_t queue_family);
+  void PadCompressedCopies(VkDevice device);
   void DestroyDevice(VkDevice device);
   void ForgetDevice(VkDevice device);
   void WaitForEncoder(VkDevice device);

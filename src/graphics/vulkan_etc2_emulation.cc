@@ -100,6 +100,69 @@ bool Etc2UploadByteCounts(EtcFormat format, const VkExtent3D& extent,
   return true;
 }
 
+bool CompressedBlockExtent(VkFormat format, CompressedBlock* block) {
+  static constexpr std::uint8_t kAstc[][2] = {
+      {4, 4},  {5, 4},  {5, 5},  {6, 5},   {6, 6},   {8, 5},   {8, 6},
+      {8, 8},  {10, 5}, {10, 6}, {10, 8},  {10, 10}, {12, 10}, {12, 12}};
+  CompressedBlock found;
+  if (format >= VK_FORMAT_BC1_RGB_UNORM_BLOCK &&
+      format <= VK_FORMAT_EAC_R11G11_SNORM_BLOCK) {
+    found = {4, 4};
+  } else if (format >= VK_FORMAT_ASTC_4x4_UNORM_BLOCK &&
+             format <= VK_FORMAT_ASTC_12x12_SRGB_BLOCK) {
+    const std::uint8_t* size =
+        kAstc[(format - VK_FORMAT_ASTC_4x4_UNORM_BLOCK) / 2];
+    found = {size[0], size[1]};
+  } else if (format >= VK_FORMAT_ASTC_4x4_SFLOAT_BLOCK &&
+             format <= VK_FORMAT_ASTC_12x12_SFLOAT_BLOCK) {
+    const std::uint8_t* size = kAstc[format - VK_FORMAT_ASTC_4x4_SFLOAT_BLOCK];
+    found = {size[0], size[1]};
+  } else {
+    return false;
+  }
+  if (block != nullptr) {
+    *block = found;
+  }
+  return true;
+}
+
+namespace {
+
+template <typename Region>
+bool PadRowsToBlocks(const CompressedBlock& block, Region* region) {
+  if (region == nullptr || block.width == 0 || block.height == 0) {
+    return false;
+  }
+  const std::uint32_t row = region->bufferRowLength != 0
+                                ? region->bufferRowLength
+                                : region->imageExtent.width;
+  const std::uint32_t rows = region->bufferImageHeight != 0
+                                 ? region->bufferImageHeight
+                                 : region->imageExtent.height;
+  const std::uint32_t padded_row =
+      (row + block.width - 1) / block.width * block.width;
+  const std::uint32_t padded_rows =
+      (rows + block.height - 1) / block.height * block.height;
+  if (padded_row == row && padded_rows == rows) {
+    return false;
+  }
+  region->bufferRowLength = padded_row;
+  region->bufferImageHeight = padded_rows;
+  return true;
+}
+
+}  // namespace
+
+bool PadCompressedCopyRows(const CompressedBlock& block,
+                           VkBufferImageCopy* region) {
+  return PadRowsToBlocks(block, region);
+}
+
+bool PadCompressedCopyRows(const CompressedBlock& block,
+                           VkBufferImageCopy2* region) {
+  return PadRowsToBlocks(block, region);
+}
+
 namespace {
 
 bool EmulationDisabledByEnvironment() {
@@ -235,6 +298,7 @@ struct HostDevice {
   VkDevice device = VK_NULL_HANDLE;
   bool emulated = false;
   bool bc = false;
+  bool pad_compressed = false;
   VkPhysicalDeviceMemoryProperties memory{};
   PFN_vkCreateImage create_image = nullptr;
   PFN_vkDestroyImage destroy_image = nullptr;
@@ -852,6 +916,9 @@ struct VulkanEtc2Emulation::State {
   std::unordered_map<VkDevice, std::shared_ptr<Etc2GpuEncoder>> encoders;
   std::vector<std::unique_ptr<HostDevice>> devices;
   std::unordered_map<VkImage, ImageRecord> images;
+  std::shared_mutex compressed_mutex;
+  std::unordered_map<VkImage, std::pair<VkDevice, CompressedBlock>>
+      compressed_images;
   std::unordered_map<VkBuffer, BufferBinding> buffers;
   std::unordered_map<VkDeviceMemory, Mapping> mappings;
   std::unordered_map<VkCommandBuffer, CommandRecord> commands;
@@ -977,6 +1044,46 @@ struct VulkanEtc2Emulation::State {
     }
     *record = found->second;
     return true;
+  }
+
+  void TrackCompressed(const HostDevice& dev, VkImage image, VkFormat format) {
+    CompressedBlock block;
+    const bool compressed = CompressedBlockExtent(format, &block);
+    std::lock_guard<std::shared_mutex> lock(compressed_mutex);
+    if (compressed) {
+      compressed_images[image] = {dev.device, block};
+    } else {
+      compressed_images.erase(image);
+    }
+  }
+
+  template <typename Region>
+  bool PaddedRegions(const HostDevice& dev, VkImage image, std::uint32_t count,
+                     const Region* regions, std::vector<Region>* padded) {
+    if (!dev.pad_compressed || regions == nullptr || count == 0) {
+      return false;
+    }
+    CompressedBlock block;
+    {
+      std::shared_lock<std::shared_mutex> lock(compressed_mutex);
+      const auto found = compressed_images.find(image);
+      if (found == compressed_images.end() ||
+          found->second.first != dev.device) {
+        return false;
+      }
+      block = found->second.second;
+    }
+    for (std::uint32_t index = 0; index < count; ++index) {
+      Region region = regions[index];
+      if (!PadCompressedCopyRows(block, &region)) {
+        continue;
+      }
+      if (padded->empty()) {
+        padded->assign(regions, regions + count);
+      }
+      (*padded)[index] = region;
+    }
+    return !padded->empty();
   }
 
   void Record(VkCommandBuffer command_buffer,
@@ -1283,6 +1390,18 @@ void VulkanEtc2Emulation::RegisterQueue(VkDevice device, VkQueue queue,
   state_->queues[queue] = {device, queue_family};
 }
 
+void VulkanEtc2Emulation::PadCompressedCopies(VkDevice device) {
+  std::lock_guard<std::shared_mutex> lock(state_->devices_mutex);
+  for (const auto& candidate : state_->devices) {
+    if (candidate->device == device && !candidate->pad_compressed) {
+      candidate->pad_compressed = true;
+      std::fputs("  [vulkan] compressed texture copies use whole-block row "
+                 "lengths\n",
+                 stderr);
+    }
+  }
+}
+
 void VulkanEtc2Emulation::DestroyDevice(VkDevice device) {
   std::vector<Staging> doomed;
   {
@@ -1306,6 +1425,14 @@ void VulkanEtc2Emulation::DestroyDevice(VkDevice device) {
     std::lock_guard<std::mutex> lock(state_->mutex);
     for (auto it = state_->images.begin(); it != state_->images.end();) {
       it = it->second.device == device ? state_->images.erase(it) : std::next(it);
+    }
+  }
+  {
+    std::lock_guard<std::shared_mutex> lock(state_->compressed_mutex);
+    for (auto it = state_->compressed_images.begin();
+         it != state_->compressed_images.end();) {
+      it = it->second.first == device ? state_->compressed_images.erase(it)
+                                      : std::next(it);
     }
   }
   if (const HostDevice* dev = state_->Find(device); dev != nullptr) {
@@ -1367,7 +1494,13 @@ VkResult VulkanEtc2Emulation::CreateImage(VkDevice device,
   if (!dev->emulated || create_info == nullptr ||
       !HostImageInfo(state_->upscale, dev->bc, *create_info, &host_info,
                      &format, &scale)) {
-    return dev->create_image(device, create_info, allocator, image);
+    const VkResult result =
+        dev->create_image(device, create_info, allocator, image);
+    if (result == VK_SUCCESS && dev->pad_compressed && create_info != nullptr &&
+        image != nullptr) {
+      state_->TrackCompressed(*dev, *image, create_info->format);
+    }
+    return result;
   }
   const VkResult result = dev->create_image(device, &host_info, allocator, image);
   if (result == VK_SUCCESS && image != nullptr) {
@@ -1404,6 +1537,10 @@ void VulkanEtc2Emulation::DestroyImage(VkDevice device, VkImage image,
   if (dev->emulated) {
     std::lock_guard<std::mutex> lock(state_->mutex);
     state_->images.erase(image);
+  }
+  if (dev->pad_compressed) {
+    std::lock_guard<std::shared_mutex> lock(state_->compressed_mutex);
+    state_->compressed_images.erase(image);
   }
   dev->destroy_image(device, image, allocator);
 }
@@ -1640,8 +1777,11 @@ void VulkanEtc2Emulation::CmdCopyBufferToImage(
   }
   ImageRecord record;
   if (!state_->LookupImage(*dev, destination, &record)) {
+    std::vector<VkBufferImageCopy> padded;
+    const bool pad = state_->PaddedRegions(*dev, destination, region_count,
+                                           regions, &padded);
     dev->copy_buffer_to_image(command_buffer, source, destination, layout,
-                              region_count, regions);
+                              region_count, pad ? padded.data() : regions);
     return;
   }
   std::vector<VkBufferImageCopy> rewritten;
@@ -1674,6 +1814,14 @@ void VulkanEtc2Emulation::CmdCopyBufferToImage2(
   }
   ImageRecord record;
   if (!state_->LookupImage(*dev, info->dstImage, &record)) {
+    std::vector<VkBufferImageCopy2> padded;
+    if (state_->PaddedRegions(*dev, info->dstImage, info->regionCount,
+                              info->pRegions, &padded)) {
+      VkCopyBufferToImageInfo2 host_info = *info;
+      host_info.pRegions = padded.data();
+      dev->copy_buffer_to_image2(command_buffer, &host_info);
+      return;
+    }
     dev->copy_buffer_to_image2(command_buffer, info);
     return;
   }
@@ -1838,8 +1986,11 @@ void VulkanEtc2Emulation::CmdCopyImageToBuffer(
     LogFailure("skipped a copy from an ETC2 image to a buffer");
     return;
   }
+  std::vector<VkBufferImageCopy> padded;
+  const bool pad =
+      state_->PaddedRegions(*dev, source, region_count, regions, &padded);
   dev->copy_image_to_buffer(command_buffer, source, layout, destination,
-                            region_count, regions);
+                            region_count, pad ? padded.data() : regions);
 }
 
 void VulkanEtc2Emulation::CmdCopyImageToBuffer2(
@@ -1852,6 +2003,14 @@ void VulkanEtc2Emulation::CmdCopyImageToBuffer2(
   ImageRecord record;
   if (dev->emulated && state_->LookupImage(*dev, info->srcImage, &record)) {
     LogFailure("skipped a copy from an ETC2 image to a buffer");
+    return;
+  }
+  std::vector<VkBufferImageCopy2> padded;
+  if (state_->PaddedRegions(*dev, info->srcImage, info->regionCount,
+                            info->pRegions, &padded)) {
+    VkCopyImageToBufferInfo2 host_info = *info;
+    host_info.pRegions = padded.data();
+    dev->copy_image_to_buffer2(command_buffer, &host_info);
     return;
   }
   dev->copy_image_to_buffer2(command_buffer, info);

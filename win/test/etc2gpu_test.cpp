@@ -26,6 +26,8 @@
 namespace {
 
 using blox7::graphics::BcBlockBytes;
+using blox7::graphics::CompressedBlock;
+using blox7::graphics::CompressedBlockExtent;
 using blox7::graphics::DecodeEtcImage;
 using blox7::graphics::EncodeEtcImageToBc;
 using blox7::graphics::DecodeEtcJobs;
@@ -44,6 +46,7 @@ using blox7::graphics::EtcDecodeJob;
 using blox7::graphics::EtcFormat;
 using blox7::graphics::LargestDeviceLocalHeap;
 using blox7::graphics::LookupEmulatedEtc2Format;
+using blox7::graphics::PadCompressedCopyRows;
 using blox7::graphics::VulkanEtc2Emulation;
 
 #define INSTANCE_FUNCTIONS(X)               \
@@ -2168,6 +2171,171 @@ void StorageModeTests() {
                   : "not discrete");
 }
 
+struct PadCase {
+  std::uint32_t row;
+  std::uint32_t rows;
+  std::uint32_t width;
+  std::uint32_t height;
+  std::uint32_t want_row;
+  std::uint32_t want_rows;
+  bool changed;
+};
+
+template <typename Region>
+bool PadsLike(const CompressedBlock& block, const PadCase& test,
+              Region region) {
+  region.bufferRowLength = test.row;
+  region.bufferImageHeight = test.rows;
+  region.imageExtent = {test.width, test.height, 1};
+  const bool changed = PadCompressedCopyRows(block, &region);
+  return changed == test.changed && region.bufferRowLength == test.want_row &&
+         region.bufferImageHeight == test.want_rows;
+}
+
+void CopyPaddingTests() {
+  CompressedBlock block;
+  const bool known =
+      CompressedBlockExtent(VK_FORMAT_BC1_RGB_UNORM_BLOCK, &block) &&
+      block.width == 4 && block.height == 4 &&
+      CompressedBlockExtent(VK_FORMAT_EAC_R11G11_SNORM_BLOCK, &block) &&
+      block.width == 4 && block.height == 4 &&
+      CompressedBlockExtent(VK_FORMAT_ASTC_8x6_SRGB_BLOCK, &block) &&
+      block.width == 8 && block.height == 6 &&
+      CompressedBlockExtent(VK_FORMAT_ASTC_12x12_SFLOAT_BLOCK, &block) &&
+      block.width == 12 && block.height == 12 &&
+      !CompressedBlockExtent(VK_FORMAT_R8G8B8A8_UNORM, &block) &&
+      !CompressedBlockExtent(VK_FORMAT_D32_SFLOAT, &block);
+  Result(known, "block sizes: BC, ETC2/EAC and ASTC formats known, plain "
+                "formats are not compressed");
+  const CompressedBlock four{4, 4};
+  const PadCase cases[] = {{0, 0, 585, 559, 588, 560, true},
+                           {585, 0, 585, 559, 588, 560, true},
+                           {0, 0, 512, 512, 0, 0, false},
+                           {600, 0, 585, 512, 600, 0, false},
+                           {0, 0, 2, 2, 4, 4, true},
+                           {0, 0, 1, 9, 4, 12, true},
+                           {0, 559, 512, 559, 512, 560, true}};
+  bool all = true;
+  for (const PadCase& test : cases) {
+    VkBufferImageCopy2 second{};
+    second.sType = VK_STRUCTURE_TYPE_BUFFER_IMAGE_COPY_2;
+    if (!PadsLike(four, test, VkBufferImageCopy{}) ||
+        !PadsLike(four, test, second)) {
+      std::printf("    row %u rows %u extent %ux%u padded wrong\n", test.row,
+                  test.rows, test.width, test.height);
+      all = false;
+    }
+  }
+  const PadCase astc{0, 0, 100, 50, 104, 54, true};
+  all = all && PadsLike(CompressedBlock{8, 6}, astc, VkBufferImageCopy{});
+  Result(all, "copy rows padded to whole blocks: a tight 585x559 copy reads "
+              "588 texels per row, whole-block copies stay as they are");
+}
+
+bool PaddedUpload(VulkanEtc2Emulation& emulation, Queue& queue,
+                  VkFormat format, std::uint32_t block_bytes,
+                  std::uint32_t width, std::uint32_t height) {
+  VkImageCreateInfo info{};
+  info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+  info.imageType = VK_IMAGE_TYPE_2D;
+  info.format = format;
+  info.extent = {width, height, 1};
+  info.mipLevels = 1;
+  info.arrayLayers = 1;
+  info.samples = VK_SAMPLE_COUNT_1_BIT;
+  info.tiling = VK_IMAGE_TILING_OPTIMAL;
+  info.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+               VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+  info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+  info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+  VkImage image = VK_NULL_HANDLE;
+  if (emulation.CreateImage(device, &info, nullptr, &image) != VK_SUCCESS) {
+    return false;
+  }
+  VkMemoryRequirements requirements{};
+  vk.GetImageMemoryRequirements(device, image, &requirements);
+  VkMemoryAllocateInfo allocate{};
+  allocate.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+  allocate.allocationSize = requirements.size;
+  allocate.memoryTypeIndex = MemoryType(requirements.memoryTypeBits,
+                                        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+  VkDeviceMemory memory = VK_NULL_HANDLE;
+  vk.AllocateMemory(device, &allocate, nullptr, &memory);
+  vk.BindImageMemory(device, image, memory, 0);
+  const std::uint32_t across = (width + 3) / 4;
+  const std::uint32_t down = (height + 3) / 4;
+  const std::size_t bytes =
+      static_cast<std::size_t>(across) * down * block_bytes;
+  Buffer source = MakeBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+  Buffer direct = MakeBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+  Buffer padded = MakeBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+  FillRandom(source.data, bytes);
+  std::memset(direct.data, 0, bytes);
+  std::memset(padded.data, 0, bytes);
+  Begin(queue);
+  MoveImage(queue.command, image, VK_IMAGE_LAYOUT_UNDEFINED,
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+  VkBufferImageCopy region{};
+  region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  region.imageExtent = {width, height, 1};
+  emulation.CmdCopyBufferToImage(device, queue.command, source.buffer, image,
+                                 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
+                                 &region);
+  MoveImage(queue.command, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+  VkBufferImageCopy whole = region;
+  whole.bufferRowLength = across * 4;
+  whole.bufferImageHeight = down * 4;
+  vk.CmdCopyImageToBuffer(queue.command, image,
+                          VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, direct.buffer,
+                          1, &whole);
+  emulation.CmdCopyImageToBuffer(device, queue.command, image,
+                                 VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                 padded.buffer, 1, &region);
+  HostBarrier(queue.command);
+  vk.EndCommandBuffer(queue.command);
+  bool ok = SubmitAndWait(queue);
+  ok = ok && std::memcmp(direct.data, source.data, bytes) == 0 &&
+       std::memcmp(padded.data, source.data, bytes) == 0;
+  FreeBuffer(&source);
+  FreeBuffer(&direct);
+  FreeBuffer(&padded);
+  emulation.DestroyImage(device, image, nullptr);
+  vk.FreeMemory(device, memory, nullptr);
+  return ok;
+}
+
+void PaddedUploadTests(PFN_vkGetDeviceProcAddr gdpa) {
+  VulkanEtc2Emulation emulation;
+  emulation.RegisterDevice(device, physical, false, memory_properties, gdpa);
+  emulation.PadCompressedCopies(device);
+  struct Kind {
+    VkFormat format;
+    std::uint32_t block_bytes;
+    const char* name;
+  };
+  const Kind kinds[] = {{VK_FORMAT_BC1_RGB_UNORM_BLOCK, 8, "BC1"},
+                        {VK_FORMAT_BC3_UNORM_BLOCK, 16, "BC3"},
+                        {VK_FORMAT_BC7_UNORM_BLOCK, 16, "BC7"}};
+  const std::uint32_t sizes[][2] = {{585, 559}, {150, 150}, {6, 6},
+                                    {2, 9},     {13, 1},    {512, 256}};
+  bool all = true;
+  for (const Kind& kind : kinds) {
+    for (const auto& size : sizes) {
+      if (!PaddedUpload(emulation, queues[0], kind.format, kind.block_bytes,
+                        size[0], size[1])) {
+        std::printf("    %s %ux%u came back different\n", kind.name, size[0],
+                    size[1]);
+        all = false;
+      }
+    }
+  }
+  Result(all, "compressed copies with padded rows: BC1, BC3 and BC7 at "
+              "585x559, 150x150, 6x6, 2x9, 13x1 and 512x256 read back byte "
+              "for byte");
+  emulation.DestroyDevice(device);
+}
+
 void DecoderBenchmark(Etc2GpuDecoder& decoder, Queue& main) {
   const std::uint32_t kCount = 64;
   const std::uint32_t kSize = 1024;
@@ -2557,6 +2725,7 @@ int main(int argc, char** argv) {
   DecoderTests(*decoder, *stress, queues[0], random_blocks);
   CopyTests(*decoder, *stress);
   StorageModeTests();
+  CopyPaddingTests();
   EmulationTests(gdpa);
   EncoderTests(*encoder, *stress_encoder, *decoder, queues[0], random_blocks);
   Result(built->Checked() && encoder->Encodes(),
@@ -2567,6 +2736,7 @@ int main(int argc, char** argv) {
     StoredKinds(*encoder, queues[0]);
     StoredEmulationTests(gdpa);
     DoubtedEncoderTests(gdpa);
+    PaddedUploadTests(gdpa);
   } else {
     std::printf("     no BC formats on this device: stored images not "
                 "tested\n");
