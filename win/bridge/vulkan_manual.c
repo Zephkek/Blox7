@@ -217,10 +217,14 @@ static void vkdump_device(VkPhysicalDevice physical, VkDevice device);
 #endif
 #ifdef BLOX7_VK_LOSE_DEVICE
 static void losed_created(VkDevice device);
+static int losed_refuse_create(void);
 #endif
 
 VkResult vkb_m_vkCreateDevice(VkPhysicalDevice physical_device, const VkDeviceCreateInfo* info,
                               const VkAllocationCallbacks* allocator, VkDevice* device) {
+#ifdef BLOX7_VK_LOSE_DEVICE
+  if (losed_refuse_create()) return VK_ERROR_INITIALIZATION_FAILED;
+#endif
   if (info == NULL) return vkb_ms_vkCreateDevice(physical_device, info, vkb_allocator(allocator), device);
   VkDeviceCreateInfo copy = *info;
   struct chain c = {{0}, 0};

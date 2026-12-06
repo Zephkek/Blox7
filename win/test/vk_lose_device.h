@@ -29,7 +29,7 @@ static struct {
   VkDevice device;
 } g_losed_queues[LOSED_QUEUES];
 static VkDevice g_losed_device;
-static int g_losed_read, g_losed_times, g_losed_done, g_losed_idle_ok;
+static int g_losed_read, g_losed_times, g_losed_done, g_losed_idle_ok, g_losed_refuse_creates, g_losed_creates_refused;
 static double g_losed_after, g_losed_gap, g_losed_armed, g_losed_next, g_losed_lost;
 static unsigned long long g_losed_presents, g_losed_refused, g_losed_frames;
 
@@ -53,6 +53,10 @@ static void losed_config(void) {
   if (end && *end == ',') g_losed_idle_ok = end[1] == 'i';
   fprintf(stderr, "[lose device] after %.1f s, %d times, %.1f s apart, %s\n", g_losed_after, g_losed_times, g_losed_gap,
           g_losed_idle_ok ? "waits for idle still answer success" : "every call fails");
+  const char* refuse = getenv("BLOX7_VK_REFUSE_DEVICES");
+  if (refuse == NULL || refuse[0] == '\0') return;
+  g_losed_refuse_creates = (int)strtol(refuse, NULL, 10);
+  fprintf(stderr, "[lose device] after each loss the next %d device creations fail\n", g_losed_refuse_creates);
 }
 
 static VkDevice losed_queue_device(VkQueue queue) {
@@ -115,6 +119,7 @@ static int losed_present(VkQueue queue) {
       g_losed_device = device;
       g_losed_done++;
       g_losed_refused = 0;
+      g_losed_creates_refused = 0;
       lost = g_losed_done;
       after = now - g_losed_armed;
       g_losed_lost = now;
@@ -136,6 +141,20 @@ static void losed_frame(VkResult result) {
   if (frames == 1 || frames == 10 || frames == 100 || frames == 1000)
     fprintf(stderr, "[lose device] loss %d: frame %llu on the next device, %.0f ms after the loss\n", done, frames,
             (losed_now() - lost) * 1000);
+}
+
+static int losed_refuse_create(void) {
+  losed_config();
+  lock(&g_losed_lock);
+  const int refuse = g_losed_done > 0 && g_losed_creates_refused < g_losed_refuse_creates;
+  const int count = refuse ? ++g_losed_creates_refused : 0;
+  const int done = g_losed_done;
+  const double since = losed_now() - g_losed_lost;
+  unlock(&g_losed_lock);
+  if (refuse)
+    fprintf(stderr, "[lose device] loss %d: vkCreateDevice refused %d of %d, %.0f ms after the loss\n", done, count,
+            g_losed_refuse_creates, since * 1000);
+  return refuse;
 }
 
 static void losed_created(VkDevice device) {

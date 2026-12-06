@@ -548,6 +548,60 @@ VkResult NoteDeviceResult(VkDevice device, VkResult result, bool drawing) {
   return result;
 }
 
+std::uint64_t MonotonicNs() {
+  timespec now{};
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  return static_cast<std::uint64_t>(now.tv_sec) * 1000000000ULL +
+         static_cast<std::uint64_t>(now.tv_nsec);
+}
+
+template <typename Create>
+VkResult RetryDeviceAfterLoss(VkResult result, Create create) {
+  constexpr std::uint64_t kAfterLossNs = 60000000000ULL;
+  constexpr std::uint64_t kPatienceNs = 10000000000ULL;
+  constexpr std::uint64_t kLeastNs = 2000000000ULL;
+  const std::uint64_t first_ns = MonotonicNs();
+  std::uint64_t lost_ns = 0;
+  {
+    AdapterState& state = State();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    lost_ns = state.lost_device_times_ns[3];
+  }
+  if (lost_ns == 0 || first_ns - lost_ns >= kAfterLossNs) {
+    std::fprintf(stderr, "  [vulkan] the host refused a new device: result=%d\n",
+                 static_cast<int>(result));
+    return result;
+  }
+  std::fprintf(stderr,
+               "  [vulkan] the host refused a new device %llu ms after the "
+               "loss (result=%d); trying again\n",
+               static_cast<unsigned long long>((first_ns - lost_ns) / 1000000),
+               static_cast<int>(result));
+  const std::uint64_t until_ns =
+      std::max(lost_ns + kPatienceNs, first_ns + kLeastNs);
+  const timespec pause{0, 500000000};
+  int tries = 1;
+  while (result != VK_SUCCESS && MonotonicNs() < until_ns) {
+    nanosleep(&pause, nullptr);
+    result = create();
+    ++tries;
+  }
+  const unsigned long long since_ms = (MonotonicNs() - lost_ns) / 1000000;
+  if (result == VK_SUCCESS) {
+    std::fprintf(stderr,
+                 "  [vulkan] the host gave a new device %llu ms after the "
+                 "loss, try %d\n",
+                 since_ms, tries);
+    return result;
+  }
+  std::fprintf(stderr,
+               "  [vulkan] the host still refuses a new device %llu ms after "
+               "the loss (result=%d, %d tries); closing\n",
+               since_ms, static_cast<int>(result), tries);
+  __w32_fatal("The graphics driver restarted, Roblox can't draw anymore. "
+              "Start it again.");
+}
+
 PFN_vkVoidFunction HostInstanceProc(VkInstance instance, const char* name) {
   if (!EnsureInitialized() || name == nullptr) {
     return nullptr;
@@ -2411,9 +2465,14 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(
       }
     }
   }
-  const VkResult result =
+  VkResult result =
       reused ? VK_SUCCESS
              : host_create(physical_device, &host_info, allocator, device);
+  if (result != VK_SUCCESS) {
+    result = RetryDeviceAfterLoss(result, [&] {
+      return host_create(physical_device, &host_info, allocator, device);
+    });
+  }
   if (requested_features2 != nullptr) {
     requested_features2->features.textureCompressionETC2 =
         requested_features2_etc2;
