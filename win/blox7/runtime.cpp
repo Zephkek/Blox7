@@ -18,6 +18,8 @@ namespace {
 constexpr wchar_t kComplete[] = L".blox7-complete";
 constexpr wchar_t kFileList[] = L".blox7-files";
 constexpr wchar_t kRemoved[] = L"an antivirus removed part of Blox7, allow Blox7 in it and try again";
+constexpr wchar_t kBlocked[] = L"an antivirus is blocking Blox7, allow Blox7 in it and try again";
+constexpr wchar_t kInUse[] = L"a Blox7 file is still in use, close Roblox or restart Windows and try again";
 constexpr wchar_t kBoosterName[] = L"RobloxPlayerBeta.exe";
 
 std::wstring env(const wchar_t* name) {
@@ -307,14 +309,30 @@ bool has_files(const std::wstring& dir, bool exact) {
   return !files.empty();
 }
 
+bool refused(DWORD error) {
+  return error == ERROR_ACCESS_DENIED || error == ERROR_VIRUS_INFECTED || error == ERROR_VIRUS_DELETED;
+}
+
+DWORD move_in(const std::wstring& from, const std::wstring& to) {
+  for (int tries = 1;; ++tries) {
+    if (MoveFileExW(from.c_str(), to.c_str(), 0)) return ERROR_SUCCESS;
+    const DWORD error = GetLastError();
+    const bool passing = error == ERROR_ACCESS_DENIED || error == ERROR_SHARING_VIOLATION || error == ERROR_ALREADY_EXISTS;
+    if (tries == 30 || !passing || exists(to)) return error;
+    Sleep(100);
+  }
+}
+
 std::wstring repair_runtime(const std::wstring& fresh, const std::wstring& dir) {
   for (const auto& [ignored, name] : file_list(fresh)) {
     const std::wstring path = dir + L"\\" + name;
     if (file_size(path) != UINT64_MAX) continue;
     make_dirs(parent_of(path));
-    if (MoveFileExW((fresh + L"\\" + name).c_str(), path.c_str(), 0)) continue;
-    const DWORD error = GetLastError();
-    if (file_size(path) == UINT64_MAX) return L"cannot put back " + name + L" (error " + std::to_wstring(error) + L")";
+    const DWORD error = move_in(fresh + L"\\" + name, path);
+    if (error == ERROR_SUCCESS || file_size(path) != UINT64_MAX) continue;
+    if (refused(error)) return kBlocked;
+    if (error == ERROR_SHARING_VIOLATION || error == ERROR_ALREADY_EXISTS) return kInUse;
+    return L"cannot put back " + name + L" (error " + std::to_wstring(error) + L")";
   }
   MoveFileExW((fresh + L"\\" + kFileList).c_str(), (dir + L"\\" + kFileList).c_str(), MOVEFILE_REPLACE_EXISTING);
   if (!has_files(dir, false)) return kRemoved;
@@ -326,6 +344,7 @@ std::wstring repair_runtime(const std::wstring& fresh, const std::wstring& dir) 
 }
 
 std::wstring cannot_write(const Paths& paths, const std::wstring& name, DWORD error) {
+  if (refused(error)) return kBlocked;
   if (error != ERROR_DISK_FULL && error != ERROR_HANDLE_DISK_FULL && error != ERROR_DISK_QUOTA_EXCEEDED)
     return L"cannot write " + name + L" (error " + std::to_wstring(error) + L")";
   wchar_t root[MAX_PATH] = {};
@@ -517,10 +536,11 @@ std::wstring install_runtime(const Paths& paths, const Progress& progress) {
                                 FILE_ATTRIBUTE_NORMAL, nullptr);
     if (marker == INVALID_HANDLE_VALUE) problem = L"cannot finish the runtime folder";
     else CloseHandle(marker);
-    if (problem.empty() && !MoveFileExW(partial.c_str(), paths.runtime.c_str(), 0)) {
-      const DWORD error = GetLastError();
-      if (!runtime_ready(paths)) problem = L"cannot install the runtime (error " + std::to_wstring(error) + L")";
-    }
+    const DWORD error = problem.empty() ? move_in(partial, paths.runtime) : ERROR_SUCCESS;
+    if (error != ERROR_SUCCESS && !runtime_ready(paths))
+      problem = refused(error)                      ? kBlocked
+                : error == ERROR_SHARING_VIOLATION ? kInUse
+                                                    : L"cannot install the runtime (error " + std::to_wstring(error) + L")";
   }
   remove_tree(partial);
   if (!problem.empty()) return problem;
