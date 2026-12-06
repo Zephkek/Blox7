@@ -735,8 +735,7 @@ void next_kept(uintptr_t addr, uintptr_t end, uintptr_t* s, uintptr_t* e) {
 constexpr size_t kGlobalRoot = 14;
 bool view_file(uintptr_t base, WCHAR* out, size_t cap) {
   memcpy(out, u"\\\\?\\GLOBALROOT", kGlobalRoot * sizeof(WCHAR));
-  const DWORD n = w32.K32GetMappedFileNameW(w32.GetCurrentProcess(), reinterpret_cast<void*>(base), out + kGlobalRoot,
-                                            static_cast<DWORD>(cap - kGlobalRoot));
+  const DWORD n = w32_mapped_name(base, out + kGlobalRoot, static_cast<DWORD>(cap - kGlobalRoot));
   return n > 0 && n < cap - kGlobalRoot - 1;
 }
 
@@ -1430,6 +1429,23 @@ void w32_mem_unkeep(uintptr_t start, uintptr_t end) {
   Rewrite rewrite;
   for (int i = 0; i < g_kept_count; i++)
     if (g_kept[i].end && g_kept[i].start >= start && g_kept[i].end <= end) __atomic_store_n(&g_kept[i].end, 0, __ATOMIC_RELAXED);
+}
+
+DWORD w32_mapped_name(uintptr_t a, WCHAR* out, DWORD cap) {
+  struct {
+    uint16_t length, maximum_length;
+    WCHAR* buffer;
+    WCHAR text[W32_PATH_MAX];
+  } name;
+  constexpr unsigned kMemoryMappedFilenameInformation = 2;
+  if (w32.NtQueryVirtualMemory(w32.GetCurrentProcess(), reinterpret_cast<const void*>(a), kMemoryMappedFilenameInformation,
+                               &name, sizeof name, nullptr) < 0)
+    return 0;
+  const DWORD n = name.length / sizeof(WCHAR);
+  if (n == 0 || n >= cap) return 0;
+  memcpy(out, name.buffer, n * sizeof(WCHAR));
+  out[n] = 0;
+  return n;
 }
 
 long sys_mmap(long addr_l, long length, long prot_l, long flags_l, long fd_l, long offset) {

@@ -38,12 +38,6 @@ extern "C" long __w32_enosys(const char* name) {
 
 static_assert(sizeof(WCHAR) == sizeof(char16_t));
 
-static void* from_psapi(const char* name) {
-  if (strncmp(name, "K32", 3) != 0) return nullptr;
-  void* psapi = w32_boot->LoadLibraryW(reinterpret_cast<const uint16_t*>(u"psapi.dll"));
-  return psapi ? w32_boot->GetProcAddress(psapi, name + 3) : nullptr;
-}
-
 void w32_init_api() {
   void* module = nullptr;
   for (const ApiEntry& e : kApi) {
@@ -52,7 +46,6 @@ void w32_init_api() {
       continue;
     }
     void* fn = module ? w32_boot->GetProcAddress(module, e.name) : nullptr;
-    if (fn == nullptr) fn = from_psapi(e.name);
     if (fn == nullptr) {
       void* user32 = w32_boot->LoadLibraryW(reinterpret_cast<const uint16_t*>(u"user32.dll"));
       auto box = reinterpret_cast<int(WINAPI*)(HANDLE, const char*, const char*, DWORD)>(

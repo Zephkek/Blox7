@@ -105,11 +105,11 @@ W32_FN(BOOL, GetThreadContext, HANDLE, void*)
 W32_FN(BOOL, SetThreadContext, HANDLE, const void*)
 W32_FN(BOOL, GetModuleHandleExW, DWORD, const void*, HANDLE*)
 W32_FN(BOOL, QueryThreadCycleTime, HANDLE, uint64_t*)
-W32_FN(DWORD, K32GetMappedFileNameW, HANDLE, void*, WCHAR*, DWORD)
 W32_FN(DWORD, QueryDosDeviceW, const WCHAR*, WCHAR*, DWORD)
 
 W32_MODULE(u"ntdll.dll")
 W32_FN(int, NtQueryInformationProcess, HANDLE, unsigned, void*, unsigned, unsigned*)
+W32_FN(int, NtQueryVirtualMemory, HANDLE, const void*, unsigned, void*, size_t, size_t*)
 W32_FN(int, NtDelayExecution, unsigned char, const int64_t*)
 W32_FN(int, NtQueryVolumeInformationFile, HANDLE, void*, void*, unsigned, unsigned)
 

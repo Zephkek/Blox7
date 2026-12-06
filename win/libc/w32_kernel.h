@@ -161,6 +161,7 @@ bool w32_mem_image_fault(uintptr_t a, bool write, uintptr_t rip);
 bool w32_mem_both(uintptr_t a, uintptr_t end, uintptr_t* until);
 void w32_mem_keep(uintptr_t start, uintptr_t end);
 void w32_mem_unkeep(uintptr_t start, uintptr_t end);
+DWORD w32_mapped_name(uintptr_t a, WCHAR* out, DWORD cap);
 DWORD w32_present_thread();
 bool w32_amd_module_cores();
 void w32_note_thread_name(const char* comm);

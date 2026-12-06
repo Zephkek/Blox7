@@ -486,7 +486,7 @@ void load_drives() {
 
 bool mapped_file(uintptr_t a, char* out, size_t cap) {
   WCHAR nt[W32_PATH_MAX];
-  DWORD n = w32.K32GetMappedFileNameW(w32.GetCurrentProcess(), reinterpret_cast<void*>(a), nt, W32_PATH_MAX);
+  DWORD n = w32_mapped_name(a, nt, W32_PATH_MAX);
   if (n == 0 || n >= W32_PATH_MAX) return false;
   load_drives();
   for (int i = 0; i < g_drive_count; i++) {
