@@ -17,6 +17,7 @@ namespace {
 
 constexpr wchar_t kComplete[] = L".blox7-complete";
 constexpr wchar_t kFileList[] = L".blox7-files";
+constexpr wchar_t kRemoved[] = L"an antivirus removed part of Blox7, allow Blox7 in it and try again";
 
 std::wstring env(const wchar_t* name) {
   std::wstring value(32767, L'\0');
@@ -263,21 +264,46 @@ using FdiCreate = HFDI(DIAMONDAPI*)(PFNALLOC, PFNFREE, PFNOPEN, PFNREAD, PFNWRIT
 using FdiCopy = BOOL(DIAMONDAPI*)(HFDI, char*, char*, int, PFNFDINOTIFY, PFNFDIDECRYPT, void*);
 using FdiDestroy = BOOL(DIAMONDAPI*)(HFDI);
 
-std::wstring check_file_list(const std::wstring& dir) {
-  const std::vector<std::wstring> lines = lines_of(widen(read_file(dir + L"\\" + kFileList, 1 << 20)));
-  size_t checked = 0;
-  for (const std::wstring& line : lines) {
+uint64_t file_size(const std::wstring& path) {
+  WIN32_FILE_ATTRIBUTE_DATA info;
+  if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &info)) return UINT64_MAX;
+  return (static_cast<uint64_t>(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
+}
+
+std::vector<std::pair<uint64_t, std::wstring>> file_list(const std::wstring& dir) {
+  std::vector<std::pair<uint64_t, std::wstring>> files;
+  for (const std::wstring& line : lines_of(widen(read_file(dir + L"\\" + kFileList, 1 << 20)))) {
     const size_t space = line.find(L' ');
-    if (space == std::wstring::npos) continue;
-    const uint64_t want = std::wcstoull(line.c_str(), nullptr, 10);
-    const std::wstring path = dir + L"\\" + line.substr(space + 1);
-    WIN32_FILE_ATTRIBUTE_DATA info;
-    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &info) ||
-        ((static_cast<uint64_t>(info.nFileSizeHigh) << 32) | info.nFileSizeLow) != want)
-      return L"the unpacked runtime is incomplete: " + line.substr(space + 1);
-    ++checked;
+    if (space != std::wstring::npos) files.emplace_back(std::wcstoull(line.c_str(), nullptr, 10), line.substr(space + 1));
   }
-  return checked ? std::wstring() : L"the runtime has no file list";
+  return files;
+}
+
+bool has_files(const std::wstring& dir, bool exact) {
+  const auto files = file_list(dir);
+  for (const auto& [size, name] : files) {
+    const uint64_t have = file_size(dir + L"\\" + name);
+    if (have == UINT64_MAX || (exact && have != size)) return false;
+  }
+  return !files.empty();
+}
+
+std::wstring repair_runtime(const std::wstring& fresh, const std::wstring& dir) {
+  for (const auto& [ignored, name] : file_list(fresh)) {
+    const std::wstring path = dir + L"\\" + name;
+    if (file_size(path) != UINT64_MAX) continue;
+    make_dirs(parent_of(path));
+    if (MoveFileExW((fresh + L"\\" + name).c_str(), path.c_str(), 0)) continue;
+    const DWORD error = GetLastError();
+    if (file_size(path) == UINT64_MAX) return L"cannot put back " + name + L" (error " + std::to_wstring(error) + L")";
+  }
+  MoveFileExW((fresh + L"\\" + kFileList).c_str(), (dir + L"\\" + kFileList).c_str(), MOVEFILE_REPLACE_EXISTING);
+  if (!has_files(dir, false)) return kRemoved;
+  HANDLE marker = CreateFileW((dir + L"\\" + kComplete).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL,
+                              nullptr);
+  if (marker != INVALID_HANDLE_VALUE) CloseHandle(marker);
+  else if (GetLastError() != ERROR_FILE_EXISTS) return L"cannot finish the runtime folder";
+  return {};
 }
 
 std::wstring cannot_write(const Paths& paths, const std::wstring& name, DWORD error) {
@@ -418,7 +444,13 @@ Paths resolve_paths() {
   return paths;
 }
 
-bool runtime_ready(const Paths& paths) { return exists(paths.runtime + L"\\" + kComplete); }
+bool runtime_ready(const Paths& paths) {
+  return exists(paths.runtime + L"\\" + kComplete) && has_files(paths.runtime, false);
+}
+
+std::wstring runtime_damage(const Paths& paths) {
+  return exists(paths.runtime + L"\\" + kComplete) && !has_files(paths.runtime, false) ? kRemoved : std::wstring();
+}
 
 std::wstring install_runtime(const Paths& paths, const Progress& progress) {
   if (runtime_ready(paths)) return {};
@@ -458,22 +490,21 @@ std::wstring install_runtime(const Paths& paths, const Progress& progress) {
     return x.failed.empty() ? L"the runtime could not be unpacked (cabinet error " + std::to_wstring(erf.erfOper) + L")"
                             : cannot_write(paths, x.failed, x.error);
   }
-  std::wstring problem = check_file_list(partial);
-  if (problem.empty()) {
+  std::wstring problem = has_files(partial, true) ? std::wstring() : kRemoved;
+  if (problem.empty() && exists(paths.runtime)) {
+    problem = repair_runtime(partial, paths.runtime);
+  } else if (problem.empty()) {
     HANDLE marker = CreateFileW((partial + L"\\" + kComplete).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
                                 FILE_ATTRIBUTE_NORMAL, nullptr);
     if (marker == INVALID_HANDLE_VALUE) problem = L"cannot finish the runtime folder";
     else CloseHandle(marker);
+    if (problem.empty() && !MoveFileExW(partial.c_str(), paths.runtime.c_str(), 0)) {
+      const DWORD error = GetLastError();
+      if (!runtime_ready(paths)) problem = L"cannot install the runtime (error " + std::to_wstring(error) + L")";
+    }
   }
-  if (!problem.empty()) {
-    remove_tree(partial);
-    return problem;
-  }
-  if (!MoveFileExW(partial.c_str(), paths.runtime.c_str(), 0)) {
-    const DWORD error = GetLastError();
-    remove_tree(partial);
-    if (!runtime_ready(paths)) return L"cannot install the runtime (error " + std::to_wstring(error) + L")";
-  }
+  remove_tree(partial);
+  if (!problem.empty()) return problem;
   if (progress) progress(1.0);
   return {};
 }

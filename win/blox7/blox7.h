@@ -166,6 +166,7 @@ const wchar_t* payload_id();
 HMODULE system_library(const wchar_t* name);
 
 bool runtime_ready(const Paths& paths);
+std::wstring runtime_damage(const Paths& paths);
 std::wstring install_runtime(const Paths& paths, const Progress& progress);
 void prepare_data(const Paths& paths);
 void remove_old_runtimes(const Paths& paths);
