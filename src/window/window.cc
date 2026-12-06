@@ -268,6 +268,11 @@ bool IsDisabledEnv(const char* name) {
           std::strcmp(value, "FALSE") == 0);
 }
 
+bool SelfTestWindow() {
+  static const bool self_test = IsDisabledEnv("BLOX7_SHOW_WINDOW_ON_FIRST_SWAP");
+  return self_test;
+}
+
 bool WindowStatePersistenceSuppressed() {
   return IsEnabledEnv("BLOX7_FULLSCREEN_READINESS") ||
          IsEnabledEnv("BLOX7_AUTO_EXIT_AFTER_PRESENT_MS");
@@ -579,6 +584,7 @@ bool ReadWindowsGlesVersion(int* major, int* minor) {
 }
 
 std::atomic<bool> g_vmware_gl{false};
+std::atomic<bool> g_driver_gles{false};
 
 bool LogWindowsGlesProvider() {
   const char* renderer = WindowsGlString(0x1F01);
@@ -588,6 +594,7 @@ bool LogWindowsGlesProvider() {
   g_vmware_gl.store(
       !angle && renderer != nullptr && std::strncmp(renderer, "SVGA3D", 6) == 0,
       std::memory_order_relaxed);
+  g_driver_gles.store(!angle, std::memory_order_relaxed);
   fprintf(stderr, "  [window] OpenGL ES from %s: %s, %s\n",
           angle ? "ANGLE" : "the graphics driver",
           renderer != nullptr ? renderer : "(no renderer string)",
@@ -1057,6 +1064,9 @@ bool Init(int width, int height, const char* title) {
     window_flags |= SDL_WINDOW_FULLSCREEN;
   }
   window_flags |= SDL_WINDOW_HIDDEN;
+  if (SelfTestWindow()) {
+    window_flags |= SDL_WINDOW_UTILITY | SDL_WINDOW_NOT_FOCUSABLE;
+  }
 
   g_state.sdl_window = SDL_CreateWindow(title ? title : "Roblox",
                                         width, height, window_flags);
@@ -1599,14 +1609,45 @@ void* GetGLProcAddress(const char* name) {
   return reinterpret_cast<void*>(SDL_GL_GetProcAddress(name));
 }
 
+void ShowSelfTestWindowOffScreen() {
+  int right = 0;
+  int top = 0;
+  int display_count = 0;
+  SDL_DisplayID* displays = SDL_GetDisplays(&display_count);
+  for (int index = 0; displays != nullptr && index < display_count; ++index) {
+    SDL_Rect bounds{};
+    if (SDL_GetDisplayBounds(displays[index], &bounds)) {
+      right = std::max(right, bounds.x + bounds.w);
+      top = std::min(top, bounds.y);
+    }
+  }
+  SDL_free(displays);
+  g_state.visible = true;
+  if (!SDL_SetWindowPosition(g_state.sdl_window, right + 64, top)) {
+    fprintf(stderr, "  [window] self-test window stays hidden, moving it off screen failed: %s\n",
+            SDL_GetError());
+    return;
+  }
+  SDL_ShowWindow(g_state.sdl_window);
+  int x = 0;
+  int y = 0;
+  SDL_GetWindowPosition(g_state.sdl_window, &x, &y);
+  fprintf(stderr, "  [window] self-test window shown off screen at %d,%d, no taskbar button\n", x, y);
+}
+
 void ShowIfHidden() {
-  static const bool kept_hidden = IsDisabledEnv("BLOX7_SHOW_WINDOW_ON_FIRST_SWAP");
-  if (!g_state.initialised || !g_state.sdl_window || g_state.visible || kept_hidden) {
+  const bool self_test = SelfTestWindow();
+  if (!g_state.initialised || !g_state.sdl_window || g_state.visible ||
+      (self_test && (g_state.direct_vulkan || !g_driver_gles.load(std::memory_order_relaxed)))) {
     return;
   }
   // ShowWindow from another thread can deadlock on this very frame, the pump does it
   if (SDL_GetCurrentThreadID() != g_pump_thread_id.load(std::memory_order_acquire)) {
     g_show_requested.store(true, std::memory_order_release);
+    return;
+  }
+  if (self_test) {
+    ShowSelfTestWindowOffScreen();
     return;
   }
   SDL_ShowWindow(g_state.sdl_window);
