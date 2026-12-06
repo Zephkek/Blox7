@@ -1153,7 +1153,10 @@ Settings load_settings(const Paths& paths) {
     s.quality = widen(preset_of(widen(quality->second)).id);
   if (const auto gpu = ini.find("gpu"); gpu != ini.end()) s.gpu = widen(gpu->second);
   if (const auto vulkan = ini.find("vulkan_on_modded_driver"); vulkan != ini.end()) s.vulkan_on_modded_driver = vulkan->second == "on";
-  if (const auto angle = ini.find("angle"); angle != ini.end()) s.angle = angle->second == "on";
+  if (const auto angle = ini.find("angle"); angle != ini.end()) {
+    s.angle = angle->second == "on" || angle->second == "warp";
+    s.warp = angle->second == "warp";
+  }
   if (const auto textures = ini.find("textures");
       textures != ini.end() && (textures->second == "compressed" || textures->second == "uncompressed"))
     s.textures = widen(textures->second);
@@ -1290,7 +1293,7 @@ std::wstring save_settings(const Paths& paths, const Settings& s) {
   ini["quality"] = s.quality == L"auto" ? "" : narrow(s.quality);
   ini["gpu"] = narrow(s.gpu);
   ini["vulkan_on_modded_driver"] = s.vulkan_on_modded_driver ? "on" : "";
-  ini["angle"] = s.angle ? "on" : "";
+  ini["angle"] = !s.angle ? "" : s.warp ? "warp" : "on";
   ini["textures"] = s.textures == L"auto" ? "" : narrow(s.textures);
   ini["refresh_rate"] = s.refresh_rate > 0 ? std::to_string(s.refresh_rate) : "";
   ini["render_scale"] = "";
@@ -1358,7 +1361,8 @@ void apply_launch_settings(const Paths& paths, bool vulkan_driver) {
   Settings s = launch_settings(saved, vulkan_driver);
   request_gpu(s.gpu);
   if (s.backend != saved.backend) SetEnvironmentVariableW(L"BLOX7_GRAPHICS_BACKEND", L"opengl");
-  if (s.angle && (s.backend == L"opengl" || s.backend == L"gles")) SetEnvironmentVariableW(L"BLOX7_ANGLE", L"on");
+  if (s.angle && (s.backend == L"opengl" || s.backend == L"gles"))
+    SetEnvironmentVariableW(L"BLOX7_ANGLE", s.warp ? L"warp" : L"on");
   if (s.textures != L"uncompressed") SetEnvironmentVariableW(L"BLOX7_ETC2_STORAGE", s.textures == L"compressed" ? L"bc" : L"auto");
   own_flags(paths, s);
   apply_quality(paths, s);

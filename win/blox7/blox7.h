@@ -42,6 +42,7 @@ struct Settings {
   std::wstring backend = L"direct-vulkan";
   bool vulkan_on_modded_driver = false;
   bool angle = false;
+  bool warp = false;
   std::wstring textures = L"auto";
   std::wstring frame_rate_limit = L"-1";
   std::wstring vsync = L"auto";

@@ -32,6 +32,7 @@ namespace {
 
 constexpr wchar_t kMainClass[] = L"Blox7.Launcher";
 constexpr wchar_t kDialogClass[] = L"Blox7.Settings";
+constexpr wchar_t kWarpLabel[] = L"WARP (CPU rendering, slow)";
 constexpr UINT kUnpackProgress = WM_APP + 1;
 constexpr UINT kUnpackDone = WM_APP + 2;
 constexpr UINT kSelfUpdated = WM_APP + 3;
@@ -898,7 +899,10 @@ void refresh_info() {
   g.backend = graphics_backend(g.paths);
   if (g.backend == L"Vulkan" && !g.vulkan_driver) g.backend = L"OpenGL ES (no Vulkan driver)";
   else if (g.backend == L"Vulkan" && vulkan_held_back(load_settings(g.paths))) g.backend = L"OpenGL ES (modded driver)";
-  else if (g.backend == L"OpenGL ES" && load_settings(g.paths).angle) g.backend = L"ANGLE (OpenGL ES on Direct3D 11)";
+  else if (g.backend == L"OpenGL ES") {
+    const Settings saved = load_settings(g.paths);
+    if (saved.angle) g.backend = saved.warp ? kWarpLabel : L"ANGLE (OpenGL ES on Direct3D 11)";
+  }
 }
 
 size_t index_of(const std::vector<std::wstring>& values, const std::wstring& value) {
@@ -1437,12 +1441,13 @@ void page_graphics(const D2D1_RECT_F& page) {
   const wchar_t* vulkan_label = !g.vulkan_driver ? L"Vulkan (no Vulkan driver found)"
                                 : modded_driver(g.pending.gpu) ? L"Vulkan (modded driver, may not work)"
                                 : L"Vulkan (recommended, fastest)";
-  const size_t renderer = vulkan && !held_back ? 0 : g.pending.angle ? 2 : 1;
-  combo_row(L"Use:", ix, y + 16, 64, iw - 64, kRenderer, {vulkan_label, L"OpenGL ES", L"ANGLE (OpenGL ES on Direct3D 11)"},
-            renderer, true, [](size_t i) {
+  const size_t renderer = vulkan && !held_back ? 0 : !g.pending.angle ? 1 : g.pending.warp ? 3 : 2;
+  combo_row(L"Use:", ix, y + 16, 64, iw - 64, kRenderer,
+            {vulkan_label, L"OpenGL ES", L"ANGLE (OpenGL ES on Direct3D 11)", kWarpLabel}, renderer, true, [](size_t i) {
               g.pending.backend = i == 0 ? L"direct-vulkan" : L"opengl";
               g.pending.vulkan_on_modded_driver = i == 0 && modded_driver(g.pending.gpu);
-              g.pending.angle = i == 2;
+              g.pending.angle = i >= 2;
+              g.pending.warp = i == 3;
               mark_dirty();
             });
   y += 50 + kMargin;
@@ -1506,7 +1511,7 @@ void page_graphics(const D2D1_RECT_F& page) {
     note = L"The card picked earlier is gone, so Roblox picks one.";
   }
   group(rect(x, y, w, note.empty() ? 50 : 72), L"Graphics card");
-  combo_row(L"Use:", ix, y + 16, 64, iw - 64, kGpu, labels, selected, choice, [](size_t i) {
+  combo_row(L"Use:", ix, y + 16, 64, iw - 64, kGpu, labels, selected, choice && renderer != 3, [](size_t i) {
     g.pending.gpu = i == 0 ? std::wstring() : g.gpus[i - 1].id;
     mark_dirty();
   });
@@ -3243,6 +3248,8 @@ int render_ui(const std::wstring& dir) {
                  {L"settings-graphics-low", Tab::Graphics, kAdvancedButton, -1},
                  {L"settings-graphics-ultra", Tab::Graphics, 0, -1},
                  {L"settings-graphics-res-open", Tab::Graphics, kPopupFirst + 6, kRenderScale},
+                 {L"settings-graphics-renderer-open", Tab::Graphics, kPopupFirst + 3, kRenderer},
+                 {L"settings-graphics-warp", Tab::Graphics, 0, -1},
                  {L"settings-graphics-gles", Tab::Graphics, 0, -1},
                  {L"settings-display", Tab::Display, option_id(kFullscreen, 0), -1},
                  {L"settings-effects", Tab::Effects, option_id(kVibrance, 0), -1},
@@ -3313,6 +3320,10 @@ int render_ui(const std::wstring& dir) {
         g.pending.resolution = 0;
       } else if (wcscmp(shot.name, L"settings-graphics-gles") == 0) {
         g.pending.backend = L"opengl";
+      } else if (wcscmp(shot.name, L"settings-graphics-warp") == 0) {
+        g.pending.backend = L"opengl";
+        g.pending.angle = true;
+        g.pending.warp = true;
       }
       g.tab = shot.tab;
       g.dialog.springs.clear();
