@@ -1194,6 +1194,7 @@ PFN_vkVoidFunction AdapterProc(const char* name) {
   BLOX7_VK_PROC(vkCreateImage)
   BLOX7_VK_PROC(vkDestroyImage)
   BLOX7_VK_PROC(vkCreateImageView)
+  BLOX7_VK_PROC(vkCreateShaderModule)
   BLOX7_VK_PROC(vkGetDeviceImageMemoryRequirements)
   BLOX7_VK_PROC(vkGetDeviceImageSparseMemoryRequirements)
   BLOX7_VK_PROC(vkGetDeviceImageSubresourceLayout)
@@ -1331,6 +1332,7 @@ bool IsDeviceAdapterProc(const char* name) {
                              std::strcmp(name, "vkQueueWaitIdle") == 0 ||
                              std::strcmp(name, "vkDeviceWaitIdle") == 0 ||
                              std::strcmp(name, "vkAllocateMemory") == 0 ||
+                             std::strcmp(name, "vkCreateShaderModule") == 0 ||
                              std::strcmp(name, "vkQueuePresentKHR") == 0);
 }
 
@@ -3982,6 +3984,63 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateImageView(
     VkDevice device, const VkImageViewCreateInfo* create_info,
     const VkAllocationCallbacks* allocator, VkImageView* view) {
   return State().etc2.CreateImageView(device, create_info, allocator, view);
+}
+
+namespace {
+
+constexpr std::uint32_t kSpirvMagic = 0x07230203u;
+constexpr std::uint32_t kSpirvOpDecorate = 71;
+constexpr std::uint32_t kSpirvOpMemberDecorate = 72;
+constexpr std::uint32_t kSpirvRelaxedPrecision = 0;
+
+bool FullPrecisionSpirv(const std::uint32_t* code, std::size_t words,
+                        std::vector<std::uint32_t>* out) {
+  if (code == nullptr || words < 5 || code[0] != kSpirvMagic) {
+    return false;
+  }
+  out->reserve(words);
+  out->assign(code, code + 5);
+  bool removed = false;
+  for (std::size_t at = 5; at < words;) {
+    const std::uint32_t count = code[at] >> 16;
+    const std::uint32_t opcode = code[at] & 0xffffu;
+    if (count == 0 || count > words - at) {
+      return false;
+    }
+    const bool relaxed = (opcode == kSpirvOpDecorate && count == 3 &&
+                          code[at + 2] == kSpirvRelaxedPrecision) ||
+                         (opcode == kSpirvOpMemberDecorate && count == 4 &&
+                          code[at + 3] == kSpirvRelaxedPrecision);
+    if (relaxed) {
+      removed = true;
+    } else {
+      out->insert(out->end(), code + at, code + at + count);
+    }
+    at += count;
+  }
+  return removed;
+}
+
+}  // namespace
+
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateShaderModule(
+    VkDevice device, const VkShaderModuleCreateInfo* create_info,
+    const VkAllocationCallbacks* allocator, VkShaderModule* module) {
+  const auto host = reinterpret_cast<PFN_vkCreateShaderModule>(
+      HostDeviceProc(device, "vkCreateShaderModule"));
+  if (host == nullptr) {
+    return VK_ERROR_INITIALIZATION_FAILED;
+  }
+  std::vector<std::uint32_t> code;
+  if (create_info == nullptr || create_info->codeSize % 4 != 0 ||
+      !FullPrecisionSpirv(create_info->pCode, create_info->codeSize / 4,
+                          &code)) {
+    return host(device, create_info, allocator, module);
+  }
+  VkShaderModuleCreateInfo info = *create_info;
+  info.codeSize = code.size() * sizeof(std::uint32_t);
+  info.pCode = code.data();
+  return host(device, &info, allocator, module);
 }
 
 VKAPI_ATTR void VKAPI_CALL vkGetDeviceImageMemoryRequirements(
