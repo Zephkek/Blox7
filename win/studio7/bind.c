@@ -55,7 +55,7 @@ typedef struct {
     SchemaValue *values;
     int set_count, value_count;
     DWORD schema;
-    BOOL seven, vista;
+    BOOL seven, vista, ten;
 } World;
 
 static const char *g_homes[] = {"kernel32.dll", "advapi32.dll", "ole32.dll", "user32.dll", "gdi32.dll", "shlwapi.dll",
@@ -330,7 +330,7 @@ static BOOL side_by_side(const char *dll) {
 }
 
 static BOOL always_ours(const World *w, const char *function, const char *module) {
-    if (!strcmp(function, "VerifyVersionInfoW")) return !strcmp(module, "robloxstudiobeta.exe");
+    if (!strcmp(function, "VerifyVersionInfoW")) return !w->ten && !strcmp(module, "robloxstudiobeta.exe");
     if (!strcmp(function, "SendMessageW") || !strcmp(function, "RegisterClassExW")) return !strcmp(module, "qwindows.dll");
     if (!strcmp(function, "LoadLibraryW")) return w->vista && !strcmp(module, "webview2loader.dll");
     if (!strcmp(function, "LoadLibraryExW")) return w->seven && !strcmp(module, "webview2loader.dll");
@@ -636,6 +636,7 @@ static World *world_new(const LayerJob *job, BOOL with_shims) {
     version = loader_version(job);
     w->seven = !version || version <= MAKELONG(1, 6);
     w->vista = version && version < MAKELONG(1, 6);
+    w->ten = version >= MAKELONG(0, 10);
     w->units = calloc(MAX_UNITS, sizeof(Unit));
     if (!w->units || (with_shims && !load_shims(w)) || !load_schema(w)) {
         if (!w->units) say(job, "out of memory");
