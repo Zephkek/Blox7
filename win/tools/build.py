@@ -639,6 +639,8 @@ def build_studio7():
         f.write(notices)
     res = os.path.join(gen, 'studio7.res.o')
     subprocess.check_call([f'{MINGW}/bin/llvm-windres.exe', '-I', src, '-I', gen, '-O', 'coff', os.path.join(src, 'studio7.rc'), res])
+    tool_res = os.path.join(gen, 's7tool.res.o')
+    subprocess.check_call([f'{MINGW}/bin/llvm-windres.exe', '-I', src, '-O', 'coff', os.path.join(src, 's7tool.rc'), tool_res])
 
     includes = [f'-I{deps}/bearssl/inc', f'-I{deps}/zlib']
     flags = ['-O2', '-Wall', '-Wextra', '-ffunction-sections', '-fdata-sections'] + includes
@@ -665,7 +667,7 @@ def build_studio7():
         print('Studio7.exe is running, so this build goes to Studio7.new.exe')
     subprocess.check_call([cxx, '-municode', '-mwindows'] + window + [f'@{shared}', res, '-o', exe] + libs)
     print('built', exe, f'{os.path.getsize(exe) / 1024:.0f} KB')
-    subprocess.check_call([cxx, '-municode', '-mconsole', tool, f'@{shared}', '-o', os.path.join(gen, 's7tool.exe')] + libs)
+    subprocess.check_call([cxx, '-municode', '-mconsole', tool, f'@{shared}', tool_res, '-o', os.path.join(gen, 's7tool.exe')] + libs)
 
     test = os.path.join(gen, 'test')
     os.makedirs(test, exist_ok=True)
