@@ -342,8 +342,8 @@ class ExternalLaunchBroker::Impl final {
 
     struct stat stale{};
     if (lstat(socket_path_.c_str(), &stale) == 0) {
-      if (!S_ISSOCK(stale.st_mode) || stale.st_uid != getuid()) {
-        return Failed("external-launch endpoint is not an owned stale socket");
+      if (S_ISDIR(stale.st_mode) || stale.st_uid != getuid()) {
+        return Failed("external-launch endpoint is not an owned stale file");
       }
       if (unlink(socket_path_.c_str()) != 0) {
         return Platform(
