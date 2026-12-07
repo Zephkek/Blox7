@@ -75,7 +75,7 @@ uint32_t mix(uint32_t a, uint32_t b, float t) {
   return out;
 }
 
-enum class Stage { Fresh, Setting, Ready, Starting, Running, Failed, Unsupported };
+enum class Stage { Fresh, Setting, Ready, Starting, Running, Failed };
 enum class Tab { General, Mods, About };
 enum class Look { Normal, Hot, Pressed, Disabled };
 enum class Cursor { Arrow, Hand };
@@ -901,7 +901,7 @@ void refresh_info() {
     g.version = widen(name);
   }
   g.webview = webview_version(webview, 64) ? webview : L"";
-  g.webview_wanted = windows_before_ten() && webview_wanted();
+  g.webview_wanted = webview_wanted();
   g.webview_error = g.webview_wanted ? wv2_last_error(nullptr) : WV2_OK;
   g.automatic = updates_automatic(&g.paths);
 }
@@ -953,7 +953,6 @@ std::wstring headline() {
     case Stage::Starting: return L"Starting Roblox Studio";
     case Stage::Running: return L"Roblox Studio is running";
     case Stage::Failed: return g.failed_start ? L"Roblox Studio didn't start" : L"Roblox Studio couldn't be set up";
-    case Stage::Unsupported: return L"Studio7 is for Windows Vista, 7, 8 and 8.1";
     default: return L"Roblox Studio " + g.version + L" is ready";
   }
 }
@@ -975,7 +974,6 @@ std::wstring status_line() {
 }
 
 std::wstring updates_line() {
-  if (g.stage == Stage::Unsupported) return L"Off";
   if (g.working && g.quiet) {
     const std::wstring text = job_text();
     if (!text.empty()) return text;
@@ -1103,7 +1101,6 @@ void remove_all();
 void page_general(const D2D1_RECT_F& page) {
   const float x = page.left + kMargin, w = page.right - page.left - kMargin * 2, ix = x + 9, iw = w - 18;
   float y = page.top + kMargin;
-  const bool usable = g.stage != Stage::Unsupported;
   const bool installed = !g.version.empty();
 
   const float studio = installed ? 96 : 74;
@@ -1111,7 +1108,7 @@ void page_general(const D2D1_RECT_F& page) {
   text(L"Installed:", g.fonts.body, rect(ix, y + 20, 64, 15), kSecondary);
   text(installed ? g.version : L"Not installed yet", g.fonts.body, rect(ix + 64, y + 20, iw - 64 - 92, 15), kText);
   push_button(kCheckButton, rect(ix + iw - 85, y + 16, 85, kButtonHeight), g.newer.empty() ? L"Check now" : L"Update now",
-              usable && !g.working && installed, [] {
+              !g.working && installed, [] {
                 studio_forgive(&g.paths);
                 g.asked = !g.newer.empty();
                 g.updates = g.asked ? L"" : L"Checking...";
@@ -1244,7 +1241,7 @@ void page_about(const D2D1_RECT_F& page) {
   text(L"Version " + widen(S7_VERSION), g.fonts.body, rect(x + 60, y + 24, w - 60, 15), kSecondary);
   text(L"Roblox Studio ported back to Windows Vista, 7, 8 and 8.1.", g.fonts.body, rect(x + 60, y + 39, w - 60, 15), kText);
   y += 66;
-  text(L"Runs Roblox's own Studio on Windows Vista, 7, 8 and 8.1 by giving it the Windows functions it looks for. "
+  text(L"Runs Roblox's own Studio on Windows Vista through 11 by giving it the Windows functions it looks for. "
        L"Part of Blox7.",
        g.fonts.paragraph, rect(x, y, w, 32), kText);
   y += 40;
@@ -2037,9 +2034,7 @@ int render_ui(const std::wstring& dir) {
        WV2_STATE_UNPACKING, 209302290, 465116199},
       {L"main-webview-wait", Stage::Starting, kOpenButton, L"0.748.0.7481526", L"Up to date", L"", L"", -1, false,
        WV2_STATE_DOWNLOADING, 38797312, 150552536, WV2_OK, true},
-      {L"main-failed", Stage::Failed, kDetailsButton, L"", L"", L"setup.rbxcdn.com did not answer (error 10060)", L"109.0.1518.140", -1, true},
-      {L"main-unsupported", Stage::Unsupported, 0, L"", L"", L"This Windows runs Roblox Studio from roblox.com as it is.",
-       L"140.0.3485.54", -1, false}};
+      {L"main-failed", Stage::Failed, kDetailsButton, L"", L"", L"setup.rbxcdn.com did not answer (error 10060)", L"109.0.1518.140", -1, true}};
   struct DialogShot {
     const wchar_t* name;
     Tab tab;
@@ -2056,9 +2051,9 @@ int render_ui(const std::wstring& dir) {
       g.webview_job = {shot.webview_state, WV2_OK, 0, 0, shot.webview_done, shot.webview_total};
       g.webview_busy = shot.webview_state != WV2_STATE_IDLE;
       g.webview_error = shot.webview_error;
-      g.webview_wanted = !shot.webview[0] && shot.stage != Stage::Unsupported;
+      g.webview_wanted = !shot.webview[0];
       g.webview_wait = shot.webview_wait;
-      g.detail = shot.stage == Stage::Unsupported ? shot.text : L"";
+      g.detail = L"";
       g.offer = shot.stage == Stage::Fresh ? shot.text : L"";
       g.failure = shot.stage == Stage::Failed ? shot.text : L"";
       g.job_text = shot.stage == Stage::Setting ? shot.text : L"";
@@ -2139,10 +2134,7 @@ int run_launcher(HINSTANCE instance, int show, const Paths& paths, const std::ws
   g.webview_started = webview_started ? GetTickCount64() : 0;
   refresh_info();
   g.webview_busy = webview_running();
-  if (!windows_before_ten()) {
-    g.stage = Stage::Unsupported;
-    g.detail = L"This Windows runs Roblox Studio from roblox.com as it is.";
-  } else if (!failure.empty()) {
+  if (!failure.empty()) {
     fail(true, failure);
   } else if (!g.version.empty()) {
     g.stage = Stage::Ready;

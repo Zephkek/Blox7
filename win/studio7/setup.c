@@ -127,16 +127,6 @@ BOOL paths_init(Paths *p) {
     return exists(p->versions);
 }
 
-void windows_version(DWORD *major, DWORD *minor, DWORD *build) {
-    typedef void(WINAPI *RtlGetNtVersionNumbersFn)(DWORD *, DWORD *, DWORD *);
-    RtlGetNtVersionNumbersFn get =
-        (RtlGetNtVersionNumbersFn)(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetNtVersionNumbers");
-
-    *major = *minor = *build = 0;
-    if (get) get(major, minor, build);
-    *build &= 0x0FFFFFFF;
-}
-
 void state_get(const Paths *p, const WCHAR *key, char *out, size_t room) {
     WCHAR value[160];
 

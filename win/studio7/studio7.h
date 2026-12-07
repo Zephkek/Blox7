@@ -146,7 +146,6 @@ enum { RUN_STARTING, RUN_SHOWN, RUN_OVER, RUN_AGAIN, RUN_FAILED };
 
 void note(const char *format, ...) S7_PRINTF(1, 2);
 BOOL paths_init(Paths *p);
-void windows_version(DWORD *major, DWORD *minor, DWORD *build);
 void state_get(const Paths *p, const WCHAR *key, char *out, size_t room);
 void state_set(const Paths *p, const WCHAR *key, const char *value);
 void studio_folder(const Paths *p, const char *version, WCHAR *out);
