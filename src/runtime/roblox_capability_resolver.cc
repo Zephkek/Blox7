@@ -139,6 +139,8 @@ void ResolveInputSymbols(const RobloxSymbolLookup& lookup,
   symbols->pass_key_event = ResolveTyped<NativePassKeyEventFn>(
       lookup,
       "Java_com_roblox_engine_jni_NativeGLInterface_nativePassKeyEvent");
+  symbols->take_screenshot = ResolveTyped<NativeTakeScreenshotFn>(
+      lookup, "Java_com_roblox_engine_jni_NativeGLInterface_takeScreenshot");
   symbols->sync_textbox_text_and_cursor_position2 =
       ResolveTyped<NativeSyncTextboxTextAndCursorPosition2Fn>(
           lookup,

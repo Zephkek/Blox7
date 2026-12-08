@@ -85,6 +85,7 @@ using NativePassMouseVector3Fn = void (*)(JNIEnv*, jclass, jfloat, jfloat,
                                           jfloat);
 using NativePassKeyEventFn = void (*)(JNIEnv*, jclass, jboolean, jint, jint,
                                       jboolean);
+using NativeTakeScreenshotFn = void (*)(JNIEnv*, jclass);
 using NativeSyncTextboxTextAndCursorPosition2Fn = void (*)(JNIEnv*, jclass,
                                                            jstring, jint);
 using NativeGetTextBoxInfoFn = jobject (*)(JNIEnv*, jclass);
@@ -129,6 +130,7 @@ struct RobloxInputSymbols {
   NativePassMouseVector3Fn pass_mouse_pinch = nullptr;
   NativePassMouseVector3Fn pass_mouse_wheel = nullptr;
   NativePassKeyEventFn pass_key_event = nullptr;
+  NativeTakeScreenshotFn take_screenshot = nullptr;
   NativeSyncTextboxTextAndCursorPosition2Fn
       sync_textbox_text_and_cursor_position2 = nullptr;
   NativeGetTextBoxInfoFn get_text_box_info = nullptr;

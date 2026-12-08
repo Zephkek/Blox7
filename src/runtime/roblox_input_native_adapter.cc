@@ -208,6 +208,9 @@ RobloxInputSink RobloxInputNativeAdapter::Sink() {
                &RobloxInputNativeAdapter::PassTextCallback,
                &RobloxInputNativeAdapter::ReturnPressedCallback,
                &RobloxInputNativeAdapter::ReleaseFocusCallback};
+  if (symbols_.take_screenshot != nullptr) {
+    sink.screenshot = &RobloxInputNativeAdapter::ScreenshotCallback;
+  }
   if (SupportsGamepads()) {
     sink.gamepad = {this,
                     &RobloxInputNativeAdapter::GamepadSupportedKeyCallback,
@@ -353,6 +356,10 @@ Status RobloxInputNativeAdapter::KeyCallback(void* context, bool pressed,
       pressed, scan_code, key_code, repeat);
 }
 
+Status RobloxInputNativeAdapter::ScreenshotCallback(void* context) {
+  return static_cast<RobloxInputNativeAdapter*>(context)->Screenshot();
+}
+
 Status RobloxInputNativeAdapter::SyncTextCallback(void* context,
                                                   const char* utf8,
                                                   std::size_t size,
@@ -451,6 +458,20 @@ Status RobloxInputNativeAdapter::Key(bool pressed, int32_t scan_code,
   symbols_.pass_key_event(env, native_gl_class_, pressed ? JNI_TRUE : JNI_FALSE,
                           scan_code, key_code, repeat ? JNI_TRUE : JNI_FALSE);
   return CheckJniException(env, "nativePassKeyEvent");
+}
+
+Status RobloxInputNativeAdapter::Screenshot() {
+  if (symbols_.take_screenshot == nullptr) {
+    return Unsupported("takeScreenshot is unavailable");
+  }
+  JNIEnv* env = nullptr;
+  Status status = AcquireReadyEnv(&env);
+  if (!status.ok()) {
+    return status;
+  }
+  std::fprintf(stderr, "  [captures] Alt+1 screenshot\n");
+  symbols_.take_screenshot(env, native_gl_class_);
+  return CheckJniException(env, "takeScreenshot");
 }
 
 Status RobloxInputNativeAdapter::SyncText(const char* utf8, std::size_t size,

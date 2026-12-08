@@ -481,6 +481,10 @@ RobloxInputDispatchResult RobloxInputRouter::HandleEvent(
     return HandleTouchLocked(*touch);
   }
   if (const auto* key = std::get_if<platform::KeyEvent>(&event.payload)) {
+    RobloxInputDispatchResult screenshot;
+    if (HandleScreenshotKeyLocked(*key, &screenshot)) {
+      return screenshot;
+    }
     RobloxTextEditResult text_result = text_editor_.HandleKey(*key);
     if (text_result.handled) {
       if (!text_result.status.ok()) {
@@ -738,6 +742,32 @@ RobloxInputDispatchResult RobloxInputRouter::HandleKeyLocked(
   return NativeResultLocked(std::move(status), RobloxInputEventKind::kKeyboard);
 }
 
+bool RobloxInputRouter::HandleScreenshotKeyLocked(
+    const platform::KeyEvent& event, RobloxInputDispatchResult* result) {
+  if (event.scancode != SDL_SCANCODE_1 || sink_.screenshot == nullptr) {
+    return false;
+  }
+  if (screenshot_key_down_) {
+    if (!event.pressed) {
+      screenshot_key_down_ = false;
+    }
+    *result = Result(RobloxInputDispatchState::kStateUpdated,
+                     RobloxInputEventKind::kKeyboard);
+    return true;
+  }
+  const uint32_t other = static_cast<uint32_t>(SDL_KMOD_CTRL | SDL_KMOD_GUI |
+                                               SDL_KMOD_MODE);
+  if (!event.pressed || event.repeat ||
+      (event.modifiers & static_cast<uint32_t>(SDL_KMOD_ALT)) == 0 ||
+      (event.modifiers & other) != 0) {
+    return false;
+  }
+  screenshot_key_down_ = true;
+  *result = NativeResultLocked(sink_.screenshot(sink_.context),
+                               RobloxInputEventKind::kKeyboard);
+  return true;
+}
+
 void RobloxInputRouter::FlushHeldKeyLocked() {
   if (!held_key_valid_) {
     return;
@@ -748,6 +778,7 @@ void RobloxInputRouter::FlushHeldKeyLocked() {
 
 Status RobloxInputRouter::ReleasePressedInputsLocked() {
   held_key_valid_ = false;
+  screenshot_key_down_ = false;
   Status first_error = Status::Ok();
   for (ActiveGamepad& gamepad : gamepads_) {
     Status status = ReleaseGamepadInputsLocked(gamepad);

@@ -78,6 +78,7 @@ struct RobloxInputSink {
                              int32_t height);
   using KeyFn = Status (*)(void* context, bool pressed, int32_t scan_code,
                            int32_t key_code, bool repeat);
+  using ScreenshotFn = Status (*)(void* context);
 
   void* context = nullptr;
   MouseMoveFn mouse_move = nullptr;
@@ -87,6 +88,7 @@ struct RobloxInputSink {
   KeyFn key = nullptr;
   RobloxTextSink text;
   RobloxGamepadSink gamepad{};
+  ScreenshotFn screenshot = nullptr;
 };
 
 enum class RobloxInputEventKind {
@@ -186,6 +188,8 @@ class RobloxInputRouter final {
   RobloxInputDispatchResult HandleTouchLocked(
       const platform::TouchEvent& event);
   RobloxInputDispatchResult HandleKeyLocked(const platform::KeyEvent& event);
+  bool HandleScreenshotKeyLocked(const platform::KeyEvent& event,
+                                 RobloxInputDispatchResult* result);
   void FlushHeldKeyLocked();
   RobloxInputDispatchResult HandleGamepadConnectionLocked(
       const platform::GamepadConnectionEvent& event);
@@ -221,6 +225,7 @@ class RobloxInputRouter final {
   float mouse_y_ = 0.0f;
   platform::KeyEvent held_key_{};
   bool held_key_valid_ = false;
+  bool screenshot_key_down_ = false;
 };
 
 }  // namespace runtime

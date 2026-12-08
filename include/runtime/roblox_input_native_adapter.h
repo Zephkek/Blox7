@@ -47,6 +47,7 @@ class RobloxInputNativeAdapter final {
                               int32_t height);
   static Status KeyCallback(void* context, bool pressed, int32_t scan_code,
                             int32_t key_code, bool repeat);
+  static Status ScreenshotCallback(void* context);
   static Status GamepadSupportedKeyCallback(void* context, int32_t device_id,
                                             int32_t key, bool supported,
                                             int32_t type);
@@ -74,6 +75,7 @@ class RobloxInputNativeAdapter final {
   Status Touch(int32_t pointer_id, float x, float y, int32_t action,
                int32_t width, int32_t height);
   Status Key(bool pressed, int32_t scan_code, int32_t key_code, bool repeat);
+  Status Screenshot();
   Status SyncText(const char* utf8, std::size_t size, int32_t cursor_utf16);
   Status PassText(int64_t textbox_handle, const char* utf8, std::size_t size,
                   bool finished, int32_t cursor_utf16);
