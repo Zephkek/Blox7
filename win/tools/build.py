@@ -567,10 +567,10 @@ Studio7.exe contains the software below, each under its own license.
     certificates Mozilla revoked in OneCRL.
 
  4. Microsoft Edge WebView2 Runtime - https://developer.microsoft.com/microsoft-edge/webview2/
-    It isn't part of Studio7.exe: on Windows Vista, 7, 8 and 8.1 Studio7 downloads WebView2 Runtime 109.0.1518.140
-    from Microsoft and sets it up for Roblox Studio. It includes Microsoft Defender SmartScreen, which collects and
-    sends your information to Microsoft as disclosed in Microsoft's Privacy Statement at https://aka.ms/privacy
-    and the Microsoft Edge Privacy Whitepaper at
+    It isn't part of Studio7.exe: on Windows Vista, 7, 8 and 8.1, and on 10 and 11 when Windows has no WebView2,
+    Studio7 downloads WebView2 Runtime 109.0.1518.140 from Microsoft and sets it up for Roblox Studio. It includes
+    Microsoft Defender SmartScreen, which collects and sends your information to Microsoft as disclosed in
+    Microsoft's Privacy Statement at https://aka.ms/privacy and the Microsoft Edge Privacy Whitepaper at
     https://learn.microsoft.com/en-us/microsoft-edge/privacy-whitepaper#smartscreen. On Windows 7 and 8.1 it may
     periodically check for updates, and download and install them without any additional notice.
 

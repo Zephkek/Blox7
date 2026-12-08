@@ -155,7 +155,7 @@ int wv2_needs_setup(void) {
 
 int wv2_leftover(void) {
   const std::wstring base = home();
-  return wv2_windows_major() >= 10 && !base.empty() &&
+  return wv2_windows_major() >= 10 && wv2_system_usable() && !base.empty() &&
          (exists(base + L"\\" + WV2_FOLDER) || exists(base + L"\\download"));
 }
 

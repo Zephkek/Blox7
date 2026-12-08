@@ -778,7 +778,7 @@ int run(int now) {
 
 extern "C" int wv2_setup_run(int now) { return run(now); }
 
-extern "C" int wv2_leftover_remove(void) { return wv2_windows_major() >= 10 && wv2_copy_remove(); }
+extern "C" int wv2_leftover_remove(void) { return wv2_windows_major() >= 10 && wv2_system_usable() && wv2_copy_remove(); }
 
 extern "C" int wv2_copy_remove(void) {
   std::wstring home(32768, L'\0');

@@ -299,7 +299,7 @@ BOOL webview_version(WCHAR *out, DWORD room) {
                 return TRUE;
         }
     }
-    if (wv2_windows_major() < 10 && wv2_folder_complete() && room > wcslen(WV2_VERSION)) {
+    if (wv2_folder_complete() && room > wcslen(WV2_VERSION)) {
         wcscpy(out, WV2_VERSION);
         return TRUE;
     }
@@ -314,11 +314,13 @@ static BOOL own_webview(void) {
 }
 
 BOOL webview_wanted(void) {
-    return !own_webview() && wv2_needs_setup();
+    if (own_webview()) return FALSE;
+    if (wv2_windows_major() >= 10) return !wv2_system_usable() && !wv2_folder_complete();
+    return wv2_needs_setup();
 }
 
 static WCHAR g_lent_arguments[2048];
-static BOOL g_had_arguments, g_lent_folder;
+static BOOL g_had_arguments, g_lent_folder, g_lent_switches;
 
 static BOOL merge_feature(WCHAR *arguments, size_t room, const WCHAR *key, const WCHAR *feature) {
     WCHAR before[ARRAYSIZE(g_lent_arguments) + 256];
@@ -349,22 +351,24 @@ static void lend_switches(void) {
     if (merge_feature(arguments, ARRAYSIZE(arguments), L"--disable-features=", L"WebRtcHideLocalIpsWithMdns") &&
         !wcsstr(arguments, L"--force-webrtc-ip-handling-policy"))
         wcscat(arguments, L" --force-webrtc-ip-handling-policy=default_public_interface_only");
-    SetEnvironmentVariableW(S7_WEBVIEW_ARGUMENTS, arguments);
+    g_lent_switches = SetEnvironmentVariableW(S7_WEBVIEW_ARGUMENTS, arguments);
 }
 
 BOOL webview_lend(void) {
     WCHAR folder[MAX_PATH];
+    BOOL ten = wv2_windows_major() >= 10;
 
-    if (wv2_windows_major() >= 10) return FALSE;
-    wv2_vista_refresh();
+    g_lent_switches = FALSE;
+    if (!ten) wv2_vista_refresh();
     g_lent_folder = !own_webview() && !wv2_system_usable() && wv2_folder_complete() && wv2_folder(folder, MAX_PATH) &&
                     SetEnvironmentVariableW(S7_WEBVIEW_FOLDER, folder);
-    lend_switches();
-    return TRUE;
+    if (!ten || g_lent_folder) lend_switches();
+    return g_lent_folder || g_lent_switches;
 }
 
 void webview_unlend(void) {
     if (g_lent_folder) SetEnvironmentVariableW(S7_WEBVIEW_FOLDER, NULL);
+    if (g_lent_switches) SetEnvironmentVariableW(S7_WEBVIEW_ARGUMENTS, g_had_arguments ? g_lent_arguments : NULL);
     g_lent_folder = FALSE;
-    SetEnvironmentVariableW(S7_WEBVIEW_ARGUMENTS, g_had_arguments ? g_lent_arguments : NULL);
+    g_lent_switches = FALSE;
 }
