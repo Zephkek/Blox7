@@ -651,13 +651,14 @@ def build_studio7():
     jobs += [(f'{deps}/zlib/{name}.c', obj_path(f'{deps}/zlib/{name}.c', 's7deps'), ['-O2', '-w', '-ffunction-sections', '-fdata-sections'] + includes)
              for name in ('adler32', 'crc32', 'inffast', 'inflate', 'inftrees', 'zutil')]
     jobs += [(norm(os.path.join(src, name + '.c')), obj_path(name, 's7'), flags) for name in engine]
+    window_parts = ('main', 'ui', 'pick', 'platform_update', 'media_pack')
     jobs += [(norm(os.path.join(src, name + '.cpp')), obj_path(name, 's7'), ['-std=c++20', '-municode'] + flags)
-             for name in ('main', 'ui', 'pick', 'platform_update')]
+             for name in window_parts]
     objs = compile_all(jobs, cc, cxx)
-    tool, window = objs[-5], objs[-4:]
+    tool, window = objs[-len(window_parts) - 1], objs[-len(window_parts):]
     shared = os.path.join(gen, 'shared.rsp')
     with open(shared, 'w', encoding='utf-8') as f:
-        f.write('\n'.join(f'"{o}"' for o in objs[:-5]))
+        f.write('\n'.join(f'"{o}"' for o in objs[:-len(window_parts) - 1]))
     libs = ['-lws2_32', '-lcrypt32', '-ladvapi32', '-lshell32', '-lversion', '-static', '-Wl,--gc-sections'] + VISTA
     release = os.path.join(OUT, 'release')
     os.makedirs(release, exist_ok=True)

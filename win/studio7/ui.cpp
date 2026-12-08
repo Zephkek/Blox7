@@ -33,6 +33,8 @@ constexpr wchar_t kDialogClass[] = L"Studio7.Settings";
 constexpr UINT kProgress = WM_APP + 1;
 constexpr UINT kJobDone = WM_APP + 2;
 constexpr UINT kSelfUpdated = WM_APP + 3;
+constexpr UINT kMediaDone = WM_APP + 4;
+constexpr UINT kMediaAsk = WM_APP + 5;
 constexpr ULONG_PTR kOpenLink = 0x53374C4B;
 constexpr UINT_PTR kAnimTimer = 1;
 constexpr UINT_PTR kWatchTimer = 2;
@@ -80,6 +82,7 @@ enum class Tab { General, Mods, About };
 enum class Look { Normal, Hot, Pressed, Disabled };
 enum class Cursor { Arrow, Hand };
 enum class Job { Check, Get };
+enum class Media { Idle, Busy, Restart, Failed };
 
 enum : int {
   kOpenButton = 1,
@@ -108,6 +111,7 @@ enum : int {
   kSelfBox,
   kFilesBox,
   kDiscordLink,
+  kMediaLink,
   kTabFirst = 100,
 };
 
@@ -186,6 +190,9 @@ struct App {
   int webview_error = WV2_OK;
   bool webview_wanted = false, webview_busy = false, webview_wait = false;
   ULONGLONG webview_started = 0;
+  bool media_missing = false, media_addable = false;
+  Media media = Media::Idle;
+  DWORD media_code = 0;
   std::vector<std::wstring> error_lines;
   bool details = false, failed_start = false, automatic = true;
   float clock = 0;
@@ -214,6 +221,7 @@ std::unordered_map<std::wstring, std::wstring> g_fitted;
 void act();
 void open_settings(Tab tab);
 void retry_webview();
+void install_media();
 
 IDWriteTextFormat* make_font(float size, DWRITE_FONT_WEIGHT weight, DWRITE_TEXT_ALIGNMENT align, bool middle, bool single_line,
                              const wchar_t* family = L"Segoe UI") {
@@ -892,6 +900,11 @@ void progress_bar(const D2D1_RECT_F& r, float fraction, bool marquee) {
   c->rt->PopAxisAlignedClip();
 }
 
+void refresh_media() {
+  g.media_missing = media_missing();
+  g.media_addable = g.media_missing && media_installable();
+}
+
 void refresh_info() {
   char version[96], name[64];
   wchar_t webview[64];
@@ -904,6 +917,7 @@ void refresh_info() {
   g.webview_wanted = webview_wanted();
   g.webview_error = g.webview_wanted ? wv2_last_error(nullptr) : WV2_OK;
   g.automatic = updates_automatic(&g.paths);
+  refresh_media();
 }
 
 std::wstring megabytes(ULONG64 bytes) { return std::to_wstring((bytes + 524288) / 1048576) + L" MB"; }
@@ -933,6 +947,20 @@ double webview_fraction() {
   const wv2_status& job = g.webview_job;
   if (job.total <= 0 || (job.state != WV2_STATE_DOWNLOADING && job.state != WV2_STATE_UNPACKING)) return -1;
   return static_cast<double>(job.done) / static_cast<double>(job.total);
+}
+
+bool video_shown() { return g.media_missing || g.media == Media::Restart; }
+
+std::wstring video_line() {
+  wchar_t code[16];
+  switch (g.media) {
+    case Media::Busy: return L"Installing Windows' media features...";
+    case Media::Restart: return L"Restart Windows to finish installing them";
+    case Media::Failed:
+      std::swprintf(code, 16, L"0x%08lX", static_cast<unsigned long>(g.media_code));
+      return std::wstring(L"Couldn't install them (error ") + code + L")";
+    default: return L"Off, Windows' media features are missing";
+  }
 }
 
 std::wstring webview_reason() {
@@ -985,6 +1013,7 @@ std::wstring updates_line() {
 float main_content_height() {
   float h = 101;
   if (webview_failed()) h += 17;
+  if (video_shown()) h += 17;
   if (!status_line().empty()) h += 20;
   if (busy()) h += 22;
   if (g.stage == Stage::Failed && g.details) h += 11 + 16 + 15 * static_cast<float>(std::max<size_t>(1, g.error_lines.size())) + 7 + 15;
@@ -1029,6 +1058,15 @@ void draw_main() {
     link(kWebviewLink, x + 64 + text_width(facts[2].second, g.fonts.body) + 6, y - 17, L"Try again", retry_webview);
   if (webview_failed()) {
     text(webview_reason(), g.fonts.body, rect(x + 64, y, tw - 64, 15), kText);
+    y += 17;
+  }
+  if (video_shown()) {
+    const std::wstring video = video_line();
+    text(L"Video:", g.fonts.body, rect(x, y, 64, 15), kSecondary);
+    text(video, g.fonts.body, rect(x + 64, y, tw - 64, 15), kText);
+    if (g.media_addable && (g.media == Media::Idle || g.media == Media::Failed))
+      link(kMediaLink, x + 64 + text_width(video, g.fonts.body) + 6, y, g.media == Media::Failed ? L"Try again" : L"Install",
+           install_media);
     y += 17;
   }
   y += 9;
@@ -1427,7 +1465,9 @@ void apply_settings() {
 }
 
 void restart_if_idle() {
-  if (g.dialog.hwnd || g.working || (g.stage != Stage::Ready && g.stage != Stage::Fresh)) return;
+  if (g.dialog.hwnd || g.working || g.media == Media::Busy || !IsWindowEnabled(g.main.hwnd) ||
+      (g.stage != Stage::Ready && g.stage != Stage::Fresh))
+    return;
   wchar_t self[MAX_PATH];
   const DWORD length = GetModuleFileNameW(nullptr, self, MAX_PATH);
   if (!length || length >= MAX_PATH) return;
@@ -1686,6 +1726,35 @@ void watch_webview() {
   if (g.webview_wait && !g.webview_busy) open_studio();
 }
 
+void install_media() {
+  if (g.media == Media::Busy) return;
+  g.media = Media::Busy;
+  const HWND owner = g.main.hwnd;
+  std::thread([owner] { PostMessageW(owner, kMediaDone, media_install(owner), 0); }).detach();
+  fit_main_window();
+  repaint(g.main);
+}
+
+void media_done(DWORD code) {
+  g.media_code = code;
+  refresh_media();
+  if (code == ERROR_SUCCESS_REBOOT_REQUIRED || (code == ERROR_SUCCESS && g.media_missing)) g.media = Media::Restart;
+  else if (code == ERROR_SUCCESS || code == ERROR_CANCELLED || !g.media_missing) g.media = Media::Idle;
+  else g.media = Media::Failed;
+  fit_main_window();
+  repaint(g.main);
+}
+
+void offer_media() {
+  constexpr wchar_t kQuestion[] =
+      L"Roblox Studio plays and records video with Windows' media features, and this copy of Windows doesn't have "
+      L"them. Studio works without them, videos just don't play.\n\nInstall them now? Windows asks for permission first, "
+      L"and needs a restart at the end.";
+  if (g.media != Media::Idle || g.stage == Stage::Starting || g.stage == Stage::Running) return;
+  state_set(&g.paths, L"media_offered", "1");
+  if (MessageBoxW(g.main.hwnd, kQuestion, L"Studio7", MB_YESNO | MB_ICONINFORMATION) == IDYES) install_media();
+}
+
 void retry_webview() {
   wchar_t self[MAX_PATH];
   const DWORD length = GetModuleFileNameW(nullptr, self, MAX_PATH);
@@ -1828,6 +1897,12 @@ LRESULT handle(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
       return 0;
     case kSelfUpdated:
       restart_if_idle();
+      return 0;
+    case kMediaDone:
+      media_done(static_cast<DWORD>(wp));
+      return 0;
+    case kMediaAsk:
+      offer_media();
       return 0;
     case WM_COPYDATA: {
       const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(lp);
@@ -2025,6 +2100,9 @@ int render_ui(const std::wstring& dir) {
     LONGLONG webview_done = 0, webview_total = 0;
     int webview_error = WV2_OK;
     bool webview_wait = false;
+    bool media_missing = false;
+    Media media = Media::Idle;
+    DWORD media_code = 0;
   } mains[] = {
       {L"main-fresh", Stage::Fresh, kOpenButton, L"", L"", L"Roblox Studio 0.748.0.7481526, a 570 MB download.", L"109.0.1518.140", -1, false},
       {L"main-setting", Stage::Setting, 0, L"", L"", L"Downloading, 312 of 570 MB (5.7 MB/s)", L"109.0.1518.140", 0.49, false},
@@ -2041,6 +2119,14 @@ int render_ui(const std::wstring& dir) {
        WV2_STATE_UNPACKING, 209302290, 465116199},
       {L"main-webview-wait", Stage::Starting, kOpenButton, L"0.748.0.7481526", L"Up to date", L"", L"", -1, false,
        WV2_STATE_DOWNLOADING, 38797312, 150552536, WV2_OK, true},
+      {L"main-video-off", Stage::Ready, kMediaLink, L"0.748.0.7481526", L"Up to date", L"", L"109.0.1518.140", -1, false,
+       WV2_STATE_IDLE, 0, 0, WV2_OK, false, true},
+      {L"main-video-installing", Stage::Ready, 0, L"0.748.0.7481526", L"Up to date", L"", L"109.0.1518.140", -1, false,
+       WV2_STATE_IDLE, 0, 0, WV2_OK, false, true, Media::Busy},
+      {L"main-video-restart", Stage::Ready, 0, L"0.748.0.7481526", L"Up to date", L"", L"109.0.1518.140", -1, false,
+       WV2_STATE_IDLE, 0, 0, WV2_OK, false, false, Media::Restart},
+      {L"main-video-failed", Stage::Ready, kMediaLink, L"0.748.0.7481526", L"Up to date", L"", L"109.0.1518.140", -1,
+       false, WV2_STATE_IDLE, 0, 0, WV2_OK, false, true, Media::Failed, 0x800F0954},
       {L"main-failed", Stage::Failed, kDetailsButton, L"", L"", L"setup.rbxcdn.com did not answer (error 10060)", L"109.0.1518.140", -1, true}};
   struct DialogShot {
     const wchar_t* name;
@@ -2060,6 +2146,10 @@ int render_ui(const std::wstring& dir) {
       g.webview_error = shot.webview_error;
       g.webview_wanted = !shot.webview[0];
       g.webview_wait = shot.webview_wait;
+      g.media_missing = shot.media_missing;
+      g.media_addable = shot.media_missing;
+      g.media = shot.media;
+      g.media_code = shot.media_code;
       g.detail = L"";
       g.offer = shot.stage == Stage::Fresh ? shot.text : L"";
       g.failure = shot.stage == Stage::Failed ? shot.text : L"";
@@ -2185,6 +2275,9 @@ int run_launcher(HINSTANCE instance, int show, const Paths& paths, const std::ws
     g.open_when_ready = false;
     open_studio();
   }
+  char offered[4];
+  state_get(&g.paths, L"media_offered", offered, sizeof offered);
+  if (g.media_addable && !g.open_when_ready && offered[0] != '1') PostMessageW(hwnd, kMediaAsk, 0, 0);
   std::thread([hwnd] {
     if (update_self(g.paths)) PostMessageW(hwnd, kSelfUpdated, 0, 0);
   }).detach();

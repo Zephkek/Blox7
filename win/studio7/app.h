@@ -9,6 +9,9 @@ namespace studio7 {
 
 std::wstring widen(const char* text);
 bool offer_platform_update(bool (*ready)());
+bool media_missing();
+bool media_installable();
+DWORD media_install(HWND owner);
 bool launcher_open();
 bool hand_over(const std::wstring& arguments);
 void start_background();
