@@ -1559,7 +1559,10 @@ void install() {
 
 void act() {
   switch (g.stage) {
-    case Stage::Fresh: install(); break;
+    case Stage::Fresh:
+      studio_forgive(&g.paths);
+      install();
+      break;
     case Stage::Setting:
       if (g.install_after) {
         g.install_after = false;
@@ -1575,8 +1578,12 @@ void act() {
       if (g.webview_wait) start_studio();
       break;
     case Stage::Failed:
-      if (g.failed_start && !g.version.empty()) open_studio();
-      else install();
+      if (g.failed_start && !g.version.empty()) {
+        open_studio();
+      } else {
+        studio_forgive(&g.paths);
+        install();
+      }
       break;
     default: break;
   }

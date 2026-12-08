@@ -277,17 +277,28 @@ static BOOL latest_release(Release *out, BOOL with_size, char *error, size_t roo
     return TRUE;
 }
 
+static void build_id(char *out, size_t room) {
+    const BYTE *base = (const BYTE *)GetModuleHandleW(NULL);
+    const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)(base + ((const IMAGE_DOS_HEADER *)base)->e_lfanew);
+
+    text_format(out, room, "%s-%08lx", S7_VERSION, (unsigned long)nt->FileHeader.TimeDateStamp);
+}
+
 static BOOL refused(const Paths *paths, const char *version) {
-    char which[96], by[16];
+    char which[96], by[32], id[32];
 
     state_get(paths, L"refused", which, sizeof(which));
     state_get(paths, L"refused_by", by, sizeof(by));
-    return which[0] && !strcmp(which, version) && !strcmp(by, S7_VERSION);
+    build_id(id, sizeof(id));
+    return which[0] && !strcmp(which, version) && !strcmp(by, id);
 }
 
 static void refuse(const Paths *paths, const char *version) {
+    char id[32];
+
+    build_id(id, sizeof(id));
     state_set(paths, L"refused", version);
-    state_set(paths, L"refused_by", S7_VERSION);
+    state_set(paths, L"refused_by", id);
 }
 
 void studio_forgive(const Paths *paths) {
