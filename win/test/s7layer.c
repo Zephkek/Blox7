@@ -951,11 +951,58 @@ done:
     CoUninitialize();
 }
 
+static void test_stand_in(void) {
+    typedef HRESULT(WINAPI * StartFn)(ULONG, DWORD);
+    typedef HRESULT(WINAPI * ShutdownFn)(void);
+    typedef HRESULT(WINAPI * EnumFn)(GUID, UINT32, const MFT_REGISTER_TYPE_INFO *, const MFT_REGISTER_TYPE_INFO *,
+                                     IMFActivate ***, UINT32 *);
+    typedef HRESULT(WINAPI * OneFn)(void **);
+    typedef HRESULT(WINAPI * AttributesFn)(void **, UINT32);
+    typedef HRESULT(WINAPI * BufferFn)(DWORD, void **);
+    typedef HRESULT(WINAPI * AlignedFn)(DWORD, DWORD, void **);
+    typedef HRESULT(WINAPI * ManagerFn)(UINT *, void **);
+    typedef HRESULT(WINAPI * SurfaceFn)(REFIID, IUnknown *, UINT, BOOL, void **);
+    typedef HRESULT(WINAPI * FromSurfaceFn)(IUnknown *, void **);
+    static const GUID any = {0, 0, 0, {0, 0, 0, 0, 0, 0, 0, 0}};
+    HMODULE stand_in = LoadLibraryW(L"s7nomf.dll");
+    IMFActivate **found = (IMFActivate **)1;
+    UINT32 count = 7;
+    UINT token = 7;
+    void *out[8];
+    HRESULT made[8];
+    int i, cleared = 1, refused = 1;
+
+    check(stand_in != NULL, "stand-in: loads", "error %lu", stand_in ? 0UL : GetLastError());
+    if (!stand_in) return;
+    for (i = 0; i < 8; i++) out[i] = (void *)1;
+    made[0] = ((AttributesFn)GetProcAddress(stand_in, "MFCreateAttributes"))(&out[0], 4);
+    made[1] = ((OneFn)GetProcAddress(stand_in, "MFCreateMediaType"))(&out[1]);
+    made[2] = ((OneFn)GetProcAddress(stand_in, "MFCreateSample"))(&out[2]);
+    made[3] = ((BufferFn)GetProcAddress(stand_in, "MFCreateMemoryBuffer"))(4096, &out[3]);
+    made[4] = ((AlignedFn)GetProcAddress(stand_in, "MFCreateAlignedMemoryBuffer"))(4096, 15, &out[4]);
+    made[5] = ((ManagerFn)GetProcAddress(stand_in, "MFCreateDXGIDeviceManager"))(&token, &out[5]);
+    made[6] = ((SurfaceFn)GetProcAddress(stand_in, "MFCreateDXGISurfaceBuffer"))(&any, NULL, 0, FALSE, &out[6]);
+    made[7] = ((FromSurfaceFn)GetProcAddress(stand_in, "MFCreateVideoSampleFromSurface"))(NULL, &out[7]);
+    for (i = 0; i < 8; i++) {
+        if (out[i]) cleared = 0;
+        if (made[i] != E_NOTIMPL) refused = 0;
+    }
+    check(((StartFn)GetProcAddress(stand_in, "MFStartup"))((0x0002 << 16) | 0x0070, MFSTARTUP_FULL) == E_NOTIMPL,
+          "stand-in: MFStartup refuses", "");
+    check(refused && cleared && token == 0, "stand-in: nothing gets made", "refused %d, cleared %d, token %u", refused, cleared,
+          token);
+    check(((EnumFn)GetProcAddress(stand_in, "MFTEnumEx"))(MFT_CATEGORY_VIDEO_DECODER, MFT_ENUM_FLAG_ALL, NULL, NULL, &found,
+                                                         &count) == S_OK && !found && count == 0,
+          "stand-in: no transforms listed", "%u listed", count);
+    check(((ShutdownFn)GetProcAddress(stand_in, "MFShutdown"))() == S_OK, "stand-in: MFShutdown is fine", "");
+    FreeLibrary(stand_in);
+}
+
 int main(int argc, char **argv) {
     static const struct { const char *name; void (*run)(void); } tests[] = {
         {"wait", test_wait}, {"time", test_time}, {"stack", test_stack}, {"files", test_files},
         {"dns", test_dns}, {"user", test_user}, {"misc", test_misc}, {"events", test_events}, {"load", test_load},
-        {"media", test_media}, {"exit", test_exit},
+        {"media", test_media}, {"stand-in", test_stand_in}, {"exit", test_exit},
     };
     int i, j;
 

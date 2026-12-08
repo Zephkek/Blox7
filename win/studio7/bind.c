@@ -61,6 +61,7 @@ typedef struct {
 static const char *g_homes[] = {"kernel32.dll", "advapi32.dll", "ole32.dll", "user32.dll", "gdi32.dll", "shlwapi.dll",
                                 "shell32.dll", "oleaut32.dll", "version.dll", "ws2_32.dll", "ntdll.dll"};
 static const char *g_side_by_side[] = {"comctl32.dll", "gdiplus.dll"};
+static const char *g_optional[] = {"mfplat.dll", "evr.dll"};
 
 void say(const LayerJob *job, const char *format, ...) {
     char text[1024];
@@ -233,6 +234,97 @@ static BOOL is_ours(Unit *u) {
     if (!open_unit(u) || pe_imports(&u->pe, imports, 4) != 1) return FALSE;
     return !_stricmp(imports[0].dll, S7_KERNEL) && pe_import_function(&u->pe, &imports[0], 0, ordinal) &&
            !pe_import_function(&u->pe, &imports[0], 1, ordinal);
+}
+
+static BOOL optional(const char *dll) {
+    int i;
+
+    for (i = 0; i < (int)(sizeof(g_optional) / sizeof(g_optional[0])); i++)
+        if (!strcmp(dll, g_optional[i])) return TRUE;
+    return FALSE;
+}
+
+static BOOL stand_in_stale(const LayerJob *job, const char *dll, WCHAR *path) {
+    WCHAR real[MAX_PATH];
+    Unit u;
+    BOOL ours;
+
+    join(path, job->studio, dll);
+    join(real, job->system, dll);
+    if (!exists(path) || !exists(real)) return FALSE;
+    memset(&u, 0, sizeof(u));
+    lower(u.name, dll, sizeof(u.name));
+    lstrcpynW(u.path, path, MAX_PATH);
+    ours = is_ours(&u);
+    if (u.state == 1) pe_close(&u.pe);
+    return ours;
+}
+
+static BOOL imports_dll(const WCHAR *path, const char *dll) {
+    PeImport imports[MAX_DESCRIPTORS];
+    Pe pe;
+    int count, i;
+    BOOL found = FALSE;
+
+    if (!pe_open(path, &pe)) return FALSE;
+    count = pe_imports(&pe, imports, MAX_DESCRIPTORS);
+    for (i = 0; i < count && !found; i++) found = !_stricmp(imports[i].dll, dll);
+    pe_close(&pe);
+    return found;
+}
+
+static BOOL stand_in_missing(const LayerJob *job, const char *dll) {
+    WCHAR path[MAX_PATH], pattern[MAX_PATH];
+    WIN32_FIND_DATAW found;
+    HANDLE find;
+    BOOL wanted = FALSE;
+
+    join(path, job->system, dll);
+    if (exists(path)) return FALSE;
+    join(path, job->studio, dll);
+    if (exists(path)) return FALSE;
+    wide_format(path, MAX_PATH, L"%ls\\%ls", job->studio, S7_STUDIO_EXE);
+    if (imports_dll(path, dll)) return TRUE;
+    wide_format(pattern, MAX_PATH, L"%ls\\s7*.dll", job->studio);
+    find = FindFirstFileW(pattern, &found);
+    if (find == INVALID_HANDLE_VALUE) return FALSE;
+    do {
+        wide_format(path, MAX_PATH, L"%ls\\%ls", job->studio, found.cFileName);
+        wanted = imports_dll(path, dll);
+    } while (!wanted && FindNextFileW(find, &found));
+    FindClose(find);
+    return wanted;
+}
+
+static int stand_in_state(const LayerJob *job, const char *dll) {
+    WCHAR path[MAX_PATH];
+
+    if (stand_in_stale(job, dll, path)) return 1;
+    return stand_in_missing(job, dll) ? 2 : 0;
+}
+
+int layer_stale(const LayerJob *job) {
+    int stale = 0, i;
+
+    for (i = 0; i < (int)(sizeof(g_optional) / sizeof(g_optional[0])); i++)
+        if (stand_in_state(job, g_optional[i])) stale++;
+    return stale;
+}
+
+static void drop_stale(const LayerJob *job) {
+    WCHAR path[MAX_PATH], keep[MAX_PATH];
+    int i;
+
+    for (i = 0; i < (int)(sizeof(g_optional) / sizeof(g_optional[0])); i++) {
+        if (!stand_in_stale(job, g_optional[i], path)) continue;
+        wide_format(keep, MAX_PATH, L"%ls%ls", path, S7_KEEP);
+        if (!DeleteFileW(path)) {
+            say(job, "could not remove the stand-in for %s", g_optional[i]);
+            continue;
+        }
+        say(job, "this Windows has %s now, the stand-in is gone", g_optional[i]);
+        if (exists(keep)) MoveFileW(keep, path);
+    }
 }
 
 static BOOL load_shims(World *w) {
@@ -422,6 +514,7 @@ static void plan_module(World *w, Unit *u) {
         bound = shim_named(w, dll);
         if (bound && bound->system[0]) strcpy(dll, bound->system);
         shim = shim_for(w, dll);
+        if (shim && optional(dll) && !system_unit(w, dll)) shim = NULL;
         for (j = 0; (function = pe_import_function(&u->pe, &imports[i], j, ordinal)) != NULL; j++) {
             if (shim && shim_owning(w, function, dll) &&
                 (always_ours(w, function, u->name) || !resolves(w, dll, function, u->name, 0)))
@@ -684,6 +777,15 @@ static BOOL home_of(World *w, const char *function, char *target, size_t room) {
     return FALSE;
 }
 
+static BOOL stand_in_for(World *w, const char *function, char *target, size_t room) {
+    Shim *stand_in = shim_named(w, S7_STAND_IN);
+    PeExport e;
+
+    if (!stand_in || function[0] == '#' || !pe_export_find(&stand_in->pe, function, &e) || e.forwarder) return FALSE;
+    text_format(target, room, "%s.%s", stand_in->base, function);
+    return TRUE;
+}
+
 static BOOL make_stub(World *w, Stub *s) {
     WCHAR path[MAX_PATH], keep[MAX_PATH];
     StubExport *exports;
@@ -719,7 +821,8 @@ static BOOL make_stub(World *w, Stub *s) {
     for (i = 0; exports && i < total; i++) {
         char target[160];
 
-        if (home_of(w, s->functions[i], target, sizeof(target))) {
+        if (optional(s->name) ? stand_in_for(w, s->functions[i], target, sizeof(target))
+                              : home_of(w, s->functions[i], target, sizeof(target))) {
             exports[count].name = s->functions[i];
             exports[count].target = _strdup(target);
             count++;
@@ -803,13 +906,23 @@ static int verify(const LayerJob *job) {
 }
 
 int layer_check(const LayerJob *job) {
-    return verify(job);
+    int stale = 0, state, i;
+
+    for (i = 0; i < (int)(sizeof(g_optional) / sizeof(g_optional[0])); i++) {
+        state = stand_in_state(job, g_optional[i]);
+        if (state == 1) say(job, "this Windows has %s, its stand-in should go", g_optional[i]);
+        if (state == 2) say(job, "this Windows has no %s, Studio needs a stand-in for it", g_optional[i]);
+        if (state) stale++;
+    }
+    return verify(job) + stale;
 }
 
 int layer_bind(const LayerJob *job) {
-    World *w = world_new(job, TRUE);
+    World *w;
     int missing, failures, unresolved, i, total, bound = 0;
 
+    drop_stale(job);
+    w = world_new(job, TRUE);
     if (!w) return -1;
     total = w->unit_count;
     for (i = 0; i < total; i++) {

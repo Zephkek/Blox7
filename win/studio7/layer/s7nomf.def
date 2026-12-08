@@ -1,0 +1,13 @@
+LIBRARY s7nomf
+EXPORTS
+    MFCreateAlignedMemoryBuffer = s7_MFCreateAlignedMemoryBuffer
+    MFCreateAttributes = s7_MFCreateAttributes
+    MFCreateDXGIDeviceManager = s7_MFCreateDXGIDeviceManager
+    MFCreateDXGISurfaceBuffer = s7_MFCreateDXGISurfaceBuffer
+    MFCreateMediaType = s7_MFCreateMediaType
+    MFCreateMemoryBuffer = s7_MFCreateMemoryBuffer
+    MFCreateSample = s7_MFCreateSample
+    MFCreateVideoSampleFromSurface = s7_MFCreateVideoSampleFromSurface
+    MFShutdown = s7_MFShutdown
+    MFStartup = s7_MFStartup
+    MFTEnumEx = s7_MFTEnumEx

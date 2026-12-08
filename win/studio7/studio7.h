@@ -23,6 +23,7 @@ extern "C" {
 #define S7_READY L"studio7.ready"
 #define S7_ANCHOR "S7Anchor"
 #define S7_KERNEL "s7kernel.dll"
+#define S7_STAND_IN "s7nomf.dll"
 #define S7_STUDIO_EXE L"RobloxStudioBeta.exe"
 #define S7_ICON L"studio7.ico"
 #define S7_WEBVIEW_FOLDER L"WEBVIEW2_BROWSER_EXECUTABLE_FOLDER"
@@ -83,6 +84,7 @@ typedef struct {
 int layer_bind(const LayerJob *job);
 int layer_unbind(const LayerJob *job);
 int layer_check(const LayerJob *job);
+int layer_stale(const LayerJob *job);
 void say(const LayerJob *job, const char *format, ...) S7_PRINTF(2, 3);
 const char *utf8(const WCHAR *text, char *out, size_t room);
 void text_format(char *out, size_t room, const char *format, ...) S7_PRINTF(3, 4);

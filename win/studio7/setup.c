@@ -497,17 +497,21 @@ static BOOL in_use(const WCHAR *folder) {
     return FALSE;
 }
 
+static void layer_job(const Paths *paths, const char *version, LayerJob *job) {
+    memset(job, 0, sizeof(*job));
+    job->log = note_line;
+    studio_folder(paths, version, job->studio);
+    GetSystemDirectoryW(job->system, MAX_PATH);
+    lstrcpynW(job->layer, paths->layer, MAX_PATH);
+}
+
 static int bind(const Paths *paths, const char *version) {
     LayerJob job;
     WCHAR marker[MAX_PATH];
     HANDLE file;
     int missing;
 
-    memset(&job, 0, sizeof(job));
-    job.log = note_line;
-    studio_folder(paths, version, job.studio);
-    GetSystemDirectoryW(job.system, MAX_PATH);
-    lstrcpynW(job.layer, paths->layer, MAX_PATH);
+    layer_job(paths, version, &job);
     join(marker, job.studio, S7_READY);
     DeleteFileW(marker);
     if (!layer_unpack(paths->layer)) return -1;
@@ -519,13 +523,17 @@ static int bind(const Paths *paths, const char *version) {
     return 0;
 }
 
-static void refresh(const Paths *paths, const char *version) {
-    WCHAR folder[MAX_PATH];
+static BOOL outdated(const Paths *paths, const char *version, const LayerJob *job) {
+    return !layer_current(paths, version) || layer_stale(job) > 0;
+}
 
-    studio_folder(paths, version, folder);
-    if (!layer_unpack(paths->layer) || layer_current(paths, version) || in_use(folder) || !take_turn(FALSE)) return;
-    if (studio_ready(paths, version) && !layer_current(paths, version)) {
-        note("the layer changed, preparing Studio %s again", version);
+static void refresh(const Paths *paths, const char *version) {
+    LayerJob job;
+
+    layer_job(paths, version, &job);
+    if (!layer_unpack(paths->layer) || !outdated(paths, version, &job) || in_use(job.studio) || !take_turn(FALSE)) return;
+    if (studio_ready(paths, version) && outdated(paths, version, &job)) {
+        note("the layer or Windows changed, preparing Studio %s again", version);
         if (!bind(paths, version)) studio_forgive(paths);
     }
     give_turn();
