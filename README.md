@@ -39,7 +39,10 @@ Run `Studio7.exe` and press Install. It downloads Roblox Studio (about 570 MB). 
 8, 8.1, 10 or 11, and on Vista it offers the Platform Update first, same as Blox7.
 
 Both need the WebView2 Runtime for the sign-in page. On Windows Vista, 7, 8 and 8.1 they set up WebView2 109 by
-themselves.
+themselves. Studio7 also does it on 10 and 11 when WebView2 is missing, like on Tiny10 and other stripped-down copies.
+
+Studio7 also runs on N editions of Windows, which come without the media features. Videos in Studio don't play
+until those are added, and Studio7 offers to add them.
 
 ## Discord
 
