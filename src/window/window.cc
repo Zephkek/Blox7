@@ -41,6 +41,8 @@
 namespace blox7::win32 {
 bool UpdateTextLayer(void* game_window);
 void DestroyTextLayer();
+void UpdateNoticeLayer(void* game_window);
+void DestroyNoticeLayer();
 bool KeepFullscreenComposited(void* game_window);
 }  // namespace blox7::win32
 extern "C" void* __w32_pe_open(const char* utf8_path);
@@ -1472,6 +1474,7 @@ void UpdateWindowTextLayer() {
                                    SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr)
           : nullptr;
   ::blox7::win32::UpdateTextLayer(hwnd);
+  ::blox7::win32::UpdateNoticeLayer(hwnd);
 }
 
 std::atomic<void*> g_present_window{nullptr};
@@ -2514,6 +2517,7 @@ void Shutdown() {
   g_text_input_owner.reset();
   g_text_input_backend.reset();
   ::blox7::win32::DestroyTextLayer();
+  ::blox7::win32::DestroyNoticeLayer();
   g_present_window.store(nullptr, std::memory_order_release);
   if (!g_state.direct_vulkan && g_state.egl_context != nullptr) {
     SDL_GL_MakeCurrent(g_state.sdl_window, nullptr);

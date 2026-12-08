@@ -6,7 +6,7 @@
 namespace blox7::runtime {
 
 bool SaveToWindowsMediaFolder(const std::string& path, const std::string& name,
-                              std::string* message);
+                              bool move, std::string* message);
 bool SaveCaptureToWindowsMediaFolder(const std::string& path,
                                      std::string* message);
 void MoveFinishedVideos(const std::string& directory);

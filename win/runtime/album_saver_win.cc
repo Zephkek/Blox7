@@ -15,6 +15,10 @@ extern "C" void* __w32_pe_open(const char* utf8_path);
 extern "C" void* __w32_pe_symbol(void* module, const char* name);
 extern "C" int __w32_win32_path(const char* path, char* out, size_t capacity);
 
+namespace blox7::win32 {
+void RequestScreenshotNotice();
+}
+
 namespace blox7::runtime {
 namespace {
 
@@ -187,7 +191,7 @@ std::string MimeType(const std::string& name) {
 
 }  // namespace
 
-bool SaveToWindowsMediaFolder(const std::string& path, const std::string& name, std::string* message) {
+bool SaveToWindowsMediaFolder(const std::string& path, const std::string& name, bool move, std::string* message) {
   const Win32* w = Api();
   const std::size_t dot = name.find_last_of('.');
   const std::string stem = dot == std::string::npos ? name : name.substr(0, dot);
@@ -257,7 +261,7 @@ bool SaveToWindowsMediaFolder(const std::string& path, const std::string& name, 
     message->clear();
     return true;
   };
-  const bool moves = mime == "video/mp4";
+  const bool moves = move || mime == "video/mp4";
   if (moves) {
     w->close_handle(out);
     std::vector<char> native(32768);
@@ -303,9 +307,19 @@ bool SaveCaptureToWindowsMediaFolder(const std::string& path, std::string* messa
   const std::size_t dot = name.find_last_of('.');
   const std::string mime = MimeType(name);
   const bool image = mime.rfind("image/", 0) == 0;
+  const std::string folder = slash == std::string::npos ? std::string() : path.substr(0, slash);
+  const std::string pictures = "/files/picture";
+  if (image && name.rfind("RobloxScreenShot", 0) == 0 && folder.size() > pictures.size() &&
+      folder.compare(folder.size() - pictures.size(), pictures.size(), pictures) == 0) {
+    if (!SaveToWindowsMediaFolder(path, name, true, message)) {
+      return false;
+    }
+    win32::RequestScreenshotNotice();
+    return true;
+  }
   const Win32* w = Api();
   if (w == nullptr || dot == std::string::npos || (!image && mime.rfind("video/", 0) != 0)) {
-    return SaveToWindowsMediaFolder(path, name, message);
+    return SaveToWindowsMediaFolder(path, name, false, message);
   }
   SystemTime t{};
   char renamed[64];
@@ -318,7 +332,7 @@ bool SaveCaptureToWindowsMediaFolder(const std::string& path, std::string* messa
     std::snprintf(renamed, sizeof renamed, "Roblox-%04d-%02d-%02dT%02d_%02d_%02d.%03dZ", t.year, t.month, t.day,
                   t.hour, t.minute, t.second, t.milliseconds);
   }
-  return SaveToWindowsMediaFolder(path, renamed + name.substr(dot), message);
+  return SaveToWindowsMediaFolder(path, renamed + name.substr(dot), false, message);
 }
 
 namespace {
@@ -344,7 +358,7 @@ bool MoveClosedVideos(const Win32& w, const std::string& directory, const std::u
     w.close_handle(probe);
     const std::string file = Utf8(w, name);
     std::string message;
-    if (!SaveToWindowsMediaFolder(directory + "/" + file, file, &message)) {
+    if (!SaveToWindowsMediaFolder(directory + "/" + file, file, true, &message)) {
       std::fprintf(stderr, "  [captures] could not save %s: %s\n", file.c_str(),
                    message.c_str() + sizeof(kFailure) - 1);
     }

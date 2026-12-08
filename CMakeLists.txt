@@ -435,6 +435,7 @@ target_link_options(blox7 PRIVATE
   -Wl,--export-dynamic
 )
 target_sources(blox7 PRIVATE win/runtime/text_layer_win.cc)
+target_sources(blox7 PRIVATE win/runtime/notice_layer_win.cc)
 target_sources(blox7 PRIVATE win/runtime/album_saver_win.cc)
 target_sources(blox7 PRIVATE win/runtime/gl_fullscreen_win.cc)
 
