@@ -2130,10 +2130,11 @@ void gles_delete_vertex_arrays(void (BRIDGE_MS* real)(GLsizei, const GLuint*), G
 }
 
 int gles_program_cache(const char* dir) {
-  static int off = -1;
+  static int off = -1, forced = 0;
   if (off < 0) {
     const char* value = getenv("BLOX7_GL_PROGRAM_CACHE");
     off = value && (strcmp(value, "0") == 0 || strcmp(value, "false") == 0 || strcmp(value, "FALSE") == 0);
+    forced = value && (strcmp(value, "1") == 0 || strcmp(value, "true") == 0 || strcmp(value, "TRUE") == 0);
   }
   prog_reset();
   if (off || !dir || !dir[0] || strlen(dir) >= sizeof g_prog_dir || !g_real_get_string || !g_real_get_integerv ||
@@ -2143,7 +2144,7 @@ int gles_program_cache(const char* dir) {
   const char* renderer = (const char*)g_real_get_string(GL_RENDERER);
   const char* version = (const char*)g_real_get_string(GL_VERSION);
   GLint count = 0, formats[64];
-  if (!vendor || !renderer || !version || strstr(renderer, "ANGLE")) return 0;
+  if (!vendor || !renderer || !version || strstr(renderer, "ANGLE") || (!forced && !strstr(vendor, "Intel"))) return 0;
   g_real_get_integerv(GL_NUM_PROGRAM_BINARY_FORMATS, &count);
   if (count <= 0 || count > 64) return 0;
   g_real_get_integerv(GL_PROGRAM_BINARY_FORMATS, formats);
