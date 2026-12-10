@@ -134,7 +134,7 @@ bool same_size(const std::wstring& a, const std::wstring& b) {
          x.nFileSizeHigh == y.nFileSizeHigh;
 }
 
-void copy_tree(const std::wstring& from, const std::wstring& to) {
+void copy_tree(const std::wstring& from, const std::wstring& to, const std::wstring& keep) {
   WIN32_FIND_DATAW found;
   HANDLE search = FindFirstFileW((from + L"\\*").c_str(), &found);
   if (search == INVALID_HANDLE_VALUE) return;
@@ -144,9 +144,9 @@ void copy_tree(const std::wstring& from, const std::wstring& to) {
     if (name == L"." || name == L"..") continue;
     const std::wstring source = from + L"\\" + name, target = to + L"\\" + name;
     if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
-      copy_tree(source, target);
+      copy_tree(source, target, keep);
     else if (!same_size(source, target))
-      CopyFileW(source.c_str(), target.c_str(), FALSE);
+      CopyFileW(source.c_str(), target.c_str(), target == keep);
   } while (FindNextFileW(search, &found));
   FindClose(search);
 }
@@ -531,7 +531,15 @@ std::wstring install_runtime(const Paths& paths, const Progress& progress) {
 
 void prepare_data(const Paths& paths) {
   make_dirs(paths.data);
-  copy_tree(paths.runtime + L"\\root", paths.data);
+  copy_tree(paths.runtime + L"\\root", paths.data, paths.data + L"\\etc\\ssl\\certs\\ca-certificates.crt");
+}
+
+std::string saved_windows_roots(const Paths& paths) {
+  return read_file(paths.data + L"\\etc\\ssl\\certs\\windows.pem", 16 << 20);
+}
+
+void save_windows_roots(const Paths& paths, const std::string& pem) {
+  if (saved_windows_roots(paths) != pem) write_all(paths.data + L"\\etc\\ssl\\certs\\windows.pem", pem);
 }
 
 void hold_runtime(const Paths& paths) {

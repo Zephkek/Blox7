@@ -2,6 +2,7 @@
 #include <shellapi.h>
 
 #include <cwchar>
+#include <future>
 #include <string>
 #include <vector>
 
@@ -28,6 +29,8 @@ int play(int argc, wchar_t** argv) {
   boot_set_product(L"Blox7");
   boot_prepare();
   const blox7::Paths paths = blox7::resolve_paths();
+  std::future<std::string> roots =
+      std::async(std::launch::async, blox7::windows_roots, blox7::saved_windows_roots(paths));
   if (wcscmp(argv[1], L"--w32-run") != 0) {
     wv2_vista_refresh();
     if (blox7::webview2_setup_wanted(paths)) wv2_setup_spawn(paths.exe.c_str(), 0);
@@ -57,6 +60,7 @@ int play(int argc, wchar_t** argv) {
   for (std::wstring& arg : args) raw.push_back(arg.data());
   raw.push_back(nullptr);
   const std::wstring bin = paths.runtime + L"\\bin\\";
+  blox7::save_windows_roots(paths, roots.get());
   return boot_run(bin.c_str(), static_cast<int>(args.size()), raw.data());
 }
 
