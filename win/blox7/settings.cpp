@@ -469,7 +469,7 @@ const std::vector<Preset>& presets() {
   static const std::vector<Preset> table = {
       {"auto", L"Roblox decides", 0, 0, false, -1, {}},
       {"low", L"Low", 1, 1, false, 5,
-       {{"quality", "1"}, {"distance", "60"}, {"grass", "off"}, {"texture", "half"}, {"shadows", "quarter"}}},
+       {{"quality", "1"}, {"distance", "60"}, {"grass", "off"}, {"texture", "half"}, {"shadows", "quarter"}, {"future", "off"}}},
       {"performance", L"Performance", 1, 1, false, 10, {}},
       {"balanced", L"Balanced", 5, 10, false, 10, {}},
       {"high", L"High", 8, 16, false, 10, {}},
