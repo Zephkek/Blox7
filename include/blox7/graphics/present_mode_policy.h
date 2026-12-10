@@ -25,7 +25,8 @@ PresentModePolicy ResolvePresentModePolicy(std::string_view vsync_value,
                                            std::string_view present_mode = "auto");
 
 std::optional<VkPresentModeKHR> ExplicitPresentMode(PresentModePolicy policy);
-int ResolveSwapInterval(PresentModePolicy policy, int requested);
+int ResolveSwapInterval(PresentModePolicy policy, int requested,
+                        bool composited);
 
 PresentModePolicy CachedPresentModePolicy();
 

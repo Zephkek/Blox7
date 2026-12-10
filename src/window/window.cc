@@ -1725,7 +1725,10 @@ bool SetSwapInterval(int interval) {
   const bool composited = CompositorClock().Composited();
   const bool driver = DriverPacing() && hz > 0.0 && composited;
   const auto policy = graphics::CachedPresentModePolicy();
-  const int requested = graphics::ResolveSwapInterval(policy, interval);
+  const int requested =
+      graphics::ResolveSwapInterval(policy, interval, composited);
+  const bool unpaced_host = policy == graphics::PresentModePolicy::kHostDefault &&
+                            interval >= 1 && requested == 0;
   const bool mailbox =
       !WindowsBefore8() && requested >= 1 && composited &&
       (policy == graphics::PresentModePolicy::kMailbox ||
@@ -1745,12 +1748,15 @@ bool SetSwapInterval(int interval) {
                  std::memory_order_relaxed);
   HoldPriorityWhileVsyncSpins();
   static std::atomic<int> logged{-1};
-  const int shown = applied * 4 + (watched ? 2 : 0) + (mailbox ? 1 : 0);
+  const int shown = applied * 4 + (watched ? 2 : 0) + (mailbox || unpaced_host ? 1 : 0);
   if (logged.exchange(shown, std::memory_order_relaxed) != shown) {
     std::fprintf(stderr,
                  "  [window] present_mode=%s swap_interval=%d refresh=%.2f Hz%s\n",
                  graphics::PresentModePolicyName(policy), applied, hz,
-                 mailbox && applied == 0
+                 unpaced_host && applied == 0
+                     ? " (Roblox asked for its phone vsync; composited, so frames go "
+                       "out unthrottled like Roblox on Windows)"
+                 : mailbox && applied == 0
                      ? " (composited: the desktop shows the newest frame, like "
                        "Vulkan's mailbox)"
                  : policy == graphics::PresentModePolicy::kMailbox

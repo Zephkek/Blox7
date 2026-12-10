@@ -94,9 +94,10 @@ std::optional<VkPresentModeKHR> ExplicitPresentMode(PresentModePolicy policy) {
   }
 }
 
-int ResolveSwapInterval(PresentModePolicy policy, int requested) {
+int ResolveSwapInterval(PresentModePolicy policy, int requested,
+                        bool composited) {
   switch (policy) {
-  case PresentModePolicy::kHostDefault: return requested;
+  case PresentModePolicy::kHostDefault: return composited ? 0 : requested;
   case PresentModePolicy::kUnthrottled:
   case PresentModePolicy::kImmediate: return 0;
   default: return 1;
