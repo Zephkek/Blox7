@@ -1,15 +1,10 @@
 #include "runtime/roblox_start_input.h"
 
-#include <elf.h>
-#include <sys/mman.h>
-#include <unistd.h>
-
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
-#include <fstream>
 #include <string>
-#include <system_error>
+
+#include "runtime/roblox_code_site.h"
 
 namespace blox7 {
 namespace runtime {
@@ -21,7 +16,6 @@ constexpr std::uint8_t kRexB = 0x41;
 constexpr std::uint32_t kMouseWheel = 3;
 constexpr std::uint32_t kTouch = 7;
 constexpr std::uint32_t kGamepad1 = 12;
-constexpr char kCacheVersion[] = "1";
 
 struct Store {
   std::size_t value_at = 0;
@@ -86,134 +80,6 @@ std::optional<Branch> BranchAt(const std::uint8_t* code, std::size_t size,
   return branch;
 }
 
-bool IsX86Image(const Elf64_Ehdr* header) {
-  return std::memcmp(header->e_ident, ELFMAG, SELFMAG) == 0 &&
-         header->e_ident[EI_CLASS] == ELFCLASS64 &&
-         header->e_machine == EM_X86_64 &&
-         header->e_phentsize == sizeof(Elf64_Phdr);
-}
-
-bool Loaded(const Elf64_Phdr* segments, std::size_t count,
-            const Elf64_Phdr& part) {
-  for (std::size_t i = 0; i < count; ++i) {
-    const Elf64_Phdr& load = segments[i];
-    if (load.p_type == PT_LOAD && part.p_vaddr >= load.p_vaddr &&
-        part.p_vaddr - load.p_vaddr <= load.p_filesz &&
-        part.p_filesz <= load.p_filesz - (part.p_vaddr - load.p_vaddr)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-std::string BuildId(std::uintptr_t base, const Elf64_Phdr* segments,
-                    std::size_t count) {
-  static const char kHex[] = "0123456789abcdef";
-  for (std::size_t i = 0; i < count; ++i) {
-    if (segments[i].p_type != PT_NOTE ||
-        !Loaded(segments, count, segments[i])) {
-      continue;
-    }
-    const auto* at =
-        reinterpret_cast<const std::uint8_t*>(base + segments[i].p_vaddr);
-    const std::uint8_t* const end = at + segments[i].p_filesz;
-    while (static_cast<std::size_t>(end - at) >= sizeof(Elf64_Nhdr)) {
-      Elf64_Nhdr note;
-      std::memcpy(&note, at, sizeof note);
-      const std::size_t name_size =
-          (std::size_t{note.n_namesz} + 3) & ~std::size_t{3};
-      const std::size_t desc_size =
-          (std::size_t{note.n_descsz} + 3) & ~std::size_t{3};
-      if (name_size + desc_size >
-          static_cast<std::size_t>(end - at) - sizeof note) {
-        break;
-      }
-      const std::uint8_t* name = at + sizeof note;
-      const std::uint8_t* desc = name + name_size;
-      at = desc + desc_size;
-      if (note.n_type != NT_GNU_BUILD_ID || note.n_namesz != 4 ||
-          std::memcmp(name, "GNU", 4) != 0) {
-        continue;
-      }
-      std::string id;
-      for (std::size_t k = 0; k < note.n_descsz; ++k) {
-        id += kHex[desc[k] >> 4];
-        id += kHex[desc[k] & 15];
-      }
-      return id;
-    }
-  }
-  return {};
-}
-
-struct CachedSite {
-  bool known = false;
-  std::optional<std::uintptr_t> rva;
-};
-
-CachedSite ReadCache(const std::filesystem::path& file,
-                     const std::string& build_id) {
-  CachedSite cached;
-  std::ifstream input(file);
-  std::string version;
-  std::string id;
-  std::string site;
-  if (!(input >> version >> id >> site) || version != kCacheVersion ||
-      id != build_id) {
-    return cached;
-  }
-  if (site == "none") {
-    cached.known = true;
-    return cached;
-  }
-  char* end = nullptr;
-  const unsigned long long rva = std::strtoull(site.c_str(), &end, 16);
-  if (end != site.c_str() && *end == '\0') {
-    cached.known = true;
-    cached.rva = static_cast<std::uintptr_t>(rva);
-  }
-  return cached;
-}
-
-void WriteCache(const std::filesystem::path& file, const std::string& build_id,
-                std::optional<std::uintptr_t> rva) {
-  std::error_code error;
-  std::filesystem::create_directories(file.parent_path(), error);
-  std::filesystem::path temporary = file;
-  temporary += ".tmp." + std::to_string(getpid());
-  bool written = false;
-  {
-    std::ofstream output(temporary, std::ios::trunc);
-    output << kCacheVersion << ' ' << build_id << ' ';
-    if (rva) {
-      output << std::hex << *rva;
-    } else {
-      output << "none";
-    }
-    output << '\n';
-    written = static_cast<bool>(output.flush());
-  }
-  if (written) {
-    std::filesystem::rename(temporary, file, error);
-  }
-  if (!written || error) {
-    std::filesystem::remove(temporary, error);
-  }
-}
-
-bool WriteMouseWheel(std::uint8_t* value) {
-  const auto page_size = static_cast<std::uintptr_t>(sysconf(_SC_PAGESIZE));
-  void* page = reinterpret_cast<void*>(reinterpret_cast<std::uintptr_t>(value) &
-                                       ~(page_size - 1));
-  if (mprotect(page, page_size, PROT_READ | PROT_WRITE) != 0) {
-    return false;
-  }
-  *value = kMouseWheel;
-  __builtin___clear_cache(reinterpret_cast<char*>(value),
-                          reinterpret_cast<char*>(value + 1));
-  return mprotect(page, page_size, PROT_READ | PROT_EXEC) == 0;
-}
-
 }  // namespace
 
 bool IsTouchStart(const std::uint8_t* code, std::size_t size, std::size_t at) {
@@ -264,26 +130,16 @@ std::optional<std::size_t> FindTouchStart(const std::uint8_t* code,
 
 void StartGamesOnMouse(std::uintptr_t base,
                        const std::filesystem::path& cache_file) {
-  const auto* header = reinterpret_cast<const Elf64_Ehdr*>(base);
-  if (!IsX86Image(header)) {
+  const std::optional<RobloxImage> image = ReadRobloxImage(base);
+  if (!image) {
     return;
   }
-  const auto* segments =
-      reinterpret_cast<const Elf64_Phdr*>(base + header->e_phoff);
-  const Elf64_Phdr* text = nullptr;
-  for (std::size_t i = 0; i < header->e_phnum && text == nullptr; ++i) {
-    if (segments[i].p_type == PT_LOAD && (segments[i].p_flags & PF_X) != 0) {
-      text = &segments[i];
-    }
-  }
-  if (text == nullptr) {
-    return;
-  }
+  const Elf64_Phdr* text = image->text;
   auto* code = reinterpret_cast<std::uint8_t*>(base + text->p_vaddr);
   const std::size_t size = text->p_filesz;
-  const std::string build_id = BuildId(base, segments, header->e_phnum);
-  const CachedSite cached =
-      build_id.empty() ? CachedSite{} : ReadCache(cache_file, build_id);
+  const std::string build_id = RobloxBuildId(*image);
+  const CachedCodeSite cached =
+      build_id.empty() ? CachedCodeSite{} : ReadCodeSiteCache(cache_file, build_id);
   std::optional<std::size_t> at;
   if (cached.rva && *cached.rva >= text->p_vaddr &&
       IsTouchStart(code, size, *cached.rva - text->p_vaddr)) {
@@ -291,9 +147,9 @@ void StartGamesOnMouse(std::uintptr_t base,
   } else if (!cached.known || cached.rva) {
     at = FindTouchStart(code, size);
     if (!build_id.empty()) {
-      WriteCache(cache_file, build_id,
-                 at ? std::optional<std::uintptr_t>(text->p_vaddr + *at)
-                    : std::nullopt);
+      WriteCodeSiteCache(cache_file, build_id,
+                         at ? std::optional<std::uintptr_t>(text->p_vaddr + *at)
+                            : std::nullopt);
     }
   }
   if (!at) {
@@ -304,7 +160,8 @@ void StartGamesOnMouse(std::uintptr_t base,
   }
   const auto rva = static_cast<std::size_t>(text->p_vaddr + *at);
   const std::optional<Store> touch = StoreAt(code, size, *at);
-  if (!touch || !WriteMouseWheel(code + touch->value_at)) {
+  const std::uint8_t mouse_wheel = kMouseWheel;
+  if (!touch || !WriteCode(code + touch->value_at, &mouse_wheel, 1)) {
     std::fprintf(stderr,
                  "  [input] games start with touch input, +0x%zx cannot be "
                  "written\n",
