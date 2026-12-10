@@ -1495,6 +1495,13 @@ void close_settings() {
   DestroyWindow(g.dialog.hwnd);
 }
 
+void leave_settings() {
+  const int answer =
+      g.dirty ? MessageBoxW(g.dialog.hwnd, L"Save the changes you made?", L"Studio7", MB_YESNOCANCEL | MB_ICONQUESTION) : IDNO;
+  if (answer == IDYES) apply_settings();
+  if (answer == IDNO || (answer == IDYES && !g.dirty)) close_settings();
+}
+
 void remove_all() {
   if (MessageBoxW(g.dialog.hwnd,
                   L"Remove Roblox Studio and Studio7's files from this account?\n\nYour places, plugins and Roblox Studio's own "
@@ -1866,7 +1873,7 @@ LRESULT handle(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
       break;
     case WM_KEYDOWN:
       if (wp == VK_ESCAPE && c == &g.dialog) {
-        close_settings();
+        leave_settings();
       } else if (wp == VK_RETURN) {
         if (c == &g.main && g.stage != Stage::Setting) act();
         else if (c == &g.dialog) {
@@ -1921,7 +1928,7 @@ LRESULT handle(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
     }
     case WM_CLOSE:
       if (c == &g.dialog) {
-        close_settings();
+        leave_settings();
         return 0;
       }
       g.stop = true;
