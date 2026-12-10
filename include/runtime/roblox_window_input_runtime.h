@@ -10,6 +10,10 @@
 #include "runtime/roblox_text_surface_overlay.h"
 
 namespace blox7 {
+namespace window {
+struct MouseLockState;
+}
+
 namespace runtime {
 
 class RobloxWindowInputRuntime final {
@@ -36,7 +40,7 @@ class RobloxWindowInputRuntime final {
  private:
   static void PlatformEventCallback(void* context,
                                     const platform::PlatformEvent& event);
-  static bool MouseLockQueryCallback(void* context, bool* locked_center);
+  static bool MouseLockQueryCallback(void* context, window::MouseLockState* lock);
   static void GamepadEventCallback(void* context,
                                    const platform::PlatformEvent& event);
 

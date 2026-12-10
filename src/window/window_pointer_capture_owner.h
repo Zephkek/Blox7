@@ -9,7 +9,13 @@
 namespace blox7 {
 namespace window {
 
-using MouseLockQueryCallback = bool (*)(void* context, bool* locked_center);
+struct MouseLockState {
+  bool center = false;
+  bool in_place = false;
+  bool in_place_known = false;
+};
+
+using MouseLockQueryCallback = bool (*)(void* context, MouseLockState* lock);
 
 struct PointerPosition {
   float x = 0.0f;

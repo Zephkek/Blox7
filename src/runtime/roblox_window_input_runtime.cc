@@ -199,14 +199,21 @@ RobloxInputSnapshot RobloxWindowInputRuntime::Snapshot() const {
   return runtime_.Snapshot();
 }
 
-bool RobloxWindowInputRuntime::MouseLockQueryCallback(void* context,
-                                                      bool* locked_center) {
-  if (context == nullptr || locked_center == nullptr) {
+bool RobloxWindowInputRuntime::MouseLockQueryCallback(
+    void* context, window::MouseLockState* lock) {
+  if (context == nullptr || lock == nullptr) {
     return false;
   }
-  return static_cast<RobloxWindowInputRuntime*>(context)
-      ->runtime_.GetMainWindowIsMouseLockedCenter(locked_center)
-      .ok();
+  RobloxMouseLock state;
+  if (!static_cast<RobloxWindowInputRuntime*>(context)
+           ->runtime_.GetMainWindowMouseLock(&state)
+           .ok()) {
+    return false;
+  }
+  lock->center = state.center;
+  lock->in_place = state.in_place;
+  lock->in_place_known = state.in_place_known;
+  return true;
 }
 
 }  // namespace runtime

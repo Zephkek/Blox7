@@ -5,18 +5,28 @@
 
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <mutex>
+#include <optional>
 #include <string>
 
 #include "blox7/platform/platform_runtime.h"
 #include "blox7/status.h"
 #include "runtime/roblox_capability_resolver.h"
+#include "runtime/roblox_code_site.h"
 #include "runtime/roblox_game_session_native_adapter.h"
 #include "runtime/roblox_input_router.h"
+#include "runtime/roblox_mouse_lock.h"
 #include "runtime/roblox_native_text_box_info_reader.h"
 
 namespace blox7 {
 namespace runtime {
+
+struct RobloxMouseLock {
+  bool center = false;
+  bool in_place = false;
+  bool in_place_known = false;
+};
 
 class RobloxInputNativeAdapter final {
  public:
@@ -31,7 +41,7 @@ class RobloxInputNativeAdapter final {
   Status Release();
   bool initialized() const;
   bool SupportsGamepads() const;
-  Status GetMainWindowIsMouseLockedCenter(bool* locked_center);
+  Status GetMainWindowMouseLock(RobloxMouseLock* lock);
   Status QueryCurrentTextBoxInfo(RobloxNativeTextBoxInfoQueryResult* result);
   RobloxInputSink Sink();
 
@@ -84,6 +94,7 @@ class RobloxInputNativeAdapter final {
   Status CheckJniException(JNIEnv* env, const char* operation) const;
   Status RequireReadyLocked(JNIEnv** env) const;
   Status AcquireReadyEnv(JNIEnv** env) const;
+  void FindMouseLockLocked();
 
   const JniEnvironmentProvider environment_;
   const RobloxInputSymbols symbols_;
@@ -92,6 +103,8 @@ class RobloxInputNativeAdapter final {
   jclass native_input_class_ = nullptr;
   jclass native_gl_class_ = nullptr;
   bool initialized_ = false;
+  std::optional<RobloxImage> image_;
+  std::optional<MouseLockSite> mouse_lock_;
 };
 
 class RobloxInputRuntime final {
@@ -117,7 +130,7 @@ class RobloxInputRuntime final {
                                    const RobloxTextFocusProperties& properties);
   RobloxInputDispatchResult HandleEvent(const platform::PlatformEvent& event);
   RobloxInputSnapshot Snapshot() const;
-  Status GetMainWindowIsMouseLockedCenter(bool* locked_center);
+  Status GetMainWindowMouseLock(RobloxMouseLock* lock);
   bool SupportsGamepads() const;
 
   static void PlatformEventCallback(void* context,

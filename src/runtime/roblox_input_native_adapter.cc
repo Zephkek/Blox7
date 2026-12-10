@@ -1,5 +1,6 @@
 #include "runtime/roblox_input_native_adapter.h"
 
+#include <dlfcn.h>
 #include <utf8proc.h>
 
 #include <cstdio>
@@ -118,9 +119,31 @@ Status RobloxInputNativeAdapter::Initialize() {
                        : status;
   }
 
+  FindMouseLockLocked();
   initialized_ = true;
   ready_.store(true, std::memory_order_release);
   return Status::Ok();
+}
+
+void RobloxInputNativeAdapter::FindMouseLockLocked() {
+  if (mouse_lock_) {
+    return;
+  }
+  const auto locked_center =
+      reinterpret_cast<void*>(symbols_.get_main_window_is_mouse_locked_center);
+  Dl_info info = {};
+  if (::dladdr(locked_center, &info) != 0 && info.dli_fbase != nullptr) {
+    image_ = ReadRobloxImage(reinterpret_cast<std::uintptr_t>(info.dli_fbase));
+  }
+  if (image_) {
+    mouse_lock_ = FindMouseLockSite(
+        *image_, reinterpret_cast<std::uintptr_t>(locked_center) - image_->base);
+  }
+  if (!mouse_lock_) {
+    std::fprintf(stderr,
+                 "  [input] the game's mouse lock is not known in this Roblox "
+                 "build, the right button always captures the pointer\n");
+  }
 }
 
 Status RobloxInputNativeAdapter::Release() {
@@ -161,22 +184,40 @@ bool RobloxInputNativeAdapter::SupportsGamepads() const {
          symbols_.gamepad_axis_event != nullptr;
 }
 
-Status RobloxInputNativeAdapter::GetMainWindowIsMouseLockedCenter(
-    bool* locked_center) {
-  if (locked_center == nullptr) {
+Status RobloxInputNativeAdapter::GetMainWindowMouseLock(RobloxMouseLock* lock) {
+  if (lock == nullptr) {
     return Status::Error(StatusCode::kInvalidArgument,
                          "mouse lock output is required");
   }
-  *locked_center = false;
-  std::lock_guard<std::mutex> lock(mutex_);
+  *lock = {};
+  std::lock_guard<std::mutex> guard(mutex_);
   JNIEnv* env = nullptr;
   Status status = RequireReadyLocked(&env);
   if (!status.ok()) {
     return status;
   }
-  *locked_center = symbols_.get_main_window_is_mouse_locked_center(
-                       env, native_input_class_) == JNI_TRUE;
-  return CheckJniException(env, "nativeGetMainWindowIsMouseLockedCenter");
+  const std::optional<std::int32_t> before =
+      mouse_lock_ ? std::optional<std::int32_t>(ReadMouseLock(*image_, *mouse_lock_))
+                  : std::nullopt;
+  lock->center = symbols_.get_main_window_is_mouse_locked_center(
+                     env, native_input_class_) == JNI_TRUE;
+  status = CheckJniException(env, "nativeGetMainWindowIsMouseLockedCenter");
+  if (!status.ok() || !before) {
+    return status;
+  }
+  const std::int32_t after = ReadMouseLock(*image_, *mouse_lock_);
+  if (after < kMouseFree || after > kMouseLockedInPlace ||
+      (after == *before && (after == kMouseLockedCenter) != lock->center)) {
+    mouse_lock_.reset();
+    std::fprintf(stderr,
+                 "  [input] the game's mouse lock read %d where Roblox says "
+                 "%s, the right button always captures the pointer\n",
+                 after, lock->center ? "locked" : "not locked");
+    return status;
+  }
+  lock->in_place_known = true;
+  lock->in_place = after == kMouseLockedInPlace;
+  return status;
 }
 
 Status RobloxInputNativeAdapter::QueryCurrentTextBoxInfo(
@@ -656,9 +697,8 @@ bool RobloxInputRuntime::SupportsGamepads() const {
   return adapter_.SupportsGamepads();
 }
 
-Status RobloxInputRuntime::GetMainWindowIsMouseLockedCenter(
-    bool* locked_center) {
-  return adapter_.GetMainWindowIsMouseLockedCenter(locked_center);
+Status RobloxInputRuntime::GetMainWindowMouseLock(RobloxMouseLock* lock) {
+  return adapter_.GetMainWindowMouseLock(lock);
 }
 
 void RobloxInputRuntime::PlatformEventCallback(

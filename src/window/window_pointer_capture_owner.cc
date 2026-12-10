@@ -109,7 +109,7 @@ bool WindowPointerCaptureOwner::Pump(bool text_input_active) {
     }
   }
 
-  bool locked_center = false;
+  MouseLockState lock;
   const bool query_ok =
       callback != nullptr &&
       [&] {
@@ -122,7 +122,7 @@ bool WindowPointerCaptureOwner::Pump(bool text_input_active) {
             t_pointer_query_owner = previous_query_owner;
           }
         } reset_callback_marker{previous_query_owner};
-        return callback(context, &locked_center);
+        return callback(context, &lock);
       }();
   if (callback != nullptr) {
     {
@@ -131,14 +131,16 @@ bool WindowPointerCaptureOwner::Pump(bool text_input_active) {
     }
     condition_.notify_all();
   }
-  const bool native_lock_active = query_ok && locked_center;
+  const bool native_lock_active = query_ok && lock.center;
   native_lock_observed_ = native_lock_active;
   if (wait_for_native_unlock_after_right_drag_ && !native_lock_active) {
     wait_for_native_unlock_after_right_drag_ = false;
   }
   const bool client_active = query_ok;
   const bool native_capture_active = client_active && native_lock_active;
-  const bool right_drag_active = right_button_held_;
+  const bool right_drag_active =
+      right_button_held_ &&
+      (!query_ok || !lock.in_place_known || lock.in_place);
   const bool capture_requested =
       native_capture_active || (right_drag_active && !text_input_active);
   const bool cursor_visible =
