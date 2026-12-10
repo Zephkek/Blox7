@@ -28,6 +28,7 @@
 #include "blox7/audio/roblox_output_device_bridge.h"
 #include "blox7/graphics/roblox_renderer_checks.h"
 #include "runtime/auth_runtime_composition.h"
+#include "runtime/ca_bundle.h"
 #include "runtime/command_line.h"
 #include "runtime/crash_report_policy.h"
 #include "runtime/device_memory_profile.h"
@@ -442,6 +443,7 @@ int main(int argc, char* argv[]) {
     blox7::runtime::LogProcessDiagnostics(
         blox7::runtime::ProcessDiagnosticStage::kStartup);
   }
+  if (!isolated_canary) blox7::runtime::AddWindowsRoots();
   if (runtime_config.config.fleasion_enabled()) {
     const auto fleasion = blox7::runtime::PrepareFleasion(
         runtime_config.config, environment, paths);

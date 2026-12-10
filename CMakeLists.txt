@@ -179,6 +179,7 @@ target_include_directories(blox7_legacy_jnivm PUBLIC
 )
 
 add_library(blox7_runtime STATIC
+  src/runtime/ca_bundle.cc
   src/runtime/client_settings_patch.cc
   src/runtime/command_line.cc
   src/runtime/crash_report_policy.cc
