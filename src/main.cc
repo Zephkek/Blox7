@@ -42,6 +42,7 @@
 #include "runtime/performance_policy.h"
 #include "runtime/platform_cache_migration.h"
 #include "runtime/process_diagnostics.h"
+#include "runtime/reshade_policy.h"
 #include "runtime/roblox_cookie_store.h"
 #include "runtime/roblox_desktop_app_policy.h"
 #include "runtime/roblox_experience_launch_bridge.h"
@@ -849,8 +850,25 @@ int main(int argc, char* argv[]) {
                 << avx.osxsave << " xcr0=0x" << std::hex << avx.xcr0
                 << std::dec << ")\n";
     }
+    std::string reshade_overrides;
+    bool reshade_full_resolution = false;
+    if (!blox7::runtime::MergeReShadeClientSettingsOverrides(
+            reshade_loaded, luau_codegen_overrides, &reshade_overrides,
+            &reshade_full_resolution, &command_line_error)) {
+      std::cerr << "[FATAL] Cannot apply ReShade policy: "
+                << command_line_error << '\n';
+      return EXIT_FAILURE;
+    }
+    if (reshade_loaded) {
+      std::cout << (reshade_full_resolution
+                        ? "  [runtime] ReShade is loaded: the 3D renders at "
+                          "full resolution so its depth effects line up\n"
+                        : "  [runtime] ReShade is loaded: the 3D keeps the "
+                          "picked resolution, depth effects line up only at "
+                          "Native\n");
+    }
     if (setenv("BLOX7_CLIENT_SETTINGS_OVERRIDES_JSON",
-               luau_codegen_overrides.c_str(), 1) != 0) {
+               reshade_overrides.c_str(), 1) != 0) {
       std::cerr << "[FATAL] Cannot export runtime client-settings policy\n";
       return EXIT_FAILURE;
     }

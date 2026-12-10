@@ -198,6 +198,7 @@ add_library(blox7_runtime STATIC
   src/runtime/owned_pthread.cc
   src/runtime/performance_policy.cc
   src/runtime/platform_cache_migration.cc
+  src/runtime/reshade_policy.cc
   src/runtime/roblox_desktop_app_policy.cc
   src/runtime/roblox_app_lifecycle.cc
   src/runtime/roblox_browser_service_bridge.cc
