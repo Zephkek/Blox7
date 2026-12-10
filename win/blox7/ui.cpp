@@ -3080,6 +3080,7 @@ void open_settings(Tab tab) {
     return;
   }
   g.tab = tab;
+  g.settings = load_settings(g.paths);
   g.pending = g.settings;
   g.client = startup_client_size(g.paths, g.pending);
   own_flags(g.paths, launch_settings(g.settings, g.vulkan_driver));
