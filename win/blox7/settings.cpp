@@ -392,7 +392,6 @@ constexpr const char* kDrawDistance = "FIntFRMDrawDistanceScalePercent";
 constexpr const char* kMsaa = "FIntDebugForceMSAASamples";
 constexpr const char* kTerrainTiles = "FIntTerrainAtlasTileSize";
 constexpr const char* kMipBias = "DFIntRenderTextureMipBias";
-constexpr const char* kFuture = "FIntEnableFIB3VulkanHundredthPercent";
 
 std::vector<FlagValue> grass(const char* inner, const char* outer) {
   return {{"FIntFRMMinGrassDistance", inner}, {"FIntFRMMaxGrassDistance", outer}};
@@ -402,6 +401,12 @@ std::vector<FlagValue> shadow_maps(const char* table) {
   return {{"FStringRenderShadowResolutionQualityByRam", table, kOnVulkan},
           {"FFlagRenderShadowResolutionScaling", kTrue, kOnVulkan},
           {"FFlagRenderShadowResolutionUseMemoryTierPolicy", kFalse, kOnVulkan}};
+}
+
+std::vector<FlagValue> future_lighting(bool on) {
+  return {{"FFlagFutureIsBrightPhase3Vulkan", on ? kTrue : kFalse, kOnVulkan},
+          {"FIntEnableFIB3VulkanHundredthPercent", on ? "10000" : "0", kOnVulkan},
+          {"FFlagFIB3OnAndroidExperimentEnabled", kFalse, kOnVulkan}};
 }
 
 const std::vector<FlagValue>& crisp_upscaling() {
@@ -454,7 +459,7 @@ const std::vector<Control>& controls() {
         {"half", L"1/2", shadow_maps("\"1048576,2\"")},
         {"quarter", L"1/4", shadow_maps("\"1048576,3\"")}}},
       {"future", L"Lighting", L"Future lighting:", kOnVulkan,
-       {{"", L"Auto", {}}, {"on", L"On", {{kFuture, "10000", kOnVulkan}}}, {"off", L"Off", {{kFuture, "0", kOnVulkan}}}}},
+       {{"", L"Auto", {}}, {"on", L"On", future_lighting(true)}, {"off", L"Off", future_lighting(false)}}},
       {"ssao", L"Lighting", L"Ambient occlusion:", kOnVulkan, {{"", L"Auto", {}}, {"off", L"Off", {}}}},
   };
   return table;
