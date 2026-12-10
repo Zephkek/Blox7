@@ -52,6 +52,7 @@ class InputSurface final {
   InputSurface(std::int32_t width, std::int32_t height,
                const PictureLayout& layout);
   std::vector<std::uint8_t> TakeFrame(std::int64_t time_us);
+  void PutFocusedText(std::uint8_t* picture);
   void DeliverFrame(std::vector<std::uint8_t> frame, std::int64_t time_us);
   void DropFrame(std::int64_t time_us);
 
@@ -64,6 +65,8 @@ class InputSurface final {
   SwsContext* scaler_ = nullptr;
   int scaler_format_ = -1;
   bool warned_ = false;
+  std::mutex text_mutex_;
+  std::vector<std::uint8_t> text_;
 };
 
 }  // namespace blox7::media

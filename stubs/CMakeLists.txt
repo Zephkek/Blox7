@@ -45,6 +45,7 @@ add_library(stub_mediandk SHARED
   ${CMAKE_SOURCE_DIR}/src/media/media_codec.cc
   ${CMAKE_SOURCE_DIR}/src/media/media_format.cc
   ${CMAKE_SOURCE_DIR}/src/media/mediandk.cc
+  ${CMAKE_SOURCE_DIR}/src/media/picture_overlay.cc
 )
 configure_stub(stub_mediandk "libmediandk.so")
 find_path(BLOX7_AVCODEC_INCLUDE_DIR libavcodec/avcodec.h REQUIRED)

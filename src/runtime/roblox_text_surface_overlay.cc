@@ -538,6 +538,8 @@ bool RobloxTextSurfaceOverlay::QueryFrame(Blox7TextOverlayFrameInfo* frame) {
       static_cast<std::uint32_t>(viewport_.coordinate_height());
   frame->x = presentation.geometry.x;
   frame->y = presentation.geometry.y;
+  frame->width = static_cast<std::uint32_t>(presentation.geometry.width);
+  frame->height = static_cast<std::uint32_t>(presentation.geometry.height);
   frame->pixel_width = static_cast<std::uint32_t>(raster_width_);
   frame->pixel_height = static_cast<std::uint32_t>(raster_height_);
   frame->row_bytes = frame->pixel_width * 4;

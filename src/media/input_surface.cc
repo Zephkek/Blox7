@@ -1,12 +1,16 @@
 #include "media/input_surface.h"
 
+#include <dlfcn.h>
+
 #include <cstdio>
 #include <cstring>
 #include <new>
 #include <unordered_map>
 #include <utility>
 
+#include "blox7/graphics/text_overlay_frame.h"
 #include "blox7/media/encoder_surface.h"
+#include "media/picture_overlay.h"
 
 extern "C" {
 #include <libavutil/pixfmt.h>
@@ -98,6 +102,33 @@ const Blox7EncoderSurface kOps = {SurfaceSize,   SurfaceAcquire,
                                   SurfaceSubmit, SurfacePlanes,
                                   SurfaceSubmitPlanes};
 
+struct FocusedText {
+  bool (*may_present)() = nullptr;
+  bool (*query)(Blox7TextOverlayFrameInfo*) = nullptr;
+  bool (*copy)(std::uint64_t, void*, std::size_t) = nullptr;
+};
+
+const FocusedText& FocusedTextSource() {
+  static const FocusedText source = [] {
+    FocusedText found;
+    found.may_present = reinterpret_cast<bool (*)()>(
+        dlsym(RTLD_DEFAULT, "blox7_text_overlay_may_present"));
+    found.query = reinterpret_cast<bool (*)(Blox7TextOverlayFrameInfo*)>(
+        dlsym(RTLD_DEFAULT, "blox7_text_overlay_query"));
+    found.copy = reinterpret_cast<bool (*)(std::uint64_t, void*, std::size_t)>(
+        dlsym(RTLD_DEFAULT, "blox7_text_overlay_copy"));
+    return found;
+  }();
+  return source;
+}
+
+void Wipe(std::vector<std::uint8_t>* bytes) {
+  volatile std::uint8_t* at = bytes->data();
+  for (std::size_t i = 0; i < bytes->size(); ++i) {
+    at[i] = 0;
+  }
+}
+
 }  // namespace
 
 InputSurface::InputSurface(std::int32_t width, std::int32_t height,
@@ -164,6 +195,31 @@ std::vector<std::uint8_t> InputSurface::TakeFrame(std::int64_t time_us) {
   return frame;
 }
 
+void InputSurface::PutFocusedText(std::uint8_t* picture) {
+  const FocusedText& source = FocusedTextSource();
+  Blox7TextOverlayFrameInfo frame{};
+  if (source.may_present == nullptr || source.query == nullptr ||
+      source.copy == nullptr || !source.may_present() || !source.query(&frame) ||
+      frame.visible == 0 || frame.coordinate_width == 0 ||
+      frame.coordinate_height == 0 || frame.width == 0 || frame.height == 0 ||
+      frame.pixel_width == 0 || frame.pixel_height == 0 ||
+      frame.rgba_bytes != std::uint64_t{frame.pixel_width} * frame.pixel_height * 4) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(text_mutex_);
+  text_.resize(static_cast<std::size_t>(frame.rgba_bytes));
+  if (source.copy(frame.revision, text_.data(), text_.size())) {
+    const double across = static_cast<double>(width_) / frame.coordinate_width;
+    const double down = static_cast<double>(height_) / frame.coordinate_height;
+    BlendOverPicture({text_.data(), static_cast<std::int32_t>(frame.pixel_width),
+                      static_cast<std::int32_t>(frame.pixel_height)},
+                     {frame.x * across, frame.y * down, frame.width * across,
+                      frame.height * down},
+                     layout_, picture);
+  }
+  Wipe(&text_);
+}
+
 void InputSurface::DeliverFrame(std::vector<std::uint8_t> frame,
                                 std::int64_t time_us) {
   std::lock_guard<std::mutex> lock(sink_mutex_);
@@ -189,6 +245,7 @@ void InputSurface::SubmitPlanes(const void* data, std::int64_t time_us) {
     return;
   }
   std::memcpy(frame.data(), data, layout_.Size());
+  PutFocusedText(frame.data());
   DeliverFrame(std::move(frame), time_us);
 }
 
@@ -240,6 +297,7 @@ void InputSurface::Submit(const void* pixels, std::int32_t stride,
   const int source_strides[4] = {stride, 0, 0, 0};
   sws_scale(scaler_, source_planes, source_strides, 0, layout_.height, planes,
             strides);
+  PutFocusedText(frame.data());
   DeliverFrame(std::move(frame), time_us);
 }
 

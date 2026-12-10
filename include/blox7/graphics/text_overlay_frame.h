@@ -11,6 +11,8 @@ struct Blox7TextOverlayFrameInfo {
   std::uint32_t coordinate_height = 0;
   std::int32_t x = 0;
   std::int32_t y = 0;
+  std::uint32_t width = 0;
+  std::uint32_t height = 0;
   std::uint32_t row_bytes = 0;
   std::uint64_t rgba_bytes = 0;
   std::uint32_t pixel_width = 0;
