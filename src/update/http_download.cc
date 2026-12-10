@@ -8,6 +8,7 @@
 #include <array>
 #include <cerrno>
 #include <charconv>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <limits>
@@ -281,6 +282,9 @@ std::size_t WriteFileBytes(char* data, std::size_t size, std::size_t count,
 bool Configure(CURL* handle, const HttpTransferRequest& request,
                std::string_view url, curl_slist* headers,
                std::array<char, CURL_ERROR_SIZE>* error_buffer) {
+  const char* configured = std::getenv("BLOX7_CA_BUNDLE");
+  std::string ca_bundle = request.ca_bundle.string();
+  if (ca_bundle.empty() && configured != nullptr) ca_bundle = configured;
   return curl_easy_setopt(handle, CURLOPT_URL, std::string(url).c_str()) ==
              CURLE_OK &&
          curl_easy_setopt(handle, CURLOPT_HTTPGET, 1L) == CURLE_OK &&
@@ -302,8 +306,8 @@ bool Configure(CURL* handle, const HttpTransferRequest& request,
                           blox7::runtime::RobloxFallbackUserAgent().c_str()) == CURLE_OK &&
          curl_easy_setopt(handle, CURLOPT_ERRORBUFFER, error_buffer->data()) ==
              CURLE_OK &&
-         (request.ca_bundle.empty() ||
-          curl_easy_setopt(handle, CURLOPT_CAINFO, request.ca_bundle.c_str()) ==
+         (ca_bundle.empty() ||
+          curl_easy_setopt(handle, CURLOPT_CAINFO, ca_bundle.c_str()) ==
               CURLE_OK) &&
          (headers == nullptr ||
           curl_easy_setopt(handle, CURLOPT_HTTPHEADER, headers) == CURLE_OK);

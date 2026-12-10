@@ -351,6 +351,7 @@ CanaryResult RunReadinessCanary(const CanaryOptions& options) {
            "LD_LIBRARY_PATH",
            "BLOX7_RUNTIME_LIBRARY_DIR",
            "BLOX7_GLES_LIBRARY",
+           "BLOX7_CA_BUNDLE",
            "http_proxy",
            "https_proxy",
            "all_proxy",
