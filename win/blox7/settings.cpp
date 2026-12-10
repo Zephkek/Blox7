@@ -228,6 +228,28 @@ std::wstring fflags_path(const Paths& paths) { return paths.data + L"\\root\\.co
 std::wstring window_state_path(const Paths& paths) {
   return paths.data + L"\\root\\.local\\state\\blox7\\window-state.json";
 }
+std::wstring fullscreen_pick_path(const Paths& paths) { return paths.data + L"\\root\\.local\\state\\blox7\\fullscreen-pick"; }
+
+bool write_fullscreen(const Paths& paths, bool on, int width, int height) {
+  const std::wstring state_path = window_state_path(paths);
+  std::string state = read_all(state_path);
+  const size_t full = state.find("\"fullscreen\"");
+  if (full != std::string::npos) {
+    const size_t value = state.find_first_not_of(" \t:", full + 12);
+    const size_t end = state.find_first_of(",}", value);
+    if (value == std::string::npos || end == std::string::npos) return true;
+    state.replace(value, end - value, on ? "true" : "false");
+    return write_all(state_path, state);
+  }
+  if (!state.empty() || !on) return true;
+  char json[320];
+  std::snprintf(json, sizeof json,
+                "{\"configured\":{\"height\":%d,\"width\":%d},\"fullscreen\":true,\"maximized\":false,"
+                "\"schema_version\":1,\"windowed\":{\"has_position\":false,\"height\":%d,\"width\":%d}}",
+                height, width, height, width);
+  make_parent(state_path);
+  return write_all(state_path, json);
+}
 
 bool write_ini(const std::wstring& path, const std::map<std::string, std::string>& values) {
   std::string text;
@@ -1162,6 +1184,8 @@ Settings load_settings(const Paths& paths) {
   const std::string state = read_all(window_state_path(paths));
   const size_t full = state.find("\"fullscreen\"");
   s.fullscreen = full != std::string::npos && state.find("true", full) < state.find_first_of(",}", full);
+  const std::string picked = read_all(fullscreen_pick_path(paths));
+  if (picked == "on" || picked == "off") s.fullscreen = picked == "on";
 
   if (const auto quality = ini.find("quality"); quality != ini.end() && !quality->second.empty())
     s.quality = widen(preset_of(widen(quality->second)).id);
@@ -1282,26 +1306,6 @@ std::wstring save_settings(const Paths& paths, const Settings& s) {
   make_parent(path);
   if (!write_all(path, config)) return L"cannot write " + path;
 
-  const std::wstring state_path = window_state_path(paths);
-  std::string state = read_all(state_path);
-  const size_t full = state.find("\"fullscreen\"");
-  if (full != std::string::npos) {
-    const size_t value = state.find_first_not_of(" \t:", full + 12);
-    const size_t end = state.find_first_of(",}", value);
-    if (value != std::string::npos && end != std::string::npos) {
-      state.replace(value, end - value, s.fullscreen ? "true" : "false");
-      write_all(state_path, state);
-    }
-  } else if (state.empty() && s.fullscreen) {
-    char json[320];
-    std::snprintf(json, sizeof json,
-                  "{\"configured\":{\"height\":%d,\"width\":%d},\"fullscreen\":true,\"maximized\":false,"
-                  "\"schema_version\":1,\"windowed\":{\"has_position\":false,\"height\":%d,\"width\":%d}}",
-                  s.height, s.width, s.height, s.width);
-    make_parent(state_path);
-    write_all(state_path, json);
-  }
-
   auto ini = read_ini(ini_path(paths));
   ini["quality"] = s.quality == L"auto" ? "" : narrow(s.quality);
   ini["gpu"] = narrow(s.gpu);
@@ -1348,6 +1352,12 @@ std::wstring save_settings(const Paths& paths, const Settings& s) {
   return links;
 }
 
+bool pick_fullscreen(const Paths& paths, bool on) {
+  const std::wstring path = fullscreen_pick_path(paths);
+  make_parent(path);
+  return write_all(path, on ? "on" : "off");
+}
+
 void refresh_join_links(const Paths& paths) {
   auto ini = read_ini(ini_path(paths));
   const std::wstring linked = widen(ini["join_links"]);
@@ -1370,6 +1380,14 @@ void request_gpu(const std::wstring& gpu) {
 
 void apply_launch_settings(const Paths& paths, bool vulkan_driver) {
   const Settings saved = load_settings(paths);
+  const std::wstring pick = fullscreen_pick_path(paths), claimed = pick + L".applying";
+  if (MoveFileExW(pick.c_str(), claimed.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+    const std::string picked = read_all(claimed);
+    if ((picked != "on" && picked != "off") || write_fullscreen(paths, picked == "on", saved.width, saved.height))
+      DeleteFileW(claimed.c_str());
+    else
+      MoveFileExW(claimed.c_str(), pick.c_str(), 0);
+  }
   Settings s = launch_settings(saved, vulkan_driver);
   request_gpu(s.gpu);
   if (s.backend != saved.backend) SetEnvironmentVariableW(L"BLOX7_GRAPHICS_BACKEND", L"opengl");

@@ -243,6 +243,7 @@ struct App {
   Canvas main, dialog, advanced;
   Settings advanced_before;
   bool advanced_dirty_before = false;
+  bool fullscreen_before = false;
 
   Stage stage = Stage::Ready;
   std::atomic<double> unpacked{0};
@@ -2360,11 +2361,14 @@ void apply_settings() {
   if (!g.dirty) return;
   std::wstring error = save_settings(g.paths, g.pending);
   if (error.empty()) error = save_fast_flags(g.paths, g.flags);
+  if (error.empty() && g.pending.fullscreen != g.fullscreen_before && !pick_fullscreen(g.paths, g.pending.fullscreen))
+    error = L"cannot write the fullscreen setting";
   if (!error.empty()) {
     MessageBoxW(g.dialog.hwnd, (L"Blox7 couldn't save the settings: " + error).c_str(), L"Blox7", MB_ICONERROR);
     return;
   }
   g.settings = g.pending;
+  g.fullscreen_before = g.pending.fullscreen;
   own_flags(g.paths, launch_settings(g.settings, g.vulkan_driver));
   g.flags = load_fast_flags(g.paths);
   g.dirty = false;
@@ -3082,6 +3086,7 @@ void open_settings(Tab tab) {
   g.tab = tab;
   g.settings = load_settings(g.paths);
   g.pending = g.settings;
+  g.fullscreen_before = g.pending.fullscreen;
   g.client = startup_client_size(g.paths, g.pending);
   own_flags(g.paths, launch_settings(g.settings, g.vulkan_driver));
   g.flags = load_fast_flags(g.paths);

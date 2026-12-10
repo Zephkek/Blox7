@@ -123,6 +123,7 @@ using Progress = std::function<void(double fraction)>;
 void forget_boosters(const Paths& paths);
 Settings load_settings(const Paths& paths);
 std::wstring save_settings(const Paths& paths, const Settings& settings);
+bool pick_fullscreen(const Paths& paths, bool on);
 bool vulkan_installed();
 bool modded_driver(const std::wstring& gpu);
 bool uses_vulkan(const std::wstring& backend);
