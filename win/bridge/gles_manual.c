@@ -1384,7 +1384,15 @@ static int extension_count(void (BRIDGE_MS* real)(GLenum, GLint*)) {
   return count < 0 ? -1 : count + added_count();
 }
 
+static int prog_hides(GLenum pname) {
+  return (pname == GL_NUM_PROGRAM_BINARY_FORMATS || pname == GL_PROGRAM_BINARY_FORMATS) && g_prog_on;
+}
+
 void gles_get_integerv(void (BRIDGE_MS* real)(GLenum, GLint*), GLenum pname, GLint* data) {
+  if (prog_hides(pname)) {
+    if (data && pname == GL_NUM_PROGRAM_BINARY_FORMATS) *data = 0;
+    return;
+  }
   if (pname != GL_NUM_EXTENSIONS || !data || !added_count()) {
     real(pname, data);
     return;
@@ -1396,6 +1404,10 @@ void gles_get_integerv(void (BRIDGE_MS* real)(GLenum, GLint*), GLenum pname, GLi
 static void (BRIDGE_MS* g_real_get_integerv)(GLenum, GLint*);
 
 void gles_get_integer64v(void (BRIDGE_MS* real)(GLenum, GLint64*), GLenum pname, GLint64* data) {
+  if (prog_hides(pname)) {
+    if (data && pname == GL_NUM_PROGRAM_BINARY_FORMATS) *data = 0;
+    return;
+  }
   if (pname != GL_NUM_EXTENSIONS || !data || !g_real_get_integerv || !added_count()) {
     real(pname, data);
     return;
@@ -1405,6 +1417,10 @@ void gles_get_integer64v(void (BRIDGE_MS* real)(GLenum, GLint64*), GLenum pname,
 }
 
 void gles_get_floatv(void (BRIDGE_MS* real)(GLenum, GLfloat*), GLenum pname, GLfloat* data) {
+  if (prog_hides(pname)) {
+    if (data && pname == GL_NUM_PROGRAM_BINARY_FORMATS) *data = 0.0f;
+    return;
+  }
   if (pname != GL_NUM_EXTENSIONS || !data || !g_real_get_integerv || !added_count()) {
     real(pname, data);
     return;
@@ -1414,6 +1430,10 @@ void gles_get_floatv(void (BRIDGE_MS* real)(GLenum, GLfloat*), GLenum pname, GLf
 }
 
 void gles_get_booleanv(void (BRIDGE_MS* real)(GLenum, GLboolean*), GLenum pname, GLboolean* data) {
+  if (prog_hides(pname)) {
+    if (data && pname == GL_NUM_PROGRAM_BINARY_FORMATS) *data = GL_FALSE;
+    return;
+  }
   if (pname != GL_NUM_EXTENSIONS || !data || !g_real_get_integerv || !added_count()) {
     real(pname, data);
     return;
