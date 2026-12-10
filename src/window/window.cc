@@ -26,6 +26,7 @@
 #include "blox7/platform/sdl_event_converter.h"
 #include "blox7/platform/sdl_window_icon.h"
 #include "runtime/runtime_paths.h"
+#include "window/hardware_cursor.h"
 #include "window/input_pump_pacer.h"
 #include "window/main_thread_command_gate.h"
 #include "window/roblox_fullscreen_menu_request_gate.h"
@@ -145,6 +146,10 @@ static std::unique_ptr<SdlTextInputBackend> g_text_input_backend;
 static std::unique_ptr<WindowTextInputOwner> g_text_input_owner;
 static std::unique_ptr<SdlPointerCaptureBackend> g_pointer_capture_backend;
 static std::unique_ptr<WindowPointerCaptureOwner> g_pointer_capture_owner;
+static SDL_Cursor* g_hardware_cursor = nullptr;
+static uint64_t g_hardware_cursor_seen = 0;
+static HardwareCursorPicture g_hardware_picture;
+static float g_hardware_cursor_scale = 0.0f;
 static bool g_auto_angle_retry_attempted = false;
 static bool g_gpu_lacks_gles3 = false;
 static std::filesystem::path g_window_state_path;
@@ -2183,6 +2188,39 @@ static void NotifyPointerWarp() {
   g_platform_event_observer.Notify(event);
 }
 
+static void ApplyHardwareCursor() {
+  if (g_pointer_capture_owner == nullptr || !HardwareCursorHooked()) return;
+  const float scale = SDL_GetWindowDisplayScale(g_state.sdl_window);
+  if (!TakeHardwareCursor(&g_hardware_cursor_seen, &g_hardware_picture) &&
+      scale == g_hardware_cursor_scale) {
+    return;
+  }
+  g_hardware_cursor_scale = scale;
+  HardwareCursorPicture picture = ScaleHardwareCursor(g_hardware_picture, scale);
+  SDL_Cursor* cursor = nullptr;
+  if (!picture.rgba.empty()) {
+    SDL_Surface* surface =
+        SDL_CreateSurfaceFrom(picture.width, picture.height, SDL_PIXELFORMAT_RGBA32,
+                              picture.rgba.data(), picture.width * 4);
+    if (surface != nullptr) {
+      cursor = SDL_CreateColorCursor(surface, picture.width / 2, picture.height / 2);
+      SDL_DestroySurface(surface);
+    }
+    if (cursor == nullptr) {
+      fprintf(stderr,
+              "  [input] no Windows cursor from Roblox's %dx%d picture: %s; "
+              "Roblox draws the cursor\n",
+              picture.width, picture.height, SDL_GetError());
+      RefuseHardwareCursor();
+    } else {
+      SDL_SetCursor(cursor);
+    }
+  }
+  if (g_hardware_cursor != nullptr) SDL_DestroyCursor(g_hardware_cursor);
+  g_hardware_cursor = cursor;
+  g_pointer_capture_owner->ShowHardwareCursor(cursor != nullptr);
+}
+
 bool PumpEvents() {
   g_pump_thread_id.store(SDL_GetCurrentThreadID(), std::memory_order_release);
   if (g_show_requested.exchange(false, std::memory_order_acq_rel)) {
@@ -2198,6 +2236,7 @@ bool PumpEvents() {
   if (g_text_input_owner != nullptr && !g_text_input_owner->Pump()) {
     fprintf(stderr, "  [input] SDL text-input state update failed\n");
   }
+  ApplyHardwareCursor();
   if (g_pointer_capture_owner != nullptr &&
       !g_pointer_capture_owner->Pump(g_text_input_owner != nullptr &&
                                      g_text_input_owner->active())) {
@@ -2435,6 +2474,8 @@ bool PumpEvents() {
   }
   flush_motion();
   EmitSmoothWheel();
+  AllowHardwareCursor(g_pointer_capture_owner == nullptr ||
+                      !g_pointer_capture_owner->captured());
   UpdateWindowTextLayer();
   MaybePersistWindowState();
   MaybeRecoverVulkanSurface();
@@ -2514,6 +2555,11 @@ void Shutdown() {
   }
   g_pointer_capture_owner.reset();
   g_pointer_capture_backend.reset();
+  if (g_hardware_cursor != nullptr) {
+    SDL_DestroyCursor(g_hardware_cursor);
+    g_hardware_cursor = nullptr;
+  }
+  g_hardware_cursor_scale = 0.0f;
   g_text_input_owner.reset();
   g_text_input_backend.reset();
   ::blox7::win32::DestroyTextLayer();

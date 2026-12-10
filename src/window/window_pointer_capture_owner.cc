@@ -141,7 +141,8 @@ bool WindowPointerCaptureOwner::Pump(bool text_input_active) {
   const bool right_drag_active = right_button_held_;
   const bool capture_requested =
       native_capture_active || (right_drag_active && !text_input_active);
-  const bool cursor_visible = !client_active && !capture_requested;
+  const bool cursor_visible =
+      (!client_active || hardware_cursor_) && !capture_requested;
   return Apply(capture_requested, cursor_visible, true, native_capture_active);
 }
 
@@ -178,6 +179,10 @@ bool WindowPointerCaptureOwner::OnFocusLost() {
   wait_for_native_unlock_after_right_drag_ = false;
   discard_next_motion_after_right_drag_ = false;
   return Apply(false, true, false);
+}
+
+void WindowPointerCaptureOwner::ShowHardwareCursor(bool shown) {
+  hardware_cursor_ = shown;
 }
 
 bool WindowPointerCaptureOwner::Shutdown() {

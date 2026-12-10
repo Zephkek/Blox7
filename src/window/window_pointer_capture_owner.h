@@ -48,6 +48,7 @@ class WindowPointerCaptureOwner final {
   bool OnShiftKeyPressed(bool text_input_active);
   bool OnFocusGained(bool text_input_active);
   bool OnFocusLost();
+  void ShowHardwareCursor(bool shown);
   bool Shutdown();
 
   bool captured() const { return captured_; }
@@ -75,6 +76,7 @@ class WindowPointerCaptureOwner final {
   bool captured_ = false;
   bool centered_ = false;
   bool cursor_visible_ = true;
+  bool hardware_cursor_ = false;
   bool state_valid_ = true;
 };
 

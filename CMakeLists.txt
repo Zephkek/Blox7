@@ -312,6 +312,7 @@ foreach(stub_target IN ITEMS
 endforeach()
 
 add_library(blox7_window STATIC
+  src/window/hardware_cursor.cc
   src/window/roblox_fullscreen_menu_request_gate.cc
   src/window/window.cc
   src/window/window_fullscreen_request_gate.cc

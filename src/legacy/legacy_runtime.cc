@@ -60,6 +60,7 @@
 #include "runtime/platform_cache_migration.h"
 #include "runtime/roblox_app_lifecycle.h"
 #include "runtime/roblox_capability_resolver.h"
+#include "runtime/roblox_hardware_cursor.h"
 #include "runtime/roblox_platform_web_symbols.h"
 #include "runtime/roblox_start_input.h"
 #include "runtime/roblox_experience_composition.h"
@@ -1052,6 +1053,8 @@ extern "C" void blox7_before_soinfo_constructors(const char* realpath,
     blox7::runtime::StartGamesOnMouse(
         base, CurrentRuntimePaths().cache_root() / "input/start-input");
   }
+  blox7::runtime::HandCursorToWindows(
+      base, CurrentRuntimePaths().cache_root() / "input/hardware-cursor");
 
   g_libroblox_base = base;
   g_blox7_abort_libroblox_base = base;
