@@ -28,6 +28,7 @@ struct PointerCaptureRequest {
   std::optional<PointerPosition> anchor;
   bool restore_position = true;
   bool center = false;
+  bool pinned = false;
 };
 
 class PointerCaptureBackend {
@@ -35,6 +36,7 @@ class PointerCaptureBackend {
   virtual ~PointerCaptureBackend() = default;
   virtual bool Apply(const PointerCaptureRequest& request) = 0;
   virtual std::optional<PointerPosition> TakeWarp() { return std::nullopt; }
+  virtual bool pinned() const { return false; }
 };
 
 class WindowPointerCaptureOwner final {
@@ -58,11 +60,13 @@ class WindowPointerCaptureOwner final {
   bool Shutdown();
 
   bool captured() const { return captured_; }
+  bool pinned() const { return pinned_; }
   bool cursor_visible() const { return cursor_visible_; }
   std::optional<PointerPosition> TakeWarp();
 
  private:
-  bool Apply(bool capture, bool cursor_visible, bool restore_position = true, bool center = false);
+  bool Apply(bool capture, bool cursor_visible, bool restore_position = true, bool center = false,
+             bool pinned = false);
 
   PointerCaptureBackend* backend_ = nullptr;
   std::mutex mutex_;
@@ -83,6 +87,8 @@ class WindowPointerCaptureOwner final {
   bool centered_ = false;
   bool cursor_visible_ = true;
   bool hardware_cursor_ = false;
+  bool pin_requested_ = false;
+  bool pinned_ = false;
   bool state_valid_ = true;
 };
 
@@ -92,14 +98,19 @@ class SdlPointerCaptureBackend final : public PointerCaptureBackend {
 
   bool Apply(const PointerCaptureRequest& request) override;
   std::optional<PointerPosition> TakeWarp() override;
+  bool pinned() const override { return pinned_; }
 
  private:
+  void Pin();
+  void Unpin();
+
   void* window_ = nullptr;
   float capture_anchor_x_ = 0.0f;
   float capture_anchor_y_ = 0.0f;
   bool relative_mode_ = false;
   bool capture_anchor_valid_ = false;
   bool capture_centered_ = false;
+  bool pinned_ = false;
   std::optional<PointerPosition> warp_;
 };
 

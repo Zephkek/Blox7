@@ -2451,7 +2451,8 @@ bool PumpEvents() {
   }
   flush_motion();
   AllowHardwareCursor(g_pointer_capture_owner == nullptr ||
-                      !g_pointer_capture_owner->captured());
+                      !g_pointer_capture_owner->captured() ||
+                      g_pointer_capture_owner->pinned());
   UpdateWindowTextLayer();
   MaybePersistWindowState();
   MaybeRecoverVulkanSurface();

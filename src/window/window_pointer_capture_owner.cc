@@ -1,5 +1,6 @@
 #include "window/window_pointer_capture_owner.h"
 
+#include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_mouse.h>
 #include <SDL3/SDL_video.h>
@@ -143,9 +144,12 @@ bool WindowPointerCaptureOwner::Pump(bool text_input_active) {
       (!query_ok || !lock.in_place_known || lock.in_place);
   const bool capture_requested =
       native_capture_active || (right_drag_active && !text_input_active);
+  const bool pinned = capture_requested && !native_capture_active && query_ok &&
+                      lock.in_place_known && lock.in_place && hardware_cursor_ &&
+                      (!captured_ || pin_requested_);
   const bool cursor_visible =
-      (!client_active || hardware_cursor_) && !capture_requested;
-  return Apply(capture_requested, cursor_visible, true, native_capture_active);
+      pinned || ((!client_active || hardware_cursor_) && !capture_requested);
+  return Apply(capture_requested, cursor_visible, true, native_capture_active, pinned);
 }
 
 bool WindowPointerCaptureOwner::OnRightButton(
@@ -205,24 +209,29 @@ std::optional<PointerPosition> WindowPointerCaptureOwner::TakeWarp() {
 }
 
 bool WindowPointerCaptureOwner::Apply(bool capture, bool cursor_visible,
-                                      bool restore_position, bool center) {
+                                      bool restore_position, bool center, bool pinned) {
   const bool recenter = capture && center && !centered_;
-  if (state_valid_ && capture == captured_ && cursor_visible == cursor_visible_ && !recenter) {
+  if (state_valid_ && capture == captured_ && cursor_visible == cursor_visible_ &&
+      pinned == pin_requested_ && !recenter) {
     return true;
   }
   if (backend_ == nullptr) {
     captured_ = false;
     cursor_visible_ = true;
+    pin_requested_ = false;
+    pinned_ = false;
     return !capture && cursor_visible;
   }
-  if (backend_->Apply({capture, cursor_visible, right_drag_anchor_,
-                       restore_position, capture && center})) {
+  if (backend_->Apply({capture, cursor_visible, pinned ? std::nullopt : right_drag_anchor_,
+                       restore_position, capture && center, pinned})) {
     state_valid_ = true;
     const bool capture_changed = capture != captured_;
     const bool cursor_changed = cursor_visible != cursor_visible_;
     captured_ = capture;
     centered_ = capture && (center || centered_);
     cursor_visible_ = cursor_visible;
+    pin_requested_ = pinned;
+    pinned_ = backend_->pinned();
     if (capture_changed && capture) {
       std::fprintf(stderr, "  [input] SDL relative pointer capture enabled\n");
     } else if (capture_changed) {
@@ -238,6 +247,8 @@ bool WindowPointerCaptureOwner::Apply(bool capture, bool cursor_visible,
   captured_ = false;
   centered_ = false;
   cursor_visible_ = true;
+  pin_requested_ = false;
+  pinned_ = backend_->pinned();
   return false;
 }
 
@@ -260,6 +271,12 @@ bool SdlPointerCaptureBackend::Apply(const PointerCaptureRequest& request) {
       capture_anchor_valid_ = false;
       return false;
     }
+    if (request.pinned && capture_anchor_valid_) {
+      Pin();
+    }
+  }
+  if (request.relative_mode && !request.pinned) {
+    Unpin();
   }
   float center_x = 0.0f;
   float center_y = 0.0f;
@@ -296,6 +313,7 @@ bool SdlPointerCaptureBackend::Apply(const PointerCaptureRequest& request) {
     if (request.relative_mode) {
       capture_anchor_valid_ = false;
       capture_centered_ = false;
+      Unpin();
       SDL_SetWindowMouseGrab(window, false);
     }
     return false;
@@ -314,6 +332,7 @@ bool SdlPointerCaptureBackend::Apply(const PointerCaptureRequest& request) {
   if (!relative_mode_) {
     capture_anchor_valid_ = false;
     capture_centered_ = false;
+    Unpin();
   }
   if (!request.relative_mode && !SDL_SetWindowMouseGrab(window, false)) return false;
   return request.cursor_visible ? SDL_ShowCursor() : SDL_HideCursor();
@@ -323,6 +342,37 @@ std::optional<PointerPosition> SdlPointerCaptureBackend::TakeWarp() {
   std::optional<PointerPosition> warp = warp_;
   warp_.reset();
   return warp;
+}
+
+void SdlPointerCaptureBackend::Pin() {
+  auto* window = static_cast<SDL_Window*>(window_);
+  int width = 0;
+  int height = 0;
+  if (!SDL_GetWindowSize(window, &width, &height) || width <= 0 || height <= 0) {
+    return;
+  }
+  capture_anchor_x_ =
+      std::clamp(std::floor(capture_anchor_x_), 0.0f, static_cast<float>(width - 1));
+  capture_anchor_y_ =
+      std::clamp(std::floor(capture_anchor_y_), 0.0f, static_cast<float>(height - 1));
+  const SDL_Rect rect = {static_cast<int>(capture_anchor_x_),
+                         static_cast<int>(capture_anchor_y_), 1, 1};
+  pinned_ = true;
+  if (!SDL_SetHint(SDL_HINT_MOUSE_RELATIVE_MODE_CENTER, "0") ||
+      !SDL_SetHint(SDL_HINT_MOUSE_RELATIVE_CURSOR_VISIBLE, "1") ||
+      !SDL_SetWindowMouseRect(window, &rect)) {
+    Unpin();
+  }
+}
+
+void SdlPointerCaptureBackend::Unpin() {
+  if (!pinned_) {
+    return;
+  }
+  pinned_ = false;
+  SDL_ResetHint(SDL_HINT_MOUSE_RELATIVE_CURSOR_VISIBLE);
+  SDL_ResetHint(SDL_HINT_MOUSE_RELATIVE_MODE_CENTER);
+  SDL_SetWindowMouseRect(static_cast<SDL_Window*>(window_), nullptr);
 }
 
 }  // namespace window
