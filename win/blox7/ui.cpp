@@ -2382,6 +2382,13 @@ void close_advanced(bool keep) {
   repaint(g.dialog);
 }
 
+void leave_advanced() {
+  const bool changed = g.pending.advanced != g.advanced_before.advanced;
+  const int answer =
+      changed ? MessageBoxW(g.advanced.hwnd, L"Keep the changes you made?", L"Blox7", MB_YESNOCANCEL | MB_ICONQUESTION) : IDNO;
+  if (answer == IDYES || answer == IDNO) close_advanced(answer == IDYES);
+}
+
 void draw_advanced() {
   const float w = c->width, h = c->height;
   fill_rect(D2D1::RectF(0, 0, w, h), ink(kFace));
@@ -2468,6 +2475,13 @@ void close_settings() {
   EnableWindow(g.main.hwnd, TRUE);
   SetForegroundWindow(g.main.hwnd);
   DestroyWindow(g.dialog.hwnd);
+}
+
+void leave_settings() {
+  const int answer =
+      g.dirty ? MessageBoxW(g.dialog.hwnd, L"Save the changes you made?", L"Blox7", MB_YESNOCANCEL | MB_ICONQUESTION) : IDNO;
+  if (answer == IDYES) apply_settings();
+  if (answer == IDNO || (answer == IDYES && !g.dirty)) close_settings();
 }
 
 void restart_if_idle() {
@@ -2923,8 +2937,8 @@ LRESULT handle(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
       if (focused_text() && (wp == VK_RETURN || wp == VK_ESCAPE || wp == VK_TAB)) return 0;
       if (wp == VK_ESCAPE) {
         if (c->open_combo >= 0) c->open_combo = -1;
-        else if (c == &g.advanced) close_advanced(false);
-        else if (c == &g.dialog) close_settings();
+        else if (c == &g.advanced) leave_advanced();
+        else if (c == &g.dialog) leave_settings();
       } else if (wp == VK_RETURN) {
         if (c == &g.main) launch();
         else if (c == &g.advanced && c->open_combo < 0) close_advanced(true);
@@ -2985,11 +2999,11 @@ LRESULT handle(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
     }
     case WM_CLOSE:
       if (c == &g.advanced) {
-        close_advanced(false);
+        leave_advanced();
         return 0;
       }
       if (c == &g.dialog) {
-        close_settings();
+        leave_settings();
         return 0;
       }
       break;
