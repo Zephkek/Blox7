@@ -509,9 +509,10 @@ int main(int argc, char* argv[]) {
     std::cout << "  [runtime] removed settings Blox7 no longer has from "
               << paths.config_file() << '\n';
   }
+  bool reshade_loaded = false;
   if (runtime_config.config.graphics_backend() ==
           blox7::runtime::GraphicsBackend::kVulkan &&
-      !blox7::graphics::RobloxFindsVulkanDevice()) {
+      !blox7::graphics::RobloxFindsVulkanDevice(&reshade_loaded)) {
     std::cout << "  [runtime] Roblox finds no Vulkan device to draw with "
                  "here, running OpenGL ES instead\n";
     if (setenv("BLOX7_GRAPHICS_BACKEND", "opengl", 1) != 0) {
@@ -537,6 +538,11 @@ int main(int argc, char* argv[]) {
                     ? " (EGL/OpenGL ES)"
                     : "")
             << '\n';
+  if ((reshade_loaded ? setenv("BLOX7_RESHADE", "1", 1)
+                      : unsetenv("BLOX7_RESHADE")) != 0) {
+    std::cerr << "[FATAL] Cannot export the ReShade state\n";
+    return EXIT_FAILURE;
+  }
 
   if (use_memory_limit) {
     if (!memory_limit_watchdog.Start(memory_limit_bytes, &command_line_error)) {

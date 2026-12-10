@@ -264,6 +264,7 @@ struct AdapterState {
   std::uint64_t lost_device_noted_ns = 0;
   std::uint64_t lost_device_times_ns[4] = {};
   std::unordered_map<VkInstance, std::string> instance_keys;
+  std::unordered_map<VkInstance, std::uint32_t> instance_api_versions;
   std::unordered_map<VkPhysicalDevice, VkInstance> physical_device_instances;
   std::unordered_map<VkInstance, SurfaceQueries> surface_queries;
   std::unordered_map<VkDevice, std::shared_ptr<std::mutex>> device_wait_locks;
@@ -1195,6 +1196,9 @@ PFN_vkVoidFunction AdapterProc(const char* name) {
   BLOX7_VK_PROC(vkDestroyImage)
   BLOX7_VK_PROC(vkCreateImageView)
   BLOX7_VK_PROC(vkCreateShaderModule)
+  BLOX7_VK_PROC(vkCreateRenderPass)
+  BLOX7_VK_PROC(vkCreateRenderPass2)
+  BLOX7_VK_PROC(vkCreateRenderPass2KHR)
   BLOX7_VK_PROC(vkGetDeviceImageMemoryRequirements)
   BLOX7_VK_PROC(vkGetDeviceImageSparseMemoryRequirements)
   BLOX7_VK_PROC(vkGetDeviceImageSubresourceLayout)
@@ -1333,6 +1337,9 @@ bool IsDeviceAdapterProc(const char* name) {
                              std::strcmp(name, "vkDeviceWaitIdle") == 0 ||
                              std::strcmp(name, "vkAllocateMemory") == 0 ||
                              std::strcmp(name, "vkCreateShaderModule") == 0 ||
+                             std::strcmp(name, "vkCreateRenderPass") == 0 ||
+                             std::strcmp(name, "vkCreateRenderPass2") == 0 ||
+                             std::strcmp(name, "vkCreateRenderPass2KHR") == 0 ||
                              std::strcmp(name, "vkQueuePresentKHR") == 0);
 }
 
@@ -1830,6 +1837,66 @@ std::string DeviceKey(VkPhysicalDevice physical_device,
   return key;
 }
 
+bool ReShadeLoaded() {
+  static const bool loaded = [] {
+    const char* value = std::getenv("BLOX7_RESHADE");
+    return value != nullptr && std::strcmp(value, "1") == 0;
+  }();
+  return loaded;
+}
+
+std::uint32_t InstanceApiVersion(VkInstance instance) {
+  AdapterState& state = State();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  const auto found = state.instance_api_versions.find(instance);
+  return found != state.instance_api_versions.end() ? found->second
+                                                    : VK_API_VERSION_1_0;
+}
+
+bool SupportsDynamicRendering(VkInstance instance,
+                              VkPhysicalDevice physical_device) {
+  const auto features2 = reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2>(
+      HostInstanceProc(instance, "vkGetPhysicalDeviceFeatures2"));
+  if (features2 == nullptr) {
+    return false;
+  }
+  VkPhysicalDeviceDynamicRenderingFeatures dynamic_rendering{};
+  dynamic_rendering.sType =
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES;
+  VkPhysicalDeviceFeatures2 features{};
+  features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+  features.pNext = &dynamic_rendering;
+  features2(physical_device, &features);
+  return dynamic_rendering.dynamicRendering == VK_TRUE;
+}
+
+bool HasDepth(VkFormat format) {
+  switch (format) {
+    case VK_FORMAT_D16_UNORM:
+    case VK_FORMAT_X8_D24_UNORM_PACK32:
+    case VK_FORMAT_D32_SFLOAT:
+    case VK_FORMAT_D16_UNORM_S8_UINT:
+    case VK_FORMAT_D24_UNORM_S8_UINT:
+    case VK_FORMAT_D32_SFLOAT_S8_UINT:
+      return true;
+    default:
+      return false;
+  }
+}
+
+template <typename Attachment>
+bool KeepDepth(std::vector<Attachment>* attachments) {
+  bool changed = false;
+  for (Attachment& attachment : *attachments) {
+    if (HasDepth(attachment.format) &&
+        attachment.storeOp == VK_ATTACHMENT_STORE_OP_DONT_CARE) {
+      attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 void DestroyRetiredSwapchain(VkDevice only_device = VK_NULL_HANDLE) {
   VkDevice device = VK_NULL_HANDLE;
   VkSwapchainKHR swapchain = VK_NULL_HANDLE;
@@ -2041,6 +2108,7 @@ vkCreateInstance(const VkInstanceCreateInfo* create_info,
         state.kept_instance = VK_NULL_HANDLE;
         state.kept_instance_key.clear();
         state.instance_keys[*instance] = key;
+        state.instance_api_versions[*instance] = host_application_info.apiVersion;
         ++state.active_instance_count;
         state.latest_instance = *instance;
         if (full_screen_exclusive) {
@@ -2068,6 +2136,7 @@ vkCreateInstance(const VkInstanceCreateInfo* create_info,
       state.full_screen_exclusive_instances.insert(*instance);
     }
     state.instance_keys[*instance] = key;
+    state.instance_api_versions[*instance] = host_application_info.apiVersion;
     state.host_get_device_proc_addr.store(
         reinterpret_cast<PFN_vkGetDeviceProcAddr>(
             state.host_get_instance_proc_addr(*instance, "vkGetDeviceProcAddr")),
@@ -2090,6 +2159,7 @@ vkDestroyInstance(VkInstance instance, const VkAllocationCallbacks* allocator) {
   {
     AdapterState& state = State();
     std::lock_guard<std::mutex> lock(state.mutex);
+    state.instance_api_versions.erase(instance);
     const auto found = state.instance_keys.find(instance);
     if (found != state.instance_keys.end()) {
       std::string key = std::move(found->second);
@@ -2440,6 +2510,43 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(
       host_info.pEnabledFeatures = &host_enabled_features;
     }
   }
+  VkPhysicalDeviceDynamicRenderingFeatures dynamic_rendering{};
+  VkBool32* requested_dynamic_rendering = nullptr;
+  VkBool32 requested_dynamic_rendering_value = VK_FALSE;
+  if (ReShadeLoaded() && properties.apiVersion >= VK_API_VERSION_1_3 &&
+      InstanceApiVersion(instance) >= VK_API_VERSION_1_3 &&
+      SupportsDynamicRendering(instance, physical_device)) {
+    if (const auto* features13 = FindFeature(
+            create_info->pNext, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES)) {
+      requested_dynamic_rendering =
+          &const_cast<VkPhysicalDeviceVulkan13Features*>(
+               reinterpret_cast<const VkPhysicalDeviceVulkan13Features*>(features13))
+               ->dynamicRendering;
+    } else if (const auto* features = FindFeature(
+                   create_info->pNext,
+                   VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES)) {
+      requested_dynamic_rendering =
+          &const_cast<VkPhysicalDeviceDynamicRenderingFeatures*>(
+               reinterpret_cast<const VkPhysicalDeviceDynamicRenderingFeatures*>(features))
+               ->dynamicRendering;
+    } else {
+      dynamic_rendering.sType =
+          VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES;
+      dynamic_rendering.pNext = const_cast<void*>(host_info.pNext);
+      dynamic_rendering.dynamicRendering = VK_TRUE;
+      host_info.pNext = &dynamic_rendering;
+    }
+    if (requested_dynamic_rendering != nullptr) {
+      requested_dynamic_rendering_value = *requested_dynamic_rendering;
+      *requested_dynamic_rendering = VK_TRUE;
+    }
+    static std::atomic<bool> dynamic_rendering_logged{false};
+    if (!dynamic_rendering_logged.exchange(true)) {
+      std::fprintf(stderr,
+                   "  [vulkan] dynamic rendering on so ReShade can resolve "
+                   "multisampled depth\n");
+    }
+  }
 
   std::string key;
   if (KeepVulkanObjects() && allocator == nullptr) {
@@ -2479,6 +2586,9 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(
     requested_features2->features.textureCompressionETC2 =
         requested_features2_etc2;
     requested_features2->features.textureCompressionBC = requested_features2_bc;
+  }
+  if (requested_dynamic_rendering != nullptr) {
+    *requested_dynamic_rendering = requested_dynamic_rendering_value;
   }
   if (result != VK_SUCCESS) {
     return result;
@@ -4041,6 +4151,69 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateShaderModule(
   info.codeSize = code.size() * sizeof(std::uint32_t);
   info.pCode = code.data();
   return host(device, &info, allocator, module);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateRenderPass(
+    VkDevice device, const VkRenderPassCreateInfo* create_info,
+    const VkAllocationCallbacks* allocator, VkRenderPass* render_pass) {
+  const auto host = reinterpret_cast<PFN_vkCreateRenderPass>(
+      HostDeviceProc(device, "vkCreateRenderPass"));
+  if (host == nullptr) {
+    return VK_ERROR_INITIALIZATION_FAILED;
+  }
+  if (create_info == nullptr || !ReShadeLoaded()) {
+    return host(device, create_info, allocator, render_pass);
+  }
+  std::vector<VkAttachmentDescription> attachments(
+      create_info->pAttachments,
+      create_info->pAttachments + create_info->attachmentCount);
+  if (!KeepDepth(&attachments)) {
+    return host(device, create_info, allocator, render_pass);
+  }
+  VkRenderPassCreateInfo info = *create_info;
+  info.pAttachments = attachments.data();
+  return host(device, &info, allocator, render_pass);
+}
+
+namespace {
+
+VkResult CreateRenderPass2(PFN_vkCreateRenderPass2 host, VkDevice device,
+                           const VkRenderPassCreateInfo2* create_info,
+                           const VkAllocationCallbacks* allocator,
+                           VkRenderPass* render_pass) {
+  if (host == nullptr) {
+    return VK_ERROR_INITIALIZATION_FAILED;
+  }
+  if (create_info == nullptr || !ReShadeLoaded()) {
+    return host(device, create_info, allocator, render_pass);
+  }
+  std::vector<VkAttachmentDescription2> attachments(
+      create_info->pAttachments,
+      create_info->pAttachments + create_info->attachmentCount);
+  if (!KeepDepth(&attachments)) {
+    return host(device, create_info, allocator, render_pass);
+  }
+  VkRenderPassCreateInfo2 info = *create_info;
+  info.pAttachments = attachments.data();
+  return host(device, &info, allocator, render_pass);
+}
+
+}  // namespace
+
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateRenderPass2(
+    VkDevice device, const VkRenderPassCreateInfo2* create_info,
+    const VkAllocationCallbacks* allocator, VkRenderPass* render_pass) {
+  return CreateRenderPass2(reinterpret_cast<PFN_vkCreateRenderPass2>(
+                               HostDeviceProc(device, "vkCreateRenderPass2")),
+                           device, create_info, allocator, render_pass);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateRenderPass2KHR(
+    VkDevice device, const VkRenderPassCreateInfo2* create_info,
+    const VkAllocationCallbacks* allocator, VkRenderPass* render_pass) {
+  return CreateRenderPass2(reinterpret_cast<PFN_vkCreateRenderPass2>(
+                               HostDeviceProc(device, "vkCreateRenderPass2KHR")),
+                           device, create_info, allocator, render_pass);
 }
 
 VKAPI_ATTR void VKAPI_CALL vkGetDeviceImageMemoryRequirements(

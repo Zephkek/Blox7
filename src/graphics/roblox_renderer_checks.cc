@@ -4,6 +4,7 @@
 #include <SDL3/SDL_vulkan.h>
 #include <vulkan/vulkan.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -90,6 +91,42 @@ bool AnyDeviceRobloxPicks(PFN_vkGetInstanceProcAddr get_proc,
   return found;
 }
 
+bool ReShadeLoaded(PFN_vkGetInstanceProcAddr get_proc, VkInstance instance) {
+  auto tools = reinterpret_cast<PFN_vkGetPhysicalDeviceToolProperties>(
+      get_proc(instance, "vkGetPhysicalDeviceToolPropertiesEXT"));
+  if (tools == nullptr) {
+    tools = reinterpret_cast<PFN_vkGetPhysicalDeviceToolProperties>(
+        get_proc(instance, "vkGetPhysicalDeviceToolProperties"));
+  }
+  const auto enumerate = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(
+      get_proc(instance, "vkEnumeratePhysicalDevices"));
+  if (tools == nullptr || enumerate == nullptr) {
+    return false;
+  }
+  std::uint32_t count = 1;
+  VkPhysicalDevice device = VK_NULL_HANDLE;
+  if (enumerate(instance, &count, &device) < VK_SUCCESS ||
+      device == VK_NULL_HANDLE) {
+    return false;
+  }
+  std::uint32_t tool_count = 0;
+  if (tools(device, &tool_count, nullptr) != VK_SUCCESS || tool_count == 0) {
+    return false;
+  }
+  std::vector<VkPhysicalDeviceToolProperties> loaded(tool_count);
+  for (VkPhysicalDeviceToolProperties& tool : loaded) {
+    tool.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TOOL_PROPERTIES;
+  }
+  if (tools(device, &tool_count, loaded.data()) < VK_SUCCESS) {
+    return false;
+  }
+  loaded.resize(tool_count);
+  return std::any_of(loaded.begin(), loaded.end(),
+                     [](const VkPhysicalDeviceToolProperties& tool) {
+                       return std::strcmp(tool.layer, "VK_LAYER_reshade") == 0;
+                     });
+}
+
 }  // namespace
 
 bool RobloxAcceptsGlesVersion(const char* gl_version) {
@@ -98,7 +135,8 @@ bool RobloxAcceptsGlesVersion(const char* gl_version) {
          gl_version[10] > '2';
 }
 
-bool RobloxFindsVulkanDevice() {
+bool RobloxFindsVulkanDevice(bool* reshade_loaded) {
+  *reshade_loaded = false;
   if (!SDL_Init(SDL_INIT_VIDEO)) {
     return true;
   }
@@ -135,6 +173,7 @@ bool RobloxFindsVulkanDevice() {
                    "  [vulkan] the Vulkan loader cannot make an instance\n");
     } else {
       found = AnyDeviceRobloxPicks(get_proc, instance);
+      *reshade_loaded = found && ReShadeLoaded(get_proc, instance);
       const auto destroy = reinterpret_cast<PFN_vkDestroyInstance>(
           get_proc(instance, "vkDestroyInstance"));
       if (!found && destroy != nullptr) {

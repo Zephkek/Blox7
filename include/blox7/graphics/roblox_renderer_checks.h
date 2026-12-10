@@ -13,7 +13,7 @@ inline constexpr char kNoGles3Reason[] =
     "Roblox needs a DirectX 10 or newer graphics card";
 
 bool RobloxAcceptsGlesVersion(const char* gl_version);
-bool RobloxFindsVulkanDevice();
+bool RobloxFindsVulkanDevice(bool* reshade_loaded);
 
 }  // namespace graphics
 }  // namespace blox7
