@@ -209,7 +209,7 @@ struct Totals {
   int64_t kind_ns[kKinds], sampled_ns, running_ns, busy_ns;
   uint64_t process_cycles, process_ticks, system_busy, system_all;
   uint64_t probes, free_sum, free_min, commit_max, commit_limit, private_max, working_max;
-  uint64_t gpu_max, gpu_budget, shared_max, faults, page_reads, speed_probes, speed_min;
+  uint64_t gpu_max, gpu_budget, shared_max, faults, page_reads, speed_probes, speed_sum, speed_min;
   Hitch worst[kWorst];
   int worst_count;
   Group groups[kGroups];
@@ -662,6 +662,7 @@ void probe_speed() {
   }
   both([&](Totals& t) {
     if (!t.speed_probes || lowest < t.speed_min) t.speed_min = lowest;
+    t.speed_sum += lowest;
     t.speed_probes++;
   });
 }
@@ -991,6 +992,41 @@ void report(const Totals& t, const char* label) {
   report_worst(t);
 }
 
+void verdict(const Totals& t) {
+  if (!t.frames || t.sampled_ns <= 0) return;
+  char text[480];
+  int used = 0;
+  const auto add = [&](const char* format, double value) {
+    if (used >= static_cast<int>(sizeof text) - 128) return;
+    if (used) used += snprintf(text + used, sizeof text - static_cast<size_t>(used), "; ");
+    used += snprintf(text + used, sizeof text - static_cast<size_t>(used), format, value);
+  };
+  const double fps = 1e9 * static_cast<double>(t.frames) / static_cast<double>(t.frame_ns);
+  const double p50 = percentile(t, 0.5), display = sampled(t, bGpu);
+  const bool capped = g_cap > 0 && fps >= 0.95 * g_cap;
+  const bool pinned = !capped && fps >= 20 && percentile(t, 0.9) <= 1.1 * p50 && display >= 40;
+  if (capped) add("held at the %.0f fps limit", g_cap);
+  else if (pinned) add("held at about %.0f fps by vsync or the display", 1000 / p50);
+  else if (display >= 40) add("waiting on the gpu or the display %.0f%% of the time", display);
+  if (busy_of(t) >= 85 && sampled(t, bRoblox) >= 50) {
+    add("Roblox's own work keeps the render thread %.0f%% busy", busy_of(t));
+  }
+  if (sampled(t, bDriver) >= 25) add("graphics driver code takes %.0f%% of the render thread", sampled(t, bDriver));
+  if (stalled_of(t) >= 10 && share(t.system_busy, t.system_all) >= 90 && others_of(t) >= 25) {
+    add("other programs kept the render thread off the cpu %.0f%% of the time", stalled_of(t));
+  } else if (stalled_of(t) >= 10) {
+    add("the render thread was ready but not running %.0f%% of the time", stalled_of(t));
+  }
+  if (t.speed_probes && t.speed_sum < 90 * t.speed_probes) {
+    add("the cpu was held to %.0f%% of its top speed", static_cast<double>(t.speed_sum) / t.speed_probes);
+  }
+  if (t.probes && (t.free_min < 256 || t.free_min < g_ram_mb / 16)) {
+    add("free memory went down to %.0f MB", static_cast<double>(t.free_min));
+  }
+  add("Blox7's own code takes %.0f%% of the render thread", sampled(t, bOurs) + sampled(t, bAngle));
+  emit("[perf] verdict: %s", text);
+}
+
 double display_hz() {
   uint8_t mode[220] = {};
   const uint16_t size = sizeof mode;
@@ -1162,6 +1198,7 @@ DWORD WINAPI reporter(void*) {
   walk_threads();
   if (g_session.begin_ns != g_interval.begin_ns && now - g_interval.begin_ns >= kShortestTailNs) report(g_interval, "");
   report(g_session, "session ");
+  verdict(g_session);
   if (g_samples) {
     emit("[perf] sampler: %llu samples, %.1f us each", static_cast<unsigned long long>(g_samples),
          static_cast<double>(g_sample_ns) / 1e3 / static_cast<double>(g_samples));
