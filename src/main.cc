@@ -143,10 +143,16 @@ void EndSessionInBackground(std::string cookie_header) {
   }).detach();
 }
 
-void SignInFromWebsite(const blox7::runtime::RuntimePaths& paths,
-                       std::string* ticket, std::int64_t launch_time_ms) {
+jnivm::RobloxAuthIdentity CheckedIdentity(
+    const blox7::services::AuthIdentity& identity) {
+  return {identity.user_id, identity.username, identity.display_name};
+}
+
+std::optional<blox7::runtime::CheckedRobloxSession> SignInFromWebsite(
+    const blox7::runtime::RuntimePaths& paths, std::string* ticket,
+    std::int64_t launch_time_ms) {
   if (ticket->empty()) {
-    return;
+    return std::nullopt;
   }
   blox7::services::CurlHttpClient http_client;
   blox7::services::AuthService auth_service(http_client);
@@ -157,7 +163,7 @@ void SignInFromWebsite(const blox7::runtime::RuntimePaths& paths,
   if (!redeemed) {
     std::cout << "  [auth] roblox.com sign-in failed (HTTP "
               << redeemed.http_status << ")\n";
-    return;
+    return std::nullopt;
   }
   if (launch_time_ms > 0) {
     const std::int64_t now_ms =
@@ -171,6 +177,7 @@ void SignInFromWebsite(const blox7::runtime::RuntimePaths& paths,
       auth_service.ResolveSession(redeemed.cookie_header);
   bool saved_found = false;
   blox7::services::AuthSession saved_session;
+  std::string saved_credential;
   if (website.status == blox7::services::AuthSessionStatus::kAuthenticated) {
     blox7::runtime::StoredCookie saved =
         blox7::runtime::LoadManagedRobloxCookie(
@@ -178,6 +185,10 @@ void SignInFromWebsite(const blox7::runtime::RuntimePaths& paths,
     if (saved.status == blox7::runtime::StoredCookieStatus::kFound) {
       saved_found = true;
       saved_session = auth_service.ResolveSession(saved.value);
+      std::string value =
+          blox7::services::AuthService::ExtractRoblosecurityValue(saved.value);
+      saved_credential = ".ROBLOSECURITY=" + value;
+      WipeString(&value);
     }
     WipeString(&saved.value);
   }
@@ -210,10 +221,22 @@ void SignInFromWebsite(const blox7::runtime::RuntimePaths& paths,
     adopted = true;
     std::cout << "  [auth] signed in with the roblox.com account\n";
   }
+  std::optional<blox7::runtime::CheckedRobloxSession> checked;
+  if (adopted) {
+    checked = blox7::runtime::CheckedRobloxSession{
+        blox7::runtime::SecureRobloxCredential(redeemed.cookie_header),
+        CheckedIdentity(website.identity)};
+  } else if (signed_in) {
+    checked = blox7::runtime::CheckedRobloxSession{
+        blox7::runtime::SecureRobloxCredential(saved_credential),
+        CheckedIdentity(saved_session.identity)};
+  }
+  WipeString(&saved_credential);
   if (!adopted) {
     EndSessionInBackground(redeemed.cookie_header);
   }
   WipeString(&redeemed.cookie_header);
+  return checked;
 }
 
 void PromptFirstLaunchSignIn(
@@ -489,8 +512,9 @@ int main(int argc, char* argv[]) {
     std::cerr << "[FATAL] Cannot apply the CA bundle\n";
     return EXIT_FAILURE;
   }
-  SignInFromWebsite(paths, &website_ticket.value,
-                    command_line.options.website_launch_time_ms);
+  const std::optional<blox7::runtime::CheckedRobloxSession> website_session =
+      SignInFromWebsite(paths, &website_ticket.value,
+                        command_line.options.website_launch_time_ms);
   if (!deferred_link.value.empty()) {
     blox7::runtime::RobloxLaunchLink link;
     const blox7::Status link_status =
@@ -971,8 +995,9 @@ int main(int argc, char* argv[]) {
     }
     blox7::services::AuthService auth_service(*http_client);
     blox7::runtime::AuthRuntimeComposition composition =
-        blox7::runtime::ComposeAuthRuntime(environment, paths, auth_service,
-                                              http_client);
+        blox7::runtime::ComposeAuthRuntime(
+            environment, paths, auth_service, http_client, nullptr,
+            website_session ? &*website_session : nullptr);
     if (!external_launch_request.has_value()) {
       PromptFirstLaunchSignIn(environment, paths, auth_service, http_client,
                               &composition);

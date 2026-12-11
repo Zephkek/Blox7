@@ -49,6 +49,11 @@ class SecureRobloxCredential final {
   std::vector<char> bytes_;
 };
 
+struct CheckedRobloxSession {
+  SecureRobloxCredential credential;
+  jnivm::RobloxAuthIdentity identity;
+};
+
 void SecurelyClearString(std::string* value);
 
 class ScopedRobloxCredentialBinding final {
@@ -92,7 +97,8 @@ AuthRuntimeComposition ComposeAuthRuntime(
     const Environment& environment, const RuntimePaths& paths,
     services::AuthService& auth_service,
     std::shared_ptr<services::HttpClient> live_auth_http_client,
-    std::shared_ptr<RobloxSecretStore> secrets = nullptr);
+    std::shared_ptr<RobloxSecretStore> secrets = nullptr,
+    const CheckedRobloxSession* checked = nullptr);
 
 bool PersistRobloxCookie(const std::filesystem::path& path,
                          std::string_view cookie_value,

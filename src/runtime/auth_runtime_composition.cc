@@ -935,7 +935,8 @@ AuthRuntimeComposition ComposeAuthRuntime(
     const Environment& environment, const RuntimePaths& paths,
     services::AuthService& auth_service,
     std::shared_ptr<services::HttpClient> live_auth_http_client,
-    std::shared_ptr<RobloxSecretStore> secrets) {
+    std::shared_ptr<RobloxSecretStore> secrets,
+    const CheckedRobloxSession* checked) {
   if (secrets == nullptr) secrets = OpenRobloxSecretStore();
   AuthRuntimeComposition composition;
   CookieLoadResult cookie = LoadSavedCookie(paths, *secrets);
@@ -957,9 +958,19 @@ AuthRuntimeComposition ComposeAuthRuntime(
   }
   const bool allow_guest =
       Enabled(environment, "BLOX7_ALLOW_NO_COOKIE_LUA_APP", false);
-  services::AuthSession session = auth_service.ResolveSession(
-      credential.empty() ? std::string_view(cookie.value) : credential.view(),
-      allow_guest);
+  services::AuthSession session;
+  if (checked != nullptr && !credential.empty() &&
+      checked->credential.view() == credential.view()) {
+    session.status = services::AuthSessionStatus::kAuthenticated;
+    session.http_status = 200;
+    session.identity.user_id = checked->identity.user_id;
+    session.identity.username = checked->identity.username;
+    session.identity.display_name = checked->identity.display_name;
+  } else {
+    session = auth_service.ResolveSession(
+        credential.empty() ? std::string_view(cookie.value) : credential.view(),
+        allow_guest);
+  }
   bool recalled = false;
   if (session.status == services::AuthSessionStatus::kUnavailable &&
       !credential.empty()) {
