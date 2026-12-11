@@ -1138,13 +1138,13 @@ void verdict(const Totals& t) {
   else if (pinned && display >= scheduled) add("held at about %.0f fps by vsync or the display", 1000 / p50);
   else if (pinned) add("held at about %.0f fps by Roblox's own frame cap or scheduling", 1000 / p50);
   else if (display >= 40) add("waiting on the gpu or the display %.0f%% of the time", display);
-  if (busy_of(t) >= 85 && sampled(t, bRoblox) >= 50) {
-    add("Roblox's own work keeps the render thread %.0f%% busy", busy_of(t));
-  }
+  if (busy_of(t) >= 85) add("the render thread is busy %.0f%% of the time", busy_of(t));
+  if (sampled(t, bRoblox) >= 25) add("Roblox's own code takes %.0f%% of the render thread", sampled(t, bRoblox));
   if (!capped && !pinned && scheduled >= 30) {
-    add("the render thread waits on Roblox's own scheduling or frame cap %.0f%% of the time", scheduled);
+    add("the render thread waits on Roblox's own frame cap or scheduling %.0f%% of the time", scheduled);
   }
   if (sampled(t, bDriver) >= 25) add("graphics driver code takes %.0f%% of the render thread", sampled(t, bDriver));
+  if (sampled(t, bAngle) >= 10) add("ANGLE and Direct3D take %.0f%% of the render thread", sampled(t, bAngle));
   if (stalled_of(t) >= 10 && share(t.system_busy, t.system_all) >= 90 && others_of(t) >= 25) {
     add("other programs kept the render thread off the cpu %.0f%% of the time", stalled_of(t));
   } else if (stalled_of(t) >= 10) {
@@ -1156,7 +1156,7 @@ void verdict(const Totals& t) {
   if (t.probes && (t.free_min < 256 || t.free_min < g_ram_mb / 16)) {
     add("free memory went down to %.0f MB", static_cast<double>(t.free_min));
   }
-  add("Blox7's own code takes %.0f%% of the render thread", sampled(t, bOurs) + sampled(t, bAngle));
+  add("Blox7's own code takes %.0f%% of the render thread", sampled(t, bOurs));
   emit("[perf] verdict: %s", text);
 }
 
