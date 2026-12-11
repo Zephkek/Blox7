@@ -174,6 +174,7 @@ using WindowDimensionFn = int (*)();
 
 constexpr char kFullScreenExclusiveExtension[] = "VK_EXT_full_screen_exclusive";
 constexpr std::int32_t kFullScreenExclusiveDisallowed = 2;
+constexpr std::uint64_t kHiddenFrameNs = 16666667;
 
 struct SurfaceFullScreenExclusiveInfo {
   VkStructureType sType;
@@ -312,11 +313,15 @@ Function ResolveProcessFunction(const char* name) {
 void WaitWhileWindowHoldsPresents() {
   const WindowHoldsPresentsFn holds =
       State().window_holds_presents.load(std::memory_order_acquire);
+  const WindowHoldsPresentsFn hides =
+      State().window_hides_presents.load(std::memory_order_acquire);
   if (holds == nullptr) {
     return;
   }
-  const timespec pause{0, 1000000};
   while (holds()) {
+    const timespec pause{0, hides != nullptr && hides()
+                                ? static_cast<long>(kHiddenFrameNs)
+                                : 1000000};
     nanosleep(&pause, nullptr);
   }
 }
@@ -830,20 +835,19 @@ void RegisterHostDeviceDispatch(VkDevice device,
 
 void PaceHiddenPresents() {
   static std::atomic<std::uint64_t> next_ns{0};
-  constexpr std::uint64_t kFrameNs = 16666667;
   timespec now{};
   clock_gettime(CLOCK_MONOTONIC, &now);
   const std::uint64_t now_ns =
       static_cast<std::uint64_t>(now.tv_sec) * 1000000000ULL +
       static_cast<std::uint64_t>(now.tv_nsec);
   const std::uint64_t due = next_ns.load(std::memory_order_relaxed);
-  if (due > now_ns && due - now_ns <= kFrameNs) {
+  if (due > now_ns && due - now_ns <= kHiddenFrameNs) {
     const timespec pause{0, static_cast<long>(due - now_ns)};
     nanosleep(&pause, nullptr);
-    next_ns.store(due + kFrameNs, std::memory_order_relaxed);
+    next_ns.store(due + kHiddenFrameNs, std::memory_order_relaxed);
     return;
   }
-  next_ns.store(now_ns + kFrameNs, std::memory_order_relaxed);
+  next_ns.store(now_ns + kHiddenFrameNs, std::memory_order_relaxed);
 }
 
 bool KeepHiddenPresent(VkQueue queue, const VkPresentInfoKHR* present_info,
