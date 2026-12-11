@@ -238,6 +238,8 @@ struct Totals {
   uint64_t probes, free_sum, free_min, commit_max, commit_limit, private_max, working_max;
   uint64_t gpu_max, gpu_budget, shared_max, faults, page_reads, speed_probes, speed_sum, speed_min;
   uint64_t fs_refaults, fs_emulated, syscall_traps, isa_traps, sleep_spin_ns, futex_spin_ns, maps_reads, maps_ns, maps_max_ns;
+  uint64_t pump_turns, pump_input, pump_busy_ns, pump_moves;
+  int64_t pump_longest_ns, jni_objects, jni_locals;
   Hitch worst[kWorst];
   int worst_count;
   Group groups[kGroups];
@@ -278,6 +280,10 @@ uint64_t g_last_process_cycles, g_last_process_tsc, g_last_idle, g_last_all, g_l
 uint64_t g_last_refaults, g_last_emulated, g_last_syscalls, g_last_isa, g_last_sleep_spin, g_last_futex_spin, g_last_maps_reads,
     g_last_maps_ns;
 char g_render_name[24] = "?";
+uint64_t g_pump_turns, g_pump_input, g_pump_busy_ns, g_pump_moves, g_last_pump_turns, g_last_pump_input, g_last_pump_busy,
+    g_last_pump_moves;
+int64_t g_pump_longest_ns;
+const int64_t *g_jni_objects, *g_jni_locals;
 
 template <typename Fn>
 void both(Fn fn) {
@@ -908,6 +914,11 @@ void take_frames(int64_t now) {
   const uint64_t sleep_spin = get(&g_w32_sleep_spin_ns), futex_spin = get(&g_w32_futex_spin_ns);
   const uint64_t maps_reads = get(&g_w32_maps_reads), maps_ns = get(&g_w32_maps_ns);
   const uint64_t maps_max = __atomic_exchange_n(&g_w32_maps_max_ns, 0, __ATOMIC_RELAXED);
+  const uint64_t turns = get(&g_pump_turns), input = get(&g_pump_input), busy = get(&g_pump_busy_ns);
+  const uint64_t moves = get(&g_pump_moves);
+  const int64_t longest_turn = __atomic_exchange_n(&g_pump_longest_ns, 0, __ATOMIC_RELAXED);
+  const int64_t* objects = __atomic_load_n(&g_jni_objects, __ATOMIC_ACQUIRE);
+  const int64_t* locals = __atomic_load_n(&g_jni_locals, __ATOMIC_ACQUIRE);
   both([&](Totals& t) {
     t.frames += current.frames - g_taken.frames;
     t.frame_ns += current.frame_ns - g_taken.frame_ns;
@@ -927,6 +938,13 @@ void take_frames(int64_t now) {
     t.maps_reads += maps_reads - g_last_maps_reads;
     t.maps_ns += maps_ns - g_last_maps_ns;
     if (maps_max > t.maps_max_ns) t.maps_max_ns = maps_max;
+    t.pump_turns += turns - g_last_pump_turns;
+    t.pump_input += input - g_last_pump_input;
+    t.pump_busy_ns += busy - g_last_pump_busy;
+    t.pump_moves += moves - g_last_pump_moves;
+    if (longest_turn > t.pump_longest_ns) t.pump_longest_ns = longest_turn;
+    if (objects) t.jni_objects = get(objects);
+    if (locals) t.jni_locals = get(locals);
     t.end_ns = now;
   });
   g_taken = current;
@@ -938,6 +956,10 @@ void take_frames(int64_t now) {
   g_last_futex_spin = futex_spin;
   g_last_maps_reads = maps_reads;
   g_last_maps_ns = maps_ns;
+  g_last_pump_turns = turns;
+  g_last_pump_input = input;
+  g_last_pump_busy = busy;
+  g_last_pump_moves = moves;
 }
 
 double percentile(const Totals& t, double q) {
@@ -1087,6 +1109,18 @@ void report_memory(const Totals& t) {
        static_cast<double>(t.maps_max_ns) / 1e6);
 }
 
+void report_input(const Totals& t) {
+  if (!t.pump_turns && !t.jni_objects) return;
+  char jni[96] = "";
+  if (t.jni_objects) {
+    snprintf(jni, sizeof jni, " | jni objects %lld, largest local frame %lld",
+             static_cast<long long>(t.jni_objects), static_cast<long long>(t.jni_locals));
+  }
+  emit("[perf] input pump %.0f turns/s, %.0f/s with input, taking %.2f ms/s, longest %.1f ms, mouse moves %.0f/s%s",
+       per_second(t.pump_turns, t), per_second(t.pump_input, t), per_second(t.pump_busy_ns, t) / 1e6,
+       static_cast<double>(t.pump_longest_ns) / 1e6, per_second(t.pump_moves, t), jni);
+}
+
 void report_worst(const Totals& t) {
   if (!t.worst_count) return;
   char line[400];
@@ -1122,6 +1156,7 @@ void report(const Totals& t, const char* label) {
   report_render(t);
   report_cpu(t);
   report_memory(t);
+  report_input(t);
   report_worst(t);
 }
 
@@ -1421,6 +1456,19 @@ extern "C" __attribute__((visibility("default"))) void __w32_perf_shown(int show
   if (get(&g_hidden) == !shown) return;
   put(&g_hidden, !shown);
   __atomic_add_fetch(&g_shown_epoch, 1, __ATOMIC_RELEASE);
+}
+
+extern "C" __attribute__((visibility("default"))) void __w32_perf_pump(int64_t ns, int events, int moves) {
+  put(&g_pump_turns, g_pump_turns + 1);
+  if (events) put(&g_pump_input, g_pump_input + 1);
+  put(&g_pump_busy_ns, g_pump_busy_ns + static_cast<uint64_t>(ns));
+  put(&g_pump_moves, g_pump_moves + static_cast<uint64_t>(moves));
+  if (ns > get(&g_pump_longest_ns)) put(&g_pump_longest_ns, ns);
+}
+
+extern "C" __attribute__((visibility("default"))) void __w32_perf_jni(const int64_t* objects, const int64_t* locals) {
+  __atomic_store_n(&g_jni_locals, locals, __ATOMIC_RELEASE);
+  __atomic_store_n(&g_jni_objects, objects, __ATOMIC_RELEASE);
 }
 
 extern "C" __attribute__((visibility("default"))) void __w32_perf_finish() {
