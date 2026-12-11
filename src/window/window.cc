@@ -155,6 +155,7 @@ static SDL_Cursor* g_hardware_cursor = nullptr;
 static uint64_t g_hardware_cursor_seen = 0;
 static HardwareCursorPicture g_hardware_picture;
 static float g_hardware_cursor_scale = 0.0f;
+static uint64_t g_gamepads_due_ns = 0;
 static bool g_auto_angle_retry_attempted = false;
 static bool g_angle_failed_first = false;
 static std::string g_remembered_angle;
@@ -2486,6 +2487,7 @@ static void ApplyHardwareCursor() {
 }
 
 bool PumpEvents() {
+  const uint64_t turn_ns = SDL_GetTicksNS();
   g_pump_thread_id.store(SDL_GetCurrentThreadID(), std::memory_order_release);
   if (g_show_requested.exchange(false, std::memory_order_acq_rel)) {
     ShowIfHidden();
@@ -2523,7 +2525,10 @@ bool PumpEvents() {
     SDL_PumpEvents();
   }
   NoteDesktopComposition();
-  SDL_UpdateJoysticks();
+  if (turn_ns >= g_gamepads_due_ns) {
+    g_gamepads_due_ns = turn_ns + kProductionInputPumpIntervalNs / 2;
+    SDL_UpdateJoysticks();
+  }
   while (SDL_PeepEvents(&event, 1, SDL_GETEVENT, SDL_EVENT_FIRST,
                         SDL_EVENT_LAST) > 0) {
     if (event.type != SDL_EVENT_MOUSE_MOTION) {
@@ -2849,6 +2854,7 @@ void Shutdown() {
   __w32_present_priority_hold(kHoldOldDesktop, 0);
   g_composited_seen = -1;
   g_composition_check_ns = 0;
+  g_gamepads_due_ns = 0;
   g_flush_failed_ns.store(0, std::memory_order_relaxed);
   g_state.fullscreen_readiness_requested = false;
   g_state.fullscreen_readiness_return_requested = false;
