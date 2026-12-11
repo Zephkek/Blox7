@@ -437,7 +437,7 @@ long sys_clock_nanosleep(long clock, long flags, long req, long rem, long, long)
   if (flags & TIMER_ABSTIME) {
     sleep_until(t, realtime);
   } else {
-    sleep_until((realtime ? w32_realtime_ns() : w32_monotonic_ns()) + t, realtime);
+    sleep_until(w32_monotonic_ns() + t, false);
   }
   if (rem && !(flags & TIMER_ABSTIME)) *reinterpret_cast<timespec*>(rem) = timespec{0, 0};
   return 0;
