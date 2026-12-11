@@ -157,38 +157,36 @@ std::string ResolveAssetPath(const char* filename) {
     std::scoped_lock lock(g_asset_lookup_cache.mutex);
     auto it = g_asset_lookup_cache.resolved_paths.find(cache_key);
     if (it != g_asset_lookup_cache.resolved_paths.end()) {
-      if (::access(it->second.c_str(), F_OK) == 0) {
-        return it->second;
-      }
-      g_asset_lookup_cache.resolved_paths.erase(it);
+      return it->second;
     }
   }
 
   const std::string stripped(StripAndroidAssetPrefix(requested_view));
 
-  const std::vector<std::string> candidates = {
-      root + "/" + requested,
-      root + "/" + stripped,
-      root + "/ExtraContent/" + requested,
-      root + "/ExtraContent/" + stripped,
-  };
+  std::vector<std::string> candidates;
+  for (const char* folder : {"/", "/ExtraContent/"}) {
+    candidates.push_back(root + folder + requested);
+    if (stripped != requested) {
+      candidates.push_back(root + folder + stripped);
+    }
+  }
+  std::string found;
   for (const std::string& candidate : candidates) {
     if (FileExists(candidate)) {
-      std::scoped_lock lock(g_asset_lookup_cache.mutex);
-      if (g_asset_lookup_cache.resolved_paths.size() >=
-              kMaxCachedAssetPaths &&
-          g_asset_lookup_cache.resolved_paths.find(cache_key) ==
-              g_asset_lookup_cache.resolved_paths.end()) {
-        g_asset_lookup_cache.resolved_paths.erase(
-            g_asset_lookup_cache.resolved_paths.begin());
-      }
-      g_asset_lookup_cache.resolved_paths.insert_or_assign(cache_key,
-                                                           candidate);
-      return candidate;
+      found = candidate;
+      break;
     }
   }
 
-  return {};
+  std::scoped_lock lock(g_asset_lookup_cache.mutex);
+  if (g_asset_lookup_cache.resolved_paths.size() >= kMaxCachedAssetPaths &&
+      g_asset_lookup_cache.resolved_paths.find(cache_key) ==
+          g_asset_lookup_cache.resolved_paths.end()) {
+    g_asset_lookup_cache.resolved_paths.erase(
+        g_asset_lookup_cache.resolved_paths.begin());
+  }
+  g_asset_lookup_cache.resolved_paths.insert_or_assign(cache_key, found);
+  return found;
 }
 
 bool LoadFile(const std::string& path, std::vector<unsigned char>* data) {
