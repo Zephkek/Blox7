@@ -1032,11 +1032,14 @@ W32Available g_available;
 
 }  // namespace
 
+uint64_t g_w32_told_ram;
+
 uint64_t w32_available_ram(const W32_MEMORYSTATUSEX& m) {
   const uint64_t windows = m.avail_page < m.avail_phys && commit_at_maximum() ? m.avail_page : m.avail_phys;
   w32.AcquireSRWLockExclusive(&g_available_lock);
   const uint64_t told = w32_available_next(&g_available, windows, w32_monotonic_ns());
   w32.ReleaseSRWLockExclusive(&g_available_lock);
+  __atomic_store_n(&g_w32_told_ram, told, __ATOMIC_RELAXED);
   return told;
 }
 

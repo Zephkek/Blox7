@@ -239,7 +239,8 @@ struct Totals {
   int64_t kind_ns[kKinds], sampled_ns, other_ns[kKinds];
   uint64_t busy_cpu, busy_clock;
   uint64_t process_cpu, process_clock, system_busy, system_all;
-  uint64_t probes, free_sum, free_min, commit_max, commit_limit, private_max, working_max;
+  uint64_t probes, free_sum, free_min, told_probes, told_sum, told_min;
+  uint64_t commit_max, commit_limit, private_max, working_max;
   uint64_t gpu_max, gpu_budget, shared_max, faults, page_reads, speed_probes, speed_sum, speed_min;
   uint64_t fs_refaults, fs_emulated, syscall_traps, isa_traps, sleep_spin_ns, futex_spin_ns, maps_reads, maps_ns, maps_max_ns;
   uint64_t pump_turns, pump_input, pump_busy_ns, pump_moves;
@@ -277,7 +278,7 @@ FrameLog g_taken;
 uint32_t g_ring_tail;
 int64_t g_frame_kind_ns[kKinds], g_frame_from, g_last_sample_ns, g_start_ns, g_gone_beat;
 bool g_sampler_on = true, g_said_off, g_said_blocked, g_thread_states, g_invariant_tsc;
-int g_failures, g_logical_cpus;
+int g_failures, g_logical_cpus, g_usable_cpus;
 uint64_t g_samples, g_busy_cpu, g_busy_clock, g_ram_mb, g_rng = 0x9e3779b97f4a7c15ull;
 DWORD g_busy_tid;
 double g_limit, g_saved;
@@ -392,6 +393,8 @@ void init_api() {
   W32_SYSTEM_INFO si;
   w32.GetSystemInfo(&si);
   g_logical_cpus = static_cast<int>(si.processor_count);
+  const int usable = __builtin_popcountll(w32_usable_cpus());
+  g_usable_cpus = usable > 0 && usable < g_logical_cpus ? usable : g_logical_cpus;
   snprintf(g_exe_dir, sizeof g_exe_dir, "%s", w32_boot->exe_dir ? w32_boot->exe_dir : "");
   const volatile WCHAR* shared = reinterpret_cast<const volatile WCHAR*>(uintptr_t{0x7ffe0030});
   WCHAR root[262];
@@ -831,6 +834,12 @@ void probe() {
       t.commit_limit = status.total_page >> 20;
     });
   }
+  if (const uint64_t told = get(&g_w32_told_ram) >> 20) {
+    both([&](Totals& t) {
+      if (!t.told_probes++ || told < t.told_min) t.told_min = told;
+      t.told_sum += told;
+    });
+  }
   W32_VM_COUNTERS vm{};
   if (w32.NtQueryInformationProcess(w32.GetCurrentProcess(), 3, &vm, sizeof vm, nullptr) >= 0) {
     const uint64_t faults = g_last_faults && vm.page_fault_count >= g_last_faults ? vm.page_fault_count - g_last_faults
@@ -1191,21 +1200,25 @@ void report_cpu(const Totals& t) {
     if (part < 0.5) continue;
     used += snprintf(work + used, sizeof work - static_cast<size_t>(used), " %s %.0f%%", kKindNames[k], part);
   }
-  emit("[perf] cpu %.2f of %d, whole system %.0f%%, other programs %.0f%%%s | threads%s%s", cores_of(t), g_logical_cpus,
+  emit("[perf] cpu %.2f of %d, whole system %.0f%%, other programs %.0f%%%s | threads%s%s", cores_of(t), g_usable_cpus,
        share(t.system_busy, t.system_all), others_of(t), speed, threads, work);
 }
 
 void report_memory(const Totals& t) {
-  char gpu[96] = "gpu n/a";
+  char gpu[96] = "gpu n/a", told[64] = "";
+  if (t.told_probes) {
+    snprintf(told, sizeof told, ", roblox was told %llu MB (min %llu)",
+             static_cast<unsigned long long>(t.told_sum / t.told_probes), static_cast<unsigned long long>(t.told_min));
+  }
   if (g_adapter_count) {
     snprintf(gpu, sizeof gpu, "gpu %llu of %llu MB, shared %llu MB", static_cast<unsigned long long>(t.gpu_max),
              static_cast<unsigned long long>(t.gpu_budget), static_cast<unsigned long long>(t.shared_max));
   }
-  emit("[perf] memory free %llu MB (min %llu), commit %llu of %llu MB, private %llu MB, working set %llu MB, faults "
+  emit("[perf] memory free %llu MB (min %llu)%s, commit %llu of %llu MB, private %llu MB, working set %llu MB, faults "
        "%.0f/s, pc page reads %.0f/s, %s | fs refaults %.0f/s, emulated fs reads %.0f/s, syscall traps %llu, isa "
        "traps %llu, spin sleep %.2f ms/s, futex spin %.2f ms/s, maps reads %llu (%.0f ms, longest %.1f ms)",
        static_cast<unsigned long long>(t.probes ? t.free_sum / t.probes : 0),
-       static_cast<unsigned long long>(t.free_min), static_cast<unsigned long long>(t.commit_max),
+       static_cast<unsigned long long>(t.free_min), told, static_cast<unsigned long long>(t.commit_max),
        static_cast<unsigned long long>(t.commit_limit), static_cast<unsigned long long>(t.private_max),
        static_cast<unsigned long long>(t.working_max), per_second(t.faults, t), per_second(t.page_reads, t), gpu,
        per_second(t.fs_refaults, t), per_second(t.fs_emulated, t), static_cast<unsigned long long>(t.syscall_traps),
@@ -1333,6 +1346,9 @@ void verdict(const Totals& t) {
   if (t.probes && (t.free_min < 256 || t.free_min < g_ram_mb / 16)) {
     add("free memory went down to %.0f MB", static_cast<double>(t.free_min));
   }
+  if (t.told_probes && t.told_min < t.free_min && (t.told_min < 256 || t.told_min < g_ram_mb / 16)) {
+    add("the free memory Roblox was told went down to %.0f MB", static_cast<double>(t.told_min));
+  }
   add("Blox7's own code takes %.0f%% of the render thread", sampled(t, bOurs));
   if (other_work(t)) {
     add("Blox7's own code takes %.0f%% of the work on the other threads",
@@ -1429,9 +1445,11 @@ void report_system() {
   char cap[24];
   frame_cap_text(cap, sizeof cap);
   const char* vsync = getenv("BLOX7_VSYNC");
-  emit("[perf] system: %s, %s%s, %d cores %d threads, RAM %llu MB, page file %llu MB%s, timer %.1f ms, qpc %.3g MHz, "
+  char usable[24] = "";
+  if (g_usable_cpus < g_logical_cpus) snprintf(usable, sizeof usable, ", %d usable", g_usable_cpus);
+  emit("[perf] system: %s, %s%s, %d cores %d threads%s, RAM %llu MB, page file %llu MB%s, timer %.1f ms, qpc %.3g MHz, "
        "clock %lld ns, fs %s | renderer %s, frame cap %s, vsync %s",
-       os, *cpu ? cpu : "cpu ?", vm, cores, threads ? threads : g_logical_cpus,
+       os, *cpu ? cpu : "cpu ?", vm, cores, threads ? threads : g_logical_cpus, usable,
        static_cast<unsigned long long>(g_ram_mb), static_cast<unsigned long long>(page_file >> 20), power,
        timer ? current / 10000.0 : 0.0, static_cast<double>(qpc) / 1e6, static_cast<long long>(clock_ns), fs,
        renderer, cap, vsync ? vsync : "auto");

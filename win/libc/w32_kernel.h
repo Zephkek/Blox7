@@ -133,6 +133,7 @@ bool w32_proc_readlink(const char* abs, char* out, size_t cap);
 bool w32_proc_list(const char* abs, void (*add)(void* ctx, const char* name, unsigned char type), void* ctx);
 void w32_proc_alias(char* abs);
 uint64_t w32_available_ram(const W32_MEMORYSTATUSEX& m);
+extern uint64_t g_w32_told_ram;
 void w32_each_fd(void (*fn)(void* ctx, int fd), void* ctx);
 
 void w32_loader_segments(void (*fn)(void* ctx, uintptr_t start, uintptr_t file_end, uintptr_t end, uint64_t offset,
