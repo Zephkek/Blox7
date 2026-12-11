@@ -30,12 +30,13 @@ constexpr uint64_t kPhase = 3, kWaitStep = 4, kDepth = 0xfc;
 
 enum : uint64_t { kRun, kPresent, kPacing };
 enum : uint8_t { kRoblox, kOurs, kAngle, kDriver, kWindows, kOther, kLibc, kStock };
-enum : int { bRoblox, bOurs, bAngle, bDriver, bWindows, bOther, bWait, bGpu, bPresent, bPacing, kKinds };
+enum : int { bRoblox, bOurs, bAngle, bDriver, bWindows, bOther, bWait, bGpu, bReady, bPresent, bPacing, kKinds };
 constexpr unsigned kSkipWindows = 1u << kWindows, kSkipStock = 1u << kStock;
 constexpr unsigned kSkipRuntime = kSkipWindows | kSkipStock | 1u << kLibc;
 
 const char* const kKindNames[kKinds] = {"roblox", "ours", "angle", "driver", "windows", "other",
-                                        "waiting on roblox", "waiting on the gpu", "present", "pacing"};
+                                        "waiting on roblox", "waiting on the gpu", "waiting for a cpu", "present",
+                                        "pacing"};
 const char* const kNtWaits[] = {"NtWaitForSingleObject", "NtWaitForMultipleObjects", "NtWaitForAlertByThreadId",
                                 "NtWaitForKeyedEvent", "NtDelayExecution", "NtRemoveIoCompletion",
                                 "NtRemoveIoCompletionEx", "NtSignalAndWaitForSingleObject",
@@ -258,7 +259,7 @@ Totals g_interval, g_session;
 FrameLog g_taken;
 uint32_t g_ring_tail;
 int64_t g_frame_kind_ns[kKinds], g_frame_from, g_last_sample_ns, g_start_ns, g_gone_beat;
-bool g_sampler_on = true, g_said_off, g_said_blocked;
+bool g_sampler_on = true, g_said_off, g_said_blocked, g_thread_states;
 int g_failures, g_logical_cpus;
 uint64_t g_samples, g_sample_ns, g_busy_cycles, g_busy_tsc, g_ram_mb, g_rng = 0x9e3779b97f4a7c15ull;
 DWORD g_busy_tid;
@@ -627,16 +628,25 @@ uint64_t sampled_slot(uint32_t at) {
   return g_sampled_teb && peek(g_sampled_teb + at, &value, sizeof value) ? value : 0;
 }
 
+bool waits_for_cpu(HANDLE thread) {
+  uint8_t info[0x50];
+  uint32_t state = 0;
+  if (!g_thread_states || w32.NtQueryInformationThread(thread, 40, info, sizeof info, nullptr) < 0) return false;
+  memcpy(&state, info + 0x44, sizeof state);
+  return state == 1 || state == 3 || state == 7;
+}
+
 void sample(int64_t now) {
   const int64_t beat = __atomic_load_n(&g_last_ns, __ATOMIC_ACQUIRE);
   if (!open_sampled(beat)) return;
   const int64_t begin = w32_monotonic_ns();
   const uint64_t state = sampled_slot(g_state_at);
   const uintptr_t frame = state & kDepth ? sampled_slot(g_frame_at) : 0;
-  const bool running = !(state & (kPhase | kDepth));
+  const bool running = !(state & (kPhase | kDepth)), ready = waits_for_cpu(g_sampled);
   auto* context = reinterpret_cast<WinContext*>(g_context);
   context->context_flags = kContextControl;
-  if (running && !w32.GetThreadContext(g_sampled, context)) {
+  const int64_t asked = w32_monotonic_ns();
+  if ((running || ready) && !w32.GetThreadContext(g_sampled, context)) {
     if (w32.WaitForSingleObject(g_sampled, 0) == 0) {
       probe_busy();
       w32.CloseHandle(g_sampled);
@@ -648,6 +658,7 @@ void sample(int64_t now) {
     return;
   }
   g_failures = 0;
+  const bool starved = ready && w32_monotonic_ns() - asked >= kMs;
   const int64_t since = g_last_sample_ns ? now - g_last_sample_ns : 0;
   g_last_sample_ns = now;
   if (since <= 0) return;
@@ -655,6 +666,7 @@ void sample(int64_t now) {
   int kind = (state & kPhase) == kPresent ? bPresent : bPacing;
   if (running) kind = classify(*context, where);
   else if ((state & kPhase) == kRun) kind = waited_on(requester(frame, frame, copy_stack(frame)));
+  if (starved) kind = bReady;
   const int64_t weight = since < kLongestWeightNs ? since : kLongestWeightNs;
   both([&](Totals& t) {
     t.kind_ns[kind] += weight;
@@ -1171,6 +1183,10 @@ void verdict(const Totals& t) {
   }
   if (sampled(t, bDriver) >= 25) add("graphics driver code takes %.0f%% of the render thread", sampled(t, bDriver));
   if (sampled(t, bAngle) >= 10) add("ANGLE and Direct3D take %.0f%% of the render thread", sampled(t, bAngle));
+  if (sampled(t, bReady) >= 10) {
+    add("the render thread waited for a cpu %.0f%% of the time", sampled(t, bReady));
+    if (others_of(t) >= 25) add("other programs used %.0f%% of the cpu", others_of(t));
+  }
   if (t.speed_probes && t.speed_sum < 90 * t.speed_probes) {
     add("the cpu was held to %.0f%% of its top speed", static_cast<double>(t.speed_sum) / t.speed_probes);
   }
@@ -1328,6 +1344,8 @@ bool wait_until(HANDLE timer, int64_t due) {
 DWORD WINAPI reporter(void*) {
   __w32_attach_thread();
   w32.SetThreadPriority(w32.GetCurrentThread(), kTimeCritical);
+  uint8_t info[0x50];
+  g_thread_states = w32.NtQueryInformationThread(w32.GetCurrentThread(), 40, info, sizeof info, nullptr) >= 0;
   init_api();
   report_system();
   open_adapters();
