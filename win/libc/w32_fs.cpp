@@ -822,6 +822,7 @@ long sys_fcntl(long fd_l, long cmd, long arg, long, long, long) {
 namespace {
 
 long file_read(W32File* f, void* buf, size_t len, int64_t offset) {
+  const W32Io io;
   if (len > 0x7ffff000) len = 0x7ffff000;
   W32_OVERLAPPED ov{};
   ov.offset = static_cast<DWORD>(offset);
@@ -836,6 +837,7 @@ long file_read(W32File* f, void* buf, size_t len, int64_t offset) {
 }
 
 long file_write(W32File* f, const void* buf, size_t len, int64_t offset) {
+  const W32Io io;
   if (len > 0x7ffff000) len = 0x7ffff000;
   W32_OVERLAPPED ov{};
   if (offset < 0) {
@@ -850,6 +852,7 @@ long file_write(W32File* f, const void* buf, size_t len, int64_t offset) {
 }
 
 long stream_read(W32File* f, void* buf, size_t len) {
+  const W32Io io;
   if (len > 0x7ffff000) len = 0x7ffff000;
   if ((f->flags & O_NONBLOCK) && f->kind == W32Kind::kPipe) {
     DWORD avail = 0;
@@ -967,6 +970,7 @@ long do_write(W32File* f, const void* buf, size_t len, int64_t offset) {
     }
     case W32Kind::kPipe: {
       if (offset >= 0) return -ESPIPE;
+      const W32Io io;
       DWORD done = 0;
       if (!w32.WriteFile(f->handle, buf, len > 0x7ffff000 ? 0x7ffff000 : static_cast<DWORD>(len), &done, nullptr))
         return w32_fail();
@@ -1075,7 +1079,10 @@ long sys_lseek(long fd, long offset, long whence, long, long, long) {
 
 long sys_fsync(long fd, long, long, long, long, long) {
   return with_file(fd, [](W32File* f) -> long {
-    if (f->kind == W32Kind::kFile) w32.FlushFileBuffers(f->handle);
+    if (f->kind == W32Kind::kFile) {
+      const W32Io io;
+      w32.FlushFileBuffers(f->handle);
+    }
     return 0;
   });
 }
@@ -1818,6 +1825,7 @@ long sys_flock(long fd, long op, long, long, long, long) {
       return 0;
     }
     DWORD flags = ((op & ~LOCK_NB) == LOCK_EX ? 2 /* EXCLUSIVE */ : 0) | ((op & LOCK_NB) ? 1 /* FAIL_IMMEDIATELY */ : 0);
+    const W32Io io;
     if (!w32.LockFileEx(f->handle, flags, 0, 0xffffffff, 0xffffffff, &ov)) return (op & LOCK_NB) ? -EWOULDBLOCK : w32_fail();
     return 0;
   });

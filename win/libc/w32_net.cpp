@@ -1249,7 +1249,12 @@ long sys_connect(long fd, long addr_l, long len, long, long, long) {
         return 0;
       }
     }
-    if (w32.connect(sock(f), buf, wlen) == 0) {
+    int failed;
+    {
+      const W32Io io;
+      failed = w32.connect(sock(f), buf, wlen);
+    }
+    if (failed == 0) {
       if (udp_socket(s) && !s->connected) {
         s->connected = true;
         udp_report_icmp(sock(f), true);
@@ -1277,7 +1282,11 @@ long sys_accept4(long fd, long addr_l, long len_l, long flags, long, long) {
     }
     char buf[128];
     int wlen = sizeof buf;
-    SOCKET c = w32.accept(sock(f), buf, &wlen);
+    SOCKET c;
+    {
+      const W32Io io;
+      c = w32.accept(sock(f), buf, &wlen);
+    }
     if (c == INVALID_SOCKET) return shut() ? -EINVAL : wsa_fail();
     w32.SetHandleInformation(reinterpret_cast<HANDLE>(c), 1, 0);
     SocketInfo* info = new_info(s->domain, s->type, s->protocol, s->unix_emulated);
@@ -1375,6 +1384,7 @@ long sys_shutdown(long fd, long how, long, long, long, long) {
 namespace {
 
 bool socket_ready(SOCKET s, bool write, int64_t wait_ns) {
+  const W32Io io;
   struct { uint32_t count; SOCKET fd[1]; } set{1, {s}};
   struct { int32_t sec, usec; } tv{0, 0};
   if (wait_ns > 0) {
@@ -1651,6 +1661,7 @@ bool ready_in_time(W32File* f, int64_t timeout_ns, int flags, bool write) {
 }
 
 long recv_buffers(W32File* f, const SocketInfo* s, Buffers& b, int flags, void* from, int* fromlen, int* msg_flags) {
+  const W32Io io;
   SOCKET sk = sock(f);
   const bool emulate_dontwait = (flags & MSG_DONTWAIT) && !(f->flags & O_NONBLOCK);
   const int from_size = fromlen ? *fromlen : 0;
@@ -1679,6 +1690,7 @@ long recv_buffers(W32File* f, const SocketInfo* s, Buffers& b, int flags, void* 
 }
 
 long send_buffers(W32File* f, const SocketInfo* s, W32_WSABUF* list, DWORD count, int flags, const void* to, int tolen) {
+  const W32Io io;
   SOCKET sk = sock(f);
   const bool emulate_dontwait = (flags & MSG_DONTWAIT) && !(f->flags & O_NONBLOCK);
   const DWORD wflags = static_cast<DWORD>(to_winsock_msg_flags(flags));
@@ -1859,6 +1871,7 @@ void ip_cmsgs_to_linux(const SocketInfo* s, const char* wc, size_t wlen, Cmsgs& 
 
 long recv_with_control(W32File* f, const SocketInfo* s, WsaRecvMsgFn fn, Buffers& b, int flags, void* from, int* fromlen,
                        char* wcontrol, size_t wroom, size_t* wlen, int* msg_flags) {
+  const W32Io io;
   SOCKET sk = sock(f);
   const bool emulate_dontwait = (flags & MSG_DONTWAIT) && !(f->flags & O_NONBLOCK);
   if (!ready_in_time(f, s->rcvtimeo_ns, flags, false)) return -EAGAIN;

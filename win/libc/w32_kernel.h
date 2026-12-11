@@ -155,12 +155,18 @@ void w32_count_maps(int64_t ns);
 void w32_stall_start();
 void w32_perf_start();
 void w32_perf_frame();
-void w32_perf_wait(bool on);
+void w32_perf_wait(bool on, bool io = false);
 struct W32Waiting {
   __attribute__((always_inline)) W32Waiting() { w32_perf_wait(true); }
   __attribute__((always_inline)) ~W32Waiting() { w32_perf_wait(false); }
   W32Waiting(const W32Waiting&) = delete;
   W32Waiting& operator=(const W32Waiting&) = delete;
+};
+struct W32Io {
+  __attribute__((always_inline)) W32Io() { w32_perf_wait(true, true); }
+  __attribute__((always_inline)) ~W32Io() { w32_perf_wait(false); }
+  W32Io(const W32Io&) = delete;
+  W32Io& operator=(const W32Io&) = delete;
 };
 
 extern "C" void w32_init_vex(void);

@@ -26,17 +26,17 @@ constexpr uint32_t kContextControl = 0x00100001;
 constexpr DWORD kQueryThread = 0x0040 | 0x0800, kSampleThread = 0x0008 | 0x0040 | 0x00100000;
 constexpr int kTimeCritical = 15;
 constexpr DWORD kMemCommit = 0x1000, kMemImage = 0x1000000;
-constexpr uint64_t kPhase = 3, kWaitStep = 4, kDepth = 0xfc;
+constexpr uint64_t kPhase = 3, kWaitStep = 4, kDepth = 0x7c, kIo = 0x80;
 
 enum : uint64_t { kRun, kPresent, kPacing };
 enum : uint8_t { kRoblox, kOurs, kAngle, kDriver, kWindows, kOther, kLibc, kStock };
-enum : int { bRoblox, bOurs, bAngle, bDriver, bWindows, bOther, bWait, bGpu, bReady, bPresent, bPacing, kKinds };
+enum : int { bRoblox, bOurs, bAngle, bDriver, bWindows, bOther, bWait, bIo, bGpu, bReady, bPresent, bPacing, kKinds };
 constexpr unsigned kSkipWindows = 1u << kWindows, kSkipStock = 1u << kStock;
 constexpr unsigned kSkipRuntime = kSkipWindows | kSkipStock | 1u << kLibc;
 
 const char* const kKindNames[kKinds] = {"roblox", "ours", "angle", "driver", "windows", "other",
-                                        "waiting on roblox", "waiting on the gpu", "waiting for a cpu", "present",
-                                        "pacing"};
+                                        "waiting on roblox", "i/o for roblox", "waiting on the gpu",
+                                        "waiting for a cpu", "present", "pacing"};
 const char* const kNtWaits[] = {"NtWaitForSingleObject", "NtWaitForMultipleObjects", "NtWaitForAlertByThreadId",
                                 "NtWaitForKeyedEvent", "NtDelayExecution", "NtRemoveIoCompletion",
                                 "NtRemoveIoCompletionEx", "NtSignalAndWaitForSingleObject",
@@ -514,9 +514,9 @@ bool in_wait(uintptr_t rip) {
   return false;
 }
 
-int waited_on(const Module* by) {
+int waited_on(const Module* by, bool io) {
   if (!by) return bOurs;
-  if (by->kind == kRoblox) return bWait;
+  if (by->kind == kRoblox) return io ? bIo : bWait;
   if (by->kind == kDriver || by->kind == kAngle) return bGpu;
   return by->kind == kOther ? bOther : bOurs;
 }
@@ -663,7 +663,7 @@ void sample(int64_t now) {
   Module* where = running ? module_at(context->rip) : nullptr;
   int kind = (state & kPhase) == kPresent ? bPresent : bPacing;
   if (running) kind = classify(*context, where);
-  else if ((state & kPhase) == kRun) kind = waited_on(requester(frame));
+  else if ((state & kPhase) == kRun) kind = waited_on(requester(frame), state & kIo);
   if (starved) kind = bReady;
   const int64_t weight = since < kLongestWeightNs ? since : kLongestWeightNs;
   both([&](Totals& t) {
@@ -1179,6 +1179,9 @@ void verdict(const Totals& t) {
   if (!capped && !pinned && scheduled >= 30) {
     add("the render thread waits on Roblox's own frame cap or scheduling %.0f%% of the time", scheduled);
   }
+  if (sampled(t, bIo) >= 10) {
+    add("file and network i/o Roblox asked for takes %.0f%% of the render thread", sampled(t, bIo));
+  }
   if (sampled(t, bDriver) >= 25) add("graphics driver code takes %.0f%% of the render thread", sampled(t, bDriver));
   if (sampled(t, bAngle) >= 10) add("ANGLE and Direct3D take %.0f%% of the render thread", sampled(t, bAngle));
   if (sampled(t, bReady) >= 10) {
@@ -1441,11 +1444,16 @@ void w32_perf_start() {
   g_frame_at = W32BOOT_TEB_TLS_SLOTS + frame * sizeof(void*);
 }
 
-__attribute__((noinline)) void w32_perf_wait(bool on) {
+__attribute__((noinline)) void w32_perf_wait(bool on, bool io) {
   if (!g_state_at) return;
   uint64_t* state = own_slot(g_state_at);
-  if (on && !(*state & kDepth)) put(own_slot(g_frame_at), *static_cast<uint64_t*>(__builtin_frame_address(0)));
-  __atomic_store_n(state, *state + (on ? kWaitStep : 0 - kWaitStep), __ATOMIC_RELEASE);
+  uint64_t value = *state;
+  if (on && !(value & kDepth)) {
+    put(own_slot(g_frame_at), *static_cast<uint64_t*>(__builtin_frame_address(0)));
+    if (io) value |= kIo;
+  }
+  value += on ? kWaitStep : 0 - kWaitStep;
+  __atomic_store_n(state, value & kDepth ? value : value & ~kIo, __ATOMIC_RELEASE);
 }
 
 void w32_perf_frame() {
