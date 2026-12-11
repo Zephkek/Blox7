@@ -151,7 +151,14 @@ static std::unique_ptr<SdlTextInputBackend> g_text_input_backend;
 static std::unique_ptr<WindowTextInputOwner> g_text_input_owner;
 static std::unique_ptr<SdlPointerCaptureBackend> g_pointer_capture_backend;
 static std::unique_ptr<WindowPointerCaptureOwner> g_pointer_capture_owner;
-static SDL_Cursor* g_hardware_cursor = nullptr;
+struct BuiltCursor {
+  HardwareCursorPicture picture;
+  float scale = 0.0f;
+  SDL_Cursor* cursor = nullptr;
+};
+static constexpr int kLargestKeptCursor = 128;
+static BuiltCursor g_built_cursors[4];
+static SDL_Cursor* g_large_cursor = nullptr;
 static uint64_t g_hardware_cursor_seen = 0;
 static HardwareCursorPicture g_hardware_picture;
 static float g_hardware_cursor_scale = 0.0f;
@@ -2438,6 +2445,33 @@ static void NotifyPointerWarp() {
   g_platform_event_observer.Notify(event);
 }
 
+static SDL_Cursor* BuildHardwareCursor(const HardwareCursorPicture& source, float scale) {
+  HardwareCursorPicture picture = ScaleHardwareCursor(source, scale);
+  SDL_Surface* surface =
+      SDL_CreateSurfaceFrom(picture.width, picture.height, SDL_PIXELFORMAT_RGBA32,
+                            picture.rgba.data(), picture.width * 4);
+  if (surface == nullptr) return nullptr;
+  SDL_Cursor* cursor = SDL_CreateColorCursor(surface, picture.width / 2, picture.height / 2);
+  SDL_DestroySurface(surface);
+  return cursor;
+}
+
+static SDL_Cursor* HardwareCursorFor(const HardwareCursorPicture& picture, float scale) {
+  BuiltCursor* built = std::find_if(
+      std::begin(g_built_cursors), std::end(g_built_cursors), [&](const BuiltCursor& entry) {
+        return entry.cursor != nullptr && entry.scale == scale &&
+               entry.picture.width == picture.width && entry.picture.height == picture.height &&
+               entry.picture.rgba == picture.rgba;
+      });
+  if (built == std::end(g_built_cursors)) {
+    --built;
+    if (built->cursor != nullptr) SDL_DestroyCursor(built->cursor);
+    *built = {picture, scale, BuildHardwareCursor(picture, scale)};
+  }
+  std::rotate(std::begin(g_built_cursors), built, built + 1);
+  return g_built_cursors[0].cursor;
+}
+
 static void ApplyHardwareCursor() {
   if (g_pointer_capture_owner == nullptr || !HardwareCursorHooked()) return;
   const float scale = SDL_GetWindowDisplayScale(g_state.sdl_window);
@@ -2446,28 +2480,26 @@ static void ApplyHardwareCursor() {
     return;
   }
   g_hardware_cursor_scale = scale;
-  HardwareCursorPicture picture = ScaleHardwareCursor(g_hardware_picture, scale);
   SDL_Cursor* cursor = nullptr;
-  if (!picture.rgba.empty()) {
-    SDL_Surface* surface =
-        SDL_CreateSurfaceFrom(picture.width, picture.height, SDL_PIXELFORMAT_RGBA32,
-                              picture.rgba.data(), picture.width * 4);
-    if (surface != nullptr) {
-      cursor = SDL_CreateColorCursor(surface, picture.width / 2, picture.height / 2);
-      SDL_DestroySurface(surface);
+  SDL_Cursor* large = nullptr;
+  if (!g_hardware_picture.rgba.empty()) {
+    if (g_hardware_picture.width <= kLargestKeptCursor &&
+        g_hardware_picture.height <= kLargestKeptCursor) {
+      cursor = HardwareCursorFor(g_hardware_picture, scale);
+    } else {
+      cursor = large = BuildHardwareCursor(g_hardware_picture, scale);
     }
     if (cursor == nullptr) {
       fprintf(stderr,
               "  [input] no Windows cursor from Roblox's %dx%d picture: %s; "
               "Roblox draws the cursor\n",
-              picture.width, picture.height, SDL_GetError());
+              g_hardware_picture.width, g_hardware_picture.height, SDL_GetError());
       RefuseHardwareCursor();
-    } else {
-      SDL_SetCursor(cursor);
     }
   }
-  if (g_hardware_cursor != nullptr) SDL_DestroyCursor(g_hardware_cursor);
-  g_hardware_cursor = cursor;
+  SDL_SetCursor(cursor != nullptr ? cursor : SDL_GetDefaultCursor());
+  if (g_large_cursor != nullptr) SDL_DestroyCursor(g_large_cursor);
+  g_large_cursor = large;
   g_pointer_capture_owner->ShowHardwareCursor(cursor != nullptr);
 }
 
@@ -2802,9 +2834,13 @@ void Shutdown() {
   }
   g_pointer_capture_owner.reset();
   g_pointer_capture_backend.reset();
-  if (g_hardware_cursor != nullptr) {
-    SDL_DestroyCursor(g_hardware_cursor);
-    g_hardware_cursor = nullptr;
+  for (BuiltCursor& built : g_built_cursors) {
+    if (built.cursor != nullptr) SDL_DestroyCursor(built.cursor);
+    built = {};
+  }
+  if (g_large_cursor != nullptr) {
+    SDL_DestroyCursor(g_large_cursor);
+    g_large_cursor = nullptr;
   }
   g_hardware_cursor_scale = 0.0f;
   g_text_input_owner.reset();
