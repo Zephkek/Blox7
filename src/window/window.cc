@@ -1458,11 +1458,9 @@ void WaitForSwapTimer() {
   if (interval <= 0) {
     return;
   }
-  const double hz = g_state.display_refresh.valid() &&
-                            g_state.display_refresh.current_hz >= 1.0
-                        ? g_state.display_refresh.current_hz
-                        : 60.0;
-  const uint64_t period = static_cast<uint64_t>(interval * 1e9 / hz);
+  const uint64_t refresh_ns = g_refresh_period_ns.load(std::memory_order_relaxed);
+  const uint64_t period =
+      static_cast<uint64_t>(interval) * (refresh_ns != 0 ? refresh_ns : 16666667);
   const uint64_t next = g_timer_next_ns.load(std::memory_order_relaxed);
   const uint64_t now = SDL_GetTicksNS();
   if (next > now && next - now <= period) {
