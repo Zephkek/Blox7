@@ -278,7 +278,7 @@ uint32_t g_ring_tail;
 int64_t g_frame_kind_ns[kKinds], g_frame_from, g_last_sample_ns, g_start_ns, g_gone_beat;
 bool g_sampler_on = true, g_said_off, g_said_blocked, g_thread_states, g_invariant_tsc;
 int g_failures, g_logical_cpus;
-uint64_t g_samples, g_sample_ns, g_busy_cpu, g_busy_clock, g_ram_mb, g_rng = 0x9e3779b97f4a7c15ull;
+uint64_t g_samples, g_busy_cpu, g_busy_clock, g_ram_mb, g_rng = 0x9e3779b97f4a7c15ull;
 DWORD g_busy_tid;
 double g_limit, g_saved;
 bool g_limit_display;
@@ -695,7 +695,6 @@ bool waits_for_cpu(HANDLE thread) {
 void sample(int64_t now) {
   const int64_t beat = __atomic_load_n(&g_last_ns, __ATOMIC_ACQUIRE);
   if (!open_sampled(beat)) return;
-  const int64_t begin = w32_monotonic_ns();
   const uint64_t state = sampled_slot(g_state_at);
   const uintptr_t frame = state & kDepth ? sampled_slot(g_frame_at) : 0;
   const bool running = !(state & (kPhase | kDepth)), ready = waits_for_cpu(g_sampled);
@@ -735,7 +734,6 @@ void sample(int64_t now) {
   }
   g_frame_kind_ns[kind] += weight < now - beat ? weight : now - beat;
   g_samples++;
-  g_sample_ns += static_cast<uint64_t>(w32_monotonic_ns() - begin);
 }
 
 const Other* pick_other() {
@@ -1487,6 +1485,7 @@ DWORD WINAPI reporter(void*) {
   g_interval = Totals{};
   g_session = Totals{};
   g_interval.begin_ns = g_session.begin_ns = now;
+  const uint64_t clock_begin = cpu_clock();
   const HANDLE timer = w32_hires_timer();
   const int64_t period = timer_period(timer != nullptr);
   int64_t next_sample = now + next_tick(false), next_probe = now + kProbeNs, next_report = now + kFirstReportNs;
@@ -1570,9 +1569,12 @@ DWORD WINAPI reporter(void*) {
   if (g_session.begin_ns != g_interval.begin_ns && now - g_interval.begin_ns >= kShortestTailNs) report(g_interval, "");
   report(g_session, "session ");
   verdict(g_session);
-  if (g_samples) {
-    emit("[perf] sampler: %llu samples, %.1f us each", static_cast<unsigned long long>(g_samples),
-         static_cast<double>(g_sample_ns) / 1e3 / static_cast<double>(g_samples));
+  uint64_t spent = 0;
+  if (g_samples && cpu_clock() > clock_begin && thread_cpu(w32.GetCurrentThread(), &spent)) {
+    const double ns = static_cast<double>(spent) * static_cast<double>(w32_monotonic_ns() - g_start_ns) /
+                      static_cast<double>(cpu_clock() - clock_begin);
+    emit("[perf] sampler: %llu samples, %.1f us of cpu each", static_cast<unsigned long long>(g_samples),
+         ns / 1e3 / static_cast<double>(g_samples));
   }
   close_adapters();
   for (int i = 0; i < g_other_count; i++) w32.CloseHandle(g_others[i].handle);
