@@ -462,6 +462,19 @@ void PrepareCheck(EtcToBcEncoder reference, std::vector<std::uint8_t>* blocks,
   }
 }
 
+std::atomic<std::uint64_t> g_wait_ns{0};
+
+void NoteWait(std::uint64_t nanoseconds) {
+  const std::uint64_t milliseconds = AddEtc2Time(&g_wait_ns, nanoseconds);
+  if (milliseconds == 0) {
+    return;
+  }
+  std::fprintf(stderr,
+               "  [vulkan] Roblox's queue submits waited %llu ms so far for "
+               "the GPU to finish earlier ETC2 uploads\n",
+               static_cast<unsigned long long>(milliseconds));
+}
+
 bool LoadFunctions(VkDevice device,
                    PFN_vkGetDeviceProcAddr get_device_proc_addr,
                    Functions* vk) {
@@ -840,10 +853,14 @@ Slot* Etc2GpuDecoder::State::Acquire(std::uint32_t family) {
     pool.push_back(std::move(slot));
     return pool.back().get();
   }
+  const auto started = std::chrono::steady_clock::now();
   if (oldest == nullptr || vk.WaitForFences(device, 1, &oldest->fence, VK_TRUE,
                                             UINT64_MAX) != VK_SUCCESS) {
     return nullptr;
   }
+  NoteWait(std::chrono::duration_cast<std::chrono::nanoseconds>(
+               std::chrono::steady_clock::now() - started)
+               .count());
   oldest->pending = false;
   return oldest;
 }
