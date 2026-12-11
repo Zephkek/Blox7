@@ -691,10 +691,9 @@ int thread_state(HANDLE thread) {
   return static_cast<int>(state);
 }
 
-bool waits_for_cpu(HANDLE thread) {
-  const int state = thread_state(thread);
-  return state == 1 || state == 3 || state == 7;
-}
+bool ready(int state) { return state == 1 || state == 3 || state == 7; }
+
+bool waits_for_cpu(HANDLE thread) { return ready(thread_state(thread)); }
 
 void sample(int64_t now) {
   const int64_t beat = __atomic_load_n(&g_last_ns, __ATOMIC_ACQUIRE);
@@ -746,7 +745,7 @@ const Other* pick_other() {
   uint64_t state = 0;
   const int scheduled = thread_state(o.handle);
   const bool busy = o.tid != w32_present_thread() && peek(o.teb + g_state_at, &state, sizeof state) &&
-                    !(state & (kPhase | kDepth)) && (scheduled < 0 || scheduled == 2);
+                    !(state & (kPhase | kDepth)) && (scheduled < 0 || scheduled == 2 || ready(scheduled));
   return busy ? &o : nullptr;
 }
 
@@ -1554,9 +1553,10 @@ DWORD WINAPI reporter(void*) {
       if (!hidden && !fast) off_tick(period);
       const int64_t at = fast ? now : w32_monotonic_ns();
       const Other* other = hidden || fast ? nullptr : pick_other();
-      if (g_thread_states) sample_other(at, other);
+      const bool other_first = g_thread_states && g_usable_cpus > 1;
+      if (other_first) sample_other(at, other);
       if (!hidden) sample(at);
-      if (!g_thread_states) sample_other(at, other);
+      if (!other_first) sample_other(at, other);
       next_sample += next_tick(fast);
       if (next_sample <= now) next_sample = now + next_tick(fast);
     }
