@@ -83,7 +83,7 @@ double NanosecondsPerCall(PresentProgressGate& gate, int threads) {
 }  // namespace
 
 int main() {
-  PresentProgressGate gate;
+  static PresentProgressGate gate;
   Clock clock;
   PresentStallReport report;
 
