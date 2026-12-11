@@ -230,7 +230,7 @@ static void check_steady(void) {
   expect(number_before(session, " hitches") >= 3, "the 300, 150 and 220 ms frames are hitches");
   expect(in_line(session, "minimized 0:01"), "the minimized time");
   const char* memory = session ? strstr(session, "[perf] memory ") : NULL;
-  expect(number_after(memory, "spin sleep ") > 0, "short sleeps show up as sleep spin");
+  expect(number_after(memory, "yield loops in sleeps ") > 0, "short sleeps show up as yield loop time");
   expect(number_after(memory, "maps reads ") >= 3, "the three maps reads are counted");
   expect(number_after(memory, "longest ") > 0, "the longest maps read has a time");
   const char* input = session ? strstr(session, "[perf] input pump ") : NULL;
@@ -683,6 +683,49 @@ static void check_peer_work(void) {
   expect(in_line(verdict, "by Roblox's frame cap or by waits on other threads"), "the verdict names the waits on that worker");
 }
 
+static void run_told(void) {
+  void* kernel32 = __w32_pe_open("kernel32.dll");
+  int (__attribute__((ms_abi)) * pin)(void*, uintptr_t) =
+      (int (__attribute__((ms_abi)) *)(void*, uintptr_t))__w32_pe_symbol(kernel32, "SetProcessAffinityMask");
+  expect(pin && pin((void*)(intptr_t)-1, 1), "the process is held to one cpu");
+  const double start = now_ms();
+  while (now_ms() - start < 4000) {
+    char text[2048];
+    const int fd = open("/proc/meminfo", O_RDONLY);
+    if (fd >= 0) {
+      if (read(fd, text, sizeof text) < 0) text[0] = 0;
+      close(fd);
+    }
+    __w32_present_begin();
+    __w32_frame_beat();
+    g_roblox.spin(10);
+  }
+}
+
+static void check_told(void) {
+  const char* memory = line_with("[perf] memory ");
+  const double told = number_after(memory, "roblox was told "), free_mb = number_after(memory, "memory free ");
+  expect(told > 0 && told <= free_mb + 64, "the memory line has the free memory roblox was told");
+  expect(in_line(line_with("[perf] system: "), " threads, 1 usable,"), "the facts line says one cpu is usable");
+  expect(in_line(line_with("[perf] cpu "), " of 1, "), "the cpu line counts the one usable cpu");
+}
+
+static void run_logs(void) {
+  const double start = now_ms();
+  frames_for(500);
+  for (int i = 0; i < 400; i++) {
+    __w32_present_begin();
+    __w32_frame_beat();
+    fprintf(stderr, "a roblox print %d\n", i);
+    sleep_ms(10);
+  }
+  while (now_ms() - start < 6000) frame(2, 3);
+}
+
+static void check_logs(void) {
+  expect(number_after(line_with("[perf] memory "), "log writes ") >= 400, "every line written to stderr is counted");
+}
+
 static void run_blocked(void) {
   const double start = now_ms();
   while (now_ms() - start < 6000) {
@@ -750,6 +793,8 @@ int main(int argc, char** argv) {
   else if (strcmp(mode, "display-cap") == 0) run_display_cap();
   else if (strcmp(mode, "foreign") == 0) run_foreign();
   else if (strcmp(mode, "peer-work") == 0) run_peer_work();
+  else if (strcmp(mode, "told") == 0) run_told();
+  else if (strcmp(mode, "logs") == 0) run_logs();
   else if (strcmp(mode, "shared-cpu") == 0) run_shared_cpu();
   else run_steady(argc > 2 ? atof(argv[2]) : 8);
   __w32_perf_finish();
@@ -775,6 +820,8 @@ int main(int argc, char** argv) {
   else if (strcmp(mode, "display-cap") == 0) check_display_cap();
   else if (strcmp(mode, "foreign") == 0) check_foreign();
   else if (strcmp(mode, "peer-work") == 0) check_peer_work();
+  else if (strcmp(mode, "told") == 0) check_told();
+  else if (strcmp(mode, "logs") == 0) check_logs();
   else if (strcmp(mode, "shared-cpu") == 0) check_shared_cpu();
   else check_steady();
   printf(g_failed ? "FAILED\n" : "ok\n");
