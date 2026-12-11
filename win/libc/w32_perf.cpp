@@ -447,25 +447,6 @@ const uint8_t* pe_header(uintptr_t base) {
   return memcmp(header, "PE\0\0", 4) == 0 && header[24] == 0x0b && header[25] == 0x02 ? header : nullptr;
 }
 
-void pe_build_id(uintptr_t base, char* out, size_t cap) {
-  snprintf(out, cap, "?");
-  const uint8_t* header = pe_header(base);
-  if (!header) return;
-  const uint64_t image = pe_u32(header + 24 + 56);
-  const uint64_t debug = pe_u32(header + 24 + 112 + 6 * 8), size = pe_u32(header + 24 + 112 + 6 * 8 + 4);
-  for (uint64_t at = 0; debug && at + 28 <= size && debug + at + 28 <= image; at += 28) {
-    uint8_t entry[28], record[8];
-    if (!peek(base + debug + at, entry, sizeof entry)) return;
-    const uint64_t data = pe_u32(entry + 20);
-    if (pe_u32(entry + 12) != 2 || !data || data + 24 > image || !peek(base + data, record, sizeof record) ||
-        memcmp(record, "RSDS", 4) != 0) {
-      continue;
-    }
-    snprintf(out, cap, "%02x%02x%02x%02x", record[4], record[5], record[6], record[7]);
-    return;
-  }
-}
-
 Module* add_image(uintptr_t base) {
   const uint8_t* header = pe_header(base);
   if (!header) return nullptr;
@@ -1276,11 +1257,9 @@ void report_system() {
   const char* backend = getenv("BLOX7_GRAPHICS_BACKEND");
   char renderer[96];
   snprintf(renderer, sizeof renderer, "%s", backend ? backend : "?");
-  if (const void* angle = module_handle(u"libGLESv2.dll")) {
-    char id[16];
-    pe_build_id(reinterpret_cast<uintptr_t>(angle), id, sizeof id);
+  if (module_handle(u"libGLESv2.dll")) {
     const char* mode = getenv("BLOX7_ANGLE");
-    snprintf(renderer, sizeof renderer, "angle%s, libGLESv2 %s", mode && strcmp(mode, "warp") == 0 ? " warp" : "", id);
+    snprintf(renderer, sizeof renderer, "angle%s", mode && strcmp(mode, "warp") == 0 ? " warp" : "");
   }
   char cap[24];
   frame_cap(cap, sizeof cap);
