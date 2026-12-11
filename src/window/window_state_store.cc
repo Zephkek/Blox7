@@ -267,7 +267,7 @@ Status StoreWindowState(const std::filesystem::path& path,
   {
     const ScopedFileDescriptor file(descriptor);
     stored = fchmod(file.get(), S_IRUSR | S_IWUSR) == 0 &&
-             WriteAll(file.get(), bytes) && fsync(file.get()) == 0;
+             WriteAll(file.get(), bytes);
   }
   if (!stored || rename(temporary.c_str(), path.c_str()) != 0) {
     const int saved_errno = errno;
