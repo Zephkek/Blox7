@@ -1,0 +1,150 @@
+#include <SDL3/SDL.h>
+#include <dlfcn.h>
+#include <pthread.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+
+#include "window/window.h"
+
+namespace {
+
+int g_failures = 0;
+std::atomic<uint64_t> g_pad_reads{0};
+std::atomic<int> g_push_rate{0};
+std::atomic<bool> g_stop{false};
+std::atomic<uint64_t> g_moves{0};
+
+void Expect(bool ok, const std::string& what) {
+  std::printf("%s  %s\n", ok ? "ok  " : "FAIL", what.c_str());
+  if (!ok) ++g_failures;
+}
+
+double NowS() {
+  timespec t{};
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return static_cast<double>(t.tv_sec) + static_cast<double>(t.tv_nsec) / 1e9;
+}
+
+void* PushMotion(void*) {
+  double due = NowS();
+  while (!g_stop.load()) {
+    const int rate = g_push_rate.load();
+    if (rate <= 0) {
+      usleep(1000);
+      due = NowS();
+      continue;
+    }
+    due += 1.0 / rate;
+    SDL_Event event{};
+    event.type = SDL_EVENT_MOUSE_MOTION;
+    event.motion.xrel = 1.0f;
+    SDL_PushEvent(&event);
+    while (NowS() < due && !g_stop.load()) {
+    }
+  }
+  return nullptr;
+}
+
+void Observe(void*, const blox7::platform::PlatformEvent& event) {
+  if (std::holds_alternative<blox7::platform::MouseMotionEvent>(event.payload)) g_moves.fetch_add(1);
+}
+
+bool FreeMouse(void*, blox7::window::MouseLockState* lock) {
+  *lock = {};
+  lock->in_place_known = true;
+  return true;
+}
+
+struct Pumped {
+  double turns_per_s = 0;
+  double reads_per_s = 0;
+  double moves_per_s = 0;
+  int late_reads = 0;
+  int early_reads = 0;
+};
+
+Pumped Pump(double seconds, int push_rate) {
+  g_push_rate.store(push_rate);
+  usleep(20000);
+  const uint64_t reads = g_pad_reads.load();
+  const uint64_t moves = g_moves.load();
+  uint64_t turns = 0;
+  int late = 0;
+  int early = 0;
+  double read_began = -1;
+  double read_ended = -1;
+  const double start = NowS();
+  while (NowS() - start < seconds) {
+    const uint64_t reads_before = g_pad_reads.load();
+    const double began = NowS();
+    blox7::window::PumpEvents();
+    const double ended = NowS();
+    const bool read = g_pad_reads.load() != reads_before;
+    if (read_ended >= 0 && !read && began - read_ended >= 2.2e-3) ++late;
+    if (read_began >= 0 && read && ended - read_began < 2.0e-3) ++early;
+    if (read) {
+      read_began = began;
+      read_ended = ended;
+    }
+    blox7::window::PaceInputPump();
+    ++turns;
+  }
+  const double elapsed = NowS() - start;
+  const Pumped pumped{static_cast<double>(turns) / elapsed, static_cast<double>(g_pad_reads.load() - reads) / elapsed,
+                      static_cast<double>(g_moves.load() - moves) / elapsed, late, early};
+  g_push_rate.store(0);
+  usleep(20000);
+  for (int i = 0; i < 20; ++i) blox7::window::PumpEvents();
+  return pumped;
+}
+
+void GamepadReads() {
+  const Pumped idle = Pump(1.0, 0);
+  std::printf("      idle: %.0f turns/s, %.0f gamepad reads/s, %d turns skipped a due read, %d read too soon\n",
+              idle.turns_per_s, idle.reads_per_s, idle.late_reads, idle.early_reads);
+  Expect(idle.reads_per_s >= 100, "gamepads are read while the pump idles");
+  const Pumped moving = Pump(1.0, 4000);
+  std::printf("      4000 mouse reports/s: %.0f turns/s, %.0f moves/s to roblox, %.0f gamepad reads/s, %d turns "
+              "skipped a due read, %d read too soon\n",
+              moving.turns_per_s, moving.moves_per_s, moving.reads_per_s, moving.late_reads, moving.early_reads);
+  Expect(moving.turns_per_s >= 1000, "the pump turns for every mouse report it can");
+  Expect(moving.reads_per_s >= 150 && moving.reads_per_s <= 500, "gamepads are read a few hundred times a second");
+  Expect(idle.late_reads + moving.late_reads == 0, "every turn 2.2 ms or more after the last read reads the gamepads");
+  Expect(idle.early_reads + moving.early_reads == 0, "no turn reads them again within 2 ms");
+}
+
+}  // namespace
+
+extern "C" void SDL_UpdateJoysticks(void) {
+  g_pad_reads.fetch_add(1);
+  static const auto real = reinterpret_cast<void (*)(void)>(dlsym(RTLD_NEXT, "SDL_UpdateJoysticks"));
+  if (real != nullptr) real();
+}
+
+int main() {
+  setenv("BLOX7_GRAPHICS_BACKEND", "direct-vulkan", 1);
+  if (!blox7::window::Init(640, 400, "input pump test")) {
+    std::printf("FAIL  the hidden test window opens\n");
+    return 1;
+  }
+  Expect(SDL_InitSubSystem(SDL_INIT_GAMEPAD), "SDL gamepads start like in a session");
+  int context = 0;
+  blox7::window::SetPlatformEventObserver(&Observe, &context);
+  blox7::window::SetMouseLockQueryCallback(&FreeMouse, &context);
+  pthread_t pusher;
+  pthread_create(&pusher, nullptr, PushMotion, nullptr);
+  GamepadReads();
+  g_stop.store(true);
+  pthread_join(pusher, nullptr);
+  blox7::window::ClearMouseLockQueryCallback();
+  blox7::window::ClearPlatformEventObserver();
+  blox7::window::Shutdown();
+  std::printf("%s\n", g_failures == 0 ? "ok" : "FAILED");
+  return g_failures == 0 ? 0 : 1;
+}
