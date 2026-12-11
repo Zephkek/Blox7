@@ -17,6 +17,7 @@ struct Waiter {
   const volatile int* addr;
   uint32_t bitset;
   bool woken;
+  uint64_t ticket;
   W32_CONDITION_VARIABLE cv;
   HANDLE event;
   Waiter* next;
@@ -25,6 +26,7 @@ struct Waiter {
 struct Bucket {
   W32_SRWLOCK lock;
   Waiter* head;
+  uint64_t tickets;
 };
 
 Bucket g_buckets[1024];
@@ -47,6 +49,7 @@ void unlink(Bucket& b, Waiter* w) {
 struct Later {
   HANDLE events[16];
   int count = 0;
+  bool full() const { return count == 16; }
   void flush() {
     for (int i = 0; i < count; i++) w32.SetEvent(events[i]);
   }
@@ -56,10 +59,8 @@ void wake(Waiter* w, Later& later) {
   __atomic_store_n(&w->woken, true, __ATOMIC_RELEASE);
   if (!w->event) {
     w32.WakeConditionVariable(&w->cv);
-  } else if (later.count < 16) {
-    later.events[later.count++] = w->event;
   } else {
-    w32.SetEvent(w->event);
+    later.events[later.count++] = w->event;
   }
 }
 
@@ -217,13 +218,14 @@ long futex_wait_counted(const volatile int* addr, int value, int64_t deadline_ns
     slot = take_slot();
   }
   Bucket& b = bucket_for(addr);
-  Waiter w{addr, bitset, false, {nullptr}, slot ? slot->event : nullptr, nullptr};
+  Waiter w{addr, bitset, false, 0, {nullptr}, slot ? slot->event : nullptr, nullptr};
   w32.AcquireSRWLockExclusive(&b.lock);
   if (*addr != value) {
     w32.ReleaseSRWLockExclusive(&b.lock);
     give_slot(slot);
     return -EAGAIN;
   }
+  w.ticket = b.tickets++;
   w.next = b.head;
   b.head = &w;
   long result = 0;
@@ -253,15 +255,23 @@ long futex_wake(const volatile int* addr, int count, uint32_t bitset) {
   long woken = 0;
   Later later;
   w32.AcquireSRWLockExclusive(&b.lock);
-  for (Waiter** p = &b.head; *p && woken < count;) {
-    Waiter* w = *p;
-    if (w->addr == addr && (w->bitset & bitset)) {
-      *p = w->next;
-      wake(w, later);
-      woken++;
-    } else {
-      p = &w->next;
+  const uint64_t end = b.tickets;
+  for (;;) {
+    for (Waiter** p = &b.head; *p && woken < count && !later.full();) {
+      Waiter* w = *p;
+      if (w->addr == addr && (w->bitset & bitset) && w->ticket < end) {
+        *p = w->next;
+        wake(w, later);
+        woken++;
+      } else {
+        p = &w->next;
+      }
     }
+    if (!later.full()) break;
+    w32.ReleaseSRWLockExclusive(&b.lock);
+    later.flush();
+    later.count = 0;
+    w32.AcquireSRWLockExclusive(&b.lock);
   }
   w32.ReleaseSRWLockExclusive(&b.lock);
   later.flush();
@@ -277,13 +287,12 @@ long futex_requeue(const volatile int* addr, int wake_count, int requeue, const 
   Later later;
   w32.AcquireSRWLockExclusive(&first->lock);
   if (second != first) w32.AcquireSRWLockExclusive(&second->lock);
-  long result = 0;
-  if (check && *addr != value) {
-    result = -EAGAIN;
-  } else {
-    for (Waiter** p = &b1.head; *p;) {
+  const uint64_t end = b1.tickets;
+  long result = check && *addr != value ? -EAGAIN : 0;
+  while (result >= 0) {
+    for (Waiter** p = &b1.head; *p && !later.full();) {
       Waiter* w = *p;
-      if (w->addr != addr) {
+      if (w->addr != addr || w->ticket >= end) {
         p = &w->next;
         continue;
       }
@@ -296,6 +305,7 @@ long futex_requeue(const volatile int* addr, int wake_count, int requeue, const 
         *p = w->next;
         __atomic_store_n(&w->addr, addr2, __ATOMIC_RELAXED);
         if (&b1 == &b2) {
+          w->ticket = b2.tickets++;
           w->next = b2.head;
           b2.head = w;
         } else {
@@ -307,6 +317,13 @@ long futex_requeue(const volatile int* addr, int wake_count, int requeue, const 
         break;
       }
     }
+    if (!later.full()) break;
+    if (second != first) w32.ReleaseSRWLockExclusive(&second->lock);
+    w32.ReleaseSRWLockExclusive(&first->lock);
+    later.flush();
+    later.count = 0;
+    w32.AcquireSRWLockExclusive(&first->lock);
+    if (second != first) w32.AcquireSRWLockExclusive(&second->lock);
   }
   if (second != first) w32.ReleaseSRWLockExclusive(&second->lock);
   w32.ReleaseSRWLockExclusive(&first->lock);
