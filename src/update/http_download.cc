@@ -17,6 +17,7 @@
 #include <string>
 
 #include "runtime/roblox_user_agent.h"
+#include "update/game_pace.h"
 #include "update/state_file.h"
 
 namespace blox7::update {
@@ -276,6 +277,7 @@ std::size_t WriteFileBytes(char* data, std::size_t size, std::size_t count,
     offset += static_cast<std::size_t>(result);
   }
   writer->written += bytes;
+  PaceDownload(bytes);
   return bytes;
 }
 

@@ -22,6 +22,8 @@
 #include <utility>
 #include <vector>
 
+#include "runtime/game_activity.h"
+
 extern char** environ;
 
 namespace blox7 {
@@ -197,6 +199,7 @@ std::vector<std::string> ChildEnvironment(const RuntimePaths& paths) {
           {"BLOX7_DATA_ROOT", paths.data_root()},
           {"BLOX7_CACHE_ROOT", paths.cache_root()},
           {"BLOX7_STATE_ROOT", paths.state_root()},
+          {"BLOX7_GAME_EVENT", GameRunningEventName()},
       };
   std::vector<std::string> child_environment;
   for (char** entry = environ; entry != nullptr && *entry != nullptr; ++entry) {

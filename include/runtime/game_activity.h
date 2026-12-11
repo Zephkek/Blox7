@@ -1,6 +1,8 @@
 #ifndef BLOX7_RUNTIME_GAME_ACTIVITY_H_
 #define BLOX7_RUNTIME_GAME_ACTIVITY_H_
 
+#include <string>
+
 namespace blox7 {
 namespace runtime {
 
@@ -14,6 +16,8 @@ class GameRunning final {
 };
 
 void NoteGameLoaded();
+
+std::string GameRunningEventName();
 
 }  // namespace runtime
 }  // namespace blox7

@@ -124,6 +124,7 @@ add_library(blox7_update STATIC
   src/update/apkpure_provider.cc
   src/update/candidate_approval.cc
   src/update/compatibility_catalog.cc
+  src/update/game_pace.cc
   src/update/github_releases_provider.cc
   src/update/http_download.cc
   src/update/host_abi_deriver.cc
