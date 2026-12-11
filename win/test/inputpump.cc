@@ -8,9 +8,12 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <filesystem>
 #include <string>
 
 #include "window/window.h"
+#include "window/window_state_store.h"
 
 namespace {
 
@@ -19,6 +22,8 @@ std::atomic<uint64_t> g_pad_reads{0};
 std::atomic<int> g_push_rate{0};
 std::atomic<bool> g_stop{false};
 std::atomic<uint64_t> g_moves{0};
+std::atomic<int> g_state_saves{0};
+std::filesystem::path g_state_path;
 
 void Expect(bool ok, const std::string& what) {
   std::printf("%s  %s\n", ok ? "ok  " : "FAIL", what.c_str());
@@ -119,7 +124,37 @@ void GamepadReads() {
   Expect(idle.early_reads + moving.early_reads == 0, "no turn reads them again within 2 ms");
 }
 
+void PushF11() {
+  SDL_Event event{};
+  event.type = SDL_EVENT_KEY_DOWN;
+  event.key.scancode = SDL_SCANCODE_F11;
+  event.key.key = SDLK_F11;
+  event.key.down = true;
+  SDL_PushEvent(&event);
+}
+
+void FullscreenSave() {
+  Pump(0.4, 0);
+  std::filesystem::remove(g_state_path);
+  g_state_saves.store(0);
+  PushF11();
+  blox7::window::PumpEvents();
+  Expect(g_state_saves.load() == 0 && !std::filesystem::exists(g_state_path),
+         "F11 saves nothing in the middle of the fullscreen switch");
+  Pump(0.4, 0);
+  const blox7::window::WindowStateLoadResult saved = blox7::window::LoadWindowState(g_state_path);
+  Expect(g_state_saves.load() == 1, "it saves once, after the switch settles");
+  Expect(saved.status.ok() && saved.found && saved.state.fullscreen, "the save says fullscreen");
+}
+
 }  // namespace
+
+extern "C" int rename(const char* from, const char* to) {
+  const char* name = std::strrchr(to, '/');
+  if (name != nullptr && std::strcmp(name + 1, "window-state.json") == 0) g_state_saves.fetch_add(1);
+  static const auto real = reinterpret_cast<int (*)(const char*, const char*)>(dlsym(RTLD_NEXT, "rename"));
+  return real != nullptr ? real(from, to) : -1;
+}
 
 extern "C" void SDL_UpdateJoysticks(void) {
   g_pad_reads.fetch_add(1);
@@ -127,9 +162,16 @@ extern "C" void SDL_UpdateJoysticks(void) {
   if (real != nullptr) real();
 }
 
-int main() {
+int main(int argc, char** argv) {
+  if (argc < 2) {
+    std::printf("usage: inputpump <empty directory>\n");
+    return 2;
+  }
+  g_state_path = std::filesystem::path(argv[1]) / "window-state.json";
+  std::filesystem::remove(g_state_path);
   setenv("BLOX7_GRAPHICS_BACKEND", "direct-vulkan", 1);
-  if (!blox7::window::Init(640, 400, "input pump test")) {
+  if (!blox7::window::ConfigureWindowStatePersistence(g_state_path).ok() ||
+      !blox7::window::Init(640, 400, "input pump test")) {
     std::printf("FAIL  the hidden test window opens\n");
     return 1;
   }
@@ -140,6 +182,7 @@ int main() {
   pthread_t pusher;
   pthread_create(&pusher, nullptr, PushMotion, nullptr);
   GamepadReads();
+  FullscreenSave();
   g_stop.store(true);
   pthread_join(pusher, nullptr);
   blox7::window::ClearMouseLockQueryCallback();
