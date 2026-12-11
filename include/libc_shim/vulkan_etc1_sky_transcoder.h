@@ -10,6 +10,9 @@ void ConvertEtc1RgbBlockToBc1(const uint8_t *etc1, uint8_t *bc1);
 
 bool IsBundledSkyTexture(const char *path);
 
+bool LoadKeptSkyTextureForVulkan(const char *path,
+                                 std::vector<unsigned char> *data);
+
 bool TranscodeEtc1SkyTextureForVulkan(const char *path,
                                       std::vector<unsigned char> *data);
 

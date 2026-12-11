@@ -289,6 +289,13 @@ bool EnsureLoaded(AAsset* asset) {
   if (asset->loaded) {
     return true;
   }
+  if (Blox7UsesDirectVulkan() &&
+      libc_shim::LoadKeptSkyTextureForVulkan(asset->path.c_str(),
+                                             &asset->data)) {
+    asset->loaded = true;
+    asset->transcoded = true;
+    return true;
+  }
   if (!LoadFile(asset->path, &asset->data)) {
     asset->data.clear();
     return false;
