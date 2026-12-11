@@ -1,8 +1,10 @@
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <thread>
 #include <vector>
 
 #include "blox7/graphics/etc2_decoder.h"
@@ -79,6 +81,24 @@ double Seconds() {
   return std::chrono::duration<double>(
              std::chrono::steady_clock::now().time_since_epoch())
       .count();
+}
+
+std::atomic<int> g_inside{0};
+std::atomic<bool> g_met{false};
+std::atomic<bool> g_waited{false};
+
+bool MeetAnotherThread(const EtcDecodeJob&, std::uint32_t, std::uint32_t) {
+  if (g_inside.fetch_add(1) > 0) {
+    g_met = true;
+  }
+  if (!g_waited.exchange(true)) {
+    const double give_up = Seconds() + 2;
+    while (!g_met && Seconds() < give_up) {
+      std::this_thread::yield();
+    }
+  }
+  g_inside.fetch_sub(1);
+  return true;
 }
 
 }  // namespace
@@ -163,6 +183,26 @@ int main() {
     if (!ok || !same) {
       ++failed;
     }
+  }
+
+  std::vector<std::uint8_t> blocks(32 * 32 * 16);
+  std::vector<std::uint8_t> stored(blocks.size());
+  EtcDecodeJob job;
+  job.format = EtcFormat::kEtc2Rgba8;
+  job.source = blocks.data();
+  job.source_bytes = blocks.size();
+  job.width = 128;
+  job.height = 128;
+  job.destination = stored.data();
+  job.destination_bytes = stored.size();
+  job.rows = MeetAnotherThread;
+  DecodeEtcJobs(&job, 1, 2);
+  const bool shared = job.ok && g_met;
+  std::printf("rows   %s  a 128x128 job with its own rows code runs on two "
+              "threads, like the BC encoder on the CPU\n",
+              shared ? "ok" : "FAILED");
+  if (!shared) {
+    ++failed;
   }
   return failed != 0 ? 1 : 0;
 }
