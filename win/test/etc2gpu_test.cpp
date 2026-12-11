@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -12,10 +13,12 @@
 #include <vector>
 
 #if defined(_WIN32)
+#include <io.h>
 #include <windows.h>
 #else
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
+#include <unistd.h>
 #endif
 
 #include "blox7/graphics/etc2_bc_encoder.h"
@@ -25,6 +28,7 @@
 
 namespace {
 
+using blox7::graphics::AddEtc2Time;
 using blox7::graphics::BcBlockBytes;
 using blox7::graphics::CompressedBlock;
 using blox7::graphics::CompressedBlockExtent;
@@ -2101,6 +2105,306 @@ void DoubtedEncoderTests(PFN_vkGetDeviceProcAddr gdpa) {
   emulation.ForgetDevice(device);
 }
 
+PFN_vkGetDeviceProcAddr real_device_proc = nullptr;
+PFN_vkQueueSubmit real_submit = nullptr;
+PFN_vkAllocateMemory real_allocate = nullptr;
+PFN_vkCmdWriteTimestamp real_timestamp = nullptr;
+PFN_vkGetQueryPoolResults real_query_results = nullptr;
+std::uint32_t counted_submits = 0;
+std::uint32_t counted_timestamps = 0;
+std::uint64_t faked_ticks = 0;
+std::uint64_t faked_mask = 0;
+std::vector<std::pair<VkQueryPool, std::uint64_t>> read_starts;
+std::uint32_t stale_reads = 0;
+
+VKAPI_ATTR VkResult VKAPI_CALL CountedSubmit(VkQueue queue,
+                                             std::uint32_t count,
+                                             const VkSubmitInfo* submits,
+                                             VkFence fence) {
+  ++counted_submits;
+  return real_submit(queue, count, submits, fence);
+}
+
+VKAPI_ATTR void VKAPI_CALL CountedTimestamp(VkCommandBuffer command,
+                                            VkPipelineStageFlagBits stage,
+                                            VkQueryPool pool,
+                                            std::uint32_t query) {
+  ++counted_timestamps;
+  real_timestamp(command, stage, pool, query);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL FakedQueryResults(
+    VkDevice owner, VkQueryPool pool, std::uint32_t first, std::uint32_t count,
+    std::size_t size, void* data, VkDeviceSize stride,
+    VkQueryResultFlags flags) {
+  const VkResult result =
+      real_query_results(owner, pool, first, count, size, data, stride, flags);
+  if (result != VK_SUCCESS || count != 2) {
+    return result;
+  }
+  std::uint64_t* ticks = static_cast<std::uint64_t*>(data);
+  const auto seen = std::find_if(
+      read_starts.begin(), read_starts.end(),
+      [pool](const std::pair<VkQueryPool, std::uint64_t>& start) {
+        return start.first == pool;
+      });
+  if (seen == read_starts.end()) {
+    read_starts.emplace_back(pool, ticks[0]);
+  } else {
+    stale_reads += seen->second == ticks[0];
+    seen->second = ticks[0];
+  }
+  if (faked_ticks != 0) {
+    ticks[0] = faked_mask - 9;
+    ticks[1] = (ticks[0] + faked_ticks) & faked_mask;
+  }
+  return result;
+}
+
+std::FILE* CaptureStderr(const char* path, int* saved) {
+  std::fflush(stderr);
+  std::FILE* file = std::fopen(path, "w+");
+  *saved = file != nullptr ? dup(2) : -1;
+  if (*saved >= 0) {
+    dup2(fileno(file), 2);
+  }
+  return file;
+}
+
+std::string Captured(std::FILE* file, int saved, const char* path) {
+  std::string text;
+  std::fflush(stderr);
+  if (saved >= 0) {
+    dup2(saved, 2);
+    close(saved);
+  }
+  if (file == nullptr) {
+    return text;
+  }
+  std::fseek(file, 0, SEEK_SET);
+  char chunk[4096];
+  for (std::size_t got; (got = std::fread(chunk, 1, sizeof(chunk), file)) != 0;) {
+    text.append(chunk, got);
+  }
+  std::fclose(file);
+  std::remove(path);
+  std::fputs(text.c_str(), stderr);
+  return text;
+}
+
+std::vector<unsigned long long> GpuTimeLines(const std::string& text) {
+  const std::string kLine =
+      "ETC2 uploads encoded to BC on the GPU so far: ";
+  std::vector<unsigned long long> times;
+  for (std::size_t at = text.find(kLine); at != std::string::npos;
+       at = text.find(kLine, at + 1)) {
+    unsigned long long blocks = 0;
+    unsigned long long milliseconds = 0;
+    if (std::sscanf(text.c_str() + at + kLine.size(), "%llu blocks, %llu ms",
+                    &blocks, &milliseconds) == 2) {
+      times.push_back(milliseconds);
+    }
+  }
+  return times;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL NoVideoMemory(
+    VkDevice owner, const VkMemoryAllocateInfo* info,
+    const VkAllocationCallbacks* allocator, VkDeviceMemory* memory) {
+  if ((memory_properties.memoryTypes[info->memoryTypeIndex].propertyFlags &
+       VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0) {
+    return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+  }
+  return real_allocate(owner, info, allocator, memory);
+}
+
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL CountingDeviceProc(VkDevice owner,
+                                                            const char* name) {
+  if (std::strcmp(name, "vkCmdWriteTimestamp") == 0) {
+    return reinterpret_cast<PFN_vkVoidFunction>(CountedTimestamp);
+  }
+  if (std::strcmp(name, "vkGetQueryPoolResults") == 0) {
+    return reinterpret_cast<PFN_vkVoidFunction>(FakedQueryResults);
+  }
+  return std::strcmp(name, "vkQueueSubmit") == 0
+             ? reinterpret_cast<PFN_vkVoidFunction>(CountedSubmit)
+             : real_device_proc(owner, name);
+}
+
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL NoVideoMemoryDeviceProc(
+    VkDevice owner, const char* name) {
+  return std::strcmp(name, "vkAllocateMemory") == 0
+             ? reinterpret_cast<PFN_vkVoidFunction>(NoVideoMemory)
+             : real_device_proc(owner, name);
+}
+
+void WatchedTests(PFN_vkGetDeviceProcAddr gdpa) {
+  real_device_proc = gdpa;
+  real_submit = vk.QueueSubmit;
+  real_allocate = vk.AllocateMemory;
+  real_timestamp = reinterpret_cast<PFN_vkCmdWriteTimestamp>(
+      gdpa(device, "vkCmdWriteTimestamp"));
+  real_query_results = reinterpret_cast<PFN_vkGetQueryPoolResults>(
+      gdpa(device, "vkGetQueryPoolResults"));
+  constexpr std::uint64_t kSteps[][2] = {{100, 0},   {100, 200}, {50, 0},
+                                         {10, 260},  {250, 0},   {10, 520},
+                                         {1000, 1520}, {1, 0}};
+  std::atomic<std::uint64_t> logged{0};
+  bool cadence = true;
+  for (const auto& step : kSteps) {
+    cadence = cadence && AddEtc2Time(&logged, step[0] * 1000000) == step[1];
+  }
+  Result(cadence,
+         "time lines come once 128 ms are reached and then at each doubling");
+  std::shared_ptr<Etc2GpuEncoder> built =
+      Etc2GpuEncoder::Start(device, CountingDeviceProc);
+  if (built != nullptr) {
+    built->Wait();
+  }
+  std::unique_ptr<Etc2GpuDecoder> decoder = Etc2GpuDecoder::Create(
+      device, properties.limits, memory_properties, families.data(),
+      static_cast<std::uint32_t>(families.size()), CountingDeviceProc, built);
+  if (decoder == nullptr || !decoder->Encodes()) {
+    Result(false, "an encoder with watched submits could not be made");
+    return;
+  }
+  Spec spec;
+  spec.format = EtcFormat::kEtc2Rgba8;
+  spec.width = 64;
+  spec.height = 64;
+  spec.bc = true;
+  Options quiet;
+  quiet.quiet = true;
+  Run("", *decoder, queues[0], {spec}, quiet);
+  spec.width = 2048;
+  spec.height = 2048;
+  counted_submits = 0;
+  counted_timestamps = 0;
+  const bool encoded = Run("", *decoder, queues[0], {spec}, quiet);
+  Result(encoded && counted_submits == 4,
+         "4 MiB of blocks encoded to BC in " +
+             std::to_string(counted_submits) +
+             " command buffers of 1 MiB each, so a slow GPU never spends long "
+             "on one, and they match the CPU encoder");
+  const std::uint32_t bits = families[queues[0].family].timestampValidBits;
+  if (bits == 0) {
+    std::printf("     this queue writes no timestamps: GPU time of encodes "
+                "not tested\n");
+  } else {
+    Result(counted_timestamps == 2 * counted_submits,
+           "each of them timed on the GPU's clock: " +
+               std::to_string(counted_timestamps) + " timestamps");
+    spec.width = 256;
+    spec.height = 256;
+    spec.bc = false;
+    counted_timestamps = 0;
+    Run("", *decoder, queues[0], {spec}, quiet);
+    Result(counted_timestamps == 0, "decoded uploads are not timed");
+    const double tick_ns = properties.limits.timestampPeriod;
+    faked_mask =
+        bits >= 64 ? ~std::uint64_t{0} : (std::uint64_t{1} << bits) - 1;
+    faked_ticks = std::min(static_cast<std::uint64_t>(1e12 / tick_ns),
+                           faked_mask / 2);
+    const double pass_ms =
+        static_cast<double>(static_cast<std::uint64_t>(faked_ticks * tick_ns)) /
+        1e6;
+    const char* kCapture = "etc2gpu_test_stderr.txt";
+    int saved = -1;
+    std::FILE* capture = CaptureStderr(kCapture, &saved);
+    spec.width = 2048;
+    spec.height = 2048;
+    spec.bc = true;
+    Run("", *decoder, queues[0], {spec}, quiet);
+    spec.width = 64;
+    spec.height = 64;
+    Run("", *decoder, queues[0], {spec}, quiet);
+    faked_ticks = 0;
+    const std::vector<unsigned long long> times =
+        GpuTimeLines(Captured(capture, saved, kCapture));
+    bool apart = times.size() >= 2;
+    for (std::size_t index = 1; index < times.size(); ++index) {
+      const double gap = static_cast<double>(times[index]) -
+                         static_cast<double>(times[index - 1]);
+      const double passes = std::round(gap / pass_ms);
+      apart = apart && passes >= 1 && std::fabs(gap - passes * pass_ms) <= 2;
+    }
+    Result(apart, "GPU time of the encodes read back from " +
+                      std::to_string(bits) +
+                      " bit timestamps that wrap: " +
+                      std::to_string(times.size()) +
+                      " log lines, each a whole number of passes of " +
+                      std::to_string(std::llround(pass_ms)) +
+                      " ms after the one before");
+    Buffer source =
+        MakeBuffer(VkDeviceSize{4} << 20, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+    FillRandom(source.data, source.size);
+    Buffer target = MakeBuffer(VkDeviceSize{4} << 20,
+                               VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, nullptr,
+                               true);
+    Etc2GpuUpload upload;
+    upload.format = EtcFormat::kEtc2Rgba8;
+    upload.source = source.buffer;
+    upload.source_row_stride = 512 * 16;
+    upload.source_layer_stride = upload.source_row_stride * 512;
+    upload.target = target.buffer;
+    upload.width = 2048;
+    upload.height = 2048;
+    upload.bc = true;
+    stale_reads = 0;
+    const bool queued =
+        decoder->Decode(queues[0].queue, queues[0].family, &upload, 1) &&
+        decoder->Decode(queues[0].queue, queues[0].family, &upload, 1);
+    vk.QueueWaitIdle(queues[0].queue);
+    upload.width = 64;
+    upload.height = 64;
+    decoder->Decode(queues[0].queue, queues[0].family, &upload, 1);
+    vk.QueueWaitIdle(queues[0].queue);
+    Result(queued && stale_reads == 0,
+           "encodes queued back to back are timed only once they are done: " +
+               std::to_string(stale_reads) +
+               " readings of a command buffer's old timestamps");
+    FreeBuffer(&source);
+    FreeBuffer(&target);
+  }
+  decoder.reset();
+  built.reset();
+
+  const bool system_memory = std::any_of(
+      memory_properties.memoryTypes,
+      memory_properties.memoryTypes + memory_properties.memoryTypeCount,
+      [](const VkMemoryType& type) {
+        return (type.propertyFlags & (VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT |
+                                      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) ==
+               VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+      });
+  if (!system_memory) {
+    std::printf("     every memory type of this GPU is its own memory: "
+                "staging without video memory not tested\n");
+    return;
+  }
+  VulkanEtc2Emulation emulation;
+  emulation.RegisterDevice(device, physical, true, memory_properties,
+                           NoVideoMemoryDeviceProc, &properties.limits,
+                           families.data(),
+                           static_cast<std::uint32_t>(families.size()), true);
+  for (const Queue& queue : queues) {
+    emulation.RegisterQueue(device, queue.queue, queue.family);
+  }
+  emulation.WaitForEncoder(device);
+  std::uint32_t eligible = 0;
+  std::uint32_t total = 0;
+  const bool ok =
+      EmulatedSet(emulation, queues[0], true, &eligible, &total, true);
+  Result(ok && eligible == total,
+         "emulated uploads stored as BC when no video memory is left, "
+         "source memory hidden from the CPU path: " +
+             std::to_string(total) +
+             " uploads still encoded on the GPU, images read back match the "
+             "CPU encoder");
+  emulation.DestroyDevice(device);
+  emulation.ForgetDevice(device);
+}
+
 struct StorageCase {
   const char* what;
   VkPhysicalDeviceType type;
@@ -2737,6 +3041,7 @@ int main(int argc, char** argv) {
     StoredEmulationTests(gdpa);
     DoubtedEncoderTests(gdpa);
     PaddedUploadTests(gdpa);
+    WatchedTests(gdpa);
   } else {
     std::printf("     no BC formats on this device: stored images not "
                 "tested\n");
