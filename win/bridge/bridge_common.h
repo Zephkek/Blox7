@@ -56,6 +56,18 @@ static inline void* bridge_context(void* fn, void* userdata) {
   return c;
 }
 
+static inline void* bridge_trampoline(void* fn, void** fns, void* const* trampolines, int count, const char* type) {
+  for (int i = 0; i < count; i++) {
+    void* known = __atomic_load_n(&fns[i], __ATOMIC_ACQUIRE);
+    if (!known && __atomic_compare_exchange_n(&fns[i], &known, fn, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+      return trampolines[i];
+    if (known == fn) return trampolines[i];
+  }
+  char message[160];
+  snprintf(message, sizeof message, "the SDL bridge has room for only %d %s functions", count, type);
+  __w32_fatal(message);
+}
+
 static inline void bridge_attach(void) { __w32_attach_thread(); }
 
 static inline void* bridge_load(const char* dll) {

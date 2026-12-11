@@ -2,96 +2,330 @@
 #include "bridge_common.h"
 
 // Callback trampolines: Windows calls these with the Microsoft x64 convention.
-static BRIDGE_MS int tramp_SDL_CompareCallback_r(void *ctx, const void * b0, const void * b1) {
+static void *fn_SDL_CompareCallback_r[4];
+static BRIDGE_MS int tramp_SDL_CompareCallback_r_0(void *userdata, const void * b0, const void * b1) {
   bridge_attach();
-  struct bridge_context *c = (struct bridge_context *)ctx;
-  return ((int (*)(void *, const void *, const void *))c->fn)(c->userdata, b0, b1);
+  return ((int (*)(void *, const void *, const void *))fn_SDL_CompareCallback_r[0])(userdata, b0, b1);
 }
-static BRIDGE_MS void tramp_SDL_CleanupPropertyCallback(void *ctx, void * b0) {
+static BRIDGE_MS int tramp_SDL_CompareCallback_r_1(void *userdata, const void * b0, const void * b1) {
   bridge_attach();
-  struct bridge_context *c = (struct bridge_context *)ctx;
-  ((void (*)(void *, void *))c->fn)(c->userdata, b0);
+  return ((int (*)(void *, const void *, const void *))fn_SDL_CompareCallback_r[1])(userdata, b0, b1);
 }
-static BRIDGE_MS void tramp_SDL_EnumeratePropertiesCallback(void *ctx, SDL_PropertiesID b0, const char * b1) {
+static BRIDGE_MS int tramp_SDL_CompareCallback_r_2(void *userdata, const void * b0, const void * b1) {
   bridge_attach();
-  struct bridge_context *c = (struct bridge_context *)ctx;
-  ((void (*)(void *, SDL_PropertiesID, const char *))c->fn)(c->userdata, b0, b1);
+  return ((int (*)(void *, const void *, const void *))fn_SDL_CompareCallback_r[2])(userdata, b0, b1);
 }
-static BRIDGE_MS void tramp_SDL_AudioStreamDataCompleteCallback(void *ctx, const void * b0, int b1) {
+static BRIDGE_MS int tramp_SDL_CompareCallback_r_3(void *userdata, const void * b0, const void * b1) {
   bridge_attach();
-  struct bridge_context *c = (struct bridge_context *)ctx;
-  ((void (*)(void *, const void *, int))c->fn)(c->userdata, b0, b1);
+  return ((int (*)(void *, const void *, const void *))fn_SDL_CompareCallback_r[3])(userdata, b0, b1);
 }
-static BRIDGE_MS void tramp_SDL_AudioStreamCallback(void *ctx, SDL_AudioStream * b0, int b1, int b2) {
+static void *const tramp_SDL_CompareCallback_r[] = {(void *)tramp_SDL_CompareCallback_r_0, (void *)tramp_SDL_CompareCallback_r_1, (void *)tramp_SDL_CompareCallback_r_2, (void *)tramp_SDL_CompareCallback_r_3};
+static void *fn_SDL_CleanupPropertyCallback[4];
+static BRIDGE_MS void tramp_SDL_CleanupPropertyCallback_0(void *userdata, void * b0) {
   bridge_attach();
-  struct bridge_context *c = (struct bridge_context *)ctx;
-  ((void (*)(void *, SDL_AudioStream *, int, int))c->fn)(c->userdata, b0, b1, b2);
+  ((void (*)(void *, void *))fn_SDL_CleanupPropertyCallback[0])(userdata, b0);
 }
-static BRIDGE_MS void tramp_SDL_AudioPostmixCallback(void *ctx, const SDL_AudioSpec * b0, float * b1, int b2) {
+static BRIDGE_MS void tramp_SDL_CleanupPropertyCallback_1(void *userdata, void * b0) {
   bridge_attach();
-  struct bridge_context *c = (struct bridge_context *)ctx;
-  ((void (*)(void *, const SDL_AudioSpec *, float *, int))c->fn)(c->userdata, b0, b1, b2);
+  ((void (*)(void *, void *))fn_SDL_CleanupPropertyCallback[1])(userdata, b0);
 }
-static BRIDGE_MS void tramp_SDL_DialogFileCallback(void *ctx, const char *const * b0, int b1) {
+static BRIDGE_MS void tramp_SDL_CleanupPropertyCallback_2(void *userdata, void * b0) {
   bridge_attach();
-  struct bridge_context *c = (struct bridge_context *)ctx;
-  ((void (*)(void *, const char *const *, int))c->fn)(c->userdata, b0, b1);
+  ((void (*)(void *, void *))fn_SDL_CleanupPropertyCallback[2])(userdata, b0);
 }
-static BRIDGE_MS void tramp_SDL_MouseMotionTransformCallback(void *ctx, Uint64 b0, SDL_Window * b1, SDL_MouseID b2, float * b3, float * b4) {
+static BRIDGE_MS void tramp_SDL_CleanupPropertyCallback_3(void *userdata, void * b0) {
   bridge_attach();
-  struct bridge_context *c = (struct bridge_context *)ctx;
-  ((void (*)(void *, Uint64, SDL_Window *, SDL_MouseID, float *, float *))c->fn)(c->userdata, b0, b1, b2, b3, b4);
+  ((void (*)(void *, void *))fn_SDL_CleanupPropertyCallback[3])(userdata, b0);
 }
-static BRIDGE_MS bool tramp_SDL_EventFilter(void *ctx, SDL_Event * b0) {
+static void *const tramp_SDL_CleanupPropertyCallback[] = {(void *)tramp_SDL_CleanupPropertyCallback_0, (void *)tramp_SDL_CleanupPropertyCallback_1, (void *)tramp_SDL_CleanupPropertyCallback_2, (void *)tramp_SDL_CleanupPropertyCallback_3};
+static void *fn_SDL_EnumeratePropertiesCallback[4];
+static BRIDGE_MS void tramp_SDL_EnumeratePropertiesCallback_0(void *userdata, SDL_PropertiesID b0, const char * b1) {
   bridge_attach();
-  struct bridge_context *c = (struct bridge_context *)ctx;
-  return ((bool (*)(void *, SDL_Event *))c->fn)(c->userdata, b0);
+  ((void (*)(void *, SDL_PropertiesID, const char *))fn_SDL_EnumeratePropertiesCallback[0])(userdata, b0, b1);
 }
-static BRIDGE_MS SDL_EnumerationResult tramp_SDL_EnumerateDirectoryCallback(void *ctx, const char * b0, const char * b1) {
+static BRIDGE_MS void tramp_SDL_EnumeratePropertiesCallback_1(void *userdata, SDL_PropertiesID b0, const char * b1) {
   bridge_attach();
-  struct bridge_context *c = (struct bridge_context *)ctx;
-  return ((SDL_EnumerationResult (*)(void *, const char *, const char *))c->fn)(c->userdata, b0, b1);
+  ((void (*)(void *, SDL_PropertiesID, const char *))fn_SDL_EnumeratePropertiesCallback[1])(userdata, b0, b1);
 }
-static BRIDGE_MS void tramp_SDL_HintCallback(void *ctx, const char * b0, const char * b1, const char * b2) {
+static BRIDGE_MS void tramp_SDL_EnumeratePropertiesCallback_2(void *userdata, SDL_PropertiesID b0, const char * b1) {
   bridge_attach();
-  struct bridge_context *c = (struct bridge_context *)ctx;
-  ((void (*)(void *, const char *, const char *, const char *))c->fn)(c->userdata, b0, b1, b2);
+  ((void (*)(void *, SDL_PropertiesID, const char *))fn_SDL_EnumeratePropertiesCallback[2])(userdata, b0, b1);
 }
-static BRIDGE_MS void tramp_SDL_MainThreadCallback(void *ctx) {
+static BRIDGE_MS void tramp_SDL_EnumeratePropertiesCallback_3(void *userdata, SDL_PropertiesID b0, const char * b1) {
   bridge_attach();
-  struct bridge_context *c = (struct bridge_context *)ctx;
-  ((void (*)(void *))c->fn)(c->userdata);
+  ((void (*)(void *, SDL_PropertiesID, const char *))fn_SDL_EnumeratePropertiesCallback[3])(userdata, b0, b1);
 }
-static BRIDGE_MS void tramp_SDL_LogOutputFunction(void *ctx, int b0, SDL_LogPriority b1, const char * b2) {
+static void *const tramp_SDL_EnumeratePropertiesCallback[] = {(void *)tramp_SDL_EnumeratePropertiesCallback_0, (void *)tramp_SDL_EnumeratePropertiesCallback_1, (void *)tramp_SDL_EnumeratePropertiesCallback_2, (void *)tramp_SDL_EnumeratePropertiesCallback_3};
+static void *fn_SDL_AudioStreamDataCompleteCallback[4];
+static BRIDGE_MS void tramp_SDL_AudioStreamDataCompleteCallback_0(void *userdata, const void * b0, int b1) {
   bridge_attach();
-  struct bridge_context *c = (struct bridge_context *)ctx;
-  ((void (*)(void *, int, SDL_LogPriority, const char *))c->fn)(c->userdata, b0, b1, b2);
+  ((void (*)(void *, const void *, int))fn_SDL_AudioStreamDataCompleteCallback[0])(userdata, b0, b1);
 }
-static BRIDGE_MS bool tramp_SDL_X11EventHook(void *ctx, XEvent * b0) {
+static BRIDGE_MS void tramp_SDL_AudioStreamDataCompleteCallback_1(void *userdata, const void * b0, int b1) {
   bridge_attach();
-  struct bridge_context *c = (struct bridge_context *)ctx;
-  return ((bool (*)(void *, XEvent *))c->fn)(c->userdata, b0);
+  ((void (*)(void *, const void *, int))fn_SDL_AudioStreamDataCompleteCallback[1])(userdata, b0, b1);
 }
-static BRIDGE_MS void tramp_SDL_RequestAndroidPermissionCallback(void *ctx, const char * b0, bool b1) {
+static BRIDGE_MS void tramp_SDL_AudioStreamDataCompleteCallback_2(void *userdata, const void * b0, int b1) {
   bridge_attach();
-  struct bridge_context *c = (struct bridge_context *)ctx;
-  ((void (*)(void *, const char *, bool))c->fn)(c->userdata, b0, b1);
+  ((void (*)(void *, const void *, int))fn_SDL_AudioStreamDataCompleteCallback[2])(userdata, b0, b1);
 }
-static BRIDGE_MS Uint32 tramp_SDL_TimerCallback(void *ctx, SDL_TimerID b0, Uint32 b1) {
+static BRIDGE_MS void tramp_SDL_AudioStreamDataCompleteCallback_3(void *userdata, const void * b0, int b1) {
   bridge_attach();
-  struct bridge_context *c = (struct bridge_context *)ctx;
-  return ((Uint32 (*)(void *, SDL_TimerID, Uint32))c->fn)(c->userdata, b0, b1);
+  ((void (*)(void *, const void *, int))fn_SDL_AudioStreamDataCompleteCallback[3])(userdata, b0, b1);
 }
-static BRIDGE_MS Uint64 tramp_SDL_NSTimerCallback(void *ctx, SDL_TimerID b0, Uint64 b1) {
+static void *const tramp_SDL_AudioStreamDataCompleteCallback[] = {(void *)tramp_SDL_AudioStreamDataCompleteCallback_0, (void *)tramp_SDL_AudioStreamDataCompleteCallback_1, (void *)tramp_SDL_AudioStreamDataCompleteCallback_2, (void *)tramp_SDL_AudioStreamDataCompleteCallback_3};
+static void *fn_SDL_AudioStreamCallback[4];
+static BRIDGE_MS void tramp_SDL_AudioStreamCallback_0(void *userdata, SDL_AudioStream * b0, int b1, int b2) {
   bridge_attach();
-  struct bridge_context *c = (struct bridge_context *)ctx;
-  return ((Uint64 (*)(void *, SDL_TimerID, Uint64))c->fn)(c->userdata, b0, b1);
+  ((void (*)(void *, SDL_AudioStream *, int, int))fn_SDL_AudioStreamCallback[0])(userdata, b0, b1, b2);
 }
-static BRIDGE_MS void tramp_SDL_TrayCallback(void *ctx, SDL_TrayEntry * b0) {
+static BRIDGE_MS void tramp_SDL_AudioStreamCallback_1(void *userdata, SDL_AudioStream * b0, int b1, int b2) {
   bridge_attach();
-  struct bridge_context *c = (struct bridge_context *)ctx;
-  ((void (*)(void *, SDL_TrayEntry *))c->fn)(c->userdata, b0);
+  ((void (*)(void *, SDL_AudioStream *, int, int))fn_SDL_AudioStreamCallback[1])(userdata, b0, b1, b2);
 }
+static BRIDGE_MS void tramp_SDL_AudioStreamCallback_2(void *userdata, SDL_AudioStream * b0, int b1, int b2) {
+  bridge_attach();
+  ((void (*)(void *, SDL_AudioStream *, int, int))fn_SDL_AudioStreamCallback[2])(userdata, b0, b1, b2);
+}
+static BRIDGE_MS void tramp_SDL_AudioStreamCallback_3(void *userdata, SDL_AudioStream * b0, int b1, int b2) {
+  bridge_attach();
+  ((void (*)(void *, SDL_AudioStream *, int, int))fn_SDL_AudioStreamCallback[3])(userdata, b0, b1, b2);
+}
+static void *const tramp_SDL_AudioStreamCallback[] = {(void *)tramp_SDL_AudioStreamCallback_0, (void *)tramp_SDL_AudioStreamCallback_1, (void *)tramp_SDL_AudioStreamCallback_2, (void *)tramp_SDL_AudioStreamCallback_3};
+static void *fn_SDL_AudioPostmixCallback[4];
+static BRIDGE_MS void tramp_SDL_AudioPostmixCallback_0(void *userdata, const SDL_AudioSpec * b0, float * b1, int b2) {
+  bridge_attach();
+  ((void (*)(void *, const SDL_AudioSpec *, float *, int))fn_SDL_AudioPostmixCallback[0])(userdata, b0, b1, b2);
+}
+static BRIDGE_MS void tramp_SDL_AudioPostmixCallback_1(void *userdata, const SDL_AudioSpec * b0, float * b1, int b2) {
+  bridge_attach();
+  ((void (*)(void *, const SDL_AudioSpec *, float *, int))fn_SDL_AudioPostmixCallback[1])(userdata, b0, b1, b2);
+}
+static BRIDGE_MS void tramp_SDL_AudioPostmixCallback_2(void *userdata, const SDL_AudioSpec * b0, float * b1, int b2) {
+  bridge_attach();
+  ((void (*)(void *, const SDL_AudioSpec *, float *, int))fn_SDL_AudioPostmixCallback[2])(userdata, b0, b1, b2);
+}
+static BRIDGE_MS void tramp_SDL_AudioPostmixCallback_3(void *userdata, const SDL_AudioSpec * b0, float * b1, int b2) {
+  bridge_attach();
+  ((void (*)(void *, const SDL_AudioSpec *, float *, int))fn_SDL_AudioPostmixCallback[3])(userdata, b0, b1, b2);
+}
+static void *const tramp_SDL_AudioPostmixCallback[] = {(void *)tramp_SDL_AudioPostmixCallback_0, (void *)tramp_SDL_AudioPostmixCallback_1, (void *)tramp_SDL_AudioPostmixCallback_2, (void *)tramp_SDL_AudioPostmixCallback_3};
+static void *fn_SDL_DialogFileCallback[4];
+static BRIDGE_MS void tramp_SDL_DialogFileCallback_0(void *userdata, const char *const * b0, int b1) {
+  bridge_attach();
+  ((void (*)(void *, const char *const *, int))fn_SDL_DialogFileCallback[0])(userdata, b0, b1);
+}
+static BRIDGE_MS void tramp_SDL_DialogFileCallback_1(void *userdata, const char *const * b0, int b1) {
+  bridge_attach();
+  ((void (*)(void *, const char *const *, int))fn_SDL_DialogFileCallback[1])(userdata, b0, b1);
+}
+static BRIDGE_MS void tramp_SDL_DialogFileCallback_2(void *userdata, const char *const * b0, int b1) {
+  bridge_attach();
+  ((void (*)(void *, const char *const *, int))fn_SDL_DialogFileCallback[2])(userdata, b0, b1);
+}
+static BRIDGE_MS void tramp_SDL_DialogFileCallback_3(void *userdata, const char *const * b0, int b1) {
+  bridge_attach();
+  ((void (*)(void *, const char *const *, int))fn_SDL_DialogFileCallback[3])(userdata, b0, b1);
+}
+static void *const tramp_SDL_DialogFileCallback[] = {(void *)tramp_SDL_DialogFileCallback_0, (void *)tramp_SDL_DialogFileCallback_1, (void *)tramp_SDL_DialogFileCallback_2, (void *)tramp_SDL_DialogFileCallback_3};
+static void *fn_SDL_MouseMotionTransformCallback[4];
+static BRIDGE_MS void tramp_SDL_MouseMotionTransformCallback_0(void *userdata, Uint64 b0, SDL_Window * b1, SDL_MouseID b2, float * b3, float * b4) {
+  bridge_attach();
+  ((void (*)(void *, Uint64, SDL_Window *, SDL_MouseID, float *, float *))fn_SDL_MouseMotionTransformCallback[0])(userdata, b0, b1, b2, b3, b4);
+}
+static BRIDGE_MS void tramp_SDL_MouseMotionTransformCallback_1(void *userdata, Uint64 b0, SDL_Window * b1, SDL_MouseID b2, float * b3, float * b4) {
+  bridge_attach();
+  ((void (*)(void *, Uint64, SDL_Window *, SDL_MouseID, float *, float *))fn_SDL_MouseMotionTransformCallback[1])(userdata, b0, b1, b2, b3, b4);
+}
+static BRIDGE_MS void tramp_SDL_MouseMotionTransformCallback_2(void *userdata, Uint64 b0, SDL_Window * b1, SDL_MouseID b2, float * b3, float * b4) {
+  bridge_attach();
+  ((void (*)(void *, Uint64, SDL_Window *, SDL_MouseID, float *, float *))fn_SDL_MouseMotionTransformCallback[2])(userdata, b0, b1, b2, b3, b4);
+}
+static BRIDGE_MS void tramp_SDL_MouseMotionTransformCallback_3(void *userdata, Uint64 b0, SDL_Window * b1, SDL_MouseID b2, float * b3, float * b4) {
+  bridge_attach();
+  ((void (*)(void *, Uint64, SDL_Window *, SDL_MouseID, float *, float *))fn_SDL_MouseMotionTransformCallback[3])(userdata, b0, b1, b2, b3, b4);
+}
+static void *const tramp_SDL_MouseMotionTransformCallback[] = {(void *)tramp_SDL_MouseMotionTransformCallback_0, (void *)tramp_SDL_MouseMotionTransformCallback_1, (void *)tramp_SDL_MouseMotionTransformCallback_2, (void *)tramp_SDL_MouseMotionTransformCallback_3};
+static void *fn_SDL_EventFilter[4];
+static BRIDGE_MS bool tramp_SDL_EventFilter_0(void *userdata, SDL_Event * b0) {
+  bridge_attach();
+  return ((bool (*)(void *, SDL_Event *))fn_SDL_EventFilter[0])(userdata, b0);
+}
+static BRIDGE_MS bool tramp_SDL_EventFilter_1(void *userdata, SDL_Event * b0) {
+  bridge_attach();
+  return ((bool (*)(void *, SDL_Event *))fn_SDL_EventFilter[1])(userdata, b0);
+}
+static BRIDGE_MS bool tramp_SDL_EventFilter_2(void *userdata, SDL_Event * b0) {
+  bridge_attach();
+  return ((bool (*)(void *, SDL_Event *))fn_SDL_EventFilter[2])(userdata, b0);
+}
+static BRIDGE_MS bool tramp_SDL_EventFilter_3(void *userdata, SDL_Event * b0) {
+  bridge_attach();
+  return ((bool (*)(void *, SDL_Event *))fn_SDL_EventFilter[3])(userdata, b0);
+}
+static void *const tramp_SDL_EventFilter[] = {(void *)tramp_SDL_EventFilter_0, (void *)tramp_SDL_EventFilter_1, (void *)tramp_SDL_EventFilter_2, (void *)tramp_SDL_EventFilter_3};
+static void *fn_SDL_EnumerateDirectoryCallback[4];
+static BRIDGE_MS SDL_EnumerationResult tramp_SDL_EnumerateDirectoryCallback_0(void *userdata, const char * b0, const char * b1) {
+  bridge_attach();
+  return ((SDL_EnumerationResult (*)(void *, const char *, const char *))fn_SDL_EnumerateDirectoryCallback[0])(userdata, b0, b1);
+}
+static BRIDGE_MS SDL_EnumerationResult tramp_SDL_EnumerateDirectoryCallback_1(void *userdata, const char * b0, const char * b1) {
+  bridge_attach();
+  return ((SDL_EnumerationResult (*)(void *, const char *, const char *))fn_SDL_EnumerateDirectoryCallback[1])(userdata, b0, b1);
+}
+static BRIDGE_MS SDL_EnumerationResult tramp_SDL_EnumerateDirectoryCallback_2(void *userdata, const char * b0, const char * b1) {
+  bridge_attach();
+  return ((SDL_EnumerationResult (*)(void *, const char *, const char *))fn_SDL_EnumerateDirectoryCallback[2])(userdata, b0, b1);
+}
+static BRIDGE_MS SDL_EnumerationResult tramp_SDL_EnumerateDirectoryCallback_3(void *userdata, const char * b0, const char * b1) {
+  bridge_attach();
+  return ((SDL_EnumerationResult (*)(void *, const char *, const char *))fn_SDL_EnumerateDirectoryCallback[3])(userdata, b0, b1);
+}
+static void *const tramp_SDL_EnumerateDirectoryCallback[] = {(void *)tramp_SDL_EnumerateDirectoryCallback_0, (void *)tramp_SDL_EnumerateDirectoryCallback_1, (void *)tramp_SDL_EnumerateDirectoryCallback_2, (void *)tramp_SDL_EnumerateDirectoryCallback_3};
+static void *fn_SDL_HintCallback[4];
+static BRIDGE_MS void tramp_SDL_HintCallback_0(void *userdata, const char * b0, const char * b1, const char * b2) {
+  bridge_attach();
+  ((void (*)(void *, const char *, const char *, const char *))fn_SDL_HintCallback[0])(userdata, b0, b1, b2);
+}
+static BRIDGE_MS void tramp_SDL_HintCallback_1(void *userdata, const char * b0, const char * b1, const char * b2) {
+  bridge_attach();
+  ((void (*)(void *, const char *, const char *, const char *))fn_SDL_HintCallback[1])(userdata, b0, b1, b2);
+}
+static BRIDGE_MS void tramp_SDL_HintCallback_2(void *userdata, const char * b0, const char * b1, const char * b2) {
+  bridge_attach();
+  ((void (*)(void *, const char *, const char *, const char *))fn_SDL_HintCallback[2])(userdata, b0, b1, b2);
+}
+static BRIDGE_MS void tramp_SDL_HintCallback_3(void *userdata, const char * b0, const char * b1, const char * b2) {
+  bridge_attach();
+  ((void (*)(void *, const char *, const char *, const char *))fn_SDL_HintCallback[3])(userdata, b0, b1, b2);
+}
+static void *const tramp_SDL_HintCallback[] = {(void *)tramp_SDL_HintCallback_0, (void *)tramp_SDL_HintCallback_1, (void *)tramp_SDL_HintCallback_2, (void *)tramp_SDL_HintCallback_3};
+static void *fn_SDL_MainThreadCallback[4];
+static BRIDGE_MS void tramp_SDL_MainThreadCallback_0(void *userdata) {
+  bridge_attach();
+  ((void (*)(void *))fn_SDL_MainThreadCallback[0])(userdata);
+}
+static BRIDGE_MS void tramp_SDL_MainThreadCallback_1(void *userdata) {
+  bridge_attach();
+  ((void (*)(void *))fn_SDL_MainThreadCallback[1])(userdata);
+}
+static BRIDGE_MS void tramp_SDL_MainThreadCallback_2(void *userdata) {
+  bridge_attach();
+  ((void (*)(void *))fn_SDL_MainThreadCallback[2])(userdata);
+}
+static BRIDGE_MS void tramp_SDL_MainThreadCallback_3(void *userdata) {
+  bridge_attach();
+  ((void (*)(void *))fn_SDL_MainThreadCallback[3])(userdata);
+}
+static void *const tramp_SDL_MainThreadCallback[] = {(void *)tramp_SDL_MainThreadCallback_0, (void *)tramp_SDL_MainThreadCallback_1, (void *)tramp_SDL_MainThreadCallback_2, (void *)tramp_SDL_MainThreadCallback_3};
+static void *fn_SDL_LogOutputFunction[4];
+static BRIDGE_MS void tramp_SDL_LogOutputFunction_0(void *userdata, int b0, SDL_LogPriority b1, const char * b2) {
+  bridge_attach();
+  ((void (*)(void *, int, SDL_LogPriority, const char *))fn_SDL_LogOutputFunction[0])(userdata, b0, b1, b2);
+}
+static BRIDGE_MS void tramp_SDL_LogOutputFunction_1(void *userdata, int b0, SDL_LogPriority b1, const char * b2) {
+  bridge_attach();
+  ((void (*)(void *, int, SDL_LogPriority, const char *))fn_SDL_LogOutputFunction[1])(userdata, b0, b1, b2);
+}
+static BRIDGE_MS void tramp_SDL_LogOutputFunction_2(void *userdata, int b0, SDL_LogPriority b1, const char * b2) {
+  bridge_attach();
+  ((void (*)(void *, int, SDL_LogPriority, const char *))fn_SDL_LogOutputFunction[2])(userdata, b0, b1, b2);
+}
+static BRIDGE_MS void tramp_SDL_LogOutputFunction_3(void *userdata, int b0, SDL_LogPriority b1, const char * b2) {
+  bridge_attach();
+  ((void (*)(void *, int, SDL_LogPriority, const char *))fn_SDL_LogOutputFunction[3])(userdata, b0, b1, b2);
+}
+static void *const tramp_SDL_LogOutputFunction[] = {(void *)tramp_SDL_LogOutputFunction_0, (void *)tramp_SDL_LogOutputFunction_1, (void *)tramp_SDL_LogOutputFunction_2, (void *)tramp_SDL_LogOutputFunction_3};
+static void *fn_SDL_X11EventHook[4];
+static BRIDGE_MS bool tramp_SDL_X11EventHook_0(void *userdata, XEvent * b0) {
+  bridge_attach();
+  return ((bool (*)(void *, XEvent *))fn_SDL_X11EventHook[0])(userdata, b0);
+}
+static BRIDGE_MS bool tramp_SDL_X11EventHook_1(void *userdata, XEvent * b0) {
+  bridge_attach();
+  return ((bool (*)(void *, XEvent *))fn_SDL_X11EventHook[1])(userdata, b0);
+}
+static BRIDGE_MS bool tramp_SDL_X11EventHook_2(void *userdata, XEvent * b0) {
+  bridge_attach();
+  return ((bool (*)(void *, XEvent *))fn_SDL_X11EventHook[2])(userdata, b0);
+}
+static BRIDGE_MS bool tramp_SDL_X11EventHook_3(void *userdata, XEvent * b0) {
+  bridge_attach();
+  return ((bool (*)(void *, XEvent *))fn_SDL_X11EventHook[3])(userdata, b0);
+}
+static void *const tramp_SDL_X11EventHook[] = {(void *)tramp_SDL_X11EventHook_0, (void *)tramp_SDL_X11EventHook_1, (void *)tramp_SDL_X11EventHook_2, (void *)tramp_SDL_X11EventHook_3};
+static void *fn_SDL_RequestAndroidPermissionCallback[4];
+static BRIDGE_MS void tramp_SDL_RequestAndroidPermissionCallback_0(void *userdata, const char * b0, bool b1) {
+  bridge_attach();
+  ((void (*)(void *, const char *, bool))fn_SDL_RequestAndroidPermissionCallback[0])(userdata, b0, b1);
+}
+static BRIDGE_MS void tramp_SDL_RequestAndroidPermissionCallback_1(void *userdata, const char * b0, bool b1) {
+  bridge_attach();
+  ((void (*)(void *, const char *, bool))fn_SDL_RequestAndroidPermissionCallback[1])(userdata, b0, b1);
+}
+static BRIDGE_MS void tramp_SDL_RequestAndroidPermissionCallback_2(void *userdata, const char * b0, bool b1) {
+  bridge_attach();
+  ((void (*)(void *, const char *, bool))fn_SDL_RequestAndroidPermissionCallback[2])(userdata, b0, b1);
+}
+static BRIDGE_MS void tramp_SDL_RequestAndroidPermissionCallback_3(void *userdata, const char * b0, bool b1) {
+  bridge_attach();
+  ((void (*)(void *, const char *, bool))fn_SDL_RequestAndroidPermissionCallback[3])(userdata, b0, b1);
+}
+static void *const tramp_SDL_RequestAndroidPermissionCallback[] = {(void *)tramp_SDL_RequestAndroidPermissionCallback_0, (void *)tramp_SDL_RequestAndroidPermissionCallback_1, (void *)tramp_SDL_RequestAndroidPermissionCallback_2, (void *)tramp_SDL_RequestAndroidPermissionCallback_3};
+static void *fn_SDL_TimerCallback[4];
+static BRIDGE_MS Uint32 tramp_SDL_TimerCallback_0(void *userdata, SDL_TimerID b0, Uint32 b1) {
+  bridge_attach();
+  return ((Uint32 (*)(void *, SDL_TimerID, Uint32))fn_SDL_TimerCallback[0])(userdata, b0, b1);
+}
+static BRIDGE_MS Uint32 tramp_SDL_TimerCallback_1(void *userdata, SDL_TimerID b0, Uint32 b1) {
+  bridge_attach();
+  return ((Uint32 (*)(void *, SDL_TimerID, Uint32))fn_SDL_TimerCallback[1])(userdata, b0, b1);
+}
+static BRIDGE_MS Uint32 tramp_SDL_TimerCallback_2(void *userdata, SDL_TimerID b0, Uint32 b1) {
+  bridge_attach();
+  return ((Uint32 (*)(void *, SDL_TimerID, Uint32))fn_SDL_TimerCallback[2])(userdata, b0, b1);
+}
+static BRIDGE_MS Uint32 tramp_SDL_TimerCallback_3(void *userdata, SDL_TimerID b0, Uint32 b1) {
+  bridge_attach();
+  return ((Uint32 (*)(void *, SDL_TimerID, Uint32))fn_SDL_TimerCallback[3])(userdata, b0, b1);
+}
+static void *const tramp_SDL_TimerCallback[] = {(void *)tramp_SDL_TimerCallback_0, (void *)tramp_SDL_TimerCallback_1, (void *)tramp_SDL_TimerCallback_2, (void *)tramp_SDL_TimerCallback_3};
+static void *fn_SDL_NSTimerCallback[4];
+static BRIDGE_MS Uint64 tramp_SDL_NSTimerCallback_0(void *userdata, SDL_TimerID b0, Uint64 b1) {
+  bridge_attach();
+  return ((Uint64 (*)(void *, SDL_TimerID, Uint64))fn_SDL_NSTimerCallback[0])(userdata, b0, b1);
+}
+static BRIDGE_MS Uint64 tramp_SDL_NSTimerCallback_1(void *userdata, SDL_TimerID b0, Uint64 b1) {
+  bridge_attach();
+  return ((Uint64 (*)(void *, SDL_TimerID, Uint64))fn_SDL_NSTimerCallback[1])(userdata, b0, b1);
+}
+static BRIDGE_MS Uint64 tramp_SDL_NSTimerCallback_2(void *userdata, SDL_TimerID b0, Uint64 b1) {
+  bridge_attach();
+  return ((Uint64 (*)(void *, SDL_TimerID, Uint64))fn_SDL_NSTimerCallback[2])(userdata, b0, b1);
+}
+static BRIDGE_MS Uint64 tramp_SDL_NSTimerCallback_3(void *userdata, SDL_TimerID b0, Uint64 b1) {
+  bridge_attach();
+  return ((Uint64 (*)(void *, SDL_TimerID, Uint64))fn_SDL_NSTimerCallback[3])(userdata, b0, b1);
+}
+static void *const tramp_SDL_NSTimerCallback[] = {(void *)tramp_SDL_NSTimerCallback_0, (void *)tramp_SDL_NSTimerCallback_1, (void *)tramp_SDL_NSTimerCallback_2, (void *)tramp_SDL_NSTimerCallback_3};
+static void *fn_SDL_TrayCallback[4];
+static BRIDGE_MS void tramp_SDL_TrayCallback_0(void *userdata, SDL_TrayEntry * b0) {
+  bridge_attach();
+  ((void (*)(void *, SDL_TrayEntry *))fn_SDL_TrayCallback[0])(userdata, b0);
+}
+static BRIDGE_MS void tramp_SDL_TrayCallback_1(void *userdata, SDL_TrayEntry * b0) {
+  bridge_attach();
+  ((void (*)(void *, SDL_TrayEntry *))fn_SDL_TrayCallback[1])(userdata, b0);
+}
+static BRIDGE_MS void tramp_SDL_TrayCallback_2(void *userdata, SDL_TrayEntry * b0) {
+  bridge_attach();
+  ((void (*)(void *, SDL_TrayEntry *))fn_SDL_TrayCallback[2])(userdata, b0);
+}
+static BRIDGE_MS void tramp_SDL_TrayCallback_3(void *userdata, SDL_TrayEntry * b0) {
+  bridge_attach();
+  ((void (*)(void *, SDL_TrayEntry *))fn_SDL_TrayCallback[3])(userdata, b0);
+}
+static void *const tramp_SDL_TrayCallback[] = {(void *)tramp_SDL_TrayCallback_0, (void *)tramp_SDL_TrayCallback_1, (void *)tramp_SDL_TrayCallback_2, (void *)tramp_SDL_TrayCallback_3};
 
 static void * (BRIDGE_MS *p_SDL_malloc)(size_t);
 BRIDGE_EXPORT void * SDL_malloc(size_t a0) {
@@ -175,15 +409,13 @@ BRIDGE_EXPORT int SDL_unsetenv_unsafe(const char * a0) {
 }
 static void (BRIDGE_MS *p_SDL_qsort_r)(void *, size_t, size_t, SDL_CompareCallback_r, void *);
 BRIDGE_EXPORT void SDL_qsort_r(void * a0, size_t a1, size_t a2, SDL_CompareCallback_r a3, void * a4) {
-  void *t3 = a3 ? (void *)tramp_SDL_CompareCallback_r : 0;
-  void *c3 = a3 ? bridge_context((void *)a3, a4) : a4;
-  p_SDL_qsort_r(a0, a1, a2, (SDL_CompareCallback_r)t3, c3);
+  void *t3 = a3 ? bridge_trampoline((void *)a3, fn_SDL_CompareCallback_r, tramp_SDL_CompareCallback_r, 4, "SDL_CompareCallback_r") : 0;
+  p_SDL_qsort_r(a0, a1, a2, (SDL_CompareCallback_r)t3, a4);
 }
 static void * (BRIDGE_MS *p_SDL_bsearch_r)(const void *, const void *, size_t, size_t, SDL_CompareCallback_r, void *);
 BRIDGE_EXPORT void * SDL_bsearch_r(const void * a0, const void * a1, size_t a2, size_t a3, SDL_CompareCallback_r a4, void * a5) {
-  void *t4 = a4 ? (void *)tramp_SDL_CompareCallback_r : 0;
-  void *c4 = a4 ? bridge_context((void *)a4, a5) : a5;
-  return p_SDL_bsearch_r(a0, a1, a2, a3, (SDL_CompareCallback_r)t4, c4);
+  void *t4 = a4 ? bridge_trampoline((void *)a4, fn_SDL_CompareCallback_r, tramp_SDL_CompareCallback_r, 4, "SDL_CompareCallback_r") : 0;
+  return p_SDL_bsearch_r(a0, a1, a2, a3, (SDL_CompareCallback_r)t4, a5);
 }
 static int (BRIDGE_MS *p_SDL_abs)(int);
 BRIDGE_EXPORT int SDL_abs(int a0) {
@@ -871,9 +1103,8 @@ BRIDGE_EXPORT void SDL_UnlockProperties(SDL_PropertiesID a0) {
 }
 static bool (BRIDGE_MS *p_SDL_SetPointerPropertyWithCleanup)(SDL_PropertiesID, const char *, void *, SDL_CleanupPropertyCallback, void *);
 BRIDGE_EXPORT bool SDL_SetPointerPropertyWithCleanup(SDL_PropertiesID a0, const char * a1, void * a2, SDL_CleanupPropertyCallback a3, void * a4) {
-  void *t3 = a3 ? (void *)tramp_SDL_CleanupPropertyCallback : 0;
-  void *c3 = a3 ? bridge_context((void *)a3, a4) : a4;
-  return p_SDL_SetPointerPropertyWithCleanup(a0, a1, a2, (SDL_CleanupPropertyCallback)t3, c3);
+  void *t3 = a3 ? bridge_trampoline((void *)a3, fn_SDL_CleanupPropertyCallback, tramp_SDL_CleanupPropertyCallback, 4, "SDL_CleanupPropertyCallback") : 0;
+  return p_SDL_SetPointerPropertyWithCleanup(a0, a1, a2, (SDL_CleanupPropertyCallback)t3, a4);
 }
 static bool (BRIDGE_MS *p_SDL_SetPointerProperty)(SDL_PropertiesID, const char *, void *);
 BRIDGE_EXPORT bool SDL_SetPointerProperty(SDL_PropertiesID a0, const char * a1, void * a2) {
@@ -929,9 +1160,8 @@ BRIDGE_EXPORT bool SDL_ClearProperty(SDL_PropertiesID a0, const char * a1) {
 }
 static bool (BRIDGE_MS *p_SDL_EnumerateProperties)(SDL_PropertiesID, SDL_EnumeratePropertiesCallback, void *);
 BRIDGE_EXPORT bool SDL_EnumerateProperties(SDL_PropertiesID a0, SDL_EnumeratePropertiesCallback a1, void * a2) {
-  void *t1 = a1 ? (void *)tramp_SDL_EnumeratePropertiesCallback : 0;
-  void *c1 = a1 ? bridge_context((void *)a1, a2) : a2;
-  return p_SDL_EnumerateProperties(a0, (SDL_EnumeratePropertiesCallback)t1, c1);
+  void *t1 = a1 ? bridge_trampoline((void *)a1, fn_SDL_EnumeratePropertiesCallback, tramp_SDL_EnumeratePropertiesCallback, 4, "SDL_EnumeratePropertiesCallback") : 0;
+  return p_SDL_EnumerateProperties(a0, (SDL_EnumeratePropertiesCallback)t1, a2);
 }
 static void (BRIDGE_MS *p_SDL_DestroyProperties)(SDL_PropertiesID);
 BRIDGE_EXPORT void SDL_DestroyProperties(SDL_PropertiesID a0) {
@@ -1403,9 +1633,8 @@ BRIDGE_EXPORT bool SDL_PutAudioStreamData(SDL_AudioStream * a0, const void * a1,
 }
 static bool (BRIDGE_MS *p_SDL_PutAudioStreamDataNoCopy)(SDL_AudioStream *, const void *, int, SDL_AudioStreamDataCompleteCallback, void *);
 BRIDGE_EXPORT bool SDL_PutAudioStreamDataNoCopy(SDL_AudioStream * a0, const void * a1, int a2, SDL_AudioStreamDataCompleteCallback a3, void * a4) {
-  void *t3 = a3 ? (void *)tramp_SDL_AudioStreamDataCompleteCallback : 0;
-  void *c3 = a3 ? bridge_context((void *)a3, a4) : a4;
-  return p_SDL_PutAudioStreamDataNoCopy(a0, a1, a2, (SDL_AudioStreamDataCompleteCallback)t3, c3);
+  void *t3 = a3 ? bridge_trampoline((void *)a3, fn_SDL_AudioStreamDataCompleteCallback, tramp_SDL_AudioStreamDataCompleteCallback, 4, "SDL_AudioStreamDataCompleteCallback") : 0;
+  return p_SDL_PutAudioStreamDataNoCopy(a0, a1, a2, (SDL_AudioStreamDataCompleteCallback)t3, a4);
 }
 static bool (BRIDGE_MS *p_SDL_PutAudioStreamPlanarData)(SDL_AudioStream *, const void *const *, int, int);
 BRIDGE_EXPORT bool SDL_PutAudioStreamPlanarData(SDL_AudioStream * a0, const void *const * a1, int a2, int a3) {
@@ -1453,15 +1682,13 @@ BRIDGE_EXPORT bool SDL_UnlockAudioStream(SDL_AudioStream * a0) {
 }
 static bool (BRIDGE_MS *p_SDL_SetAudioStreamGetCallback)(SDL_AudioStream *, SDL_AudioStreamCallback, void *);
 BRIDGE_EXPORT bool SDL_SetAudioStreamGetCallback(SDL_AudioStream * a0, SDL_AudioStreamCallback a1, void * a2) {
-  void *t1 = a1 ? (void *)tramp_SDL_AudioStreamCallback : 0;
-  void *c1 = a1 ? bridge_context((void *)a1, a2) : a2;
-  return p_SDL_SetAudioStreamGetCallback(a0, (SDL_AudioStreamCallback)t1, c1);
+  void *t1 = a1 ? bridge_trampoline((void *)a1, fn_SDL_AudioStreamCallback, tramp_SDL_AudioStreamCallback, 4, "SDL_AudioStreamCallback") : 0;
+  return p_SDL_SetAudioStreamGetCallback(a0, (SDL_AudioStreamCallback)t1, a2);
 }
 static bool (BRIDGE_MS *p_SDL_SetAudioStreamPutCallback)(SDL_AudioStream *, SDL_AudioStreamCallback, void *);
 BRIDGE_EXPORT bool SDL_SetAudioStreamPutCallback(SDL_AudioStream * a0, SDL_AudioStreamCallback a1, void * a2) {
-  void *t1 = a1 ? (void *)tramp_SDL_AudioStreamCallback : 0;
-  void *c1 = a1 ? bridge_context((void *)a1, a2) : a2;
-  return p_SDL_SetAudioStreamPutCallback(a0, (SDL_AudioStreamCallback)t1, c1);
+  void *t1 = a1 ? bridge_trampoline((void *)a1, fn_SDL_AudioStreamCallback, tramp_SDL_AudioStreamCallback, 4, "SDL_AudioStreamCallback") : 0;
+  return p_SDL_SetAudioStreamPutCallback(a0, (SDL_AudioStreamCallback)t1, a2);
 }
 static void (BRIDGE_MS *p_SDL_DestroyAudioStream)(SDL_AudioStream *);
 BRIDGE_EXPORT void SDL_DestroyAudioStream(SDL_AudioStream * a0) {
@@ -1469,15 +1696,13 @@ BRIDGE_EXPORT void SDL_DestroyAudioStream(SDL_AudioStream * a0) {
 }
 static SDL_AudioStream * (BRIDGE_MS *p_SDL_OpenAudioDeviceStream)(SDL_AudioDeviceID, const SDL_AudioSpec *, SDL_AudioStreamCallback, void *);
 BRIDGE_EXPORT SDL_AudioStream * SDL_OpenAudioDeviceStream(SDL_AudioDeviceID a0, const SDL_AudioSpec * a1, SDL_AudioStreamCallback a2, void * a3) {
-  void *t2 = a2 ? (void *)tramp_SDL_AudioStreamCallback : 0;
-  void *c2 = a2 ? bridge_context((void *)a2, a3) : a3;
-  return p_SDL_OpenAudioDeviceStream(a0, a1, (SDL_AudioStreamCallback)t2, c2);
+  void *t2 = a2 ? bridge_trampoline((void *)a2, fn_SDL_AudioStreamCallback, tramp_SDL_AudioStreamCallback, 4, "SDL_AudioStreamCallback") : 0;
+  return p_SDL_OpenAudioDeviceStream(a0, a1, (SDL_AudioStreamCallback)t2, a3);
 }
 static bool (BRIDGE_MS *p_SDL_SetAudioPostmixCallback)(SDL_AudioDeviceID, SDL_AudioPostmixCallback, void *);
 BRIDGE_EXPORT bool SDL_SetAudioPostmixCallback(SDL_AudioDeviceID a0, SDL_AudioPostmixCallback a1, void * a2) {
-  void *t1 = a1 ? (void *)tramp_SDL_AudioPostmixCallback : 0;
-  void *c1 = a1 ? bridge_context((void *)a1, a2) : a2;
-  return p_SDL_SetAudioPostmixCallback(a0, (SDL_AudioPostmixCallback)t1, c1);
+  void *t1 = a1 ? bridge_trampoline((void *)a1, fn_SDL_AudioPostmixCallback, tramp_SDL_AudioPostmixCallback, 4, "SDL_AudioPostmixCallback") : 0;
+  return p_SDL_SetAudioPostmixCallback(a0, (SDL_AudioPostmixCallback)t1, a2);
 }
 static bool (BRIDGE_MS *p_SDL_LoadWAV_IO)(SDL_IOStream *, bool, SDL_AudioSpec *, Uint8 **, Uint32 *);
 BRIDGE_EXPORT bool SDL_LoadWAV_IO(SDL_IOStream * a0, bool a1, SDL_AudioSpec * a2, Uint8 ** a3, Uint32 * a4) {
@@ -2457,27 +2682,23 @@ BRIDGE_EXPORT bool SDL_GL_DestroyContext(SDL_GLContext a0) {
 }
 static void (BRIDGE_MS *p_SDL_ShowOpenFileDialog)(SDL_DialogFileCallback, void *, SDL_Window *, const SDL_DialogFileFilter *, int, const char *, bool);
 BRIDGE_EXPORT void SDL_ShowOpenFileDialog(SDL_DialogFileCallback a0, void * a1, SDL_Window * a2, const SDL_DialogFileFilter * a3, int a4, const char * a5, bool a6) {
-  void *t0 = a0 ? (void *)tramp_SDL_DialogFileCallback : 0;
-  void *c0 = a0 ? bridge_context((void *)a0, a1) : a1;
-  p_SDL_ShowOpenFileDialog((SDL_DialogFileCallback)t0, c0, a2, a3, a4, a5, a6);
+  void *t0 = a0 ? bridge_trampoline((void *)a0, fn_SDL_DialogFileCallback, tramp_SDL_DialogFileCallback, 4, "SDL_DialogFileCallback") : 0;
+  p_SDL_ShowOpenFileDialog((SDL_DialogFileCallback)t0, a1, a2, a3, a4, a5, a6);
 }
 static void (BRIDGE_MS *p_SDL_ShowSaveFileDialog)(SDL_DialogFileCallback, void *, SDL_Window *, const SDL_DialogFileFilter *, int, const char *);
 BRIDGE_EXPORT void SDL_ShowSaveFileDialog(SDL_DialogFileCallback a0, void * a1, SDL_Window * a2, const SDL_DialogFileFilter * a3, int a4, const char * a5) {
-  void *t0 = a0 ? (void *)tramp_SDL_DialogFileCallback : 0;
-  void *c0 = a0 ? bridge_context((void *)a0, a1) : a1;
-  p_SDL_ShowSaveFileDialog((SDL_DialogFileCallback)t0, c0, a2, a3, a4, a5);
+  void *t0 = a0 ? bridge_trampoline((void *)a0, fn_SDL_DialogFileCallback, tramp_SDL_DialogFileCallback, 4, "SDL_DialogFileCallback") : 0;
+  p_SDL_ShowSaveFileDialog((SDL_DialogFileCallback)t0, a1, a2, a3, a4, a5);
 }
 static void (BRIDGE_MS *p_SDL_ShowOpenFolderDialog)(SDL_DialogFileCallback, void *, SDL_Window *, const char *, bool);
 BRIDGE_EXPORT void SDL_ShowOpenFolderDialog(SDL_DialogFileCallback a0, void * a1, SDL_Window * a2, const char * a3, bool a4) {
-  void *t0 = a0 ? (void *)tramp_SDL_DialogFileCallback : 0;
-  void *c0 = a0 ? bridge_context((void *)a0, a1) : a1;
-  p_SDL_ShowOpenFolderDialog((SDL_DialogFileCallback)t0, c0, a2, a3, a4);
+  void *t0 = a0 ? bridge_trampoline((void *)a0, fn_SDL_DialogFileCallback, tramp_SDL_DialogFileCallback, 4, "SDL_DialogFileCallback") : 0;
+  p_SDL_ShowOpenFolderDialog((SDL_DialogFileCallback)t0, a1, a2, a3, a4);
 }
 static void (BRIDGE_MS *p_SDL_ShowFileDialogWithProperties)(SDL_FileDialogType, SDL_DialogFileCallback, void *, SDL_PropertiesID);
 BRIDGE_EXPORT void SDL_ShowFileDialogWithProperties(SDL_FileDialogType a0, SDL_DialogFileCallback a1, void * a2, SDL_PropertiesID a3) {
-  void *t1 = a1 ? (void *)tramp_SDL_DialogFileCallback : 0;
-  void *c1 = a1 ? bridge_context((void *)a1, a2) : a2;
-  p_SDL_ShowFileDialogWithProperties(a0, (SDL_DialogFileCallback)t1, c1, a3);
+  void *t1 = a1 ? bridge_trampoline((void *)a1, fn_SDL_DialogFileCallback, tramp_SDL_DialogFileCallback, 4, "SDL_DialogFileCallback") : 0;
+  p_SDL_ShowFileDialogWithProperties(a0, (SDL_DialogFileCallback)t1, a2, a3);
 }
 static void (BRIDGE_MS *p_SDL_GUIDToString)(SDL_GUID, char *, int);
 BRIDGE_EXPORT void SDL_GUIDToString(SDL_GUID a0, char * a1, int a2) {
@@ -3205,9 +3426,8 @@ BRIDGE_EXPORT bool SDL_WarpMouseGlobal(float a0, float a1) {
 }
 static bool (BRIDGE_MS *p_SDL_SetRelativeMouseTransform)(SDL_MouseMotionTransformCallback, void *);
 BRIDGE_EXPORT bool SDL_SetRelativeMouseTransform(SDL_MouseMotionTransformCallback a0, void * a1) {
-  void *t0 = a0 ? (void *)tramp_SDL_MouseMotionTransformCallback : 0;
-  void *c0 = a0 ? bridge_context((void *)a0, a1) : a1;
-  return p_SDL_SetRelativeMouseTransform((SDL_MouseMotionTransformCallback)t0, c0);
+  void *t0 = a0 ? bridge_trampoline((void *)a0, fn_SDL_MouseMotionTransformCallback, tramp_SDL_MouseMotionTransformCallback, 4, "SDL_MouseMotionTransformCallback") : 0;
+  return p_SDL_SetRelativeMouseTransform((SDL_MouseMotionTransformCallback)t0, a1);
 }
 static bool (BRIDGE_MS *p_SDL_SetWindowRelativeMouseMode)(SDL_Window *, bool);
 BRIDGE_EXPORT bool SDL_SetWindowRelativeMouseMode(SDL_Window * a0, bool a1) {
@@ -3331,9 +3551,8 @@ BRIDGE_EXPORT bool SDL_PushEvent(SDL_Event * a0) {
 }
 static void (BRIDGE_MS *p_SDL_SetEventFilter)(SDL_EventFilter, void *);
 BRIDGE_EXPORT void SDL_SetEventFilter(SDL_EventFilter a0, void * a1) {
-  void *t0 = a0 ? (void *)tramp_SDL_EventFilter : 0;
-  void *c0 = a0 ? bridge_context((void *)a0, a1) : a1;
-  p_SDL_SetEventFilter((SDL_EventFilter)t0, c0);
+  void *t0 = a0 ? bridge_trampoline((void *)a0, fn_SDL_EventFilter, tramp_SDL_EventFilter, 4, "SDL_EventFilter") : 0;
+  p_SDL_SetEventFilter((SDL_EventFilter)t0, a1);
 }
 static bool (BRIDGE_MS *p_SDL_GetEventFilter)(SDL_EventFilter *, void **);
 BRIDGE_EXPORT bool SDL_GetEventFilter(SDL_EventFilter * a0, void ** a1) {
@@ -3341,21 +3560,18 @@ BRIDGE_EXPORT bool SDL_GetEventFilter(SDL_EventFilter * a0, void ** a1) {
 }
 static bool (BRIDGE_MS *p_SDL_AddEventWatch)(SDL_EventFilter, void *);
 BRIDGE_EXPORT bool SDL_AddEventWatch(SDL_EventFilter a0, void * a1) {
-  void *t0 = a0 ? (void *)tramp_SDL_EventFilter : 0;
-  void *c0 = a0 ? bridge_context((void *)a0, a1) : a1;
-  return p_SDL_AddEventWatch((SDL_EventFilter)t0, c0);
+  void *t0 = a0 ? bridge_trampoline((void *)a0, fn_SDL_EventFilter, tramp_SDL_EventFilter, 4, "SDL_EventFilter") : 0;
+  return p_SDL_AddEventWatch((SDL_EventFilter)t0, a1);
 }
 static void (BRIDGE_MS *p_SDL_RemoveEventWatch)(SDL_EventFilter, void *);
 BRIDGE_EXPORT void SDL_RemoveEventWatch(SDL_EventFilter a0, void * a1) {
-  void *t0 = a0 ? (void *)tramp_SDL_EventFilter : 0;
-  void *c0 = a0 ? bridge_context((void *)a0, a1) : a1;
-  p_SDL_RemoveEventWatch((SDL_EventFilter)t0, c0);
+  void *t0 = a0 ? bridge_trampoline((void *)a0, fn_SDL_EventFilter, tramp_SDL_EventFilter, 4, "SDL_EventFilter") : 0;
+  p_SDL_RemoveEventWatch((SDL_EventFilter)t0, a1);
 }
 static void (BRIDGE_MS *p_SDL_FilterEvents)(SDL_EventFilter, void *);
 BRIDGE_EXPORT void SDL_FilterEvents(SDL_EventFilter a0, void * a1) {
-  void *t0 = a0 ? (void *)tramp_SDL_EventFilter : 0;
-  void *c0 = a0 ? bridge_context((void *)a0, a1) : a1;
-  p_SDL_FilterEvents((SDL_EventFilter)t0, c0);
+  void *t0 = a0 ? bridge_trampoline((void *)a0, fn_SDL_EventFilter, tramp_SDL_EventFilter, 4, "SDL_EventFilter") : 0;
+  p_SDL_FilterEvents((SDL_EventFilter)t0, a1);
 }
 static void (BRIDGE_MS *p_SDL_SetEventEnabled)(Uint32, bool);
 BRIDGE_EXPORT void SDL_SetEventEnabled(Uint32 a0, bool a1) {
@@ -3395,9 +3611,8 @@ BRIDGE_EXPORT bool SDL_CreateDirectory(const char * a0) {
 }
 static bool (BRIDGE_MS *p_SDL_EnumerateDirectory)(const char *, SDL_EnumerateDirectoryCallback, void *);
 BRIDGE_EXPORT bool SDL_EnumerateDirectory(const char * a0, SDL_EnumerateDirectoryCallback a1, void * a2) {
-  void *t1 = a1 ? (void *)tramp_SDL_EnumerateDirectoryCallback : 0;
-  void *c1 = a1 ? bridge_context((void *)a1, a2) : a2;
-  return p_SDL_EnumerateDirectory(a0, (SDL_EnumerateDirectoryCallback)t1, c1);
+  void *t1 = a1 ? bridge_trampoline((void *)a1, fn_SDL_EnumerateDirectoryCallback, tramp_SDL_EnumerateDirectoryCallback, 4, "SDL_EnumerateDirectoryCallback") : 0;
+  return p_SDL_EnumerateDirectory(a0, (SDL_EnumerateDirectoryCallback)t1, a2);
 }
 static bool (BRIDGE_MS *p_SDL_RemovePath)(const char *);
 BRIDGE_EXPORT bool SDL_RemovePath(const char * a0) {
@@ -4045,15 +4260,13 @@ BRIDGE_EXPORT bool SDL_GetHintBoolean(const char * a0, bool a1) {
 }
 static bool (BRIDGE_MS *p_SDL_AddHintCallback)(const char *, SDL_HintCallback, void *);
 BRIDGE_EXPORT bool SDL_AddHintCallback(const char * a0, SDL_HintCallback a1, void * a2) {
-  void *t1 = a1 ? (void *)tramp_SDL_HintCallback : 0;
-  void *c1 = a1 ? bridge_context((void *)a1, a2) : a2;
-  return p_SDL_AddHintCallback(a0, (SDL_HintCallback)t1, c1);
+  void *t1 = a1 ? bridge_trampoline((void *)a1, fn_SDL_HintCallback, tramp_SDL_HintCallback, 4, "SDL_HintCallback") : 0;
+  return p_SDL_AddHintCallback(a0, (SDL_HintCallback)t1, a2);
 }
 static void (BRIDGE_MS *p_SDL_RemoveHintCallback)(const char *, SDL_HintCallback, void *);
 BRIDGE_EXPORT void SDL_RemoveHintCallback(const char * a0, SDL_HintCallback a1, void * a2) {
-  void *t1 = a1 ? (void *)tramp_SDL_HintCallback : 0;
-  void *c1 = a1 ? bridge_context((void *)a1, a2) : a2;
-  p_SDL_RemoveHintCallback(a0, (SDL_HintCallback)t1, c1);
+  void *t1 = a1 ? bridge_trampoline((void *)a1, fn_SDL_HintCallback, tramp_SDL_HintCallback, 4, "SDL_HintCallback") : 0;
+  p_SDL_RemoveHintCallback(a0, (SDL_HintCallback)t1, a2);
 }
 static bool (BRIDGE_MS *p_SDL_Init)(SDL_InitFlags);
 BRIDGE_EXPORT bool SDL_Init(SDL_InitFlags a0) {
@@ -4081,9 +4294,8 @@ BRIDGE_EXPORT bool SDL_IsMainThread(void) {
 }
 static bool (BRIDGE_MS *p_SDL_RunOnMainThread)(SDL_MainThreadCallback, void *, bool);
 BRIDGE_EXPORT bool SDL_RunOnMainThread(SDL_MainThreadCallback a0, void * a1, bool a2) {
-  void *t0 = a0 ? (void *)tramp_SDL_MainThreadCallback : 0;
-  void *c0 = a0 ? bridge_context((void *)a0, a1) : a1;
-  return p_SDL_RunOnMainThread((SDL_MainThreadCallback)t0, c0, a2);
+  void *t0 = a0 ? bridge_trampoline((void *)a0, fn_SDL_MainThreadCallback, tramp_SDL_MainThreadCallback, 4, "SDL_MainThreadCallback") : 0;
+  return p_SDL_RunOnMainThread((SDL_MainThreadCallback)t0, a1, a2);
 }
 static bool (BRIDGE_MS *p_SDL_SetAppMetadata)(const char *, const char *, const char *);
 BRIDGE_EXPORT bool SDL_SetAppMetadata(const char * a0, const char * a1, const char * a2) {
@@ -4135,9 +4347,8 @@ BRIDGE_EXPORT void SDL_GetLogOutputFunction(SDL_LogOutputFunction * a0, void ** 
 }
 static void (BRIDGE_MS *p_SDL_SetLogOutputFunction)(SDL_LogOutputFunction, void *);
 BRIDGE_EXPORT void SDL_SetLogOutputFunction(SDL_LogOutputFunction a0, void * a1) {
-  void *t0 = a0 ? (void *)tramp_SDL_LogOutputFunction : 0;
-  void *c0 = a0 ? bridge_context((void *)a0, a1) : a1;
-  p_SDL_SetLogOutputFunction((SDL_LogOutputFunction)t0, c0);
+  void *t0 = a0 ? bridge_trampoline((void *)a0, fn_SDL_LogOutputFunction, tramp_SDL_LogOutputFunction, 4, "SDL_LogOutputFunction") : 0;
+  p_SDL_SetLogOutputFunction((SDL_LogOutputFunction)t0, a1);
 }
 static bool (BRIDGE_MS *p_SDL_ShowMessageBox)(const SDL_MessageBoxData *, int *);
 BRIDGE_EXPORT bool SDL_ShowMessageBox(const SDL_MessageBoxData * a0, int * a1) {
@@ -4649,9 +4860,8 @@ BRIDGE_EXPORT bool SDL_CreateStorageDirectory(SDL_Storage * a0, const char * a1)
 }
 static bool (BRIDGE_MS *p_SDL_EnumerateStorageDirectory)(SDL_Storage *, const char *, SDL_EnumerateDirectoryCallback, void *);
 BRIDGE_EXPORT bool SDL_EnumerateStorageDirectory(SDL_Storage * a0, const char * a1, SDL_EnumerateDirectoryCallback a2, void * a3) {
-  void *t2 = a2 ? (void *)tramp_SDL_EnumerateDirectoryCallback : 0;
-  void *c2 = a2 ? bridge_context((void *)a2, a3) : a3;
-  return p_SDL_EnumerateStorageDirectory(a0, a1, (SDL_EnumerateDirectoryCallback)t2, c2);
+  void *t2 = a2 ? bridge_trampoline((void *)a2, fn_SDL_EnumerateDirectoryCallback, tramp_SDL_EnumerateDirectoryCallback, 4, "SDL_EnumerateDirectoryCallback") : 0;
+  return p_SDL_EnumerateStorageDirectory(a0, a1, (SDL_EnumerateDirectoryCallback)t2, a3);
 }
 static bool (BRIDGE_MS *p_SDL_RemoveStoragePath)(SDL_Storage *, const char *);
 BRIDGE_EXPORT bool SDL_RemoveStoragePath(SDL_Storage * a0, const char * a1) {
@@ -4679,9 +4889,8 @@ BRIDGE_EXPORT char ** SDL_GlobStorageDirectory(SDL_Storage * a0, const char * a1
 }
 static void (BRIDGE_MS *p_SDL_SetX11EventHook)(SDL_X11EventHook, void *);
 BRIDGE_EXPORT void SDL_SetX11EventHook(SDL_X11EventHook a0, void * a1) {
-  void *t0 = a0 ? (void *)tramp_SDL_X11EventHook : 0;
-  void *c0 = a0 ? bridge_context((void *)a0, a1) : a1;
-  p_SDL_SetX11EventHook((SDL_X11EventHook)t0, c0);
+  void *t0 = a0 ? bridge_trampoline((void *)a0, fn_SDL_X11EventHook, tramp_SDL_X11EventHook, 4, "SDL_X11EventHook") : 0;
+  p_SDL_SetX11EventHook((SDL_X11EventHook)t0, a1);
 }
 static void * (BRIDGE_MS *p_SDL_GetAndroidJNIEnv)(void);
 BRIDGE_EXPORT void * SDL_GetAndroidJNIEnv(void) {
@@ -4725,9 +4934,8 @@ BRIDGE_EXPORT const char * SDL_GetAndroidCachePath(void) {
 }
 static bool (BRIDGE_MS *p_SDL_RequestAndroidPermission)(const char *, SDL_RequestAndroidPermissionCallback, void *);
 BRIDGE_EXPORT bool SDL_RequestAndroidPermission(const char * a0, SDL_RequestAndroidPermissionCallback a1, void * a2) {
-  void *t1 = a1 ? (void *)tramp_SDL_RequestAndroidPermissionCallback : 0;
-  void *c1 = a1 ? bridge_context((void *)a1, a2) : a2;
-  return p_SDL_RequestAndroidPermission(a0, (SDL_RequestAndroidPermissionCallback)t1, c1);
+  void *t1 = a1 ? bridge_trampoline((void *)a1, fn_SDL_RequestAndroidPermissionCallback, tramp_SDL_RequestAndroidPermissionCallback, 4, "SDL_RequestAndroidPermissionCallback") : 0;
+  return p_SDL_RequestAndroidPermission(a0, (SDL_RequestAndroidPermissionCallback)t1, a2);
 }
 static bool (BRIDGE_MS *p_SDL_ShowAndroidToast)(const char *, int, int, int, int);
 BRIDGE_EXPORT bool SDL_ShowAndroidToast(const char * a0, int a1, int a2, int a3, int a4) {
@@ -4842,15 +5050,13 @@ BRIDGE_EXPORT void SDL_DelayPrecise(Uint64 a0) {
 }
 static SDL_TimerID (BRIDGE_MS *p_SDL_AddTimer)(Uint32, SDL_TimerCallback, void *);
 BRIDGE_EXPORT SDL_TimerID SDL_AddTimer(Uint32 a0, SDL_TimerCallback a1, void * a2) {
-  void *t1 = a1 ? (void *)tramp_SDL_TimerCallback : 0;
-  void *c1 = a1 ? bridge_context((void *)a1, a2) : a2;
-  return p_SDL_AddTimer(a0, (SDL_TimerCallback)t1, c1);
+  void *t1 = a1 ? bridge_trampoline((void *)a1, fn_SDL_TimerCallback, tramp_SDL_TimerCallback, 4, "SDL_TimerCallback") : 0;
+  return p_SDL_AddTimer(a0, (SDL_TimerCallback)t1, a2);
 }
 static SDL_TimerID (BRIDGE_MS *p_SDL_AddTimerNS)(Uint64, SDL_NSTimerCallback, void *);
 BRIDGE_EXPORT SDL_TimerID SDL_AddTimerNS(Uint64 a0, SDL_NSTimerCallback a1, void * a2) {
-  void *t1 = a1 ? (void *)tramp_SDL_NSTimerCallback : 0;
-  void *c1 = a1 ? bridge_context((void *)a1, a2) : a2;
-  return p_SDL_AddTimerNS(a0, (SDL_NSTimerCallback)t1, c1);
+  void *t1 = a1 ? bridge_trampoline((void *)a1, fn_SDL_NSTimerCallback, tramp_SDL_NSTimerCallback, 4, "SDL_NSTimerCallback") : 0;
+  return p_SDL_AddTimerNS(a0, (SDL_NSTimerCallback)t1, a2);
 }
 static bool (BRIDGE_MS *p_SDL_RemoveTimer)(SDL_TimerID);
 BRIDGE_EXPORT bool SDL_RemoveTimer(SDL_TimerID a0) {
@@ -4922,9 +5128,8 @@ BRIDGE_EXPORT bool SDL_GetTrayEntryEnabled(SDL_TrayEntry * a0) {
 }
 static void (BRIDGE_MS *p_SDL_SetTrayEntryCallback)(SDL_TrayEntry *, SDL_TrayCallback, void *);
 BRIDGE_EXPORT void SDL_SetTrayEntryCallback(SDL_TrayEntry * a0, SDL_TrayCallback a1, void * a2) {
-  void *t1 = a1 ? (void *)tramp_SDL_TrayCallback : 0;
-  void *c1 = a1 ? bridge_context((void *)a1, a2) : a2;
-  p_SDL_SetTrayEntryCallback(a0, (SDL_TrayCallback)t1, c1);
+  void *t1 = a1 ? bridge_trampoline((void *)a1, fn_SDL_TrayCallback, tramp_SDL_TrayCallback, 4, "SDL_TrayCallback") : 0;
+  p_SDL_SetTrayEntryCallback(a0, (SDL_TrayCallback)t1, a2);
 }
 static void (BRIDGE_MS *p_SDL_ClickTrayEntry)(SDL_TrayEntry *);
 BRIDGE_EXPORT void SDL_ClickTrayEntry(SDL_TrayEntry * a0) {
