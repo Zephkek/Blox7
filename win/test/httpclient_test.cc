@@ -160,6 +160,9 @@ int main() {
   setenv("BLOX7_CA_BUNDLE", ca_file, 1);
   setenv("BLOX7_USER_AGENT", "Blox7Test/1", 1);
   unsetenv("BLOX7_HTTP_PROXY_HOST");
+  for (const char* name : {"https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY"}) {
+    unsetenv(name);
+  }
 
   blox7::services::HttpRequest request;
   request.url = server.url();
@@ -194,6 +197,45 @@ int main() {
     }
     for (std::thread& thread : threads) thread.join();
     check(bad.load() == 0, "40 requests from 4 threads through one client all answer 200");
+  }
+
+  {
+    setenv("BLOX7_USER_AGENT", "Blox7Test/first", 1);
+    blox7::services::CurlHttpClient client;
+    setenv("BLOX7_USER_AGENT", "Blox7Test/second", 1);
+    setenv("BLOX7_CA_BUNDLE", "/tmp/blox7-httpclient-missing.pem", 1);
+    const blox7::services::HttpResponse response = client.Get(request);
+    check(response.transport_ok && response.status_code == 200,
+          "a client keeps the certificate bundle it was made with");
+    check(server.last_user_agent() == "Blox7Test/first",
+          "a client keeps the user agent it was made with (server saw " + server.last_user_agent() + ")");
+    setenv("BLOX7_CA_BUNDLE", ca_file, 1);
+  }
+
+  {
+    blox7::services::CurlHttpClient client;
+    setenv("https_proxy", "http://127.0.0.1:9", 1);
+    const blox7::services::HttpResponse response = client.Get(request);
+    if (!response.transport_ok) std::printf("     %s\n", response.error.c_str());
+    check(response.transport_ok && response.status_code == 200, "a proxy set after the client is made is not used");
+    unsetenv("https_proxy");
+  }
+  {
+    setenv("https_proxy", "http://127.0.0.1:9", 1);
+    blox7::services::CurlHttpClient client;
+    unsetenv("https_proxy");
+    const blox7::services::HttpResponse response = client.Get(request);
+    check(!response.transport_ok, "a proxy set when the client is made is used");
+  }
+  {
+    setenv("https_proxy", "http://127.0.0.1:9", 1);
+    setenv("no_proxy", "127.0.0.1", 1);
+    blox7::services::CurlHttpClient client;
+    unsetenv("https_proxy");
+    unsetenv("no_proxy");
+    const blox7::services::HttpResponse response = client.Get(request);
+    if (!response.transport_ok) std::printf("     %s\n", response.error.c_str());
+    check(response.transport_ok && response.status_code == 200, "no_proxy set when the client is made is honoured");
   }
 
   server.Stop();
