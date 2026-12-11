@@ -1,5 +1,6 @@
 #include "runtime/auth_runtime_composition.h"
 
+#define JSON_NOEXCEPTION 1
 #include <fcntl.h>
 #include <sys/file.h>
 #include <sys/stat.h>
@@ -21,6 +22,9 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
+#include <nlohmann/json.hpp>
+#include <openssl/evp.h>
 
 #include "jnivm/jnivm.h"
 #include "runtime/environment.h"
@@ -353,6 +357,69 @@ bool WritePrivateFileAtomically(const std::filesystem::path& path,
          FsyncDirectoryChain(first_created_parent, existing_ancestor);
 }
 
+std::filesystem::path IdentityFile(const std::filesystem::path& cookie_file) {
+  return cookie_file.string() + ".identity";
+}
+
+std::string CredentialDigest(std::string_view credential) {
+  unsigned char digest[EVP_MAX_MD_SIZE];
+  unsigned int length = 0;
+  if (EVP_Digest(credential.data(), credential.size(), digest, &length,
+                 EVP_sha256(), nullptr) != 1) {
+    return {};
+  }
+  constexpr char kHex[] = "0123456789abcdef";
+  std::string hex;
+  for (unsigned int index = 0; index < length; ++index) {
+    hex.push_back(kHex[digest[index] >> 4]);
+    hex.push_back(kHex[digest[index] & 0x0f]);
+  }
+  return hex;
+}
+
+void RememberIdentity(const std::filesystem::path& cookie_file,
+                      std::string_view credential,
+                      const services::AuthIdentity& identity) {
+  const std::string digest = CredentialDigest(credential);
+  if (digest.empty()) return;
+  const std::string record = nlohmann::json{
+      {"cookie", digest},
+      {"user_id", identity.user_id},
+      {"username", identity.username},
+      {"display_name", identity.display_name},
+  }.dump();
+  if (ReadRobloxCookieFile(IdentityFile(cookie_file)).value != record) {
+    (void)WritePrivateFileAtomically(IdentityFile(cookie_file), record);
+  }
+}
+
+std::optional<services::AuthIdentity> RecallIdentity(
+    const std::filesystem::path& cookie_file, std::string_view credential) {
+  const StoredCookie stored = ReadRobloxCookieFile(IdentityFile(cookie_file));
+  if (stored.status != StoredCookieStatus::kFound) return std::nullopt;
+  const nlohmann::json record =
+      nlohmann::json::parse(stored.value, nullptr, false);
+  if (!record.is_object()) return std::nullopt;
+  const auto digest = record.find("cookie");
+  const auto user_id = record.find("user_id");
+  const auto username = record.find("username");
+  const auto display_name = record.find("display_name");
+  if (digest == record.end() || user_id == record.end() ||
+      username == record.end() || display_name == record.end() ||
+      !digest->is_string() || !user_id->is_number_integer() ||
+      !username->is_string() || !display_name->is_string() ||
+      digest->get_ref<const std::string&>() != CredentialDigest(credential) ||
+      user_id->get<int64_t>() <= 0 ||
+      username->get_ref<const std::string&>().empty()) {
+    return std::nullopt;
+  }
+  services::AuthIdentity identity;
+  identity.user_id = user_id->get<int64_t>();
+  identity.username = username->get<std::string>();
+  identity.display_name = display_name->get<std::string>();
+  return identity;
+}
+
 bool PersistRobloxCredential(void* opaque, const char* data, size_t size) {
   auto* context = static_cast<CookiePersistenceContext*>(opaque);
   if (context == nullptr || context->path.empty() || data == nullptr ||
@@ -381,6 +448,7 @@ bool PersistRobloxCredential(void* opaque, const char* data, size_t size) {
       const services::AuthSession session =
           auth_service.ResolveSession(credential, false);
       if (session.status == services::AuthSessionStatus::kAuthenticated) {
+        RememberIdentity(context->path, credential, session.identity);
         jnivm::RobloxAuthIdentity identity;
         identity.user_id = session.identity.user_id;
         identity.username = session.identity.username;
@@ -889,13 +957,28 @@ AuthRuntimeComposition ComposeAuthRuntime(
   }
   const bool allow_guest =
       Enabled(environment, "BLOX7_ALLOW_NO_COOKIE_LUA_APP", false);
-  const services::AuthSession session = auth_service.ResolveSession(
+  services::AuthSession session = auth_service.ResolveSession(
       credential.empty() ? std::string_view(cookie.value) : credential.view(),
       allow_guest);
+  bool recalled = false;
+  if (session.status == services::AuthSessionStatus::kUnavailable &&
+      !credential.empty()) {
+    if (std::optional<services::AuthIdentity> identity =
+            RecallIdentity(paths.cookie_file(), credential.view())) {
+      std::fprintf(stderr,
+                   "  [auth] the sign-in check failed (%s), starting with the "
+                   "saved sign-in\n",
+                   session.error.c_str());
+      session.status = services::AuthSessionStatus::kAuthenticated;
+      session.identity = std::move(*identity);
+      recalled = true;
+    }
+  }
 
   if (session.status == services::AuthSessionStatus::kInvalid &&
       (session.http_status == 401 || session.http_status == 403) &&
       IsAutomaticallyRecoverableSource(cookie.source)) {
+    (void)unlink(IdentityFile(paths.cookie_file()).c_str());
     std::string reset_error;
     bool retired = true;
     if (cookie.source == CookieSource::kManagedFile) {
@@ -950,6 +1033,10 @@ AuthRuntimeComposition ComposeAuthRuntime(
       identity.username = session.identity.username;
       identity.display_name = session.identity.display_name;
       jni_vm->SetRobloxAuthIdentity(identity);
+      if (!recalled && !credential.empty()) {
+        RememberIdentity(paths.cookie_file(), credential.view(),
+                         session.identity);
+      }
       const auto persistence = InstallCredentialPersistence(
           jni_vm, paths, live_auth_http_client, secrets,
           sealed_as_is ? credential.view() : std::string_view());
