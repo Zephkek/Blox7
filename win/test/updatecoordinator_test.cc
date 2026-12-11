@@ -204,13 +204,13 @@ bool only_marker_ends_with(const fs::path& directory, const std::string& suffix)
   return name.size() > suffix.size() && name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
 
-void age(const fs::path& directory, const char* extension) {
-  const timespec times[2] = {{std::time(nullptr) - 25 * 60 * 60, 0}, {std::time(nullptr) - 25 * 60 * 60, 0}};
+void age(const fs::path& directory, const char* extension, std::time_t seconds) {
+  const timespec times[2] = {{std::time(nullptr) - seconds, 0}, {std::time(nullptr) - seconds, 0}};
   for (const auto& entry : fs::directory_iterator(directory))
     if (entry.path().extension() == extension) utimensat(AT_FDCWD, entry.path().c_str(), times, 0);
 }
 
-void failed_derivation_waits_a_day(const fs::path& root) {
+void failed_derivation_waits_an_hour(const fs::path& root) {
   const UpdatePaths paths = store(root, nlohmann::json::array({profile_of(100, 'c')}), id_of(200, 'd'));
   make_payload(paths.data_root, 200, 'd', 4 * kMiB, 1024, false);
   const UpdateResult first = launch(paths);
@@ -231,10 +231,16 @@ void failed_derivation_waits_a_day(const fs::path& root) {
         "a background check reports the rejection");
   check(ReadBytes() - before < 2 * kMiB, "a background check does not hash the rejected update");
 
-  age(paths.data_root / "rejections", ".txt");
+  age(paths.data_root / "rejections", ".txt", 59 * 60);
+  before = ReadBytes();
+  const UpdateResult soon = launch(paths);
+  check(soon && soon.message == first.message && ReadBytes() - before < 2 * kMiB,
+        "59 minutes later the rejection still holds");
+
+  age(paths.data_root / "rejections", ".txt", 61 * 60);
   const UpdateResult later = launch(paths);
   check(later && later.message.find("remains installed") != std::string::npos,
-        "a day later the rejected update is checked again");
+        "an hour later the rejected update is checked again");
 }
 
 void failed_canary_runs_again(const fs::path& root) {
@@ -328,7 +334,7 @@ int main() {
   fs::remove_all(root);
   fs::remove(self() + ".count");
   fs::remove(self() + ".damage");
-  failed_derivation_waits_a_day(root / "derive");
+  failed_derivation_waits_an_hour(root / "derive");
   failed_canary_runs_again(root / "canary");
   fresh_install_recovers(root / "fresh");
   update_changed_after_its_check_is_refused(root / "changed");
