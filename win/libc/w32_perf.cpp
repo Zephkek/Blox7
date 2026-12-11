@@ -18,10 +18,12 @@ namespace {
 constexpr int64_t kMs = 1000000;
 constexpr int64_t kFirstReportNs = 60000 * kMs, kReportNs = 300000 * kMs, kShortestTailNs = 10000 * kMs;
 constexpr int64_t kHitchFloorNs = 25 * kMs, kFastSamplingNs = 2000 * kMs, kBlockedNs = 250 * kMs;
-constexpr int64_t kSleptNs = 500 * kMs, kLongestWeightNs = 200 * kMs, kProbeNs = 1000 * kMs, kTickNs = 50 * kMs, kHitchTickNs = 4 * kMs;
+constexpr int64_t kSleptNs = 500 * kMs, kListNs = 5000 * kMs, kLongestWeightNs = 200 * kMs, kProbeNs = 1000 * kMs;
+constexpr int64_t kTickNs = 50 * kMs, kHitchTickNs = 4 * kMs;
 constexpr DWORD kFinishWaitMs = 3000;
 constexpr int kBuckets = 640, kRing = 64, kWorst = 4, kStackWords = 512, kModules = 512, kTries = 3;
 constexpr int kThreads = 1024, kGroups = 48, kShownGroups = 6, kWaitStubs = 64, kAdapters = 8, kCpus = 256;
+constexpr int kOthers = 256;
 constexpr uint32_t kContextControl = 0x00100001;
 constexpr DWORD kQueryThread = 0x0040 | 0x0800, kSampleThread = 0x0008 | 0x0040 | 0x00100000;
 constexpr int kTimeCritical = 15;
@@ -217,6 +219,12 @@ struct ThreadCpu {
   uint64_t cpu;
 };
 
+struct Other {
+  DWORD tid;
+  HANDLE handle;
+  uintptr_t teb;
+};
+
 struct Group {
   char name[24];
   uint32_t threads;
@@ -228,7 +236,7 @@ struct Totals {
   uint64_t frames, frame_ns, present_ns, pacing_ns, hitches, blocked;
   int64_t longest_ns, longest_present_ns;
   uint32_t histogram[kBuckets];
-  int64_t kind_ns[kKinds], sampled_ns;
+  int64_t kind_ns[kKinds], sampled_ns, other_ns[kKinds];
   uint64_t busy_cpu, busy_clock;
   uint64_t process_cpu, process_clock, system_busy, system_all;
   uint64_t probes, free_sum, free_min, commit_max, commit_limit, private_max, working_max;
@@ -262,6 +270,9 @@ uint32_t g_adapters[kAdapters];
 int g_adapter_count;
 bool g_adapters_chosen;
 Totals g_interval, g_session;
+Other g_others[kOthers];
+int g_other_count;
+int64_t g_last_other_ns;
 FrameLog g_taken;
 uint32_t g_ring_tail;
 int64_t g_frame_kind_ns[kKinds], g_frame_from, g_last_sample_ns, g_start_ns, g_gone_beat;
@@ -288,6 +299,13 @@ template <typename Fn>
 void both(Fn fn) {
   fn(g_interval);
   fn(g_session);
+}
+
+uint64_t next_random() {
+  g_rng ^= g_rng << 13;
+  g_rng ^= g_rng >> 7;
+  g_rng ^= g_rng << 17;
+  return g_rng;
 }
 
 template <typename Fn>
@@ -661,11 +679,16 @@ uint64_t sampled_slot(uint32_t at) {
   return g_sampled_teb && peek(g_sampled_teb + at, &value, sizeof value) ? value : 0;
 }
 
-bool waits_for_cpu(HANDLE thread) {
+int thread_state(HANDLE thread) {
   uint8_t info[0x50];
   uint32_t state = 0;
-  if (!g_thread_states || w32.NtQueryInformationThread(thread, 40, info, sizeof info, nullptr) < 0) return false;
+  if (!g_thread_states || w32.NtQueryInformationThread(thread, 40, info, sizeof info, nullptr) < 0) return -1;
   memcpy(&state, info + 0x44, sizeof state);
+  return static_cast<int>(state);
+}
+
+bool waits_for_cpu(HANDLE thread) {
+  const int state = thread_state(thread);
   return state == 1 || state == 3 || state == 7;
 }
 
@@ -713,6 +736,27 @@ void sample(int64_t now) {
   g_frame_kind_ns[kind] += weight < now - beat ? weight : now - beat;
   g_samples++;
   g_sample_ns += static_cast<uint64_t>(w32_monotonic_ns() - begin);
+}
+
+const Other* pick_other() {
+  if (!g_other_count || !g_state_at) return nullptr;
+  const Other& o = g_others[next_random() % static_cast<uint64_t>(g_other_count)];
+  uint64_t state = 0;
+  const int scheduled = thread_state(o.handle);
+  const bool busy = o.tid != w32_present_thread() && peek(o.teb + g_state_at, &state, sizeof state) &&
+                    !(state & (kPhase | kDepth)) && (scheduled < 0 || scheduled == 2);
+  return busy ? &o : nullptr;
+}
+
+void sample_other(int64_t now, const Other* o) {
+  const int64_t since = g_last_other_ns ? now - g_last_other_ns : 0;
+  g_last_other_ns = now;
+  auto* context = reinterpret_cast<WinContext*>(g_context);
+  context->context_flags = kContextControl;
+  if (since <= 0 || !o || !w32.GetThreadContext(o->handle, context) || in_wait(context->rip)) return;
+  const int kind = classify(*context, module_at(context->rip));
+  const int64_t weight = (since < kLongestWeightNs ? since : kLongestWeightNs) * g_other_count;
+  both([&](Totals& t) { t.other_ns[kind] += weight; });
 }
 
 void keep_worst(Totals& t, const Hitch& h) {
@@ -888,6 +932,24 @@ Group& add_group(Totals& t, const char* name) {
     snprintf(t.groups[t.group_count++].name, sizeof t.groups[0].name, "%s", name);
   }
   return t.groups[at];
+}
+
+void list_others() {
+  for (int i = 0; i < g_other_count; i++) w32.CloseHandle(g_others[i].handle);
+  g_other_count = 0;
+  const DWORD self = w32.GetCurrentThreadId();
+  HANDLE thread = nullptr, next = nullptr;
+  bool kept = false;
+  while (w32.NtGetNextThread(w32.GetCurrentProcess(), thread, kSampleThread, 0, 0, &next) >= 0) {
+    if (thread && !kept) w32.CloseHandle(thread);
+    thread = next;
+    const DWORD tid = w32.GetThreadId(thread);
+    ThreadBasics basics{};
+    kept = g_other_count < kOthers && tid != self &&
+           w32.NtQueryInformationThread(thread, 0, &basics, sizeof basics, nullptr) >= 0;
+    if (kept) g_others[g_other_count++] = Other{tid, thread, basics.teb};
+  }
+  if (thread && !kept) w32.CloseHandle(thread);
 }
 
 void walk_threads() {
@@ -1087,6 +1149,12 @@ void report_render(const Totals& t) {
        share(t.pacing_ns, t.frame_ns));
 }
 
+int64_t other_work(const Totals& t) {
+  int64_t all = 0;
+  for (int64_t ns : t.other_ns) all += ns;
+  return all;
+}
+
 void report_cpu(const Totals& t) {
   char threads[400] = "", speed[32] = "";
   int used = 0;
@@ -1117,8 +1185,16 @@ void report_cpu(const Totals& t) {
   if (t.speed_probes && t.speed_min < 100) {
     snprintf(speed, sizeof speed, ", speed limit %llu%%", static_cast<unsigned long long>(t.speed_min));
   }
-  emit("[perf] cpu %.2f of %d, whole system %.0f%%, other programs %.0f%%%s | threads%s", cores_of(t), g_logical_cpus,
-       share(t.system_busy, t.system_all), others_of(t), speed, threads);
+  char work[200] = "";
+  const int64_t all = other_work(t);
+  used = all ? snprintf(work, sizeof work, " | work on other threads:") : 0;
+  for (int k = 0; all && k < kKinds && used < static_cast<int>(sizeof work) - 40; k++) {
+    const double part = share(static_cast<uint64_t>(t.other_ns[k]), static_cast<uint64_t>(all));
+    if (part < 0.5) continue;
+    used += snprintf(work + used, sizeof work - static_cast<size_t>(used), " %s %.0f%%", kKindNames[k], part);
+  }
+  emit("[perf] cpu %.2f of %d, whole system %.0f%%, other programs %.0f%%%s | threads%s%s", cores_of(t), g_logical_cpus,
+       share(t.system_busy, t.system_all), others_of(t), speed, threads, work);
 }
 
 void report_memory(const Totals& t) {
@@ -1260,6 +1336,10 @@ void verdict(const Totals& t) {
     add("free memory went down to %.0f MB", static_cast<double>(t.free_min));
   }
   add("Blox7's own code takes %.0f%% of the render thread", sampled(t, bOurs));
+  if (other_work(t)) {
+    add("Blox7's own code takes %.0f%% of the work on the other threads",
+        share(static_cast<uint64_t>(t.other_ns[bOurs]), static_cast<uint64_t>(other_work(t))));
+  }
   emit("[perf] verdict: %s", text);
 }
 
@@ -1360,13 +1440,6 @@ void report_system() {
   if (!g_state_at) emit("[perf] no thread slot for the render thread's state");
 }
 
-uint64_t next_random() {
-  g_rng ^= g_rng << 13;
-  g_rng ^= g_rng >> 7;
-  g_rng ^= g_rng << 17;
-  return g_rng;
-}
-
 int64_t next_tick(bool fast) {
   const int64_t tick = fast ? kHitchTickNs : kTickNs;
   return tick * 3 / 4 + static_cast<int64_t>(next_random() % static_cast<uint64_t>(tick / 2));
@@ -1407,6 +1480,7 @@ DWORD WINAPI reporter(void*) {
   load_modules();
   probe();
   walk_threads();
+  list_others();
   int64_t now = w32_monotonic_ns();
   take_frames(now);
   g_start_ns = now;
@@ -1416,7 +1490,7 @@ DWORD WINAPI reporter(void*) {
   const HANDLE timer = w32_hires_timer();
   const int64_t period = timer_period(timer != nullptr);
   int64_t next_sample = now + next_tick(false), next_probe = now + kProbeNs, next_report = now + kFirstReportNs;
-  int64_t hidden_since = 0;
+  int64_t hidden_since = 0, next_list = now + kListNs;
   bool was_fast = false;
   for (;;) {
     const int64_t beat = __atomic_load_n(&g_last_ns, __ATOMIC_ACQUIRE);
@@ -1457,13 +1531,21 @@ DWORD WINAPI reporter(void*) {
     was_fast = fast;
     if (now >= next_sample) {
       if (!hidden && !fast) off_tick(period);
-      if (!hidden) sample(fast ? now : w32_monotonic_ns());
+      const int64_t at = fast ? now : w32_monotonic_ns();
+      const Other* other = hidden || fast ? nullptr : pick_other();
+      if (g_thread_states) sample_other(at, other);
+      if (!hidden) sample(at);
+      if (!g_thread_states) sample_other(at, other);
       next_sample += next_tick(fast);
       if (next_sample <= now) next_sample = now + next_tick(fast);
     }
     if (now >= next_probe) {
       probe();
       next_probe = now + kProbeNs;
+    }
+    if (now >= next_list) {
+      list_others();
+      next_list = now + kListNs;
     }
     if (now < next_report) continue;
     if (hidden_since) {
@@ -1493,6 +1575,7 @@ DWORD WINAPI reporter(void*) {
          static_cast<double>(g_sample_ns) / 1e3 / static_cast<double>(g_samples));
   }
   close_adapters();
+  for (int i = 0; i < g_other_count; i++) w32.CloseHandle(g_others[i].handle);
   if (timer) w32.CloseHandle(timer);
   w32.SetEvent(g_done);
   return 0;
