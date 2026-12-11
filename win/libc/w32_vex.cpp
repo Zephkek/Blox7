@@ -27,6 +27,7 @@ constexpr long kContinueExecution = -1;
 constexpr int kMaxSites = sizeof g_vex_site_addr / sizeof g_vex_site_addr[0];
 constexpr int kSyscallLength = 2;
 constexpr uint32_t kContextIntegerControl = 0x00100003u;
+constexpr uint32_t kResumeFlag = 0x10000;
 constexpr uintptr_t kPage = 4096;
 
 bool g_installed;
@@ -203,6 +204,8 @@ long WINAPI w32_vex_hit(WinExceptionPointers* ep, long) {
                                                    static_cast<long>(c->rdx), static_cast<long>(c->r10),
                                                    static_cast<long>(c->r8), static_cast<long>(c->r9)));
   c->rip += kSyscallLength;
+  c->rcx = c->rip;
+  c->r11 = c->eflags & ~kResumeFlag;
   c->context_flags |= kContextIntegerControl;
   return kContinueExecution;
 }
