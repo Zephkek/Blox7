@@ -3,8 +3,10 @@
 #define JSON_NOEXCEPTION 1
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <array>
 #include <charconv>
+#include <functional>
 #include <optional>
 
 namespace blox7 {
@@ -103,29 +105,49 @@ std::string Patched(const Json &base_table, const Json &patch,
   return table.dump();
 }
 
-std::string ServerValue(std::string_view server_json, std::string_view name) {
-  const nlohmann::json server = nlohmann::json::parse(
-      server_json,
-      [name](int depth, nlohmann::json::parse_event_t event,
-             nlohmann::json &parsed) {
-        if (event != nlohmann::json::parse_event_t::key || depth > 2) {
-          return true;
-        }
-        const std::string &key = parsed.get_ref<const std::string &>();
-        return key == name || (depth == 1 && key == "applicationSettings");
-      },
-      false, true);
-  if (server.is_discarded() || !server.is_object()) {
-    return {};
+bool Escaped(std::string_view text, std::size_t at) {
+  std::size_t slashes = 0;
+  while (at > slashes && text[at - slashes - 1] == '\\') {
+    ++slashes;
   }
-  const auto application = server.find("applicationSettings");
-  const nlohmann::json &settings =
-      application != server.end() && application->is_object() ? *application
-                                                              : server;
-  const auto value = settings.find(name);
-  return value != settings.end() && value->is_string()
-             ? value->get<std::string>()
-             : std::string();
+  return slashes % 2 != 0;
+}
+
+std::string ServerValue(std::string_view server_json, std::string_view name) {
+  std::string key(1, '"');
+  key += name;
+  key += '"';
+  const std::boyer_moore_horspool_searcher search(key.begin(), key.end());
+  constexpr std::string_view kSpace = " \t\r\n";
+  for (auto from = server_json.begin();;) {
+    const auto hit = std::search(from, server_json.end(), search);
+    if (hit == server_json.end()) {
+      return {};
+    }
+    from = hit + 1;
+    const std::size_t at =
+        static_cast<std::size_t>(hit - server_json.begin());
+    std::size_t next =
+        server_json.find_first_not_of(kSpace, at + key.size());
+    if (Escaped(server_json, at) || next == std::string_view::npos ||
+        server_json[next] != ':') {
+      continue;
+    }
+    next = server_json.find_first_not_of(kSpace, next + 1);
+    if (next == std::string_view::npos || server_json[next] != '"') {
+      return {};
+    }
+    std::size_t close = next + 1;
+    while (close < server_json.size() && server_json[close] != '"') {
+      close += server_json[close] == '\\' ? 2 : 1;
+    }
+    if (close >= server_json.size()) {
+      return {};
+    }
+    const Json value = Json::parse(
+        server_json.substr(next, close - next + 1), nullptr, false);
+    return value.is_string() ? value.get<std::string>() : std::string();
+  }
 }
 
 }  // namespace
