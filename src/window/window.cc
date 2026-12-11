@@ -53,6 +53,7 @@ extern "C" void __w32_present_priority_hold(int reason, int on);
 extern "C" void __w32_present_pacing(int on);
 extern "C" void __w32_perf_shown(int shown);
 extern "C" void __w32_minimized(int on);
+extern "C" void __w32_perf_pump(int64_t ns, int events, int moves);
 extern "C" int blox7_angle_blob_cache(const char* dir);
 extern "C" int blox7_angle_build(SDL_Window* window, char* out, size_t capacity);
 extern "C" int blox7_angle_report(char* out, size_t capacity);
@@ -118,12 +119,14 @@ static std::atomic<bool> g_show_requested{false};
 static void (*g_live_resize_tick)(void*) = nullptr;
 static void* g_live_resize_context = nullptr;
 static bool g_in_live_resize_tick = false;
+static uint64_t g_live_resize_ticks = 0;
 static bool g_live_resize_watch_added = false;
 
 static bool SDLCALL LiveResizeWatch(void*, SDL_Event* event) {
   if (event->type == SDL_EVENT_WINDOW_EXPOSED && event->window.data1 == 1 &&
       g_live_resize_tick != nullptr && !g_in_live_resize_tick) {
     g_in_live_resize_tick = true;
+    ++g_live_resize_ticks;
     g_live_resize_tick(g_live_resize_context);
     g_in_live_resize_tick = false;
   }
@@ -2505,6 +2508,7 @@ static void ApplyHardwareCursor() {
 
 bool PumpEvents() {
   const uint64_t turn_ns = SDL_GetTicksNS();
+  const uint64_t live_resize_ticks = g_live_resize_ticks;
   g_pump_thread_id.store(SDL_GetCurrentThreadID(), std::memory_order_release);
   if (g_show_requested.exchange(false, std::memory_order_acq_rel)) {
     ShowIfHidden();
@@ -2528,10 +2532,13 @@ bool PumpEvents() {
   NotifyPointerWarp();
   platform::PlatformEvent pending_motion{};
   bool has_pending_motion = false;
+  int delivered = 0;
+  int moves = 0;
 
   auto flush_motion = [&]() {
     if (has_pending_motion) {
       g_platform_event_observer.Notify(pending_motion);
+      ++moves;
       has_pending_motion = false;
       pending_motion = {};
     }
@@ -2724,6 +2731,7 @@ bool PumpEvents() {
         }
       } else {
         g_platform_event_observer.Notify(platform_event);
+        ++delivered;
       }
     }
     if (converted && !fullscreen_shortcut && event.type == SDL_EVENT_KEY_DOWN &&
@@ -2778,6 +2786,10 @@ bool PumpEvents() {
     }
   }
   PublishPresentWindow();
+  if (g_live_resize_ticks == live_resize_ticks) {
+    __w32_perf_pump(static_cast<int64_t>(SDL_GetTicksNS() - turn_ns),
+                    delivered + moves, moves);
+  }
   return !g_state.quit_requested;
 }
 
