@@ -11,7 +11,9 @@
 #include <cstring>
 #include <filesystem>
 #include <string>
+#include <utility>
 
+#include "window/hardware_cursor.h"
 #include "window/window.h"
 #include "window/window_state_store.h"
 
@@ -24,6 +26,8 @@ std::atomic<bool> g_stop{false};
 std::atomic<uint64_t> g_moves{0};
 std::atomic<int> g_state_saves{0};
 std::filesystem::path g_state_path;
+std::atomic<int> g_cursor_builds{0};
+std::atomic<SDL_Cursor*> g_last_destroyed{nullptr};
 
 void Expect(bool ok, const std::string& what) {
   std::printf("%s  %s\n", ok ? "ok  " : "FAIL", what.c_str());
@@ -147,7 +151,67 @@ void FullscreenSave() {
   Expect(saved.status.ok() && saved.found && saved.state.fullscreen, "the save says fullscreen");
 }
 
+blox7::window::HardwareCursorPicture Picture(int size, std::uint8_t tint) {
+  blox7::window::HardwareCursorPicture picture;
+  picture.width = size;
+  picture.height = size;
+  picture.rgba.resize(static_cast<std::size_t>(size) * size * 4);
+  for (int i = 0; i < size * size; ++i) {
+    std::uint8_t* pixel = picture.rgba.data() + static_cast<std::size_t>(i) * 4;
+    pixel[0] = tint;
+    pixel[1] = static_cast<std::uint8_t>(i);
+    pixel[2] = static_cast<std::uint8_t>(i / size);
+    pixel[3] = i % size < i / size ? 255 : 0;
+  }
+  return picture;
+}
+
+SDL_Cursor* Show(blox7::window::HardwareCursorPicture picture) {
+  blox7::window::PostHardwareCursor(std::move(picture));
+  blox7::window::PumpEvents();
+  return SDL_GetCursor();
+}
+
+void CursorPictures() {
+  blox7::window::MarkHardwareCursorHooked();
+  const blox7::window::HardwareCursorPicture arrow = Picture(64, 10);
+  const blox7::window::HardwareCursorPicture hand = Picture(64, 200);
+  g_cursor_builds.store(0);
+  SDL_Cursor* first = Show(arrow);
+  SDL_Cursor* locked = Show({});
+  SDL_Cursor* back = Show(arrow);
+  Expect(first != nullptr && locked == SDL_GetDefaultCursor() && back == first,
+         "shift lock hands the cursor to Roblox and gets the same Windows cursor back");
+  Expect(g_cursor_builds.load() == 1, "leaving shift lock does not build the cursor again");
+  SDL_Cursor* pointing = Show(hand);
+  SDL_Cursor* again = Show(arrow);
+  Expect(pointing != first && again == first, "hovering a clickable part swaps to the hand and back");
+  Expect(g_cursor_builds.load() == 2, "only the hand is new");
+  const blox7::window::HardwareCursorPicture big = Picture(256, 90);
+  g_cursor_builds.store(0);
+  SDL_Cursor* large = Show(big);
+  Show(arrow);
+  Expect(large != nullptr && g_last_destroyed.load() == large,
+         "a picture over 128 px is not kept once another one replaces it");
+  Show(big);
+  Expect(g_cursor_builds.load() == 2, "so it is built again when it comes back, and the arrow is not");
+  Show({});
+}
+
 }  // namespace
+
+extern "C" SDL_Cursor* SDL_CreateColorCursor(SDL_Surface* surface, int hot_x, int hot_y) {
+  g_cursor_builds.fetch_add(1);
+  static const auto real =
+      reinterpret_cast<SDL_Cursor* (*)(SDL_Surface*, int, int)>(dlsym(RTLD_NEXT, "SDL_CreateColorCursor"));
+  return real != nullptr ? real(surface, hot_x, hot_y) : nullptr;
+}
+
+extern "C" void SDL_DestroyCursor(SDL_Cursor* cursor) {
+  g_last_destroyed.store(cursor);
+  static const auto real = reinterpret_cast<void (*)(SDL_Cursor*)>(dlsym(RTLD_NEXT, "SDL_DestroyCursor"));
+  if (real != nullptr) real(cursor);
+}
 
 extern "C" int rename(const char* from, const char* to) {
   const char* name = std::strrchr(to, '/');
@@ -183,6 +247,7 @@ int main(int argc, char** argv) {
   pthread_create(&pusher, nullptr, PushMotion, nullptr);
   GamepadReads();
   FullscreenSave();
+  CursorPictures();
   g_stop.store(true);
   pthread_join(pusher, nullptr);
   blox7::window::ClearMouseLockQueryCallback();
