@@ -128,7 +128,7 @@ long sys_sysinfo(long buf, long, long, long, long, long) {
   w32.GlobalMemoryStatusEx(&m);
   s->uptime = static_cast<long>(w32.GetTickCount64() / 1000);
   s->totalram = m.total_phys;
-  s->freeram = m.avail_phys;
+  s->freeram = w32_available_ram(m);
   s->totalswap = m.total_page > m.total_phys ? m.total_page - m.total_phys : 0;
   s->freeswap = m.avail_page > m.avail_phys ? m.avail_page - m.avail_phys : 0;
   s->procs = 1;

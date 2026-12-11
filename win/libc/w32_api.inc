@@ -112,6 +112,7 @@ W32_FN(int, NtQueryInformationProcess, HANDLE, unsigned, void*, unsigned, unsign
 W32_FN(int, NtQueryVirtualMemory, HANDLE, const void*, unsigned, void*, size_t, size_t*)
 W32_FN(int, NtDelayExecution, unsigned char, const int64_t*)
 W32_FN(int, NtQueryVolumeInformationFile, HANDLE, void*, void*, unsigned, unsigned)
+W32_FN(int, NtOpenEvent, HANDLE*, DWORD, const void*)
 
 W32_MODULE(u"advapi32.dll")
 W32_FN(BOOL, SystemFunction036, void*, DWORD)  // RtlGenRandom wearing a fake mustache

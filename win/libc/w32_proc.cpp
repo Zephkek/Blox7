@@ -265,11 +265,59 @@ void cpuinfo(Text& t) {
   free(flags.data);
 }
 
+struct NtName {
+  uint16_t length, maximum;
+  const char16_t* buffer;
+};
+
+struct NtObject {
+  DWORD length;
+  HANDLE root;
+  const NtName* name;
+  DWORD attributes;
+  void* security;
+  void* quality;
+};
+static_assert(sizeof(NtObject) == 48);
+
+W32_SRWLOCK g_commit_lock;
+HANDLE g_commit_event;
+uint64_t g_commit_next_ms;
+bool g_commit_opened, g_commit_full;
+
+bool commit_at_maximum() {
+  const uint64_t now_ms = w32.GetTickCount64();
+  int status = 0;
+  w32.AcquireSRWLockExclusive(&g_commit_lock);
+  if (!g_commit_opened) {
+    constexpr DWORD kSynchronize = 0x00100000, kQueryState = 0x0001, kCaseInsensitive = 0x40;
+    static const char16_t kName[] = u"\\KernelObjects\\MaximumCommitCondition";
+    const NtName name{sizeof kName - sizeof(char16_t), sizeof kName, kName};
+    const NtObject object{sizeof(NtObject), nullptr, &name, kCaseInsensitive, nullptr, nullptr};
+    status = w32.NtOpenEvent(&g_commit_event, kSynchronize | kQueryState, &object);
+    if (status < 0) g_commit_event = nullptr;
+    g_commit_opened = true;
+  }
+  if (g_commit_event && now_ms >= g_commit_next_ms) {
+    g_commit_full = w32.WaitForSingleObject(g_commit_event, 0) == 0;
+    g_commit_next_ms = now_ms + 1000;
+  }
+  const bool full = g_commit_full;
+  w32.ReleaseSRWLockExclusive(&g_commit_lock);
+  if (status < 0) {
+    char line[96];
+    const int n = snprintf(line, sizeof line, "  [memory] cannot watch for a full page file: 0x%08x\n",
+                           static_cast<unsigned>(status));
+    if (n > 0) write(2, line, static_cast<size_t>(n));
+  }
+  return full;
+}
+
 void meminfo(Text& t) {
   W32_MEMORYSTATUSEX m{};
   m.length = sizeof m;
   w32.GlobalMemoryStatusEx(&m);
-  const unsigned long long total = m.total_phys / 1024, avail = m.avail_phys / 1024;
+  const unsigned long long total = m.total_phys / 1024, avail = w32_available_ram(m) / 1024;
   const unsigned long long swap_total = (m.total_page > m.total_phys ? m.total_page - m.total_phys : 0) / 1024;
   const unsigned long long swap_free = (m.avail_page > m.avail_phys ? m.avail_page - m.avail_phys : 0) / 1024;
   const unsigned long long commit_limit = m.total_page / 1024, committed = (m.total_page - m.avail_page) / 1024;
@@ -987,6 +1035,10 @@ struct FdList {
 };
 
 }  // namespace
+
+uint64_t w32_available_ram(const W32_MEMORYSTATUSEX& m) {
+  return m.avail_page < m.avail_phys && commit_at_maximum() ? m.avail_page : m.avail_phys;
+}
 
 void w32_proc_alias(char* abs) {
   if (strncmp(abs, "/proc/", 6) != 0) return;
