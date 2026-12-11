@@ -2,10 +2,13 @@
 #include <SDL3/SDL.h>
 #include <dirent.h>
 #include <fcntl.h>
+#include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -16,6 +19,17 @@ int blox7_angle_blob_cache(const char* dir);
 enum { kFiles = 40, kFileBytes = 3 << 20, kEmpty = 3000 };
 
 static int failures;
+static const char* g_dir;
+static pid_t g_gl_thread;
+static int g_linking, g_touched_while_linking, g_touched_elsewhere;
+
+int utimensat(int dir_fd, const char* path, const struct timespec times[2], int flags) {
+  if (!times && g_dir && path && strncmp(path, g_dir, strlen(g_dir)) == 0) {
+    if (gettid() != g_gl_thread) __atomic_add_fetch(&g_touched_elsewhere, 1, __ATOMIC_RELAXED);
+    else if (__atomic_load_n(&g_linking, __ATOMIC_RELAXED)) __atomic_add_fetch(&g_touched_while_linking, 1, __ATOMIC_RELAXED);
+  }
+  return (int)syscall(__NR_utimensat, dir_fd, path, times, flags);
+}
 
 static void check(int ok, const char* what) {
   printf("%s: %s\n", ok ? "ok" : "FAILED", what);
@@ -37,9 +51,10 @@ static int write_entry(const char* dir, int index, const char* block, time_t whe
   return utimensat(AT_FDCWD, path, times, 0) == 0;
 }
 
-static void link_program(void) {
+static void link_program(int which) {
   static const char* vs = "#version 300 es\nin vec4 p;\nvoid main() { gl_Position = p * 0.5; }\n";
-  static const char* fs = "#version 300 es\nprecision mediump float;\nout vec4 o;\nvoid main() { o = vec4(0.25); }\n";
+  const char* fs = which ? "#version 300 es\nprecision mediump float;\nout vec4 o;\nvoid main() { o = vec4(0.5); }\n"
+                         : "#version 300 es\nprecision mediump float;\nout vec4 o;\nvoid main() { o = vec4(0.25); }\n";
   GLuint program = glCreateProgram();
   for (int i = 0; i < 2; i++) {
     GLuint shader = glCreateShader(i ? GL_FRAGMENT_SHADER : GL_VERTEX_SHADER);
@@ -96,6 +111,38 @@ static double now_ms(void) {
   return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
 }
 
+static int touched(const char* dir, time_t since, int expected) {
+  for (int waited = 0; entries_at(dir, since, 0) != expected && waited < 500; waited++) usleep(10000);
+  return entries_at(dir, since, 0) == expected;
+}
+
+static void small_folder(const char* dir) {
+  check(blox7_angle_blob_cache(dir) == 1, "the cache opens");
+  const time_t opened = time(NULL);
+  link_program(0);
+  const int stored = set_new_entries(dir, opened - 1, opened - 10 * 86400);
+  check(stored > 0, "a linked program is stored, then made ten days old");
+  __atomic_store_n(&g_linking, 1, __ATOMIC_RELAXED);
+  link_program(0);
+  __atomic_store_n(&g_linking, 0, __ATOMIC_RELAXED);
+  sleep(3);
+  check(g_touched_while_linking + __atomic_load_n(&g_touched_elsewhere, __ATOMIC_RELAXED) == 0 &&
+            entries_at(dir, opened - 10 * 86400, 1) == stored,
+        "a cache under half of 96 MB is read without marking anything");
+}
+
+static int small_folder_elsewhere(const char* bin, const char* dir) {
+  char self[1024], small[1024];
+  const ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
+  self[n > 0 ? n : 0] = 0;
+  snprintf(small, sizeof small, "%s/.small", dir);
+  char* args[] = {self, (char*)bin, small, "small", NULL};
+  pid_t pid;
+  int status = 0;
+  return n > 0 && posix_spawn(&pid, self, NULL, NULL, args, environ) == 0 && waitpid(pid, &status, 0) == pid &&
+         WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
 static int oldest_left(const char* dir) {
   int left = 0;
   for (int i = 0; i < 16; i++) left += entry_exists(dir, i);
@@ -109,14 +156,19 @@ int main(int argc, char** argv) {
     return 2;
   }
   const char* dir = argv[2];
+  const int small = argc > 3 && strcmp(argv[3], "small") == 0;
+  g_dir = dir;
+  g_gl_thread = gettid();
   mkdir(dir, 0755);
-  char* block = calloc(1, kFileBytes);
+  if (!small)
+    check(small_folder_elsewhere(argv[1], dir), "a cache under half of 96 MB, in a second process, marks nothing");
+  char* block = small ? NULL : calloc(1, kFileBytes);
   const time_t now = time(NULL);
   int written = block != NULL;
   for (int i = 0; written && i < kFiles; i++) written = write_entry(dir, i, block, now - (kFiles - i) * 3600);
   free(block);
-  check(written, "120 MB of cache entries, one hour apart");
-  int empty = 1;
+  if (!small) check(written, "120 MB of cache entries, one hour apart");
+  int empty = !small;
   for (int i = 0; empty && i < kEmpty; i++) {
     char path[1024];
     entry_path(dir, kFiles + i, path, sizeof path);
@@ -124,9 +176,9 @@ int main(int argc, char** argv) {
     const struct timespec times[2] = {{now - 600, 0}, {now - 600, 0}};
     empty = f && fclose(f) == 0 && utimensat(AT_FDCWD, path, times, 0) == 0;
   }
-  check(empty, "3000 empty entries ten minutes old");
+  if (!small) check(empty, "3000 empty entries ten minutes old");
   double started = now_ms();
-  check(entries_at(dir, 0, 0) == kFiles + kEmpty, "every entry is listed");
+  if (!small) check(entries_at(dir, 0, 0) == kFiles + kEmpty, "every entry is listed");
   const double stat_ms = now_ms() - started;
   angle_before_init(argv[1]);
   if (!SDL_Init(SDL_INIT_VIDEO)) {
@@ -144,6 +196,14 @@ int main(int argc, char** argv) {
     return 1;
   }
   printf("%s\n", (const char*)glGetString(GL_RENDERER));
+  if (small) {
+    small_folder(dir);
+    SDL_GL_DestroyContext(context);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+    printf(failures ? "FAILED\n" : "ok\n");
+    return failures ? 1 : 0;
+  }
   started = now_ms();
   check(blox7_angle_blob_cache(dir) == 1, "the cache opens");
   const double open_ms = now_ms() - started;
@@ -164,14 +224,23 @@ int main(int argc, char** argv) {
   check(newest_kept, "the 24 newest entries are kept");
   check(left * (long long)kFileBytes <= 72ll << 20, "the folder is back under three quarters of 96 MB");
   const time_t opened = time(NULL);
-  link_program();
+  link_program(0);
   const int stored = set_new_entries(dir, opened - 1, opened - 10 * 86400);
   check(stored > 0, "a linked program is stored, then made ten days old");
-  link_program();
-  check(entries_at(dir, opened, 0) == stored, "reading it back marks it as used this session");
+  link_program(1);
+  const int other = set_new_entries(dir, opened - 1, opened - 9 * 86400);
+  check(other > 0, "another program is stored, then made nine days old");
+  __atomic_store_n(&g_linking, 1, __ATOMIC_RELAXED);
+  link_program(0);
+  __atomic_store_n(&g_linking, 0, __ATOMIC_RELAXED);
+  check(g_touched_while_linking == 0, "reading it back writes nothing to the disk on the GL thread");
+  check(touched(dir, opened, stored) && __atomic_load_n(&g_touched_elsewhere, __ATOMIC_RELAXED) == stored,
+        "another thread marks it as used this session");
   set_new_entries(dir, opened, opened);
-  link_program();
-  check(entries_at(dir, opened, 1) == stored, "a second read in the same session leaves it alone");
+  link_program(0);
+  link_program(1);
+  check(touched(dir, opened, stored + other), "the other program is marked as used this session");
+  check(entries_at(dir, opened, 1) == stored, "a second read in the same session leaves the first one alone");
   for (int i = 0; i < kFiles + kEmpty; i++) {
     char path[1024];
     entry_path(dir, i, path, sizeof path);
