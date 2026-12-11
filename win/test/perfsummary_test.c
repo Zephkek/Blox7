@@ -567,6 +567,70 @@ static void check_reads(void) {
   expect(in_line(line_with("[perf] verdict: "), "file and network i/o Roblox asked for takes"), "the verdict names it");
 }
 
+static void hand_refresh(uint64_t period_ns) {
+  void (*refresh)(uint64_t) = (void (*)(uint64_t))dlsym(RTLD_DEFAULT, "__w32_perf_refresh");
+  if (refresh) refresh(period_ns);
+}
+
+static void run_gpu_bound(void) {
+  setenv("BLOX7_VSYNC", "off", 1);
+  hand_refresh(16666667);
+  const double start = now_ms();
+  while (now_ms() - start < 6000) {
+    __w32_present_begin();
+    sleep_ms(20);
+    __w32_frame_beat();
+    g_roblox.spin(1);
+  }
+}
+
+static void check_gpu_bound(void) {
+  const char* verdict = line_with("[perf] verdict: ");
+  expect(in_line(verdict, "fps by the gpu, presents wait for it"), "steady 20 ms presents at 60 Hz are the gpu");
+  expect(!in_line(verdict, "vsync or the display"), "and not vsync or the display");
+}
+
+static void run_vsync(void) {
+  hand_refresh(20000000);
+  struct timespec at;
+  clock_gettime(CLOCK_MONOTONIC, &at);
+  const double start = now_ms();
+  while (now_ms() - start < 6000) {
+    __w32_present_begin();
+    at.tv_nsec += 20000000;
+    if (at.tv_nsec >= 1000000000) {
+      at.tv_nsec -= 1000000000;
+      at.tv_sec++;
+    }
+    clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &at, NULL);
+    __w32_frame_beat();
+    g_roblox.spin(2);
+  }
+}
+
+static void check_vsync(void) {
+  expect(in_line(line_with("[perf] verdict: "), "held at about 50 fps by vsync or the display"),
+         "presents held to a 50 Hz refresh are vsync or the display");
+}
+
+static void run_display_cap(void) {
+  setenv("BLOX7_FRAME_RATE_LIMIT", "display", 1);
+  hand_refresh(13333333);
+  const double start = now_ms();
+  while (now_ms() - start < 6000) {
+    __w32_present_begin();
+    sleep_ms(1);
+    __w32_frame_beat();
+    g_roblox.spin(3);
+    g_roblox.pace(75);
+  }
+}
+
+static void check_display_cap(void) {
+  expect(in_line(line_with("[perf] system: "), "frame cap 75,"), "the display limit is the window's 75 Hz");
+  expect(in_line(line_with("[perf] verdict: "), "held at the 75 fps limit"), "the verdict names the 75 fps limit");
+}
+
 static void run_foreign(void) {
   static const unsigned char loop[] = {0x48, 0x89, 0xf8, 0x48, 0x31, 0xc9, 0x48, 0xff, 0xc1, 0x48, 0x01,
                                        0xc8, 0x48, 0x81, 0xf9, 0x00, 0x00, 0x01, 0x00, 0x75, 0xf1, 0xc3};
@@ -681,6 +745,9 @@ int main(int argc, char** argv) {
   else if (strcmp(mode, "short-hitches") == 0) run_short_hitches();
   else if (strcmp(mode, "contended") == 0) run_contended();
   else if (strcmp(mode, "reads") == 0) run_reads();
+  else if (strcmp(mode, "gpu-bound") == 0) run_gpu_bound();
+  else if (strcmp(mode, "vsync") == 0) run_vsync();
+  else if (strcmp(mode, "display-cap") == 0) run_display_cap();
   else if (strcmp(mode, "foreign") == 0) run_foreign();
   else if (strcmp(mode, "peer-work") == 0) run_peer_work();
   else if (strcmp(mode, "shared-cpu") == 0) run_shared_cpu();
@@ -703,6 +770,9 @@ int main(int argc, char** argv) {
   else if (strcmp(mode, "short-hitches") == 0) check_short_hitches();
   else if (strcmp(mode, "contended") == 0) check_contended();
   else if (strcmp(mode, "reads") == 0) check_reads();
+  else if (strcmp(mode, "gpu-bound") == 0) check_gpu_bound();
+  else if (strcmp(mode, "vsync") == 0) check_vsync();
+  else if (strcmp(mode, "display-cap") == 0) check_display_cap();
   else if (strcmp(mode, "foreign") == 0) check_foreign();
   else if (strcmp(mode, "peer-work") == 0) check_peer_work();
   else if (strcmp(mode, "shared-cpu") == 0) check_shared_cpu();
