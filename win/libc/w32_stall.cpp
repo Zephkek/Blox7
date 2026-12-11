@@ -194,6 +194,8 @@ constexpr DWORD kDuplicateSameAccess = 2;
 constexpr int kHoldWindow = 1;
 constexpr int kHoldVsync = 2;
 constexpr int kHoldOldDesktop = 4;
+constexpr int kMinimized = 1;
+constexpr int kGameLoaded = 2;
 constexpr int kMaxCores = 64;
 constexpr DWORD kMaxCpuSetIds = 256;
 
@@ -241,6 +243,9 @@ uint8_t* g_cpu_sets;
 DWORD g_cpu_sets_bytes;
 W32_SRWLOCK g_presenter_lock;
 Presenter g_presenter;
+W32_SRWLOCK g_throttle_lock;
+int g_throttle_facts;
+int g_throttle_released;
 
 void read_cores(CoresFn cores) {
   DWORD bytes = 0;
@@ -406,6 +411,25 @@ void take_present_priority() {
   w32.ReleaseSRWLockExclusive(&g_presenter_lock);
 }
 
+void let_windows_throttle_when(int fact, int on) {
+  w32.AcquireSRWLockExclusive(&g_throttle_lock);
+  g_throttle_facts = on ? g_throttle_facts | fact : g_throttle_facts & ~fact;
+  const int release = g_throttle_facts == (kMinimized | kGameLoaded);
+  if (release != g_throttle_released) {
+    g_throttle_released = release;
+    void* kernel32 = w32_boot->GetModuleHandleW(reinterpret_cast<const uint16_t*>(u"kernel32.dll"));
+    const auto set =
+        reinterpret_cast<SetProcessInformationFn>(w32_boot->GetProcAddress(kernel32, "SetProcessInformation"));
+    static const DWORD kMasks[2][2] = {{kExecutionSpeed | kIgnoreTimerResolution, kExecutionSpeed},
+                                       {kIgnoreTimerResolution, 0}};
+    for (const DWORD mask : kMasks[release]) {
+      PowerThrottling state{1, mask, 0};
+      if (set && set(w32.GetCurrentProcess(), kProcessPowerThrottling, &state, sizeof state)) break;
+    }
+  }
+  w32.ReleaseSRWLockExclusive(&g_throttle_lock);
+}
+
 }  // namespace
 
 bool w32_amd_module_cores() { return amd_module_cores(); }
@@ -449,16 +473,11 @@ extern "C" __attribute__((visibility("default"))) void __w32_present_priority_ho
 }
 
 extern "C" __attribute__((visibility("default"))) void __w32_minimized(int on) {
-  static int minimized;
-  const int now = on ? 1 : 0;
-  if (__atomic_exchange_n(&minimized, now, __ATOMIC_RELAXED) == now) return;
-  void* kernel32 = w32_boot->GetModuleHandleW(reinterpret_cast<const uint16_t*>(u"kernel32.dll"));
-  const auto set = reinterpret_cast<SetProcessInformationFn>(w32_boot->GetProcAddress(kernel32, "SetProcessInformation"));
-  static const DWORD kMasks[2][2] = {{kExecutionSpeed | kIgnoreTimerResolution, kExecutionSpeed}, {kIgnoreTimerResolution, 0}};
-  for (const DWORD mask : kMasks[now]) {
-    PowerThrottling state{1, mask, 0};
-    if (set && set(w32.GetCurrentProcess(), kProcessPowerThrottling, &state, sizeof state)) return;
-  }
+  let_windows_throttle_when(kMinimized, on);
+}
+
+extern "C" __attribute__((visibility("default"))) void __w32_game_loaded(int on) {
+  let_windows_throttle_when(kGameLoaded, on);
 }
 
 void w32_stall_start() {
