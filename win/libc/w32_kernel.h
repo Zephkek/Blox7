@@ -136,6 +136,7 @@ void w32_loader_segments(void (*fn)(void* ctx, uintptr_t start, uintptr_t file_e
 uint64_t w32_loader_generation();
 
 extern bool g_w32_stats;
+extern uint64_t g_w32_sleep_spin_ns, g_w32_futex_spin_ns, g_w32_maps_reads, g_w32_maps_ns, g_w32_maps_max_ns;
 void w32_stats_start();
 uintptr_t w32_stats_caller();
 void w32_stats_sleep(int64_t asked_ns, int64_t slept_ns, int64_t spun_ns, uint32_t yields, uintptr_t caller);
@@ -143,6 +144,7 @@ void w32_stats_futex_wait(int64_t waited_ns, int64_t late_ns, long result, uintp
 void w32_stats_futex_wake(long woken);
 void w32_stats_yield(uintptr_t caller);
 void w32_stats_madvise(int advice, size_t bytes);
+void w32_count_maps(int64_t ns);
 void w32_stall_start();
 
 extern "C" void w32_init_vex(void);

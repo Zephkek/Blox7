@@ -1031,7 +1031,9 @@ bool w32_proc_read(const char* abs, char** data, size_t* size) {
   if (e) e->fill(t);
   else cpu_file(t, cpu, file);
   static int slow_left = 300;
-  const double ms = static_cast<double>(w32_monotonic_ns() - began) / 1e6;
+  const int64_t took = w32_monotonic_ns() - began;
+  const double ms = static_cast<double>(took) / 1e6;
+  if (e && e->fill == maps) w32_count_maps(took);
   if (ms >= 2.0 && __atomic_fetch_sub(&slow_left, 1, __ATOMIC_RELAXED) > 0) {
     w32_debug("procfs: %s took %.1f ms (%zu bytes), thread %lu '%s'", abs, ms, t.size,
               static_cast<unsigned long>(w32.GetCurrentThreadId()), w32_thread_comm());

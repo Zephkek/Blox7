@@ -162,9 +162,12 @@ long wait_on_slot(Bucket& b, Waiter& w, Slot& s, const volatile int* addr, int v
     w32.ReleaseSRWLockExclusive(&b.lock);
     consumed = false;
     if (left <= tail) {
-      while (!__atomic_load_n(&w.woken, __ATOMIC_ACQUIRE) && !word_moved(w, addr, value) && clock_now(realtime) < deadline) {
+      int64_t last = now;
+      while (!__atomic_load_n(&w.woken, __ATOMIC_ACQUIRE) && !word_moved(w, addr, value) &&
+             (last = clock_now(realtime)) < deadline) {
         w32.SwitchToThread();
       }
+      if (last > now) __atomic_add_fetch(&g_w32_futex_spin_ns, last - now, __ATOMIC_RELAXED);
     } else if (s.timer) {
       const int64_t due = -((left - (short_wait ? tail : 0) + 99) / 100);
       w32.SetWaitableTimer(s.timer, &due, 0, nullptr, nullptr, 0);

@@ -195,7 +195,7 @@ void sleep_until(int64_t deadline, bool realtime) {
     const int64_t left = deadline - now;
     if (left <= 0) break;
     if (left <= tail) {
-      if (stats && !spin_begin) spin_begin = now;
+      if (!spin_begin) spin_begin = now;
       w32.SwitchToThread();
       yields++;
     } else if (!hires || !w32_hires_sleep(short_sleep ? left - tail : left)) {
@@ -207,6 +207,7 @@ void sleep_until(int64_t deadline, bool realtime) {
     }
     now = realtime ? w32_realtime_ns() : w32_monotonic_ns();
   }
+  if (spin_begin && now > spin_begin) __atomic_add_fetch(&g_w32_sleep_spin_ns, now - spin_begin, __ATOMIC_RELAXED);
   if (stats) w32_stats_sleep(deadline - begin, now - begin, spin_begin ? now - spin_begin : 0, yields, w32_stats_caller());
 }
 
