@@ -20,6 +20,7 @@
 
 #include "compat/guest_abi.h"
 #include "compat/host_abi_profile_loader.h"
+#include "update/game_pace.h"
 
 namespace blox7::update {
 namespace {
@@ -183,6 +184,7 @@ std::string HashRegularFile(const std::filesystem::path& path,
       *error = "cannot hash regular file: " + path.string();
       return {};
     }
+    PaceWork();
   }
   close(descriptor);
   const std::string hex = digest.FinalHex();
@@ -252,7 +254,7 @@ std::string HashAssetTree(const std::filesystem::path& root,
       digests[index] = std::move(digest);
     }
   };
-  unsigned int workers = std::thread::hardware_concurrency();
+  unsigned int workers = InGame() ? 1U : std::thread::hardware_concurrency();
   if (workers == 0U) workers = 1U;
   workers = std::min<unsigned int>(workers, 8U);
   workers = std::min<unsigned int>(

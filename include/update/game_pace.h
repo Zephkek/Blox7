@@ -9,6 +9,8 @@ bool InGame();
 
 void PaceDownload(std::size_t bytes);
 
+void PaceWork();
+
 }  // namespace blox7::update
 
 #endif  // BLOX7_UPDATE_GAME_PACE_H_

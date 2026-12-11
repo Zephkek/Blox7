@@ -13,6 +13,8 @@
 #include <string>
 #include <vector>
 
+#include "update/game_pace.h"
+
 namespace blox7::update {
 namespace {
 
@@ -104,6 +106,7 @@ bool WriteCurrent(void* archive, int descriptor, std::size_t maximum,
       offset += static_cast<std::size_t>(output);
     }
     *written += chunk;
+    PaceWork();
   }
   const int close_status = unzCloseCurrentFile(archive);
   if (success && close_status != UNZ_OK) {

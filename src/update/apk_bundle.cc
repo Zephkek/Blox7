@@ -31,6 +31,7 @@
 #include "compat/guest_abi.h"
 #include "update/android_manifest.h"
 #include "update/apk_signature.h"
+#include "update/game_pace.h"
 #include "update/payload_integrity.h"
 #include "update/zip_archive.h"
 
@@ -456,6 +457,7 @@ bool FileContains(const std::filesystem::path& path, std::string_view needle) {
     window.append(buffer.data(), static_cast<std::size_t>(bytes));
     found = window.find(needle) != std::string::npos;
     window.erase(0, window.size() - std::min(window.size(), needle.size() - 1));
+    PaceWork();
   }
   close(descriptor);
   return found;

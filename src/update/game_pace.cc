@@ -17,6 +17,9 @@ namespace {
 
 constexpr std::int64_t kNanosecondsPerSecond = 1000000000;
 constexpr std::int64_t kInGameDownloadBytesPerSecond = 128 * 1024;
+constexpr std::int64_t kWorkSliceNanoseconds = 8000000;
+constexpr std::int64_t kLongestSliceNanoseconds = 100000000;
+constexpr std::int64_t kRestPerWork = 3;
 constexpr std::uint32_t kSynchronize = 0x00100000U;
 constexpr std::uint32_t kWaitObject0 = 0;
 
@@ -77,6 +80,19 @@ void PaceDownload(std::size_t bytes) {
                                  kNanosecondsPerSecond /
                                  kInGameDownloadBytesPerSecond;
   if (due > now) SleepFor(due - now);
+}
+
+void PaceWork() {
+  thread_local std::int64_t since = 0;
+  const std::int64_t now = Now();
+  if (since == 0 || !InGame()) {
+    since = now;
+    return;
+  }
+  const std::int64_t worked = now - since;
+  if (worked < kWorkSliceNanoseconds) return;
+  SleepFor(std::min(worked, kLongestSliceNanoseconds) * kRestPerWork);
+  since = Now();
 }
 
 }  // namespace blox7::update

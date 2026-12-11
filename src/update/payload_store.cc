@@ -24,6 +24,7 @@
 #include "compat/host_abi_profile_loader.h"
 #include "update/candidate_approval.h"
 #include "update/compatibility_catalog.h"
+#include "update/game_pace.h"
 #include "update/payload_integrity.h"
 
 namespace blox7::update {
@@ -322,6 +323,7 @@ bool CloneOrCopyFile(const std::filesystem::path& source,
       }
       offset += static_cast<std::size_t>(written);
     }
+    PaceWork();
   }
   close(input);
   const bool closed = close(output) == 0;

@@ -21,6 +21,8 @@
 #include <utility>
 #include <vector>
 
+#include "update/game_pace.h"
+
 namespace blox7::update {
 namespace {
 
@@ -352,6 +354,7 @@ bool ComputeContentDigest(const Mapping& mapping, const SigningBlock& block,
         return false;
       }
       chunk_digests.insert(chunk_digests.end(), chunk.begin(), chunk.end());
+      PaceWork();
     }
   }
   std::array<unsigned char, 5> prefix{};
