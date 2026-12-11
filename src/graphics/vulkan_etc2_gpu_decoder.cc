@@ -124,6 +124,7 @@ struct Slot {
 
 constexpr std::size_t kMaxSlots = 8;
 constexpr VkDeviceSize kPassBytes = VkDeviceSize{16} << 20;
+constexpr VkDeviceSize kEncodePassBytes = VkDeviceSize{1} << 20;
 constexpr VkDeviceSize kMinBufferBytes = VkDeviceSize{64} << 10;
 constexpr VkDeviceSize kMinDescriptorSets = 16;
 constexpr VkDeviceSize kCarryAlignment = 16;
@@ -608,6 +609,7 @@ struct Etc2GpuDecoder::State {
   VkDeviceSize blocks_alignment = 16;
   VkDeviceSize target_slack = 0;
   VkDeviceSize pass_bytes = 0;
+  VkDeviceSize encode_pass_bytes = 0;
   std::uint32_t max_groups[3] = {0, 0, 0};
   std::vector<bool> compute;
   std::vector<bool> transfer;
@@ -683,7 +685,8 @@ bool Etc2GpuDecoder::State::Plan(const Etc2GpuUpload& upload,
                       EtcDecodedTexelBytes(upload.format) * 4;
   const VkDeviceSize target_layer =
       upload.bc ? target_row * block_rows : target_row / 4 * upload.height;
-  const VkDeviceSize source_budget = std::min(max_range, pass_bytes);
+  const VkDeviceSize source_budget =
+      upload.bc ? encode_pass_bytes : pass_bytes;
   const VkDeviceSize target_budget = max_range - target_slack;
   const VkDeviceSize max_rows = VkDeviceSize{max_groups[1]} * kGroupSize;
   const VkDeviceSize span = (upload.layers - 1) * layer_stride + layer_span;
@@ -1156,7 +1159,9 @@ bool Etc2GpuDecoder::State::SubmitBands(VkQueue queue, std::uint32_t family,
     for (; last < bands.size(); ++last) {
       Band& band = bands[last];
       const VkDeviceSize offset = AlignUp(used, blocks_alignment);
-      if (last > first && offset + band.source_bytes > pass_bytes) {
+      if (last > first &&
+          offset + band.source_bytes >
+              (band.upload->bc ? encode_pass_bytes : pass_bytes)) {
         break;
       }
       band.blocks_offset = offset;
@@ -1281,6 +1286,7 @@ std::unique_ptr<Etc2GpuDecoder> Etc2GpuDecoder::Create(
   state->blocks_alignment = std::max<VkDeviceSize>(alignment, 16);
   state->target_slack = std::max<VkDeviceSize>(alignment, 4) - 4;
   state->pass_bytes = std::min(kPassBytes, state->max_range);
+  state->encode_pass_bytes = std::min(kEncodePassBytes, state->max_range);
   for (int axis = 0; axis < 3; ++axis) {
     state->max_groups[axis] = limits.maxComputeWorkGroupCount[axis];
   }
