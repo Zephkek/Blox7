@@ -2940,6 +2940,20 @@ int parse_int(const char* s) {
 
 bool widen(const char* s, WCHAR* out, size_t n) { return w32_utf8_to_utf16(s, out, n) >= 0; }
 
+int lookup(const char* name, const WCHAR* host, const WCHAR* service, const W32_ADDRINFOW* hints, W32_ADDRINFOW** res) {
+  static int slow;
+  const int64_t start = w32_monotonic_ns();
+  const int err = w32.GetAddrInfoW(host, service, hints, res);
+  const double took = (w32_monotonic_ns() - start) / 1e9;
+  if (took >= 1 && __atomic_fetch_add(&slow, 1, __ATOMIC_RELAXED) < 5) {
+    char line[320];
+    const int n = err ? snprintf(line, sizeof line, "  [dns] looking up %.200s took %.1f s and failed (%d)\n", name, took, err)
+                      : snprintf(line, sizeof line, "  [dns] looking up %.200s took %.1f s\n", name, took);
+    if (n > 0) write(2, line, static_cast<size_t>(n));
+  }
+  return err;
+}
+
 void answer_getaddrinfo(char** w, int n, Out& out) {
   if (n < 7) {
     out.code(500);
@@ -2960,7 +2974,7 @@ void answer_getaddrinfo(char** w, int n, Out& out) {
   hints.socktype = socktype < 0 ? 0 : socktype;
   hints.protocol = protocol < 0 ? 0 : protocol;
   W32_ADDRINFOW* res = nullptr;
-  int err = w32.GetAddrInfoW(has_host ? host : nullptr, has_service ? service : nullptr, &hints, &res);
+  int err = lookup(w[1], has_host ? host : nullptr, has_service ? service : nullptr, &hints, &res);
   if (err) {
     int eai = err == 11001 /* WSAHOST_NOT_FOUND */ || err == 11004 ? EAI_NODATA : err == 11002 ? EAI_AGAIN : EAI_FAIL;
     out.code(401);
@@ -2999,7 +3013,7 @@ void answer_hostent(const char* name, int af, Out& out) {
   hints.family = af == AF_INET6 ? W_AF_INET6 : W_AF_INET;
   hints.flags = 2;  // AI_CANONNAME
   W32_ADDRINFOW* res = nullptr;
-  if (!widen(name, host, 1024) || w32.GetAddrInfoW(host, nullptr, &hints, &res) || !res) {
+  if (!widen(name, host, 1024) || lookup(name, host, nullptr, &hints, &res) || !res) {
     out.code(401);
     out.be32(HOST_NOT_FOUND);
     return;
