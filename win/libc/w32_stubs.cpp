@@ -183,9 +183,12 @@ long sys_getcpu(long cpu, long node, long, long, long, long) {
 long sys_sched_getaffinity(long, long size, long mask, long, long, long) {
   W32_SYSTEM_INFO si;
   w32.GetSystemInfo(&si);
+  const uintptr_t usable = w32_usable_cpus();
   size_t bytes = static_cast<size_t>(size) < 128 ? static_cast<size_t>(size) : 128;
   memset(reinterpret_cast<void*>(mask), 0, bytes);
-  for (unsigned i = 0; i < si.processor_count && i / 8 < bytes; i++) reinterpret_cast<uint8_t*>(mask)[i / 8] |= 1u << (i % 8);
+  for (unsigned i = 0; i < si.processor_count && i / 8 < bytes; i++) {
+    if (usable >> i & 1) reinterpret_cast<uint8_t*>(mask)[i / 8] |= 1u << (i % 8);
+  }
   return static_cast<long>(bytes);
 }
 

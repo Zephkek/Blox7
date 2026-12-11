@@ -166,6 +166,7 @@ void w32_mem_unkeep(uintptr_t start, uintptr_t end);
 DWORD w32_mapped_name(uintptr_t a, WCHAR* out, DWORD cap);
 DWORD w32_present_thread();
 bool w32_amd_module_cores();
+uintptr_t w32_usable_cpus();
 void w32_note_thread_name(const char* comm);
 const char* w32_thread_name_of(DWORD id);
 const char* w32_process_comm();

@@ -294,14 +294,19 @@ uintptr_t cpu_set_mask() {
   return mask ? mask : kAll;
 }
 
-int usable_cores() {
-  constexpr uintptr_t kAll = ~uintptr_t{0};
+uintptr_t usable_mask() {
   uintptr_t process_mask = 0, system_mask = 0;
-  uintptr_t usable = kAll;
+  uintptr_t usable = ~uintptr_t{0};
   if (g_process_affinity && g_process_affinity(w32.GetCurrentProcess(), &process_mask, &system_mask) && process_mask) {
     usable = process_mask;
   }
-  usable &= cpu_set_mask();
+  const uintptr_t both = usable & cpu_set_mask();
+  return both ? both : usable;
+}
+
+int usable_cores() {
+  constexpr uintptr_t kAll = ~uintptr_t{0};
+  uintptr_t usable = usable_mask();
   int cores = 0;
   if (g_core_count) {
     for (int i = 0; i < g_core_count; i++) {
@@ -328,20 +333,24 @@ bool amd_module_cores() {
   return base + (base == 0xf ? (a >> 20) & 0xff : 0) == 0x15;
 }
 
-void start_present_priority() {
+void read_affinity() {
   void* kernel32 = w32_boot->GetModuleHandleW(reinterpret_cast<const uint16_t*>(u"kernel32.dll"));
-  g_set_thread_information =
-      reinterpret_cast<SetThreadInformationFn>(w32_boot->GetProcAddress(kernel32, "SetThreadInformation"));
   g_process_affinity = reinterpret_cast<AffinityFn>(w32_boot->GetProcAddress(kernel32, "GetProcessAffinityMask"));
   g_default_cpu_sets =
       reinterpret_cast<DefaultCpuSetsFn>(w32_boot->GetProcAddress(kernel32, "GetProcessDefaultCpuSets"));
   g_processor_number =
       reinterpret_cast<ProcessorNumberFn>(w32_boot->GetProcAddress(kernel32, "GetCurrentProcessorNumberEx"));
-  const auto cores = reinterpret_cast<CoresFn>(w32_boot->GetProcAddress(kernel32, "GetLogicalProcessorInformation"));
   const auto cpu_sets = reinterpret_cast<CpuSetsFn>(w32_boot->GetProcAddress(kernel32, "GetSystemCpuSetInformation"));
+  if (cpu_sets && g_default_cpu_sets) read_cpu_sets(cpu_sets);
+}
+
+void start_present_priority() {
+  void* kernel32 = w32_boot->GetModuleHandleW(reinterpret_cast<const uint16_t*>(u"kernel32.dll"));
+  g_set_thread_information =
+      reinterpret_cast<SetThreadInformationFn>(w32_boot->GetProcAddress(kernel32, "SetThreadInformation"));
+  const auto cores = reinterpret_cast<CoresFn>(w32_boot->GetProcAddress(kernel32, "GetLogicalProcessorInformation"));
   const bool modules = amd_module_cores();
   if (cores && !modules) read_cores(cores);
-  if (cpu_sets && g_default_cpu_sets) read_cpu_sets(cpu_sets);
   W32_SYSTEM_INFO si;
   w32.GetSystemInfo(&si);
   g_logical_count = static_cast<int>(si.processor_count);
@@ -398,6 +407,8 @@ void take_present_priority() {
 
 bool w32_amd_module_cores() { return amd_module_cores(); }
 
+uintptr_t w32_usable_cpus() { return usable_mask(); }
+
 extern "C" __attribute__((visibility("default"))) void __w32_frame_beat() {
   w32_fs_rearm();
   if (__builtin_expect(g_present_priority, 0) && !__atomic_load_n(&g_present_hold, __ATOMIC_RELAXED)) {
@@ -434,6 +445,7 @@ extern "C" __attribute__((visibility("default"))) void __w32_present_priority_ho
 }
 
 void w32_stall_start() {
+  read_affinity();
   const char* present = getenv("BLOX7_W32_PRESENT_PRIORITY");
   if (!present || strcmp(present, "0") != 0) start_present_priority();
   if (const char* frames = getenv("BLOX7_W32_FRAMES")) {
