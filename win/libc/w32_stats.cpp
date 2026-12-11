@@ -13,6 +13,7 @@ extern "C" void* __w32_attach_thread();
 
 bool g_w32_stats;
 uint64_t g_w32_sleep_spin_ns, g_w32_futex_spin_ns, g_w32_maps_reads, g_w32_maps_ns, g_w32_maps_max_ns;
+uint64_t g_w32_log_writes, g_w32_log_ns;
 
 namespace {
 
@@ -259,6 +260,11 @@ void w32_count_maps(int64_t ns) {
   add(&g_w32_maps_reads, 1);
   add(&g_w32_maps_ns, static_cast<uint64_t>(ns));
   raise_to(&g_w32_maps_max_ns, static_cast<uint64_t>(ns));
+}
+
+void w32_count_log(int64_t ns) {
+  add(&g_w32_log_writes, 1);
+  add(&g_w32_log_ns, static_cast<uint64_t>(ns));
 }
 
 void w32_stats_madvise(int advice, size_t bytes) {

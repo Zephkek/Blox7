@@ -145,6 +145,7 @@ const char* w32_scan_cache();
 
 extern bool g_w32_stats;
 extern uint64_t g_w32_sleep_spin_ns, g_w32_futex_spin_ns, g_w32_maps_reads, g_w32_maps_ns, g_w32_maps_max_ns;
+extern uint64_t g_w32_log_writes, g_w32_log_ns;
 void w32_stats_start();
 uintptr_t w32_stats_caller();
 void w32_stats_sleep(int64_t asked_ns, int64_t slept_ns, int64_t spun_ns, uint32_t yields, uintptr_t caller);
@@ -153,6 +154,7 @@ void w32_stats_futex_wake(long woken);
 void w32_stats_yield(uintptr_t caller);
 void w32_stats_madvise(int advice, size_t bytes);
 void w32_count_maps(int64_t ns);
+void w32_count_log(int64_t ns);
 void w32_stall_start();
 void w32_perf_start();
 void w32_perf_frame();

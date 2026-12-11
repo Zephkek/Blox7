@@ -1011,7 +1011,11 @@ long sys_read(long fd, long buf, long len, long, long, long) {
 }
 
 long sys_write(long fd, long buf, long len, long, long, long) {
-  return with_file(fd, [&](W32File* f) { return do_write(f, reinterpret_cast<const void*>(buf), static_cast<size_t>(len), -1); });
+  const int64_t begin = fd == 2 ? w32_monotonic_ns() : 0;
+  const long r =
+      with_file(fd, [&](W32File* f) { return do_write(f, reinterpret_cast<const void*>(buf), static_cast<size_t>(len), -1); });
+  if (fd == 2) w32_count_log(w32_monotonic_ns() - begin);
+  return r;
 }
 
 long sys_pread64(long fd, long buf, long len, long offset, long, long) {
@@ -1043,7 +1047,12 @@ static long vector_io(long fd, long iov_l, long count, int64_t offset, bool writ
 }
 
 long sys_readv(long fd, long iov, long count, long, long, long) { return vector_io(fd, iov, count, -1, false); }
-long sys_writev(long fd, long iov, long count, long, long, long) { return vector_io(fd, iov, count, -1, true); }
+long sys_writev(long fd, long iov, long count, long, long, long) {
+  const int64_t begin = fd == 2 ? w32_monotonic_ns() : 0;
+  const long r = vector_io(fd, iov, count, -1, true);
+  if (fd == 2) w32_count_log(w32_monotonic_ns() - begin);
+  return r;
+}
 long sys_preadv(long fd, long iov, long count, long lo, long, long) { return vector_io(fd, iov, count, lo, false); }
 long sys_pwritev(long fd, long iov, long count, long lo, long, long) { return vector_io(fd, iov, count, lo, true); }
 long sys_preadv2(long fd, long iov, long count, long lo, long, long) { return vector_io(fd, iov, count, lo, false); }
