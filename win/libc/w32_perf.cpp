@@ -521,22 +521,6 @@ int waited_on(const Module* by) {
   return by->kind == kOther ? bOther : bOurs;
 }
 
-const Module* requester(uintptr_t rsp, uintptr_t frame, size_t words) {
-  size_t from = 0;
-  for (int hops = 0; hops < 64 && frame >= rsp && !(frame & 7) && (frame - rsp) / 8 + 1 < words; hops++) {
-    const size_t at = (frame - rsp) / 8;
-    const Module* m = find_module(g_stack[at + 1]);
-    from = at + 2;
-    if (!m || m->kind != kLibc) {
-      if (m && m->kind != kStock && m->kind != kWindows) return m;
-      break;
-    }
-    if (g_stack[at] <= frame) break;
-    frame = g_stack[at];
-  }
-  return first_caller(from, words, kSkipRuntime);
-}
-
 size_t copy_stack(uintptr_t from) {
   W32_MEMORY_BASIC_INFORMATION m;
   if (!w32.VirtualQuery(reinterpret_cast<void*>(from), &m, sizeof m) || m.state != kMemCommit ||
@@ -548,6 +532,20 @@ size_t copy_stack(uintptr_t from) {
   w32.ReadProcessMemory(w32.GetCurrentProcess(), reinterpret_cast<const void*>(from), g_stack,
                         room < sizeof g_stack ? room : sizeof g_stack, &bytes);
   return bytes / sizeof(uintptr_t);
+}
+
+const Module* requester(uintptr_t frame) {
+  uintptr_t link[2] = {};
+  for (int hops = 0; hops < 64 && frame && !(frame & 7) && peek(frame, link, sizeof link); hops++) {
+    const Module* m = find_module(link[1]);
+    if (!m || m->kind != kLibc) {
+      if (m && m->kind != kStock && m->kind != kWindows) return m;
+      break;
+    }
+    if (link[0] <= frame) break;
+    frame = link[0];
+  }
+  return first_caller(0, copy_stack(frame + sizeof link), kSkipRuntime);
 }
 
 int classify(const WinContext& c, const Module* m) {
@@ -665,7 +663,7 @@ void sample(int64_t now) {
   Module* where = running ? module_at(context->rip) : nullptr;
   int kind = (state & kPhase) == kPresent ? bPresent : bPacing;
   if (running) kind = classify(*context, where);
-  else if ((state & kPhase) == kRun) kind = waited_on(requester(frame, frame, copy_stack(frame)));
+  else if ((state & kPhase) == kRun) kind = waited_on(requester(frame));
   if (starved) kind = bReady;
   const int64_t weight = since < kLongestWeightNs ? since : kLongestWeightNs;
   both([&](Totals& t) {
