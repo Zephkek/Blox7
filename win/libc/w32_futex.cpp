@@ -161,26 +161,27 @@ long wait_on_slot(Bucket& b, Waiter& w, Slot& s, const volatile int* addr, int v
       break;
     }
     w32.ReleaseSRWLockExclusive(&b.lock);
-    w32_perf_wait(true);
     consumed = false;
-    if (left <= tail) {
-      int64_t last = now;
-      while (!__atomic_load_n(&w.woken, __ATOMIC_ACQUIRE) && !word_moved(w, addr, value) &&
-             (last = clock_now(realtime)) < deadline) {
-        w32.SwitchToThread();
+    {
+      const W32Waiting waiting;
+      if (left <= tail) {
+        int64_t last = now;
+        while (!__atomic_load_n(&w.woken, __ATOMIC_ACQUIRE) && !word_moved(w, addr, value) &&
+               (last = clock_now(realtime)) < deadline) {
+          w32.SwitchToThread();
+        }
+        if (last > now) __atomic_add_fetch(&g_w32_futex_spin_ns, last - now, __ATOMIC_RELAXED);
+      } else if (s.timer) {
+        const int64_t due = -((left - (short_wait ? tail : 0) + 99) / 100);
+        w32.SetWaitableTimer(s.timer, &due, 0, nullptr, nullptr, 0);
+        HANDLE both[2] = {s.event, s.timer};
+        consumed = w32.WaitForMultipleObjects(2, both, 0, 0xffffffff) == 0;
+        if (consumed) w32.CancelWaitableTimer(s.timer);
+      } else {
+        const int64_t due = short_wait ? -1 : -((left + 99) / 100);
+        consumed = g_nt_wait(s.event, 0, &due) == 0;
       }
-      if (last > now) __atomic_add_fetch(&g_w32_futex_spin_ns, last - now, __ATOMIC_RELAXED);
-    } else if (s.timer) {
-      const int64_t due = -((left - (short_wait ? tail : 0) + 99) / 100);
-      w32.SetWaitableTimer(s.timer, &due, 0, nullptr, nullptr, 0);
-      HANDLE both[2] = {s.event, s.timer};
-      consumed = w32.WaitForMultipleObjects(2, both, 0, 0xffffffff) == 0;
-      if (consumed) w32.CancelWaitableTimer(s.timer);
-    } else {
-      const int64_t due = short_wait ? -1 : -((left + 99) / 100);
-      consumed = g_nt_wait(s.event, 0, &due) == 0;
     }
-    w32_perf_wait(false);
     w32.AcquireSRWLockExclusive(&b.lock);
     if (!w.woken && word_moved(w, addr, value)) break;
     now = clock_now(realtime);
