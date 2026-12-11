@@ -48,7 +48,6 @@ extern "C" __attribute__((visibility("default"))) void* __w32_attach_thread() {
   thread->tid = gettid();
   thread->set_cached_pid(getpid());
   w32_thread_attach_fs();
-  w32_vex_arm_thread();
   uint16_t cw = 0x37f;  // x87 like linux
   __asm__ volatile("fldcw %0" : : "m"(cw));
   __init_thread(thread);

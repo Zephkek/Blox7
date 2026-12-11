@@ -149,8 +149,6 @@ void w32_stall_start();
 
 extern "C" void w32_init_vex(void);
 extern "C" void w32_vex_set_roblox_range(uintptr_t text_lo, uintptr_t text_hi);
-extern "C" void w32_vex_arm_thread(void);
-extern "C" void w32_vex_arm_thread_suspended(HANDLE thread);
 int w32_thread_count();
 char* w32_thread_comm();
 void w32_mem_forget_runs(uintptr_t start, uintptr_t end);

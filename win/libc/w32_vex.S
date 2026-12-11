@@ -5,7 +5,7 @@
     .type vex_handler, @function
 vex_handler:
     movq    (%rcx), %rax                // ExceptionRecord
-    cmpl    $0x80000004, (%rax)         // STATUS_SINGLE_STEP?
+    cmpl    $0xc000001d, (%rax)         // STATUS_ILLEGAL_INSTRUCTION?
     jne     .Lsearch
 
     movq    8(%rcx), %rdx               // ContextRecord

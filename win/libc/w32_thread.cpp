@@ -447,7 +447,6 @@ extern "C" __LIBC_HIDDEN__ pid_t __bionic_clone(uint32_t flags, void* child_stac
   if (flags & CLONE_PARENT_SETTID) *parent_tid = static_cast<int>(id);
   if (flags & CLONE_CHILD_SETTID) *child_tid = static_cast<int>(id);
   __atomic_add_fetch(&g_live_threads, 1, __ATOMIC_RELAXED);
-  w32_vex_arm_thread_suspended(h);
   w32.ResumeThread(h);
   w32.CloseHandle(h);
   return static_cast<pid_t>(id);

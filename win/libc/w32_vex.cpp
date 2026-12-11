@@ -1,8 +1,9 @@
-// Intercept syscalls by parking a debug register on each one and cosplay as Linux yes
+// Intercept syscalls by parking a ud2 on each one and cosplay as Linux yes
 
 #include <emmintrin.h>
 #include <stdint.h>
 #include <string.h>
+#include <sys/mman.h>
 
 #include "w32_exception.h"
 #include "w32_kernel.h"
@@ -20,9 +21,8 @@ namespace {
 constexpr long kContinueExecution = -1;
 constexpr int kMaxSites = 3;
 constexpr int kSyscallLength = 2;
-constexpr uint32_t kResumeFlag = 0x10000;
 constexpr uint32_t kContextIntegerControl = 0x00100003u;
-constexpr uint16_t kLongModeCode = 0x33, kUserStack = 0x2b;
+constexpr uintptr_t kPage = 4096;
 constexpr uintptr_t kSiteSpan = 0x1000;
 constexpr uintptr_t kPastFunction = 64 * 1024;
 constexpr int kMaxCandidates = 16;
@@ -57,49 +57,11 @@ int find_sites(uintptr_t lo, uintptr_t hi, uint64_t* sites) {
   return count;
 }
 
-void fill_debug_registers(WinContext* c) {
-  const int count = __atomic_load_n(&g_vex_site_count, __ATOMIC_ACQUIRE);
-  uint64_t dr7 = 0;
-  for (int i = 0; i < kMaxSites; i++) {
-    c->dr[i] = i < count ? g_vex_site_addr[i] : 0;
-    if (i < count) dr7 |= uint64_t{1} << (2 * i);
-  }
-  c->dr[5] = dr7;
-  c->context_flags = kWinContextDebugRegisters;
-  c->seg_cs = kLongModeCode;
-  c->seg_ss = kUserStack;
-}
-
-bool arm_suspended(HANDLE thread) {
-  if (__atomic_load_n(&g_vex_site_count, __ATOMIC_ACQUIRE) == 0) return false;
-  alignas(16) uint8_t context[1536] = {};
-  auto* c = reinterpret_cast<WinContext*>(context);
-  fill_debug_registers(c);
-  return w32.SetThreadContext(thread, context) != 0;
-}
-
-bool arm_running(HANDLE thread) {
-  if (__atomic_load_n(&g_vex_site_count, __ATOMIC_ACQUIRE) == 0) return false;
-  alignas(16) uint8_t context[1536] = {};
-  auto* c = reinterpret_cast<WinContext*>(context);
-  c->context_flags = kWinContextDebugRegisters;
-  if (!w32.GetThreadContext(thread, context)) return false;
-  fill_debug_registers(c);
-  return w32.SetThreadContext(thread, context) != 0;
-}
-
-struct ArmRequest {
-  HANDLE target;
-  HANDLE done;
-};
-
-DWORD WINAPI arm_helper(void* param) {
-  auto* request = static_cast<ArmRequest*>(param);
-  if (w32.SuspendThread(request->target) != 0xFFFFFFFFu) arm_running(request->target);
-  w32.ResumeThread(request->target);
-  w32.CloseHandle(request->target);
-  w32.SetEvent(request->done);
-  return 0;
+bool trap(uintptr_t site) {
+  const long page = static_cast<long>((site + 1) & ~(kPage - 1));
+  if (sys_mprotect(page, kPage, PROT_READ | PROT_WRITE, 0, 0, 0) != 0) return false;
+  reinterpret_cast<volatile uint8_t*>(site)[1] = 0x0B;
+  return sys_mprotect(page, kPage, PROT_READ | PROT_EXEC, 0, 0, 0) == 0;
 }
 
 } //nmspc
@@ -113,7 +75,6 @@ long WINAPI w32_vex_hit(WinExceptionPointers* ep, long) {
                                                    static_cast<long>(c->rdx), static_cast<long>(c->r10),
                                                    static_cast<long>(c->r8), static_cast<long>(c->r9)));
   c->rip += kSyscallLength;
-  c->eflags |= kResumeFlag;
   c->context_flags |= kContextIntegerControl;
   return kContinueExecution;
 }
@@ -130,39 +91,10 @@ void w32_vex_set_roblox_range(uintptr_t text_lo, uintptr_t text_hi) {
   if (!g_installed) return;
   const int count = find_sites(text_lo, text_hi, g_vex_site_addr);
   __atomic_store_n(&g_vex_site_count, count, __ATOMIC_RELEASE);
-  if (count != kMaxSites) w32_debug("w32_vex: %d/%d syscall sites found", count, kMaxSites);
-  if (count) w32_vex_arm_thread();
-}
-
-void w32_vex_arm_thread() {
-  if (!g_installed || __atomic_load_n(&g_vex_site_count, __ATOMIC_ACQUIRE) == 0) return;
-
-  HANDLE process = w32.GetCurrentProcess();
-  HANDLE duplicate = nullptr;
-  if (!w32.DuplicateHandle(process, reinterpret_cast<HANDLE>(static_cast<intptr_t>(-2)), process, &duplicate,
-                           0x1F03FF, 0, 0))
-    return;
-  HANDLE done = w32.CreateEventW(nullptr, 0, 0, nullptr);
-  if (!done) {
-    w32.CloseHandle(duplicate);
-    return;
-  }
-  // TODO ?: stop threads from editing their own debug registers pls (for now use this janky halper)
-  ArmRequest request{duplicate, done};
-  HANDLE helper = w32.CreateThread(nullptr, 32 * 1024, arm_helper, &request, 0, nullptr);
-  if (!helper) {
-    w32.CloseHandle(duplicate);
-    w32.CloseHandle(done);
-    return;
-  }
-  w32.WaitForSingleObject(done, 0xFFFFFFFF);
-  w32.CloseHandle(helper);
-  w32.CloseHandle(done);
-}
-
-void w32_vex_arm_thread_suspended(HANDLE thread) {
-  if (!g_installed || !thread) return;
-  arm_suspended(thread);
+  int trapped = 0;
+  for (int i = 0; i < count; i++) trapped += trap(g_vex_site_addr[i]);
+  if (count != kMaxSites || trapped != count)
+    w32_debug("w32_vex: %d/%d syscall sites found, %d trapped", count, kMaxSites, trapped);
 }
 
 }
