@@ -36,7 +36,7 @@ FilterPresentModes(PresentModePolicy policy,
 const char *PresentModePolicyName(PresentModePolicy policy);
 const char *PresentModeKhrName(VkPresentModeKHR mode);
 
-std::uint32_t PreferSwapchainMinImageCount(PresentModePolicy policy,
+std::uint32_t PreferSwapchainMinImageCount(VkPresentModeKHR mode,
                                            std::uint32_t requested,
                                            std::uint32_t min_images,
                                            std::uint32_t max_images);

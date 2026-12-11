@@ -2832,7 +2832,6 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateSwapchainKHR(
   const blox7::graphics::PresentModePolicy present_policy =
       blox7::graphics::CachedPresentModePolicy();
   const auto explicit_mode = blox7::graphics::ExplicitPresentMode(present_policy);
-  auto image_count_policy = present_policy;
   if (present_policy != blox7::graphics::PresentModePolicy::kHostDefault) {
     bool mode_selected = false;
     const VkPhysicalDevice physical_device =
@@ -2870,9 +2869,6 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateSwapchainKHR(
             }
             host_info.presentMode = selected.front();
             mode_selected = true;
-            if (explicit_mode && selected.front() != *explicit_mode) {
-              image_count_policy = blox7::graphics::PresentModePolicy::kFifo;
-            }
           }
         }
       }
@@ -2888,19 +2884,19 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateSwapchainKHR(
             VK_SUCCESS) {
       const std::uint32_t preferred =
           blox7::graphics::PreferSwapchainMinImageCount(
-              image_count_policy, create_info->minImageCount,
+              host_info.presentMode, create_info->minImageCount,
               capabilities.minImageCount, capabilities.maxImageCount);
       if (preferred != host_info.minImageCount) {
         host_info.minImageCount = preferred;
         static std::atomic<bool> logged{false};
         if (!logged.exchange(true, std::memory_order_relaxed)) {
           std::fprintf(stderr,
-                       "  [vulkan] present policy=%s swapchain "
-                       "minImageCount=%u (requested=%u max=%u)\n",
-                       blox7::graphics::PresentModePolicyName(
-                           present_policy),
+                       "  [vulkan] %s swapchain minImageCount=%u "
+                       "(requested=%u min=%u max=%u)\n",
+                       blox7::graphics::PresentModeKhrName(
+                           host_info.presentMode),
                        preferred, create_info->minImageCount,
-                       capabilities.maxImageCount);
+                       capabilities.minImageCount, capabilities.maxImageCount);
         }
       }
     }

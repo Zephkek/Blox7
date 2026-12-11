@@ -139,24 +139,12 @@ const char *PresentModePolicyName(PresentModePolicy policy) {
   return "unknown";
 }
 
-std::uint32_t PreferSwapchainMinImageCount(PresentModePolicy policy,
+std::uint32_t PreferSwapchainMinImageCount(VkPresentModeKHR mode,
                                            std::uint32_t requested,
                                            std::uint32_t min_images,
                                            std::uint32_t max_images) {
   std::uint32_t count = std::max(requested, min_images);
-  if (policy == PresentModePolicy::kUnthrottled) {
-    constexpr std::uint32_t kUnthrottledImages = 5;
-    count = std::max(count, kUnthrottledImages);
-    if (min_images != 0) {
-      count = std::max(count, min_images + 2);
-    }
-  } else if (policy == PresentModePolicy::kVsync) {
-    constexpr std::uint32_t kVsyncImages = 4;
-    count = std::max(count, kVsyncImages);
-    if (min_images != 0) {
-      count = std::max(count, min_images + 2);
-    }
-  } else if (policy == PresentModePolicy::kMailbox) {
+  if (mode == VK_PRESENT_MODE_MAILBOX_KHR) {
     count = std::max(count, 3U);
   }
   if (max_images != 0) {
