@@ -63,6 +63,7 @@
 #include "window/window.h"
 
 extern "C" int __w32_ask(const char* message);
+extern "C" void __w32_perf_finish();
 
 namespace {
 
@@ -1114,6 +1115,7 @@ int main(int argc, char* argv[]) {
       blox7::runtime::ProcessDiagnosticStage::kNativeRuntime);
   int runtime_status =
       blox7::legacy::Run(command_line.options, std::move(dependencies));
+  __w32_perf_finish();
   background_update.Stop();
   blox7::runtime::LogProcessDiagnostics(
       blox7::runtime::ProcessDiagnosticStage::kShutdown);

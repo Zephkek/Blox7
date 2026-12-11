@@ -415,6 +415,7 @@ extern "C" __attribute__((visibility("default"))) void __w32_frame_beat() {
     take_present_priority();
   }
   __atomic_store_n(&g_present_thread, w32.GetCurrentThreadId(), __ATOMIC_RELAXED);
+  w32_perf_frame();
   if (g_frames_gap_ns) note_frame();
   if (!g_stall_on) return;
   __atomic_store_n(&g_beat_thread, w32.GetCurrentThreadId(), __ATOMIC_RELAXED);

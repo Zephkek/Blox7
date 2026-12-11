@@ -147,6 +147,7 @@ void w32_stats_yield(uintptr_t caller);
 void w32_stats_madvise(int advice, size_t bytes);
 void w32_count_maps(int64_t ns);
 void w32_stall_start();
+void w32_perf_frame();
 
 extern "C" void w32_init_vex(void);
 extern "C" void w32_vex_set_roblox_range(uintptr_t text_lo, uintptr_t text_hi);
