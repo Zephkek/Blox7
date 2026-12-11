@@ -11,32 +11,19 @@ vex_handler:
     movq    8(%rcx), %rdx               // ContextRecord
     movq    0xf8(%rdx), %r8             // Context.Rip
     movl    g_vex_site_count(%rip), %eax
-    testl   %eax, %eax
-    jz      .Lsearch
-
-    cmpq    g_vex_site_addr(%rip), %r8
-    je      .Lsite0
-    cmpl    $1, %eax
-    je      .Lsearch
-    cmpq    g_vex_site_addr+8(%rip), %r8
-    je      .Lsite1
-    cmpl    $2, %eax
-    je      .Lsearch
-    cmpq    g_vex_site_addr+16(%rip), %r8
-    je      .Lsite2
+    leaq    g_vex_site_addr(%rip), %r9
+    xorl    %edx, %edx
+.Lnext:
+    cmpl    %eax, %edx
+    jae     .Lsearch
+    cmpq    (%r9,%rdx,8), %r8
+    je      w32_vex_hit
+    incl    %edx
+    jmp     .Lnext
 
 .Lsearch:
     xorl    %eax, %eax                  // EXCEPTION_CONTINUE_SEARCH
     ret
-.Lsite0:
-    xorl    %edx, %edx
-    jmp     w32_vex_hit
-.Lsite1:
-    movl    $1, %edx
-    jmp     w32_vex_hit
-.Lsite2:
-    movl    $2, %edx
-    jmp     w32_vex_hit
 
     .size vex_handler, . - vex_handler
 
@@ -51,8 +38,8 @@ g_vex_site_count:
     .globl g_vex_site_addr
     .hidden g_vex_site_addr
     .type g_vex_site_addr, @object
-    .size g_vex_site_addr, 24
+    .size g_vex_site_addr, 512
 g_vex_site_addr:
-    .quad 0, 0, 0
+    .zero 512
 
     .section .note.GNU-stack,"",@progbits

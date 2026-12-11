@@ -394,14 +394,7 @@ Object* map_object(const char* path, const char* name, int ns) {
   }
   o->name = strdup(name);
   o->path = strdup(path);
-  if (is_roblox(path)) {
-    for (size_t i = 0; i < o->phnum; i++) {
-      const ElfW(Phdr)& seg = o->phdr[i];
-      if (seg.p_type != PT_LOAD || !(seg.p_flags & PF_X)) continue;
-      w32_vex_set_roblox_range(base + seg.p_vaddr, base + seg.p_vaddr + seg.p_memsz);
-      break;
-    }
-  }
+  if (is_roblox(path)) w32_vex_trap(base, o->phdr, o->phnum);
   return o;
 }
 

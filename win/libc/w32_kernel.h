@@ -160,7 +160,8 @@ struct W32Waiting {
 };
 
 extern "C" void w32_init_vex(void);
-extern "C" void w32_vex_set_roblox_range(uintptr_t text_lo, uintptr_t text_hi);
+struct elf64_phdr;
+extern "C" void w32_vex_trap(uintptr_t base, const elf64_phdr* phdr, size_t phnum);
 int w32_thread_count();
 char* w32_thread_comm();
 void w32_mem_forget_runs(uintptr_t start, uintptr_t end);

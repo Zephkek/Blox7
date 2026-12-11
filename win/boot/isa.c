@@ -4048,6 +4048,7 @@ void isa_start(struct w32boot *boot, uintptr_t libc_base, uintptr_t code_lo, uin
     const int old_cpu = old_cpu_start(boot);
     boot->isa_traps = &g_ud_traps;
     boot->isa_owns = owns;
+    boot->isa_length = insn_len;
     g_fs_gs = boot->fs_mode == W32BOOT_FS_GS;
     g_fs_disp[0] = W32BOOT_TEB_TLS_SLOTS + 8 * W32BOOT_TLS_SLOT;
     g_fs_disp[1] = W32BOOT_TEB_TLS_SLOTS + 8 * boot->fs_thread_slot;
