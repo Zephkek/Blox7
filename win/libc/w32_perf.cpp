@@ -262,6 +262,7 @@ ThreadCycles g_seen[kThreads], g_next_seen[kThreads];
 int g_seen_count;
 uint32_t g_adapters[kAdapters];
 int g_adapter_count;
+bool g_adapters_chosen;
 Totals g_interval, g_session;
 FrameLog g_taken;
 uint32_t g_ring_tail;
@@ -811,14 +812,29 @@ void probe() {
   }
   probe_speed();
   KmtVideoMemory best{}, best_shared{};
+  bool used[kAdapters] = {};
+  int used_count = 0;
   for (int i = 0; i < g_adapter_count; i++) {
     KmtVideoMemory local{nullptr, g_adapters[i], 0, 0, 0, 0, 0, 0};
     KmtVideoMemory shared{nullptr, g_adapters[i], 1, 0, 0, 0, 0, 0};
     if (g_api.video_memory(&local) < 0 || g_api.video_memory(&shared) < 0) continue;
+    if (local.usage) {
+      used[i] = true;
+      used_count++;
+    }
     if (local.usage > best.usage || (local.usage == best.usage && local.budget > best.budget)) {
       best = local;
       best_shared = shared;
     }
+  }
+  if (!g_adapters_chosen && used_count) {
+    int kept = 0;
+    for (int i = 0; i < g_adapter_count; i++) {
+      if (used[i]) g_adapters[kept++] = g_adapters[i];
+      else g_api.close_adapter(&g_adapters[i]);
+    }
+    g_adapter_count = kept;
+    g_adapters_chosen = true;
   }
   both([&](Totals& t) {
     if (best.budget && best.usage >> 20 >= t.gpu_max) {
