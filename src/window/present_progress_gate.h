@@ -94,6 +94,13 @@ class PresentProgressGate final {
                      std::memory_order_release);
   }
 
+  uint64_t QuietNs(uint64_t now_ns) const {
+    return active_.load(std::memory_order_acquire) && last_progress_ns_ != 0 &&
+                   now_ns > last_progress_ns_
+               ? now_ns - last_progress_ns_
+               : 0;
+  }
+
   PresentProgressEvent Poll(uint64_t now_ns, bool window_can_present,
                             PresentStallReport* report) {
     if (report == nullptr || !active_.load(std::memory_order_acquire)) {
@@ -138,7 +145,7 @@ class PresentProgressGate final {
     report->frame_count = frames;
     const uint64_t render = render_thread_id_.load(std::memory_order_relaxed);
     report->render_thread_id = render;
-    if (host_busy && now_ns - host_since_ns_ >= kStallThresholdNs / 2) {
+    if (host_busy) {
       report->stage = PresentStallStage::kInsideHostPresent;
       report->call_ns = now_ns - host_since_ns_;
     }
@@ -152,8 +159,7 @@ class PresentProgressGate final {
       const uint64_t for_ns = now_ns - seen_since_ns_[i];
       const char* name = slot.name.load(std::memory_order_relaxed);
       if (owner == render) {
-        if (inside && for_ns >= kStallThresholdNs / 2 &&
-            report->stage == PresentStallStage::kBeforeHostPresent) {
+        if (inside && report->stage == PresentStallStage::kBeforeHostPresent) {
           report->stage = PresentStallStage::kInsideVulkanCall;
           report->call_name = name;
           report->call_ns = for_ns;

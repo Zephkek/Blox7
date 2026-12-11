@@ -3749,8 +3749,8 @@ vkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* present_info) {
   if (KeepHiddenPresent(queue, present_info, &kept)) {
     return NoteQueueResult(queue, kept, true);
   }
-  WaitWhileWindowHoldsPresents();
   VulkanCallObservation observation("vkQueuePresentKHR(adapter)");
+  WaitWhileWindowHoldsPresents();
   AdapterState& state = State();
   const PFN_vkQueuePresentKHR host_present =
       HostDispatchForQueue(queue).queue_present;

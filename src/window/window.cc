@@ -2128,43 +2128,163 @@ void MaybeRecoverVulkanSurface() {
           snapshot.height);
 }
 
-void MaybeReportVulkanPresentStall() {
+struct StallCounters {
+  uint64_t ticks_ns = 0;
+  uint64_t cpu_ns = 0;
+  uint32_t page_reads = 0;
+  bool cpu_known = false;
+  bool page_reads_known = false;
+};
+
+StallCounters ReadStallCounters() {
+  using ProcessTimesFn = int32_t(__attribute__((ms_abi)) *)(
+      void*, uint64_t*, uint64_t*, uint64_t*, uint64_t*);
+  using QuerySystemFn =
+      int32_t(__attribute__((ms_abi)) *)(int32_t, void*, uint32_t, uint32_t*);
+  static void* const kernel32 = __w32_pe_open("kernel32.dll");
+  static void* const ntdll = __w32_pe_open("ntdll.dll");
+  static const auto process_times = reinterpret_cast<ProcessTimesFn>(
+      kernel32 != nullptr ? __w32_pe_symbol(kernel32, "GetProcessTimes") : nullptr);
+  static const auto query_system = reinterpret_cast<QuerySystemFn>(
+      ntdll != nullptr ? __w32_pe_symbol(ntdll, "NtQuerySystemInformation")
+                       : nullptr);
+  constexpr int32_t kSystemPerformanceInformation = 2;
+  constexpr std::size_t kPageReadCountOffset = 0x50;
+  StallCounters counters;
+  counters.ticks_ns = SDL_GetTicksNS();
+  uint64_t created = 0;
+  uint64_t exited = 0;
+  uint64_t kernel = 0;
+  uint64_t user = 0;
+  if (process_times != nullptr &&
+      process_times(reinterpret_cast<void*>(-1), &created, &exited, &kernel,
+                    &user) != 0) {
+    counters.cpu_ns = (kernel + user) * 100;
+    counters.cpu_known = true;
+  }
+  alignas(8) uint8_t performance[1024] = {};
+  if (query_system != nullptr &&
+      query_system(kSystemPerformanceInformation, performance,
+                   sizeof performance, nullptr) >= 0) {
+    std::memcpy(&counters.page_reads, performance + kPageReadCountOffset,
+                sizeof counters.page_reads);
+    counters.page_reads_known = true;
+  }
+  return counters;
+}
+
+void PrintMemory(char* out, std::size_t size) {
+  struct MemoryStatus {
+    uint32_t length;
+    uint32_t load;
+    uint64_t total_phys;
+    uint64_t avail_phys;
+    uint64_t total_page_file;
+    uint64_t avail_page_file;
+    uint64_t total_virtual;
+    uint64_t avail_virtual;
+    uint64_t avail_extended_virtual;
+  };
+  using MemoryStatusFn = int32_t(__attribute__((ms_abi)) *)(MemoryStatus*);
+  static void* const kernel32 = __w32_pe_open("kernel32.dll");
+  static const auto memory_status = reinterpret_cast<MemoryStatusFn>(
+      kernel32 != nullptr ? __w32_pe_symbol(kernel32, "GlobalMemoryStatusEx")
+                          : nullptr);
+  MemoryStatus status{};
+  status.length = sizeof status;
+  if (memory_status == nullptr || memory_status(&status) == 0) {
+    std::snprintf(out, size, "memory unknown");
+    return;
+  }
+  constexpr uint64_t kMb = 1024 * 1024;
+  std::snprintf(out, size, "free %llu/%llu MB, commit %llu/%llu MB",
+                static_cast<unsigned long long>(status.avail_phys / kMb),
+                static_cast<unsigned long long>(status.total_phys / kMb),
+                static_cast<unsigned long long>(
+                    (status.total_page_file - status.avail_page_file) / kMb),
+                static_cast<unsigned long long>(status.total_page_file / kMb));
+}
+
+void MaybeReportPresentStall() {
   if (!g_state.direct_vulkan || g_state.sdl_window == nullptr) {
     return;
   }
+  static StallCounters before;
+  const uint64_t now_ns = SDL_GetTicksNS();
   const SDL_WindowFlags flags = SDL_GetWindowFlags(g_state.sdl_window);
   const bool window_can_present =
       (flags & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED)) == 0;
   PresentStallReport report;
-  if (g_present_progress_gate.Poll(SDL_GetTicksNS(), window_can_present,
-                                   &report) != PresentProgressEvent::kStalled) {
+  const PresentProgressEvent event =
+      g_present_progress_gate.Poll(now_ns, window_can_present, &report);
+  const uint64_t quiet_ns = g_present_progress_gate.QuietNs(now_ns);
+  if (quiet_ns < 1000000000ULL) {
+    before.ticks_ns = 0;
+  } else if (before.ticks_ns == 0) {
+    before = ReadStallCounters();
+  }
+  const auto ms = [](uint64_t ns) {
+    return static_cast<unsigned long long>(ns / 1000000ULL);
+  };
+  if (event == PresentProgressEvent::kResumed) {
+    std::fprintf(stderr,
+                 "  [vulkan] progress watchdog: frames resumed after %llu ms\n",
+                 ms(report.stalled_ns));
     return;
   }
-  const char* stage = "before_host_present";
-  if (report.stage == PresentStallStage::kInsideVulkanCall) {
-    stage = "inside_vulkan_call";
-  } else if (report.stage == PresentStallStage::kInsideHostPresent) {
-    stage = "inside_host_present";
+  if (event != PresentProgressEvent::kStalled) {
+    return;
   }
-  fprintf(stderr,
-          "  [vulkan] progress watchdog: stage=%s stalled_for=%llu ms "
-          "frame=%llu render_tid=%llu primary_call=%s primary_for=%llu ms "
-          "last_call=%s last_result=%d completed_ago=%llu ms "
-          "secondary_call=%s secondary_tid=%llu secondary_for=%llu ms\n",
-          stage, static_cast<unsigned long long>(report.stalled_ns / 1000000ULL),
-          static_cast<unsigned long long>(report.frame_count),
-          static_cast<unsigned long long>(report.render_thread_id),
-          report.stage == PresentStallStage::kInsideHostPresent
-              ? "vkQueuePresentKHR(host)"
-          : report.call_name != nullptr ? report.call_name
-                                        : "none",
-          static_cast<unsigned long long>(report.call_ns / 1000000ULL),
-          report.last_call_name != nullptr ? report.last_call_name : "none",
-          report.last_call_result,
-          static_cast<unsigned long long>(report.last_call_ago_ns / 1000000ULL),
-          report.other_call_name != nullptr ? report.other_call_name : "none",
-          static_cast<unsigned long long>(report.other_thread_id),
-          static_cast<unsigned long long>(report.other_call_ns / 1000000ULL));
+  char where[256];
+  if (report.stage == PresentStallStage::kInsideHostPresent) {
+    std::snprintf(where, sizeof where,
+                  "the driver's vkQueuePresentKHR has been running for %llu ms",
+                  ms(report.call_ns));
+  } else if (report.stage == PresentStallStage::kInsideVulkanCall) {
+    std::snprintf(where, sizeof where,
+                  "the render thread has been inside %s for %llu ms",
+                  report.call_name, ms(report.call_ns));
+  } else if (report.last_call_name != nullptr) {
+    std::snprintf(where, sizeof where,
+                  "the render thread is not in a watched Vulkan call, its last "
+                  "one, %s, returned %d %llu ms ago",
+                  report.last_call_name, report.last_call_result,
+                  ms(report.last_call_ago_ns));
+  } else {
+    std::snprintf(where, sizeof where,
+                  "the render thread is not in a watched Vulkan call");
+  }
+  char other[160] = "";
+  if (report.other_call_name != nullptr) {
+    std::snprintf(other, sizeof other,
+                  "; %s on thread %llu has been running for %llu ms",
+                  report.other_call_name,
+                  static_cast<unsigned long long>(report.other_thread_id),
+                  ms(report.other_call_ns));
+  }
+  char load[192] = "";
+  if (before.ticks_ns != 0) {
+    const StallCounters after = ReadStallCounters();
+    char cpu[64] = "the game's CPU time is unknown";
+    if (before.cpu_known && after.cpu_known) {
+      std::snprintf(cpu, sizeof cpu, "the game used %llu ms of CPU",
+                    ms(after.cpu_ns - before.cpu_ns));
+    }
+    char pages[64] = "the PC's page reads are unknown";
+    if (before.page_reads_known && after.page_reads_known) {
+      std::snprintf(pages, sizeof pages, "the PC read %u pages from disk",
+                    after.page_reads - before.page_reads);
+    }
+    std::snprintf(load, sizeof load, "; in the last %.1f s %s and %s",
+                  static_cast<double>(after.ticks_ns - before.ticks_ns) / 1e9,
+                  cpu, pages);
+  }
+  char memory[96];
+  PrintMemory(memory, sizeof memory);
+  std::fprintf(stderr,
+               "  [vulkan] progress watchdog: no frame for %llu ms with the "
+               "window open: %s%s%s; %s\n",
+               ms(report.stalled_ns), where, other, load, memory);
 }
 
 static void NotifyPointerWarp() {
@@ -2460,7 +2580,7 @@ bool PumpEvents() {
   UpdateWindowTextLayer();
   MaybePersistWindowState();
   MaybeRecoverVulkanSurface();
-  MaybeReportVulkanPresentStall();
+  MaybeReportPresentStall();
   static const char* auto_exit_value =
       GetEnvNonEmpty("BLOX7_AUTO_EXIT_AFTER_PRESENT_MS");
   if (!g_state.quit_requested && auto_exit_value != nullptr) {
