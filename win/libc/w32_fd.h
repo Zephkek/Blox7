@@ -46,6 +46,7 @@ W32File* w32_socket_file(SOCKET s);
 
 W32File* w32_fd_get(int fd);
 void w32_file_put(W32File* f);
+extern bool g_w32_trashed;
 
 W32File* w32_file_new(W32Kind kind, HANDLE handle, int flags);
 

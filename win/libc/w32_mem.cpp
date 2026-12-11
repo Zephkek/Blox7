@@ -820,7 +820,8 @@ __attribute__((noinline)) bool in_trash(const WCHAR* nt) {
 
 __attribute__((noinline)) void unmap_view(uintptr_t base) {
   WCHAR name[W32_PATH_MAX];
-  const bool trashed = view_file(base, name, W32_PATH_MAX) && in_trash(name + kGlobalRoot);
+  const bool trashed = __atomic_load_n(&g_w32_trashed, __ATOMIC_ACQUIRE) && view_file(base, name, W32_PATH_MAX) &&
+                       in_trash(name + kGlobalRoot);
   g_sections.unmap(reinterpret_cast<void*>(base));
   if (trashed) w32.DeleteFileW(name);  // win7 won't delete a mapped file, so unlink left it in the trash
 }

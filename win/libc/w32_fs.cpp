@@ -1616,6 +1616,30 @@ long sys_mkdirat(long dirfd, long path, long, long, long, long) {
   return 0;
 }
 
+bool g_w32_trashed;
+
+namespace {
+
+constexpr DWORD kDelete = 0x10000, kInvalidFunction = 1, kNotSupported = 50;
+constexpr DWORD kDispositionDelete = 0x1, kDispositionPosix = 0x2;
+constexpr int kFileDispositionInfoEx = 21;
+bool g_posix_delete = true;
+
+bool delete_now(const WCHAR* win) {
+  if (!__atomic_load_n(&g_posix_delete, __ATOMIC_RELAXED)) return false;
+  HANDLE h = w32.CreateFileW(win, kDelete, FILE_SHARE_ALL, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+  if (h == INVALID_HANDLE_VALUE) return false;
+  DWORD disposition = kDispositionDelete | kDispositionPosix;
+  const bool done = w32.SetFileInformationByHandle(h, kFileDispositionInfoEx, &disposition, sizeof disposition);
+  const DWORD error = done ? 0 : w32.GetLastError();
+  w32.CloseHandle(h);
+  if (error == W32_ERROR_INVALID_PARAMETER || error == kNotSupported || error == kInvalidFunction)
+    __atomic_store_n(&g_posix_delete, false, __ATOMIC_RELAXED);
+  return done;
+}
+
+}  // namespace
+
 long sys_unlinkat(long dirfd, long path, long flags, long, long, long) {
   WCHAR win[W32_PATH_MAX];
   long r = w32_path(static_cast<int>(dirfd), reinterpret_cast<const char*>(path), win, W32_PATH_MAX);
@@ -1633,13 +1657,14 @@ long sys_unlinkat(long dirfd, long path, long flags, long, long, long) {
   }
   if (attrs & FILE_ATTRIBUTE_DIRECTORY) return -EISDIR;
   if (attrs & FILE_ATTRIBUTE_READONLY) w32.SetFileAttributesW(win, attrs & ~FILE_ATTRIBUTE_READONLY);
+  if (delete_now(win)) return 0;
   // move it out of the way first: an open file is only deleted when its last handle closes
   char trash[64];
   snprintf(trash, sizeof trash, "/.deleted/%lu-%d", static_cast<unsigned long>(w32.GetCurrentProcessId()),
            __atomic_add_fetch(&g_deleted_counter, 1, __ATOMIC_RELAXED));
   WCHAR trash_w[W32_PATH_MAX];
   if (to_win32(trash, trash_w, W32_PATH_MAX) == 0 && w32.MoveFileExW(win, trash_w, MOVEFILE_REPLACE_EXISTING)) {
-    w32.DeleteFileW(trash_w);
+    if (!w32.DeleteFileW(trash_w)) __atomic_store_n(&g_w32_trashed, true, __ATOMIC_RELEASE);
     return 0;
   }
   return w32.DeleteFileW(win) ? 0 : w32_fail();
