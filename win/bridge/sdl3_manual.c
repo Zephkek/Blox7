@@ -1,6 +1,8 @@
 #include <dirent.h>
+#include <fcntl.h>
 #include <stdarg.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "bridge_common.h"
@@ -236,6 +238,7 @@ typedef void (BRIDGE_MS* blob_set_fn)(const void*, blob_size, const void*, blob_
 typedef blob_size (BRIDGE_MS* blob_get_fn)(const void*, blob_size, void*, blob_size);
 
 static char g_blob_dir[768];
+static time_t g_blob_since;
 
 static int blob_path(const void* key, blob_size key_size, char* out, size_t capacity) {
   const unsigned char* k = (const unsigned char*)key;
@@ -265,33 +268,63 @@ static BRIDGE_MS blob_size blob_get(const void* key, blob_size key_size, void* v
   FILE* f = fopen(path, "rb");
   if (!f) return 0;
   blob_size size = 0;
+  struct stat st;
   if (fseek(f, 0, SEEK_END) == 0) size = (blob_size)ftell(f);
   if (size > 0 && value && value_size >= size &&
       (fseek(f, 0, SEEK_SET) != 0 || fread(value, 1, (size_t)size, f) != (size_t)size))
     size = 0;
+  const int stale = size > 0 && value && fstat(fileno(f), &st) == 0 && st.st_mtime < g_blob_since;
   fclose(f);
+  if (stale) utimensat(AT_FDCWD, path, NULL, 0);
   return size > 0 ? size : 0;
+}
+
+struct blob_aged {
+  time_t when;
+  long long size;
+  char name[160];
+};
+
+static int blob_older(const void* a, const void* b) {
+  const time_t x = ((const struct blob_aged*)a)->when, y = ((const struct blob_aged*)b)->when;
+  return (x > y) - (x < y);
 }
 
 static void blob_trim(const char* dir, long long limit) {
   DIR* d = opendir(dir);
   if (!d) return;
+  struct blob_aged* files = NULL;
+  size_t count = 0, capacity = 0;
   long long total = 0;
   struct dirent* e;
   char path[1024];
   while ((e = readdir(d))) {
     struct stat st;
     snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
-    if (e->d_name[0] != '.' && stat(path, &st) == 0 && S_ISREG(st.st_mode)) total += st.st_size;
-  }
-  if (total > limit) {
-    rewinddir(d);
-    while ((e = readdir(d))) {
-      snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
-      if (e->d_name[0] != '.') remove(path);
+    if (e->d_name[0] == '.' || strlen(e->d_name) >= sizeof files->name || stat(path, &st) != 0 ||
+        !S_ISREG(st.st_mode))
+      continue;
+    total += st.st_size;
+    if (count == capacity) {
+      const size_t more = capacity ? capacity * 2 : 256;
+      struct blob_aged* grown = realloc(files, more * sizeof *files);
+      if (!grown) continue;
+      files = grown;
+      capacity = more;
     }
+    files[count].when = st.st_mtime;
+    files[count].size = st.st_size;
+    snprintf(files[count++].name, sizeof files->name, "%s", e->d_name);
   }
   closedir(d);
+  if (total > limit && count) {
+    qsort(files, count, sizeof *files, blob_older);
+    for (size_t i = 0; i < count && total > limit / 4 * 3; i++) {
+      snprintf(path, sizeof path, "%s/%s", dir, files[i].name);
+      if (remove(path) == 0) total -= files[i].size;
+    }
+  }
+  free(files);
 }
 
 BRIDGE_EXPORT int blox7_egl_has_extension(void* display, const char* name) {
@@ -330,6 +363,7 @@ BRIDGE_EXPORT int blox7_angle_blob_cache(const char* dir) {
   if (stat(dir, &st) != 0 || !S_ISDIR(st.st_mode)) return 0;
   blob_trim(dir, 96ll << 20);
   snprintf(g_blob_dir, sizeof g_blob_dir, "%s", dir);
+  g_blob_since = time(NULL);
   set_funcs(display, blob_set, blob_get);
   return 1;
 }
