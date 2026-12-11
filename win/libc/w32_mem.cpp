@@ -1640,13 +1640,6 @@ long sys_mprotect(long addr_l, long length, long prot_l, long, long, long) {
   uintptr_t end = addr + page_up(static_cast<size_t>(length));
   ForgetRuns forget{addr, end};
   long result = 0;
-  struct Piece {
-    uintptr_t start, end, allocation;
-    bool committed;
-    bool view;
-  } pieces[16];
-  int piece_count = 0;
-  bool all_pieces = true;
   for_regions(addr, end, [&](uintptr_t s, uintptr_t e, const W32_MEMORY_BASIC_INFORMATION& m) {
     DWORD old;
     if (m.state == MEM_FREE) {
@@ -1667,23 +1660,12 @@ long sys_mprotect(long addr_l, long length, long prot_l, long, long, long) {
       result = m.type == MEM_MAPPED ? -EACCES : w32_fail();
       return false;
     }
-    if (piece_count < 16) {
-      pieces[piece_count++] = Piece{s, e, reinterpret_cast<uintptr_t>(m.allocation_base), committed, m.type == MEM_MAPPED};
-    } else {
-      all_pieces = false;
-    }
+    if (m.type != MEM_MAPPED)
+      set_run(s, e, reinterpret_cast<uintptr_t>(m.allocation_base), committed ? protection(prot) : 0, committed ? MEM_COMMIT : MEM_RESERVE);
     return true;
   });
   if (result == 0 && (prot & PROT_EXEC)) w32.FlushInstructionCache(w32.GetCurrentProcess(), reinterpret_cast<void*>(addr), end - addr);
-  if (result == 0 && all_pieces) {
-    w32_mem_forget_runs(addr, end);
-    for (int i = 0; i < piece_count; i++) {
-      if (pieces[i].view) continue;
-      set_run(pieces[i].start, pieces[i].end, pieces[i].allocation, pieces[i].committed ? protection(prot) : 0,
-              pieces[i].committed ? MEM_COMMIT : MEM_RESERVE);
-    }
-    forget.start = forget.end = 0;
-  }
+  if (result == 0) forget.start = forget.end = 0;
   return result;
 }
 
