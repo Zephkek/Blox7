@@ -52,6 +52,7 @@ extern "C" void __w32_present_priority_hold(int reason, int on);
 extern "C" void __w32_present_pacing(int on);
 extern "C" void __w32_perf_shown(int shown);
 extern "C" int blox7_angle_blob_cache(const char* dir);
+extern "C" int blox7_angle_build(SDL_Window* window, char* out, size_t capacity);
 extern "C" int blox7_gl_program_cache(const char* dir);
 extern "C" int blox7_egl_has_extension(void* display, const char* name);
 
@@ -628,6 +629,15 @@ void TellAngleWhetherFramesMayTear() {
   }
 }
 
+void LogAngleBuild() {
+  char build[64] = {};
+  if (blox7_angle_build(g_state.sdl_window, build, sizeof build) == 0) {
+    fprintf(stderr, "  [window] cannot tell which libGLESv2.dll build ANGLE runs\n");
+    return;
+  }
+  fprintf(stderr, "  [window] ANGLE build %s\n", build);
+}
+
 void EnableAngleShaderCache() {
   if (IsDisabledEnv("BLOX7_ANGLE_SHADER_CACHE")) {
     return;
@@ -1169,6 +1179,7 @@ bool Init(int width, int height, const char* title) {
   int context_major = 0;
   int context_minor = 0;
   if (LogWindowsGlesProvider()) {
+    LogAngleBuild();
     EnableAngleShaderCache();
   } else {
     EnableGlProgramCache();

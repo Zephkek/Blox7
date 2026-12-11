@@ -334,6 +334,60 @@ BRIDGE_EXPORT int blox7_angle_blob_cache(const char* dir) {
   return 1;
 }
 
+enum { kModulePin = 0x1, kModuleUnchangedRefcount = 0x2, kModuleFromAddress = 0x4 };
+enum {
+  kPeHeaderAt = 0x3c,
+  kOptionalHeaderAt = 24,
+  kDebugDirectoryAt = kOptionalHeaderAt + 112 + 6 * 8,
+  kDebugEntryBytes = 28,
+  kDebugTypeAt = 12,
+  kDebugDataAt = 20,
+  kCodeViewEntry = 2,
+};
+
+static void* angle_module(void) {
+  void* kernel = __w32_pe_open("kernel32.dll");
+  int (BRIDGE_MS *get_module)(unsigned, const void*, void**) =
+      kernel ? (int (BRIDGE_MS*)(unsigned, const void*, void**))__w32_pe_symbol(kernel, "GetModuleHandleExW") : NULL;
+  void* gles = lookup_gl("glGetString");
+  void* module = NULL;
+  return get_module && gles && get_module(kModuleUnchangedRefcount | kModuleFromAddress, gles, &module) ? module : NULL;
+}
+
+BRIDGE_EXPORT int blox7_angle_build(SDL_Window* window, char* out, size_t capacity) {
+  static void* (BRIDGE_MS *egl_proc)(const char*);
+  static void* (BRIDGE_MS *current_display)(void);
+  static void* (BRIDGE_MS *window_surface)(SDL_Window*);
+  if (!egl_proc) egl_proc = (void* (BRIDGE_MS*)(const char*))real("SDL_EGL_GetProcAddress");
+  if (!current_display) current_display = (void* (BRIDGE_MS*)(void))real("SDL_EGL_GetCurrentDisplay");
+  if (!window_surface) window_surface = (void* (BRIDGE_MS*)(SDL_Window*))real("SDL_EGL_GetWindowSurface");
+  const unsigned char* base = angle_module();
+  if (!base) return 0;
+  uint32_t header = 0, directory = 0, bytes = 0;
+  uint16_t magic = 0;
+  memcpy(&header, base + kPeHeaderAt, 4);
+  memcpy(&magic, base + header + kOptionalHeaderAt, 2);
+  if (memcmp(base + header, "PE\0\0", 4) != 0 || magic != 0x20b) return 0;
+  memcpy(&directory, base + header + kDebugDirectoryAt, 4);
+  memcpy(&bytes, base + header + kDebugDirectoryAt + 4, 4);
+  for (uint32_t at = 0; directory && at + kDebugEntryBytes <= bytes; at += kDebugEntryBytes) {
+    uint32_t type = 0, data = 0;
+    memcpy(&type, base + directory + at + kDebugTypeAt, 4);
+    memcpy(&data, base + directory + at + kDebugDataAt, 4);
+    if (type != kCodeViewEntry || !data || memcmp(base + data, "RSDS", 4) != 0) continue;
+    const unsigned char* id = base + data + 4;
+    int (BRIDGE_MS *query)(void*, void*, int, int*) =
+        egl_proc ? (int (BRIDGE_MS*)(void*, void*, int, int*))egl_proc("eglQuerySurface") : NULL;
+    int behavior = 0;
+    const int queried = query && current_display && window_surface &&
+                        query(current_display(), window_surface(window), 0x3093, &behavior);
+    snprintf(out, capacity, "%02x%02x%02x%02x%02x%02x%02x%02x, %s model", id[0], id[1], id[2], id[3], id[4], id[5],
+             id[6], id[7], !queried ? "unknown" : behavior == 0x3095 ? "flip" : "copy");
+    return 1;
+  }
+  return 0;
+}
+
 BRIDGE_EXPORT int blox7_gl_program_cache(const char* dir) { return gles_program_cache(dir); }
 
 BRIDGE_EXPORT bool SDL_Vulkan_LoadLibrary(const char* path) {
@@ -342,8 +396,6 @@ BRIDGE_EXPORT bool SDL_Vulkan_LoadLibrary(const char* path) {
   char windows[1024];
   return load_library(windows_path(path, windows, sizeof windows));
 }
-
-enum { kModulePin = 0x1, kModuleFromAddress = 0x4 };
 
 static void pin_vulkan_loader(void* loader) {
   static int pinned;
