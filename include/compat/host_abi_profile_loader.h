@@ -16,6 +16,8 @@ struct FileSha256Result {
 
 FileSha256Result ComputeFileSha256(const std::string& path);
 
+std::string FileStamp(const std::string& path, std::string_view sha256);
+
 struct ExternalHostAbiProfileRequest {
   std::string profile_file;
   std::string payload_path;

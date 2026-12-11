@@ -21,6 +21,7 @@
 #include <string>
 #include <utility>
 
+#include "compat/host_abi_profile_loader.h"
 #include "update/candidate_approval.h"
 #include "update/compatibility_catalog.h"
 #include "update/payload_integrity.h"
@@ -419,6 +420,7 @@ bool CopyTree(const std::filesystem::path& source,
 
 struct ManifestIdentity {
   std::string payload_id;
+  std::string payload_stamp;
   std::string contents;
   std::string error;
 
@@ -439,6 +441,9 @@ ManifestIdentity ReadManifest(const std::filesystem::path& path,
     return result;
   }
   result.payload_id = document["payload_id"].get<std::string>();
+  const auto stamp = document.find("payload_stamp");
+  if (stamp != document.end() && stamp->is_string())
+    result.payload_stamp = stamp->get<std::string>();
   if (!ValidPayloadId(result.payload_id) ||
       document.value("payload_path", "") != "payloads/" + result.payload_id) {
     result.error = "active payload manifest identity is invalid";
@@ -546,10 +551,10 @@ bool PopulateInspectedResult(
   return true;
 }
 
-bool PersistPayloadSha256(const std::filesystem::path& root,
-                          const ManifestIdentity& manifest,
-                          const PayloadIntegrityResult& payload,
-                          std::string* error) {
+bool PersistPayloadStamp(const std::filesystem::path& root,
+                         const ManifestIdentity& manifest,
+                         const PayloadIntegrityResult& payload,
+                         const std::string& stamp, std::string* error) {
   nlohmann::json document =
       nlohmann::json::parse(manifest.contents, nullptr, false, true);
   if (document.is_discarded() || !document.is_object()) {
@@ -564,11 +569,14 @@ bool PersistPayloadSha256(const std::filesystem::path& root,
       *error = "active payload manifest hash does not match payload";
       return false;
     }
-    return true;
+    if (manifest.payload_stamp == stamp) return true;
   }
   document["payload_sha256"] = payload.metadata.library_sha256;
-  return WriteAtomic(root, root / "current.json", document.dump(2) + "\n",
-                     error);
+  document["payload_stamp"] = stamp;
+  std::string ignored;
+  (void)WriteAtomic(root, root / "current.json", document.dump(2) + "\n",
+                    &ignored);
+  return true;
 }
 
 }  // namespace
@@ -765,18 +773,23 @@ PayloadStoreResult PayloadStore::VerifyCurrent() {
   if (!PopulateInspectedResult(root_, manifest, &result, &payload)) {
     return result;
   }
-  const std::string library_sha256 =
-      HashRegularFile(result.payload_directory / "libroblox.so", &result.error);
-  if (!result.error.empty() ||
-      library_sha256 != payload.metadata.library_sha256) {
-    if (result.error.empty())
-      result.error = "current payload library hash mismatch";
-    return result;
+  const std::filesystem::path library =
+      result.payload_directory / "libroblox.so";
+  const std::string stamp =
+      compat::FileStamp(library.string(), payload.metadata.library_sha256);
+  if (stamp.empty() || stamp != manifest.payload_stamp) {
+    const std::string library_sha256 = HashRegularFile(library, &result.error);
+    if (!result.error.empty() ||
+        library_sha256 != payload.metadata.library_sha256) {
+      if (result.error.empty())
+        result.error = "current payload library hash mismatch";
+      return result;
+    }
   }
   std::string support_error;
   if (ExactSupported(compatibility_manifest_, payload.metadata,
                      &support_error)) {
-    if (!PersistPayloadSha256(root_, manifest, payload, &result.error)) {
+    if (!PersistPayloadStamp(root_, manifest, payload, stamp, &result.error)) {
       return result;
     }
     return result;
@@ -786,7 +799,7 @@ PayloadStoreResult PayloadStore::VerifyCurrent() {
                                  &result.error)) {
     return result;
   }
-  if (!PersistPayloadSha256(root_, manifest, payload, &result.error)) {
+  if (!PersistPayloadStamp(root_, manifest, payload, stamp, &result.error)) {
     return result;
   }
   result.host_abi_profile = approval.profile;

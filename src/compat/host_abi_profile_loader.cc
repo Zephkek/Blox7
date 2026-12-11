@@ -1182,6 +1182,17 @@ FileSha256Result ComputeFileSha256(const std::string& path) {
   return {FormatHex(digest, len), {}};
 }
 
+std::string FileStamp(const std::string& path, std::string_view sha256) {
+  struct stat status{};
+  if (lstat(path.c_str(), &status) != 0 || !S_ISREG(status.st_mode)) {
+    return {};
+  }
+  return std::string(sha256) + "@" + std::to_string(status.st_dev) + ":" +
+         std::to_string(status.st_ino) + ":" + std::to_string(status.st_size) +
+         ":" + std::to_string(status.st_mtim.tv_sec) + "." +
+         std::to_string(status.st_mtim.tv_nsec);
+}
+
 const HostAbiProfile* FindLoadedExternalHostAbiProfile(
     std::string_view build_id) noexcept {
   const OwnedHostAbiProfile* loaded = FindLoadedProfile(build_id);
