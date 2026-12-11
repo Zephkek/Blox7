@@ -1132,7 +1132,7 @@ void verdict(const Totals& t) {
   const double fps = 1e9 * static_cast<double>(t.frames) / static_cast<double>(t.frame_ns);
   const double p50 = percentile(t, 0.5), display = share(t.present_ns + t.pacing_ns, t.frame_ns) + sampled(t, bGpu);
   const double scheduled = sampled(t, bWait);
-  const bool capped = g_cap > 0 && fps >= 0.95 * g_cap;
+  const bool capped = g_cap > 0 && fps >= 0.95 * g_cap && fps <= 1.05 * g_cap;
   const bool pinned = !capped && fps >= 20 && percentile(t, 0.9) <= 1.1 * p50 && display + scheduled >= 40;
   if (capped) add("held at the %.0f fps limit", g_cap);
   else if (pinned && display >= scheduled) add("held at about %.0f fps by vsync or the display", 1000 / p50);
