@@ -1,10 +1,15 @@
 #ifndef BLOX7_WINDOW_PRESENT_PROGRESS_GATE_H_
 #define BLOX7_WINDOW_PRESENT_PROGRESS_GATE_H_
 
+#include <pthread.h>
+
 #include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+
+extern "C" void* __w32_pe_open(const char* utf8_path);
+extern "C" void* __w32_pe_symbol(void* module, const char* name);
 
 namespace blox7 {
 namespace window {
@@ -34,7 +39,21 @@ class PresentProgressGate final {
  public:
   static constexpr uint64_t kStallThresholdNs = 5000000000ULL;
 
-  PresentProgressGate() = default;
+  PresentProgressGate() {
+    for (CallSlot& slot : slots_) {
+      slot.gate = this;
+    }
+    void* const kernel32 = __w32_pe_open("kernel32.dll");
+    const auto fls_alloc = reinterpret_cast<FlsAllocFn>(
+        kernel32 != nullptr ? __w32_pe_symbol(kernel32, "FlsAlloc") : nullptr);
+    fls_set_ = reinterpret_cast<FlsSetValueFn>(
+        kernel32 != nullptr ? __w32_pe_symbol(kernel32, "FlsSetValue")
+                            : nullptr);
+    fls_ = fls_alloc != nullptr && fls_set_ != nullptr ? fls_alloc(&Release)
+                                                       : kNoFls;
+    ready_ = fls_ != kNoFls && pthread_key_create(&key_, nullptr) == 0;
+  }
+
   PresentProgressGate(const PresentProgressGate&) = delete;
   PresentProgressGate& operator=(const PresentProgressGate&) = delete;
 
@@ -72,8 +91,14 @@ class PresentProgressGate final {
   }
 
   uint64_t NotifyCallBegin(const char* call_name, uint64_t thread_id) {
-    CallSlot* slot = ThreadSlot(thread_id);
-    if (slot == nullptr || call_name == nullptr) {
+    if (!ready_ || call_name == nullptr) {
+      return 0;
+    }
+    CallSlot* slot = static_cast<CallSlot*>(pthread_getspecific(key_));
+    if (slot == nullptr) {
+      slot = Claim(thread_id);
+    }
+    if (slot == nullptr) {
       return 0;
     }
     slot->name.store(call_name, std::memory_order_relaxed);
@@ -175,48 +200,58 @@ class PresentProgressGate final {
 
  private:
   static constexpr std::size_t kSlotCount = 32;
+  static constexpr uint32_t kNoFls = 0xffffffffU;
+
+  using FlsAllocFn = uint32_t(__attribute__((ms_abi)) *)(
+      void(__attribute__((ms_abi)) *)(void*));
+  using FlsSetValueFn = int32_t(__attribute__((ms_abi)) *)(uint32_t, void*);
 
   struct alignas(64) CallSlot {
     std::atomic<uint64_t> owner{0};
     std::atomic<uint64_t> state{0};
     std::atomic<const char*> name{nullptr};
     std::atomic<int32_t> result{0};
+    PresentProgressGate* gate = nullptr;
   };
 
-  struct Lease {
-    const PresentProgressGate* gate = nullptr;
-    CallSlot* slot = nullptr;
-
-    ~Lease() {
-      if (slot != nullptr) {
-        slot->owner.store(0, std::memory_order_release);
-      }
-    }
-  };
-
-  CallSlot* ThreadSlot(uint64_t thread_id) {
-    static thread_local Lease lease;
-    if (lease.gate == this) {
-      return lease.slot;
-    }
-    if (lease.slot != nullptr) {
-      lease.slot->owner.store(0, std::memory_order_release);
-    }
-    lease.gate = this;
-    lease.slot = nullptr;
-    for (CallSlot& slot : slots_) {
-      uint64_t expected = 0;
-      if (thread_id != 0 &&
-          slot.owner.compare_exchange_strong(expected, thread_id,
-                                             std::memory_order_acq_rel)) {
-        lease.slot = &slot;
-        break;
-      }
-    }
-    return lease.slot;
+  __attribute__((ms_abi, no_stack_protector)) static void Release(void* held) {
+    CallSlot* slot = static_cast<CallSlot*>(held);
+    slot->owner.store(0, std::memory_order_release);
+    slot->gate->vacant_.fetch_add(1, std::memory_order_release);
   }
 
-  std::atomic<bool> active_{false};
+  CallSlot* Claim(uint64_t thread_id) {
+    if (thread_id == 0 || vacant_.load(std::memory_order_acquire) == 0) {
+      return nullptr;
+    }
+    for (CallSlot& slot : slots_) {
+      uint64_t expected = 0;
+      if (slot.owner.load(std::memory_order_relaxed) != 0 ||
+          !slot.owner.compare_exchange_strong(expected, thread_id,
+                                              std::memory_order_acq_rel)) {
+        continue;
+      }
+      vacant_.fetch_sub(1, std::memory_order_relaxed);
+      if (fls_set_(fls_, &slot) == 0) {
+        Release(&slot);
+        return nullptr;
+      }
+      pthread_setspecific(key_, &slot);
+      const uint64_t state = slot.state.load(std::memory_order_relaxed);
+      if ((state & 1U) != 0) {
+        slot.state.store(state + 1, std::memory_order_release);
+      }
+      return &slot;
+    }
+    return nullptr;
+  }
+
+  bool ready_ = false;
+  pthread_key_t key_ = 0;
+  uint32_t fls_ = kNoFls;
+  FlsSetValueFn fls_set_ = nullptr;
+  std::atomic<uint32_t> vacant_{kSlotCount};
+  alignas(64) std::atomic<bool> active_{false};
   std::atomic<uint64_t> frames_{0};
   std::atomic<uint64_t> render_thread_id_{0};
   std::atomic<uint64_t> host_presents_{0};
