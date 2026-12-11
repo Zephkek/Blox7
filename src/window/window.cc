@@ -49,6 +49,7 @@ extern "C" void* __w32_pe_open(const char* utf8_path);
 extern "C" void* __w32_pe_symbol(void* module, const char* name);
 extern "C" const char* __w32_exe_dir(void);
 extern "C" void __w32_present_priority_hold(int reason, int on);
+extern "C" void __w32_present_pacing(int on);
 extern "C" int blox7_angle_blob_cache(const char* dir);
 extern "C" int blox7_gl_program_cache(const char* dir);
 extern "C" int blox7_egl_has_extension(void* display, const char* name);
@@ -1464,7 +1465,9 @@ void WaitForSwapTimer() {
   const uint64_t next = g_timer_next_ns.load(std::memory_order_relaxed);
   const uint64_t now = SDL_GetTicksNS();
   if (next > now && next - now <= period) {
+    __w32_present_pacing(1);
     SDL_DelayNS(next - now);
+    __w32_present_pacing(0);
     g_timer_next_ns.store(next + period, std::memory_order_relaxed);
   } else {
     g_timer_next_ns.store(now + period, std::memory_order_relaxed);
@@ -1475,7 +1478,10 @@ void WaitForCompositor() {
   if (!g_compositor_paced.load(std::memory_order_relaxed)) {
     return;
   }
-  if (CompositorClock().flush() < 0) {
+  __w32_present_pacing(1);
+  const int32_t flushed = CompositorClock().flush();
+  __w32_present_pacing(0);
+  if (flushed < 0) {
     g_compositor_paced.store(false, std::memory_order_relaxed);
     g_pacing.store(kPacingFixed, std::memory_order_relaxed);
     (void)ApplySwapInterval(1, false);

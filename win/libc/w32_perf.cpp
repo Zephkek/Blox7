@@ -26,14 +26,14 @@ constexpr DWORD kQueryThread = 0x0040 | 0x0800, kSampleThread = 0x0008 | 0x0040 
 constexpr DWORD kMemCommit = 0x1000, kMemImage = 0x1000000;
 constexpr uint64_t kPhase = 3, kSeq = 4;
 
-enum : uint64_t { kRun, kPresent };
+enum : uint64_t { kRun, kPresent, kPacing };
 enum : uint8_t { kRoblox, kOurs, kAngle, kDriver, kWindows, kOther, kLibc, kStock };
-enum : int { bRoblox, bOurs, bAngle, bDriver, bWindows, bOther, bGpu, bPresent, kKinds };
+enum : int { bRoblox, bOurs, bAngle, bDriver, bWindows, bOther, bGpu, bPresent, bPacing, kKinds };
 constexpr unsigned kSkipWindows = 1u << kWindows, kSkipStock = 1u << kStock;
 constexpr unsigned kSkipRuntime = kSkipWindows | kSkipStock | 1u << kLibc;
 
 const char* const kKindNames[kKinds] = {"roblox", "ours", "angle", "driver", "windows", "other",
-                                        "waiting on the gpu", "present"};
+                                        "waiting on the gpu", "present", "pacing"};
 const char* const kNtWaits[] = {"NtWaitForSingleObject", "NtWaitForMultipleObjects", "NtWaitForAlertByThreadId",
                                 "NtWaitForKeyedEvent", "NtDelayExecution", "NtRemoveIoCompletion",
                                 "NtRemoveIoCompletionEx", "NtSignalAndWaitForSingleObject",
@@ -55,12 +55,12 @@ struct Hitch {
 };
 
 struct FrameLog {
-  uint64_t frames, frame_ns, present_ns, hitches, blocked;
+  uint64_t frames, frame_ns, present_ns, pacing_ns, hitches, blocked;
   uint32_t histogram[kBuckets];
 };
 
 uint32_t g_state_at;
-int64_t g_present_begin_ns, g_last_ns, g_average_ns;
+int64_t g_present_begin_ns, g_pacing_begin_ns, g_frame_pacing_ns, g_last_ns, g_average_ns;
 int64_t g_longest_ns, g_longest_present_ns, g_blocked_ns;
 uint32_t g_ring_head;
 bool g_started, g_finish, g_dlls_changed;
@@ -103,10 +103,11 @@ double bucket_ms(int bucket) {
   return (32 + bucket % 32 + 0.5) * static_cast<double>(uint64_t{1} << (bucket / 32 - 1)) * 4096 / 1e6;
 }
 
-void note_frame(int64_t now, int64_t frame, int64_t present) {
+void note_frame(int64_t now, int64_t frame, int64_t present, int64_t pacing) {
   put(&g_log.frames, g_log.frames + 1);
   put(&g_log.frame_ns, g_log.frame_ns + static_cast<uint64_t>(frame));
   put(&g_log.present_ns, g_log.present_ns + static_cast<uint64_t>(present));
+  put(&g_log.pacing_ns, g_log.pacing_ns + static_cast<uint64_t>(pacing));
   uint32_t* slot = &g_log.histogram[bucket_of(frame)];
   put(slot, *slot + 1);
   if (frame > get(&g_longest_ns)) put(&g_longest_ns, frame);
@@ -228,7 +229,7 @@ struct Group {
 
 struct Totals {
   int64_t begin_ns, end_ns;
-  uint64_t frames, frame_ns, present_ns, hitches, blocked;
+  uint64_t frames, frame_ns, present_ns, pacing_ns, hitches, blocked;
   int64_t longest_ns, longest_present_ns;
   uint32_t histogram[kBuckets];
   int64_t kind_ns[kKinds], sampled_ns, running_ns, busy_ns;
@@ -536,6 +537,7 @@ bool in_kernel(uintptr_t rip, const Module* m) {
 
 int classify(uintptr_t rip, uint64_t state, size_t words, const Module* m) {
   if ((state & kPhase) == kPresent) return bPresent;
+  if ((state & kPhase) == kPacing) return bPacing;
   if (!m) return bWindows;
   if (m->kind == kLibc || m->kind == kStock) {
     const Module* by = first_caller(0, words, m->kind == kStock ? kSkipRuntime : kSkipStock);
@@ -853,6 +855,7 @@ void take_frames(int64_t now) {
   current.frames = get(&g_log.frames);
   current.frame_ns = get(&g_log.frame_ns);
   current.present_ns = get(&g_log.present_ns);
+  current.pacing_ns = get(&g_log.pacing_ns);
   current.hitches = get(&g_log.hitches);
   current.blocked = get(&g_log.blocked);
   for (int b = 0; b < kBuckets; b++) current.histogram[b] = get(&g_log.histogram[b]);
@@ -862,6 +865,7 @@ void take_frames(int64_t now) {
     t.frames += current.frames - g_taken.frames;
     t.frame_ns += current.frame_ns - g_taken.frame_ns;
     t.present_ns += current.present_ns - g_taken.present_ns;
+    t.pacing_ns += current.pacing_ns - g_taken.pacing_ns;
     t.hitches += current.hitches - g_taken.hitches;
     t.blocked += current.blocked - g_taken.blocked;
     for (int b = 0; b < kBuckets; b++) t.histogram[b] += current.histogram[b] - g_taken.histogram[b];
@@ -947,7 +951,7 @@ void report_render(const Totals& t) {
     int used = snprintf(split, sizeof split, " busy %.0f%% stalled %.0f%%:", busy_of(t), stalled_of(t));
     for (int k = 0; k < kKinds && used < static_cast<int>(sizeof split) - 64; k++) {
       const double part = sampled(t, k);
-      if (k == bPresent || (part < 0.5 && k != bRoblox && k != bOurs)) continue;
+      if (k == bPresent || k == bPacing || (part < 0.5 && k != bRoblox && k != bOurs)) continue;
       const char* module = k == bDriver || k == bOther ? top_module(static_cast<uint8_t>(k)) : nullptr;
       used += snprintf(split + used, sizeof split - static_cast<size_t>(used), " %s %.0f%%%s%s%s", kKindNames[k], part,
                        module ? " (" : "", module ? module : "", module ? ")" : "");
@@ -956,8 +960,9 @@ void report_render(const Totals& t) {
     snprintf(split, sizeof split, " sampler off");
   }
   if (t.blocked) snprintf(blocked, sizeof blocked, ", %llu over 250 ms", static_cast<unsigned long long>(t.blocked));
-  emit("[perf] render thread '%s'%s, present %.0f%% (longest %.1f ms%s)", g_render_name, split,
-       share(t.present_ns, t.frame_ns), static_cast<double>(t.longest_present_ns) / 1e6, blocked);
+  emit("[perf] render thread '%s'%s, present %.0f%% (longest %.1f ms%s), pacing %.0f%%", g_render_name, split,
+       share(t.present_ns, t.frame_ns), static_cast<double>(t.longest_present_ns) / 1e6, blocked,
+       share(t.pacing_ns, t.frame_ns));
 }
 
 void report_cpu(const Totals& t) {
@@ -1056,7 +1061,7 @@ void verdict(const Totals& t) {
     used += snprintf(text + used, sizeof text - static_cast<size_t>(used), format, value);
   };
   const double fps = 1e9 * static_cast<double>(t.frames) / static_cast<double>(t.frame_ns);
-  const double p50 = percentile(t, 0.5), display = share(t.present_ns, t.frame_ns) + sampled(t, bGpu);
+  const double p50 = percentile(t, 0.5), display = share(t.present_ns + t.pacing_ns, t.frame_ns) + sampled(t, bGpu);
   const bool capped = g_cap > 0 && fps >= 0.95 * g_cap;
   const bool pinned = !capped && fps >= 20 && percentile(t, 0.9) <= 1.1 * p50 && display >= 40;
   if (capped) add("held at the %.0f fps limit", g_cap);
@@ -1280,14 +1285,16 @@ void w32_perf_start() {
 void w32_perf_frame() {
   const int64_t now = w32_monotonic_ns();
   const int64_t present = g_present_begin_ns ? now - g_present_begin_ns : 0;
+  const int64_t pacing = g_frame_pacing_ns;
   const int64_t last = g_last_ns;
   g_present_begin_ns = 0;
+  g_frame_pacing_ns = 0;
   set_phase(kRun);
   if (present > kBlockedNs) {
     put(&g_log.blocked, g_log.blocked + 1);
     if (present > get(&g_blocked_ns)) put(&g_blocked_ns, present);
   }
-  if (last) note_frame(now, now - last, present);
+  if (last) note_frame(now, now - last, present, pacing);
   __atomic_store_n(&g_last_ns, now, __ATOMIC_RELEASE);
   if (!get(&g_started) && !__atomic_exchange_n(&g_started, true, __ATOMIC_ACQ_REL)) start_reporter();
 }
@@ -1295,6 +1302,18 @@ void w32_perf_frame() {
 extern "C" __attribute__((visibility("default"))) void __w32_present_begin() {
   g_present_begin_ns = w32_monotonic_ns();
   set_phase(kPresent);
+}
+
+extern "C" __attribute__((visibility("default"))) void __w32_present_pacing(int on) {
+  const int64_t now = w32_monotonic_ns();
+  if (on) {
+    g_pacing_begin_ns = now;
+    set_phase(kPacing);
+    return;
+  }
+  if (g_pacing_begin_ns) g_frame_pacing_ns += now - g_pacing_begin_ns;
+  g_pacing_begin_ns = 0;
+  set_phase(kRun);
 }
 
 extern "C" __attribute__((visibility("default"))) void __w32_perf_finish() {
