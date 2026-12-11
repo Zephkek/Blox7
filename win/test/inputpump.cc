@@ -36,6 +36,8 @@ std::atomic<int> g_state_saves{0};
 std::filesystem::path g_state_path;
 std::atomic<int> g_cursor_builds{0};
 std::atomic<SDL_Cursor*> g_last_destroyed{nullptr};
+std::atomic<int> g_hidden_reports{0};
+std::atomic<int> g_shown_reports{0};
 uint64_t g_counted_turns = 0;
 uint64_t g_counted_input = 0;
 uint64_t g_counted_moves = 0;
@@ -474,7 +476,28 @@ void PumpsPerWake() {
   Expect(wakes != 0 && sdl_reads * 100 <= wakes * 205, "and at most two clock reads inside SDL");
 }
 
+void HiddenIsNotMinimized() {
+  int count = 0;
+  SDL_Window** windows = SDL_GetWindows(&count);
+  SDL_Window* window = windows != nullptr && count > 0 ? windows[0] : nullptr;
+  SDL_free(windows);
+  Expect(window != nullptr && (SDL_GetWindowFlags(window) & SDL_WINDOW_HIDDEN) != 0,
+         "the test window is still hidden, like before the first frame or after it is destroyed");
+  if (window == nullptr) return;
+  g_hidden_reports.store(0);
+  g_shown_reports.store(0);
+  SDL_Event event{};
+  event.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+  event.window.windowID = SDL_GetWindowID(window);
+  SDL_PushEvent(&event);
+  blox7::window::PumpEvents();
+  Expect(g_shown_reports.load() > 0 && g_hidden_reports.load() == 0,
+         "the perf summary is not told a hidden window is minimized");
+}
+
 }  // namespace
+
+extern "C" void __w32_perf_shown(int shown) { (shown != 0 ? g_shown_reports : g_hidden_reports).fetch_add(1); }
 
 extern "C" void __w32_perf_pump(int64_t ns, int events, int moves, int step) {
   ++g_counted_turns;
@@ -567,6 +590,7 @@ int main(int argc, char** argv) {
   StepNames();
   OtherThread();
   PumpsPerWake();
+  HiddenIsNotMinimized();
   g_stop.store(true);
   pthread_join(pusher, nullptr);
   blox7::window::ClearMouseLockQueryCallback();
