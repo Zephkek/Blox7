@@ -1,5 +1,6 @@
 #include <dirent.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -327,6 +328,14 @@ static void blob_trim(const char* dir, long long limit) {
   free(files);
 }
 
+enum { kBlobCacheBytes = 96 << 20 };
+
+static void* blob_trim_later(void* dir) {
+  blob_trim(dir, kBlobCacheBytes);
+  free(dir);
+  return NULL;
+}
+
 BRIDGE_EXPORT int blox7_egl_has_extension(void* display, const char* name) {
   static void* (BRIDGE_MS *egl_proc)(const char*);
   if (!egl_proc) egl_proc = (void* (BRIDGE_MS*)(const char*))real("SDL_EGL_GetProcAddress");
@@ -361,7 +370,14 @@ BRIDGE_EXPORT int blox7_angle_blob_cache(const char* dir) {
   }
   struct stat st;
   if (stat(dir, &st) != 0 || !S_ISDIR(st.st_mode)) return 0;
-  blob_trim(dir, 96ll << 20);
+  char* later = strdup(dir);
+  pthread_t trim;
+  if (later && pthread_create(&trim, NULL, blob_trim_later, later) == 0) {
+    pthread_detach(trim);
+  } else {
+    free(later);
+    blob_trim(dir, kBlobCacheBytes);
+  }
   snprintf(g_blob_dir, sizeof g_blob_dir, "%s", dir);
   g_blob_since = time(NULL);
   set_funcs(display, blob_set, blob_get);
