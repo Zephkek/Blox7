@@ -1,9 +1,11 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
 #include <x86intrin.h>
 
+#include "w32_exception.h"
 #include "w32_kernel.h"
 
 extern "C" void* __w32_attach_thread();
@@ -12,14 +14,40 @@ namespace {
 
 constexpr int64_t kMs = 1000000;
 constexpr int64_t kFirstReportNs = 60000 * kMs, kReportNs = 300000 * kMs, kShortestTailNs = 10000 * kMs;
-constexpr int64_t kHitchFloorNs = 25 * kMs, kProbeNs = 1000 * kMs;
-constexpr DWORD kTickMs = 50, kFinishWaitMs = 3000;
-constexpr int kBuckets = 640, kRing = 64, kWorst = 4;
-constexpr int kThreads = 1024, kGroups = 48, kShownGroups = 6, kAdapters = 8, kCpus = 256;
-constexpr DWORD kQueryThread = 0x0040 | 0x0800;
+constexpr int64_t kHitchFloorNs = 25 * kMs, kLateNs = 40 * kMs, kFastSamplingNs = 2000 * kMs;
+constexpr int64_t kLongestWeightNs = 200 * kMs, kProbeNs = 1000 * kMs;
+constexpr DWORD kTickMs = 50, kHitchTickMs = 4, kFinishWaitMs = 3000;
+constexpr int kBuckets = 640, kRing = 64, kWorst = 4, kStackWords = 512, kModules = 512, kTries = 3;
+constexpr int kThreads = 1024, kGroups = 48, kShownGroups = 6, kWaitStubs = 40, kAdapters = 8, kCpus = 256;
+constexpr uint32_t kContextControl = 0x00100001;
+constexpr DWORD kQueryThread = 0x0040 | 0x0800, kSampleThread = 0x0008 | 0x0040 | 0x00100000;
+constexpr DWORD kMemCommit = 0x1000, kMemImage = 0x1000000;
+
+enum : uint8_t { kRoblox, kOurs, kAngle, kDriver, kWindows, kOther, kLibc, kStock };
+enum : int { bRoblox, bOurs, bAngle, bDriver, bWindows, bOther, bGpu, kKinds };
+constexpr unsigned kSkipWindows = 1u << kWindows, kSkipStock = 1u << kStock;
+constexpr unsigned kSkipRuntime = kSkipWindows | kSkipStock | 1u << kLibc;
+
+const char* const kKindNames[kKinds] = {"roblox", "ours", "angle", "driver", "windows", "other",
+                                        "waiting on the gpu"};
+const char* const kNtWaits[] = {"NtWaitForSingleObject", "NtWaitForMultipleObjects", "NtWaitForAlertByThreadId",
+                                "NtWaitForKeyedEvent", "NtDelayExecution", "NtRemoveIoCompletion",
+                                "NtRemoveIoCompletionEx", "NtSignalAndWaitForSingleObject",
+                                "NtWaitForWorkViaWorkerFactory", "NtAlpcSendWaitReceivePort", "NtReplyWaitReceivePort"};
+const char* const kWin32uWaits[] = {"NtUserMsgWaitForMultipleObjectsEx",
+                                    "NtGdiDdDDIWaitForSynchronizationObjectFromCpu",
+                                    "NtGdiDdDDIWaitForSynchronizationObject", "NtGdiDdDDIWaitForVerticalBlankEvent",
+                                    "NtGdiDdDDIWaitForVerticalBlankEvent2"};
+const char* const kGdiWaits[] = {"D3DKMTWaitForSynchronizationObject", "D3DKMTWaitForSynchronizationObjectFromCpu",
+                                 "D3DKMTWaitForVerticalBlankEvent", "D3DKMTWaitForVerticalBlankEvent2"};
+const char* const kAngleFiles[] = {"libGLESv2.dll", "libEGL.dll", "d3dcompiler_47.dll"};
+const char* const kDriverPrefixes[] = {"nv", "ati", "amd", "ig", "vm3d", "vbox", "d3d10warp"};
+const char* const kStockLibraries[] = {"libc++_shared.so", "libz.so"};
 
 struct Hitch {
   int64_t end_ns, frame_ns;
+  int8_t cause, second;
+  uint8_t cause_pct, second_pct;
 };
 
 struct FrameLog {
@@ -29,7 +57,7 @@ struct FrameLog {
 
 int64_t g_last_ns, g_average_ns, g_longest_ns;
 uint32_t g_ring_head;
-bool g_started, g_finish;
+bool g_started, g_finish, g_dlls_changed;
 FrameLog g_log;
 Hitch g_ring[kRing];
 HANDLE g_wake, g_done;
@@ -67,7 +95,7 @@ void note_frame(int64_t now, int64_t frame) {
   put(&g_average_ns, average ? average + (frame - average) / 16 : frame);
   if (frame <= kHitchFloorNs || frame <= 2 * average) return;
   put(&g_log.hitches, g_log.hitches + 1);
-  g_ring[g_ring_head % kRing] = Hitch{now, frame};
+  g_ring[g_ring_head % kRing] = Hitch{now, frame, -1, -1, 0, 0};
   __atomic_store_n(&g_ring_head, g_ring_head + 1, __ATOMIC_RELEASE);
 }
 
@@ -99,16 +127,29 @@ void start_reporter() {
   }
 }
 
+struct Module {
+  uintptr_t start, end, code_start, code_end;
+  int64_t sampled_ns;
+  uint8_t kind;
+  char name[31];
+};
+
+using DllNotification = void(WINAPI*)(unsigned, const void*, void*);
+
 struct Api {
   int(WINAPI* next_thread)(HANDLE, HANDLE, DWORD, DWORD, DWORD, HANDLE*);
   DWORD(WINAPI* thread_id)(HANDLE);
+  int(WINAPI* thread_info)(HANDLE, unsigned, void*, unsigned, unsigned*);
   BOOL(WINAPI* process_cycles)(HANDLE, uint64_t*);
   BOOL(WINAPI* system_times)(W32_FILETIME*, W32_FILETIME*, W32_FILETIME*);
   int(WINAPI* system_info)(unsigned, void*, unsigned, unsigned*);
   int(WINAPI* power_info)(int, void*, unsigned, void*, unsigned);
+  BOOL(WINAPI* modules)(HANDLE, HANDLE*, DWORD, DWORD*);
+  int(WINAPI* watch_dlls)(unsigned, DllNotification, void*, void**);
   int(WINAPI* enum_adapters)(void*);
   int(WINAPI* video_memory)(void*);
   int(WINAPI* close_adapter)(void*);
+  BOOL(WINAPI* read_memory)(HANDLE, const void*, void*, size_t, size_t*);
 };
 
 struct KmtAdapter {
@@ -153,6 +194,7 @@ struct Totals {
   uint64_t frames, frame_ns, hitches;
   int64_t longest_ns;
   uint32_t histogram[kBuckets];
+  int64_t kind_ns[kKinds], sampled_ns, running_ns, busy_ns;
   uint64_t process_cycles, process_ticks, system_busy, system_all;
   uint64_t probes, free_sum, free_min, commit_max, commit_limit, private_max, working_max;
   uint64_t gpu_max, gpu_budget, shared_max, faults, page_reads, speed_probes, speed_min;
@@ -163,6 +205,16 @@ struct Totals {
 };
 
 Api g_api;
+Module g_modules[kModules], g_old_modules[kModules];
+int g_module_count;
+uint64_t g_module_generation = ~0ull;
+void* g_dll_cookie;
+char g_exe_dir[1024], g_windows_dir[520];
+uintptr_t g_wait_returns[kWaitStubs];
+int g_wait_count;
+alignas(16) uint8_t g_context[1536];
+uintptr_t g_stack[kStackWords];
+uint8_t g_page[4096];
 CpuPower g_cpus[kCpus];
 ThreadCycles g_seen[kThreads], g_next_seen[kThreads];
 int g_seen_count;
@@ -171,9 +223,14 @@ int g_adapter_count;
 Totals g_interval, g_session;
 FrameLog g_taken;
 uint32_t g_ring_tail;
-int64_t g_start_ns;
-int g_logical_cpus;
+int64_t g_hitch_kind_ns[kKinds], g_hitch_from_ns, g_last_sample_ns, g_start_ns, g_gone_beat;
+bool g_sampler_on = true, g_said_off;
+int g_failures, g_logical_cpus;
+uint64_t g_samples, g_sample_ns, g_sampled_cycles, g_sampled_tsc, g_rng = 0x9e3779b97f4a7c15ull;
+DWORD g_sampled_tid;
+HANDLE g_sampled;
 uint64_t g_last_process_cycles, g_last_process_tsc, g_last_idle, g_last_all, g_last_faults, g_last_reads;
+char g_render_name[24] = "?";
 
 template <typename Fn>
 void both(Fn fn) {
@@ -192,22 +249,324 @@ void* module_handle(const char16_t* name) {
 
 void* load(const char16_t* name) { return w32_boot->LoadLibraryW(reinterpret_cast<const uint16_t*>(name)); }
 
+bool peek(uintptr_t at, void* out, size_t size) {
+  size_t got = 0;
+  return g_api.read_memory &&
+         g_api.read_memory(w32.GetCurrentProcess(), reinterpret_cast<const void*>(at), out, size, &got) && got == size;
+}
+
+void add_wait_stub(void* module, const char* name) {
+  const auto at = reinterpret_cast<uintptr_t>(module ? w32_boot->GetProcAddress(module, name) : nullptr);
+  uint8_t p[40];
+  if (!at || !peek(at, p, sizeof p) || p[0] != 0x4c || p[1] != 0x8b || p[2] != 0xd1 || p[3] != 0xb8) return;
+  for (int i = 8; i < 30 && g_wait_count + 2 <= kWaitStubs; i++) {
+    if (p[i] != 0x0f || p[i + 1] != 0x05) continue;
+    g_wait_returns[g_wait_count++] = at + i + 2;
+    if (p[i + 2] == 0xc3 && p[i + 3] == 0xcd && p[i + 4] == 0x2e) g_wait_returns[g_wait_count++] = at + i + 5;
+    return;
+  }
+}
+
+void WINAPI dlls_changed(unsigned, const void*, void*) { __atomic_store_n(&g_dlls_changed, true, __ATOMIC_RELEASE); }
+
 void init_api() {
   void* ntdll = module_handle(u"ntdll.dll");
   void* kernel32 = module_handle(u"kernel32.dll");
+  void* win32u = module_handle(u"win32u.dll");
   void* gdi32 = load(u"gdi32.dll");
   resolve(ntdll, "NtGetNextThread", &g_api.next_thread);
   resolve(kernel32, "GetThreadId", &g_api.thread_id);
+  resolve(ntdll, "NtQueryInformationThread", &g_api.thread_info);
   resolve(kernel32, "QueryProcessCycleTime", &g_api.process_cycles);
   resolve(kernel32, "GetSystemTimes", &g_api.system_times);
   resolve(ntdll, "NtQuerySystemInformation", &g_api.system_info);
   resolve(load(u"powrprof.dll"), "CallNtPowerInformation", &g_api.power_info);
+  resolve(kernel32, "ReadProcessMemory", &g_api.read_memory);
+  resolve(kernel32, "K32EnumProcessModules", &g_api.modules);
+  if (!g_api.modules) resolve(load(u"psapi.dll"), "EnumProcessModules", &g_api.modules);
+  resolve(ntdll, "LdrRegisterDllNotification", &g_api.watch_dlls);
   resolve(gdi32, "D3DKMTEnumAdapters2", &g_api.enum_adapters);
   resolve(gdi32, "D3DKMTQueryVideoMemoryInfo", &g_api.video_memory);
   resolve(gdi32, "D3DKMTCloseAdapter", &g_api.close_adapter);
+  if (!g_api.watch_dlls || g_api.watch_dlls(0, dlls_changed, nullptr, &g_dll_cookie) < 0) g_dll_cookie = nullptr;
+  for (const char* name : kNtWaits) add_wait_stub(ntdll, name);
+  for (const char* name : kWin32uWaits) add_wait_stub(win32u, name);
+  for (const char* name : kGdiWaits) add_wait_stub(gdi32, name);
   W32_SYSTEM_INFO si;
   w32.GetSystemInfo(&si);
   g_logical_cpus = static_cast<int>(si.processor_count);
+  snprintf(g_exe_dir, sizeof g_exe_dir, "%s", w32_boot->exe_dir ? w32_boot->exe_dir : "");
+  const volatile WCHAR* shared = reinterpret_cast<const volatile WCHAR*>(uintptr_t{0x7ffe0030});
+  WCHAR root[262];
+  int n = 0;
+  for (; n < 260 && shared[n]; n++) root[n] = shared[n];
+  if (n && root[n - 1] != '\\') root[n++] = '\\';
+  root[n] = 0;
+  if (w32_utf16_to_utf8(root, g_windows_dir, sizeof g_windows_dir) < 0) g_windows_dir[0] = 0;
+}
+
+bool starts_with(const char* text, const char* prefix) {
+  return *prefix && strncasecmp(text, prefix, strlen(prefix)) == 0;
+}
+
+bool contains(const char* text, const char* part) {
+  for (; *text; text++) {
+    if (starts_with(text, part)) return true;
+  }
+  return false;
+}
+
+uint8_t image_kind(const char* path, const char* name) {
+  if (starts_with(path, g_exe_dir)) {
+    for (const char* angle : kAngleFiles) {
+      if (strcasecmp(name, angle) == 0) return kAngle;
+    }
+    return kOurs;
+  }
+  if (!starts_with(path, g_windows_dir)) return kOther;
+  if (contains(path, "\\DriverStore\\")) return kDriver;
+  for (const char* prefix : kDriverPrefixes) {
+    if (starts_with(name, prefix)) return kDriver;
+  }
+  return kWindows;
+}
+
+Module* find_in(Module* list, int count, uintptr_t address) {
+  int lo = 0, hi = count;
+  while (lo < hi) {
+    const int mid = (lo + hi) / 2;
+    if (list[mid].end <= address) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo < count && list[lo].start <= address ? &list[lo] : nullptr;
+}
+
+Module* find_module(uintptr_t address) { return find_in(g_modules, g_module_count, address); }
+
+Module* add_module(uintptr_t start, uintptr_t end, uintptr_t code_start, uintptr_t code_end, uint8_t kind,
+                   const char* name) {
+  if (start >= end) return nullptr;
+  if (Module* known = find_module(start)) return known;
+  int at = 0;
+  while (at < g_module_count && g_modules[at].start < start) at++;
+  if (g_module_count == kModules || (at < g_module_count && g_modules[at].start < end)) return nullptr;
+  memmove(&g_modules[at + 1], &g_modules[at], static_cast<size_t>(g_module_count - at) * sizeof(Module));
+  g_module_count++;
+  g_modules[at] = Module{start, end, code_start, code_end, 0, kind, {}};
+  snprintf(g_modules[at].name, sizeof g_modules[at].name, "%s", name);
+  return &g_modules[at];
+}
+
+void add_elf(void*, uintptr_t start, uintptr_t, uintptr_t end, uint64_t, const char* path) {
+  W32_MEMORY_BASIC_INFORMATION m;
+  if (!w32.VirtualQuery(reinterpret_cast<void*>(start), &m, sizeof m) || !(m.protect & 0xf0)) return;
+  const char* slash = strrchr(path, '/');
+  const char* name = slash ? slash + 1 : path;
+  uint8_t kind = strcmp(name, "libroblox.so") == 0 ? kRoblox : strcmp(name, "libc.so") == 0 ? kLibc : kOurs;
+  for (const char* stock : kStockLibraries) {
+    if (strcmp(name, stock) == 0) kind = kStock;
+  }
+  add_module(start, end, start, end, kind, name);
+}
+
+uint32_t pe_u32(const uint8_t* at) {
+  uint32_t value;
+  memcpy(&value, at, sizeof value);
+  return value;
+}
+
+const uint8_t* pe_header(uintptr_t base) {
+  if (!peek(base, g_page, sizeof g_page) || g_page[0] != 'M' || g_page[1] != 'Z') return nullptr;
+  const uint32_t at = pe_u32(g_page + 0x3c);
+  if (at > sizeof g_page - 24 - 240) return nullptr;
+  const uint8_t* header = g_page + at;
+  return memcmp(header, "PE\0\0", 4) == 0 && header[24] == 0x0b && header[25] == 0x02 ? header : nullptr;
+}
+
+Module* add_image(uintptr_t base) {
+  const uint8_t* header = pe_header(base);
+  if (!header) return nullptr;
+  const uintptr_t code = base + pe_u32(header + 24 + 20), code_size = pe_u32(header + 24 + 4);
+  const uintptr_t end = base + pe_u32(header + 24 + 56);
+  WCHAR wide[520];
+  char path[1040];
+  const DWORD length = w32.GetModuleFileNameW(reinterpret_cast<HANDLE>(base), wide, 519);
+  if (!length) return nullptr;
+  wide[length < 519 ? length : 519] = 0;
+  if (w32_utf16_to_utf8(wide, path, sizeof path) < 0) return nullptr;
+  const char* slash = strrchr(path, '\\');
+  const char* name = slash ? slash + 1 : path;
+  return add_module(base, end, code, code + code_size, image_kind(path, name), name);
+}
+
+void load_modules() {
+  const uint64_t generation = w32_loader_generation();
+  if (generation == g_module_generation && !__atomic_load_n(&g_dlls_changed, __ATOMIC_ACQUIRE)) return;
+  __atomic_store_n(&g_dlls_changed, false, __ATOMIC_RELAXED);
+  const int old_count = g_module_count;
+  memcpy(g_old_modules, g_modules, static_cast<size_t>(old_count) * sizeof(Module));
+  g_module_count = 0;
+  g_module_generation = generation;
+  w32_loader_segments(add_elf, nullptr);
+  HANDLE handles[512];
+  DWORD bytes = 0;
+  if (g_api.modules && g_api.modules(w32.GetCurrentProcess(), handles, sizeof handles, &bytes)) {
+    for (DWORD i = 0; i < bytes / sizeof(HANDLE) && i < 512; i++) add_image(reinterpret_cast<uintptr_t>(handles[i]));
+  }
+  for (int i = 0; i < g_module_count; i++) {
+    Module& m = g_modules[i];
+    const Module* before = find_in(g_old_modules, old_count, m.start);
+    if (before && before->start == m.start && strcmp(before->name, m.name) == 0) m.sampled_ns = before->sampled_ns;
+  }
+}
+
+Module* module_at(uintptr_t address) {
+  if (Module* known = find_module(address)) return known;
+  W32_MEMORY_BASIC_INFORMATION m;
+  if (!w32.VirtualQuery(reinterpret_cast<void*>(address), &m, sizeof m) || m.state != kMemCommit) return nullptr;
+  if (m.type == kMemImage) return add_image(reinterpret_cast<uintptr_t>(m.allocation_base));
+  if (!(m.protect & 0xf0)) return nullptr;
+  static Module code{0, 0, 0, 0, 0, kRoblox, "jit"};
+  code.start = code.code_start = reinterpret_cast<uintptr_t>(m.base);
+  code.end = code.code_end = code.start + m.region_size;
+  return &code;
+}
+
+bool after_call(uintptr_t address, const Module& m) {
+  uint8_t code[7];
+  if (address < m.code_start + 8 || address > m.code_end || !peek(address - sizeof code, code, sizeof code)) {
+    return false;
+  }
+  const uint8_t* p = code + sizeof code;
+  if (p[-5] == 0xe8 || (p[-6] == 0xff && p[-5] == 0x15)) return true;
+  if (p[-2] == 0xff && (p[-1] & 0xf8) == 0xd0) return true;
+  if (p[-2] == 0xff && (p[-1] & 0xf8) == 0x10 && (p[-1] & 7) != 4 && (p[-1] & 7) != 5) return true;
+  if (p[-3] == 0xff && (p[-2] & 0xf8) == 0x50 && (p[-2] & 7) != 4) return true;
+  if (p[-6] == 0xff && (p[-5] & 0xf8) == 0x90 && (p[-5] & 7) != 4) return true;
+  if (p[-3] == 0xff && p[-2] == 0x14) return true;
+  if (p[-4] == 0xff && p[-3] == 0x54) return true;
+  return p[-7] == 0xff && p[-6] == 0x94;
+}
+
+const Module* first_caller(size_t from, size_t words, unsigned skip) {
+  for (size_t i = from; i < words; i++) {
+    const uintptr_t value = g_stack[i];
+    if (value < 0x10000) continue;
+    const Module* m = find_module(value);
+    if (m && !(skip >> m->kind & 1) && after_call(value, *m)) return m;
+  }
+  return nullptr;
+}
+
+bool in_wait(uintptr_t rip) {
+  for (int i = 0; i < g_wait_count; i++) {
+    if (g_wait_returns[i] == rip) return true;
+  }
+  return false;
+}
+
+bool in_kernel(uintptr_t rip, const Module* m) {
+  uint8_t p[2];
+  if (!m || rip < m->code_start + 2 || rip > m->code_end || !peek(rip - sizeof p, p, sizeof p)) return false;
+  return (p[0] == 0x0f && p[1] == 0x05) || (p[0] == 0xcd && p[1] == 0x2e);
+}
+
+int classify(uintptr_t rip, size_t words, const Module* m) {
+  if (!m) return bWindows;
+  if (m->kind == kLibc || m->kind == kStock) {
+    const Module* by = first_caller(0, words, m->kind == kStock ? kSkipRuntime : kSkipStock);
+    return by && by->kind == kRoblox ? bRoblox : bOurs;
+  }
+  if (m->kind != kWindows) return m->kind;
+  const Module* by = first_caller(0, words, kSkipWindows);
+  const int kind = by ? by->kind : kWindows;
+  if (in_wait(rip)) {
+    if (kind == kDriver || kind == kAngle) return bGpu;
+    return kind == kOther || kind == kWindows ? kind : bOurs;
+  }
+  return kind == kLibc || kind == kStock ? bOurs : kind;
+}
+
+void sampler_off(const char* why) {
+  g_sampler_on = false;
+  if (!g_said_off) emit("[perf] sampler off, %s", why);
+  g_said_off = true;
+}
+
+bool open_sampled(int64_t beat) {
+  const DWORD tid = w32_present_thread();
+  if (tid != g_sampled_tid) {
+    g_sampler_on = true;
+    g_failures = 0;
+  } else if (g_sampled || beat == g_gone_beat || !g_sampler_on) {
+    return g_sampled && g_sampler_on;
+  }
+  if (g_sampled) w32.CloseHandle(g_sampled);
+  g_sampled = tid ? w32.OpenThread(kSampleThread, 0, tid) : nullptr;
+  g_sampled_tid = tid;
+  g_gone_beat = beat;
+  g_last_sample_ns = 0;
+  if (!g_sampled) {
+    if (tid && ++g_failures == kTries) sampler_off("the render thread cannot be opened");
+    return false;
+  }
+  const char* name = w32_thread_name_of(tid);
+  snprintf(g_render_name, sizeof g_render_name, "%s", *name ? name : "?");
+  return g_sampler_on;
+}
+
+void sample(int64_t now, bool late) {
+  const int64_t beat = __atomic_load_n(&g_last_ns, __ATOMIC_ACQUIRE);
+  if (!open_sampled(beat)) return;
+  const int64_t begin = w32_monotonic_ns();
+  auto* context = reinterpret_cast<WinContext*>(g_context);
+  context->context_flags = kContextControl;
+  const bool captured = w32.GetThreadContext(g_sampled, context);
+  uint64_t cycles = 0;
+  const uint64_t tsc = __rdtsc();
+  if (!captured || !w32.QueryThreadCycleTime(g_sampled, &cycles)) {
+    if (w32.WaitForSingleObject(g_sampled, 0) == 0) {
+      w32.CloseHandle(g_sampled);
+      g_sampled = nullptr;
+      g_gone_beat = beat;
+    } else if (++g_failures == kTries) {
+      sampler_off("the render thread's registers cannot be read");
+    }
+    return;
+  }
+  g_failures = 0;
+  const int64_t since = g_last_sample_ns ? now - g_last_sample_ns : 0;
+  const uint64_t ran = cycles - g_sampled_cycles, ticks = tsc - g_sampled_tsc;
+  const bool counted = since > 0 && cycles >= g_sampled_cycles && tsc > g_sampled_tsc;
+  g_last_sample_ns = now;
+  g_sampled_cycles = cycles;
+  g_sampled_tsc = tsc;
+  if (!counted) return;
+  size_t words = 0;
+  W32_MEMORY_BASIC_INFORMATION m;
+  if (g_api.read_memory && w32.VirtualQuery(reinterpret_cast<void*>(context->rsp), &m, sizeof m) &&
+      m.state == kMemCommit && (m.protect & 0x66) && !(m.protect & 0x101)) {
+    const size_t room = reinterpret_cast<uintptr_t>(m.base) + m.region_size - context->rsp;
+    size_t bytes = 0;
+    g_api.read_memory(w32.GetCurrentProcess(), reinterpret_cast<const void*>(context->rsp), g_stack,
+                      room < sizeof g_stack ? room : sizeof g_stack, &bytes);
+    words = bytes / sizeof(uintptr_t);
+  }
+  Module* where = module_at(context->rip);
+  const int kind = classify(context->rip, words, where);
+  const bool running = !in_kernel(context->rip, where);
+  const int64_t weight = since < kLongestWeightNs ? since : kLongestWeightNs;
+  const double busy = ran < ticks ? static_cast<double>(ran) / static_cast<double>(ticks) : 1.0;
+  both([&](Totals& t) {
+    t.kind_ns[kind] += weight;
+    t.sampled_ns += weight;
+    t.busy_ns += static_cast<int64_t>(busy * static_cast<double>(weight));
+    if (running) t.running_ns += weight;
+  });
+  if (where && kind == where->kind) where->sampled_ns += weight;
+  if (late) g_hitch_kind_ns[kind] += weight;
+  g_samples++;
+  g_sample_ns += static_cast<uint64_t>(w32_monotonic_ns() - begin);
 }
 
 void keep_worst(Totals& t, const Hitch& h) {
@@ -222,11 +581,33 @@ void keep_worst(Totals& t, const Hitch& h) {
   t.worst[slot] = h;
 }
 
+void name_cause(Hitch* h) {
+  int64_t total = 0;
+  for (int64_t ns : g_hitch_kind_ns) total += ns;
+  for (int pick = 0; pick < 2 && total; pick++) {
+    int best = -1;
+    for (int k = 0; k < kKinds; k++) {
+      if (k == h->cause || !g_hitch_kind_ns[k]) continue;
+      if (best < 0 || g_hitch_kind_ns[k] > g_hitch_kind_ns[best]) best = k;
+    }
+    const auto pct = static_cast<uint8_t>(best < 0 ? 0 : 100 * g_hitch_kind_ns[best] / total);
+    if (pct < 10) return;
+    if (pick == 0) {
+      h->cause = static_cast<int8_t>(best);
+      h->cause_pct = pct;
+    } else {
+      h->second = static_cast<int8_t>(best);
+      h->second_pct = pct;
+    }
+  }
+}
+
 void take_hitches() {
   const uint32_t head = __atomic_load_n(&g_ring_head, __ATOMIC_ACQUIRE);
   if (head - g_ring_tail > kRing) g_ring_tail = head - kRing;
   for (; g_ring_tail != head; g_ring_tail++) {
     Hitch h = g_ring[g_ring_tail % kRing];
+    if (g_hitch_from_ns && h.end_ns - h.frame_ns == g_hitch_from_ns) name_cause(&h);
     both([&](Totals& t) { keep_worst(t, h); });
   }
 }
@@ -366,6 +747,11 @@ void walk_threads() {
     if (cycles <= before) continue;
     char name[24];
     snprintf(name, sizeof name, "%s", w32_thread_name_of(tid));
+    uintptr_t start = 0;
+    if (!*name && g_api.thread_info && g_api.thread_info(thread, 9, &start, sizeof start, nullptr) >= 0) {
+      const Module* m = find_module(start);
+      snprintf(name, sizeof name, "%s", m ? m->name : "other");
+    }
     Group& group = add_group(walk, *name ? name : "other");
     group.threads++;
     group.cycles += cycles - before;
@@ -422,8 +808,21 @@ double share(uint64_t part, uint64_t whole) {
   return whole ? 100.0 * static_cast<double>(part) / static_cast<double>(whole) : 0;
 }
 
+double sampled(const Totals& t, int kind) {
+  return share(static_cast<uint64_t>(t.kind_ns[kind]), static_cast<uint64_t>(t.sampled_ns));
+}
+
 double per_second(uint64_t count, const Totals& t) {
   return t.end_ns > t.begin_ns ? 1e9 * static_cast<double>(count) / static_cast<double>(t.end_ns - t.begin_ns) : 0;
+}
+
+double busy_of(const Totals& t) {
+  return share(static_cast<uint64_t>(t.busy_ns), static_cast<uint64_t>(t.sampled_ns));
+}
+
+double stalled_of(const Totals& t) {
+  const double running = share(static_cast<uint64_t>(t.running_ns), static_cast<uint64_t>(t.sampled_ns));
+  return running > busy_of(t) ? running - busy_of(t) : 0;
 }
 
 double cores_of(const Totals& t) { return share(t.process_cycles, t.process_ticks) / 100; }
@@ -431,6 +830,15 @@ double cores_of(const Totals& t) { return share(t.process_cycles, t.process_tick
 double others_of(const Totals& t) {
   const double others = g_logical_cpus ? share(t.system_busy, t.system_all) - 100.0 * cores_of(t) / g_logical_cpus : 0;
   return others > 0 ? others : 0;
+}
+
+const char* top_module(uint8_t kind) {
+  const Module* best = nullptr;
+  for (int i = 0; i < g_module_count; i++) {
+    const Module& m = g_modules[i];
+    if (m.kind == kind && m.sampled_ns && (!best || m.sampled_ns > best->sampled_ns)) best = &m;
+  }
+  return best ? best->name : nullptr;
 }
 
 void report_frames(const Totals& t, const char* label) {
@@ -445,6 +853,23 @@ void report_frames(const Totals& t, const char* label) {
        to, 1e9 * static_cast<double>(t.frames) / static_cast<double>(t.frame_ns), percentile(t, 0.5),
        percentile(t, 0.9), percentile(t, 0.99), percentile(t, 0.999), static_cast<double>(t.longest_ns) / 1e6,
        static_cast<unsigned long long>(t.hitches));
+}
+
+void report_render(const Totals& t) {
+  char split[400] = "";
+  if (t.sampled_ns > 0) {
+    int used = snprintf(split, sizeof split, " busy %.0f%% stalled %.0f%%:", busy_of(t), stalled_of(t));
+    for (int k = 0; k < kKinds && used < static_cast<int>(sizeof split) - 64; k++) {
+      const double part = sampled(t, k);
+      if (part < 0.5 && k != bRoblox && k != bOurs) continue;
+      const char* module = k == bDriver || k == bOther ? top_module(static_cast<uint8_t>(k)) : nullptr;
+      used += snprintf(split + used, sizeof split - static_cast<size_t>(used), " %s %.0f%%%s%s%s", kKindNames[k], part,
+                       module ? " (" : "", module ? module : "", module ? ")" : "");
+    }
+  } else if (!g_sampler_on) {
+    snprintf(split, sizeof split, " sampler off");
+  }
+  emit("[perf] render thread '%s'%s", g_render_name, split);
 }
 
 void report_cpu(const Totals& t) {
@@ -511,21 +936,36 @@ void report_worst(const Totals& t) {
     clock_text(h.end_ns - g_start_ns, true, at, sizeof at);
     used += snprintf(line + used, sizeof line - static_cast<size_t>(used), "%s %s %.0f ms", pick ? "," : "", at,
                      static_cast<double>(h.frame_ns) / 1e6);
+    for (int i = 0; i < 2; i++) {
+      const int cause = i ? h.second : h.cause;
+      if (cause < 0) continue;
+      used += snprintf(line + used, sizeof line - static_cast<size_t>(used), " %s %u%%", kKindNames[cause],
+                       i ? h.second_pct : h.cause_pct);
+    }
   }
   emit("%s", line);
 }
 
 void report(const Totals& t, const char* label) {
   report_frames(t, label);
+  report_render(t);
   report_cpu(t);
   report_memory(t);
   report_worst(t);
+}
+
+uint64_t next_random() {
+  g_rng ^= g_rng << 13;
+  g_rng ^= g_rng >> 7;
+  g_rng ^= g_rng << 17;
+  return g_rng;
 }
 
 DWORD WINAPI reporter(void*) {
   __w32_attach_thread();
   init_api();
   open_adapters();
+  load_modules();
   probe();
   walk_threads();
   int64_t now = w32_monotonic_ns();
@@ -536,9 +976,25 @@ DWORD WINAPI reporter(void*) {
   g_interval.begin_ns = g_session.begin_ns = now;
   int64_t next_probe = now + kProbeNs, next_report = now + kFirstReportNs;
   for (;;) {
-    if (w32.WaitForSingleObject(g_wake, kTickMs) == 0 && __atomic_load_n(&g_finish, __ATOMIC_ACQUIRE)) break;
+    const int64_t beat = __atomic_load_n(&g_last_ns, __ATOMIC_ACQUIRE);
+    const int64_t since = beat ? w32_monotonic_ns() - beat : 0;
+    const int64_t late = 3 * get(&g_average_ns) > kLateNs ? 3 * get(&g_average_ns) : kLateNs;
+    if (beat && !g_hitch_from_ns && since > late) {
+      g_hitch_from_ns = beat;
+      memset(g_hitch_kind_ns, 0, sizeof g_hitch_kind_ns);
+    }
+    const bool fast = g_hitch_from_ns && since < late + kFastSamplingNs;
+    const DWORD tick = static_cast<DWORD>(kTickMs * 3 / 4 + next_random() % (kTickMs / 2));
+    if (w32.WaitForSingleObject(g_wake, fast ? kHitchTickMs : tick) == 0 &&
+        __atomic_load_n(&g_finish, __ATOMIC_ACQUIRE)) {
+      break;
+    }
     now = w32_monotonic_ns();
+    load_modules();
+    const int64_t current = __atomic_load_n(&g_last_ns, __ATOMIC_ACQUIRE);
     take_hitches();
+    if (g_hitch_from_ns && current != g_hitch_from_ns) g_hitch_from_ns = 0;
+    sample(now, g_hitch_from_ns != 0);
     if (now >= next_probe) {
       probe();
       next_probe = now + kProbeNs;
@@ -549,6 +1005,7 @@ DWORD WINAPI reporter(void*) {
     report(g_interval, "");
     g_interval = Totals{};
     g_interval.begin_ns = now;
+    if (!g_dll_cookie) __atomic_store_n(&g_dlls_changed, true, __ATOMIC_RELEASE);
     next_report = now + kReportNs;
   }
   now = w32_monotonic_ns();
@@ -558,6 +1015,10 @@ DWORD WINAPI reporter(void*) {
   walk_threads();
   if (g_session.begin_ns != g_interval.begin_ns && now - g_interval.begin_ns >= kShortestTailNs) report(g_interval, "");
   report(g_session, "session ");
+  if (g_samples) {
+    emit("[perf] sampler: %llu samples, %.1f us each", static_cast<unsigned long long>(g_samples),
+         static_cast<double>(g_sample_ns) / 1e3 / static_cast<double>(g_samples));
+  }
   close_adapters();
   w32.SetEvent(g_done);
   return 0;
