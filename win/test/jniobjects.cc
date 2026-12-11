@@ -1,5 +1,6 @@
 #include <jni.h>
 #include <pthread.h>
+#include <unistd.h>
 
 #include <cstdint>
 #include <cstdio>
@@ -78,6 +79,32 @@ int main() {
   pthread_create(&thread, nullptr, LeakOnAThread, nullptr);
   pthread_join(thread, nullptr);
   Expect(Objects() == with_class + 5, "locals a detached thread left behind stay visible in the count");
+
+  const int64_t before_fill = Objects();
+  int pipe_fds[2] = {-1, -1};
+  const int saved_stderr = dup(2);
+  Expect(pipe(pipe_fds) == 0 && saved_stderr >= 0 && dup2(pipe_fds[1], 2) == 2, "stderr is captured");
+  env->PushLocalFrame(16);
+  int made = 0;
+  while (env->NewStringUTF("filler") != nullptr) ++made;
+  const bool full = env->NewStringUTF("filler") == nullptr && env->AllocObject(cls) == nullptr;
+  env->PopLocalFrame(nullptr);
+  dup2(saved_stderr, 2);
+  close(saved_stderr);
+  close(pipe_fds[1]);
+  std::string said;
+  char chunk[256];
+  for (ssize_t got; (got = read(pipe_fds[0], chunk, sizeof chunk)) > 0;) said.append(chunk, static_cast<size_t>(got));
+  close(pipe_fds[0]);
+  int lines = 0;
+  for (size_t at = said.find("[jni] object table full"); at != std::string::npos;
+       at = said.find("[jni] object table full", at + 1)) {
+    ++lines;
+  }
+  std::printf("      %d more objects filled the table, %d log lines\n", made, lines);
+  Expect(made > 90000 && full, "the object table stops at its cap");
+  Expect(lines == 1, "the log says it is full, once");
+  Expect(Objects() == before_fill && env->NewStringUTF("room again") != nullptr, "freeing them makes room again");
 
   std::printf("%s\n", g_failures == 0 ? "ok" : "FAILED");
   return g_failures == 0 ? 0 : 1;
