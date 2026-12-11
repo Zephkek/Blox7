@@ -1216,15 +1216,16 @@ void report_memory(const Totals& t) {
   }
   emit("[perf] memory free %llu MB (min %llu)%s, commit %llu of %llu MB, private %llu MB, working set %llu MB, faults "
        "%.0f/s, pc page reads %.0f/s, %s | fs refaults %.0f/s, emulated fs reads %.0f/s, syscall traps %llu, isa "
-       "traps %llu, spin sleep %.2f ms/s, futex spin %.2f ms/s, maps reads %llu (%.0f ms, longest %.1f ms)",
+       "traps %llu, yield loops in sleeps %.2f ms/s and futex waits %.2f ms/s, maps reads %llu (%.0f ms, longest "
+       "%.1f ms)",
        static_cast<unsigned long long>(t.probes ? t.free_sum / t.probes : 0),
        static_cast<unsigned long long>(t.free_min), told, static_cast<unsigned long long>(t.commit_max),
        static_cast<unsigned long long>(t.commit_limit), static_cast<unsigned long long>(t.private_max),
        static_cast<unsigned long long>(t.working_max), per_second(t.faults, t), per_second(t.page_reads, t), gpu,
        per_second(t.fs_refaults, t), per_second(t.fs_emulated, t), static_cast<unsigned long long>(t.syscall_traps),
-       static_cast<unsigned long long>(t.isa_traps), per_second(t.sleep_spin_ns, t) / 1e6, per_second(t.futex_spin_ns, t) / 1e6,
-       static_cast<unsigned long long>(t.maps_reads), static_cast<double>(t.maps_ns) / 1e6,
-       static_cast<double>(t.maps_max_ns) / 1e6);
+       static_cast<unsigned long long>(t.isa_traps), per_second(t.sleep_spin_ns, t) / 1e6,
+       per_second(t.futex_spin_ns, t) / 1e6, static_cast<unsigned long long>(t.maps_reads),
+       static_cast<double>(t.maps_ns) / 1e6, static_cast<double>(t.maps_max_ns) / 1e6);
 }
 
 void report_input(const Totals& t) {
