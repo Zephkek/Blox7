@@ -50,6 +50,7 @@ extern "C" void* __w32_pe_symbol(void* module, const char* name);
 extern "C" const char* __w32_exe_dir(void);
 extern "C" void __w32_present_priority_hold(int reason, int on);
 extern "C" void __w32_present_pacing(int on);
+extern "C" void __w32_perf_shown(int shown);
 extern "C" int blox7_angle_blob_cache(const char* dir);
 extern "C" int blox7_gl_program_cache(const char* dir);
 extern "C" int blox7_egl_has_extension(void* display, const char* name);
@@ -2316,6 +2317,8 @@ bool PumpEvents() {
       __w32_present_priority_hold(kHoldWindow,
                                   (flags & SDL_WINDOW_INPUT_FOCUS) == 0 ||
                                   (flags & SDL_WINDOW_MINIMIZED) != 0);
+      __w32_perf_shown(
+          (flags & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN)) == 0);
     }
 
     const bool geometry_changed = event.type == SDL_EVENT_WINDOW_MOVED ||

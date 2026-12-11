@@ -62,8 +62,8 @@ struct FrameLog {
 uint32_t g_state_at;
 int64_t g_present_begin_ns, g_pacing_begin_ns, g_frame_pacing_ns, g_last_ns, g_average_ns;
 int64_t g_longest_ns, g_longest_present_ns, g_blocked_ns;
-uint32_t g_ring_head;
-bool g_started, g_finish, g_dlls_changed;
+uint32_t g_shown_epoch, g_frame_epoch, g_ring_head;
+bool g_hidden, g_started, g_finish, g_dlls_changed;
 FrameLog g_log;
 Hitch g_ring[kRing];
 HANDLE g_wake, g_done;
@@ -228,7 +228,7 @@ struct Group {
 };
 
 struct Totals {
-  int64_t begin_ns, end_ns;
+  int64_t begin_ns, end_ns, hidden_ns;
   uint64_t frames, frame_ns, present_ns, pacing_ns, hitches, blocked;
   int64_t longest_ns, longest_present_ns;
   uint32_t histogram[kBuckets];
@@ -932,17 +932,22 @@ const char* top_module(uint8_t kind) {
 }
 
 void report_frames(const Totals& t, const char* label) {
-  char from[24], to[24];
+  char from[24], to[24], hidden[48] = "";
   clock_text(t.begin_ns - g_start_ns, false, from, sizeof from);
   clock_text(t.end_ns - g_start_ns, false, to, sizeof to);
+  if (t.hidden_ns >= 1000 * kMs) {
+    char away[24];
+    clock_text(t.hidden_ns, false, away, sizeof away);
+    snprintf(hidden, sizeof hidden, ", minimized %s", away);
+  }
   if (!t.frames) {
-    emit("[perf] %s%s-%s no frames", label, from, to);
+    emit("[perf] %s%s-%s no frames%s", label, from, to, hidden);
     return;
   }
-  emit("[perf] %s%s-%s fps %.1f, frame ms p50 %.1f p90 %.1f p99 %.1f p99.9 %.1f max %.1f, %llu hitches", label, from,
+  emit("[perf] %s%s-%s fps %.1f, frame ms p50 %.1f p90 %.1f p99 %.1f p99.9 %.1f max %.1f, %llu hitches%s", label, from,
        to, 1e9 * static_cast<double>(t.frames) / static_cast<double>(t.frame_ns), percentile(t, 0.5),
        percentile(t, 0.9), percentile(t, 0.99), percentile(t, 0.999), static_cast<double>(t.longest_ns) / 1e6,
-       static_cast<unsigned long long>(t.hitches));
+       static_cast<unsigned long long>(t.hitches), hidden);
 }
 
 void report_render(const Totals& t) {
@@ -1217,12 +1222,12 @@ DWORD WINAPI reporter(void*) {
   g_interval = Totals{};
   g_session = Totals{};
   g_interval.begin_ns = g_session.begin_ns = now;
-  int64_t next_probe = now + kProbeNs, next_report = now + kFirstReportNs;
+  int64_t next_probe = now + kProbeNs, next_report = now + kFirstReportNs, hidden_since = 0;
   for (;;) {
     const int64_t beat = __atomic_load_n(&g_last_ns, __ATOMIC_ACQUIRE);
     const int64_t since = beat ? w32_monotonic_ns() - beat : 0;
     const int64_t late = 3 * get(&g_average_ns) > kLateNs ? 3 * get(&g_average_ns) : kLateNs;
-    if (beat && !g_hitch_from_ns && since > late) {
+    if (!get(&g_hidden) && beat && !g_hitch_from_ns && since > late) {
       g_hitch_from_ns = beat;
       memset(g_hitch_kind_ns, 0, sizeof g_hitch_kind_ns);
     }
@@ -1233,6 +1238,14 @@ DWORD WINAPI reporter(void*) {
       break;
     }
     now = w32_monotonic_ns();
+    const bool hidden = get(&g_hidden);
+    if (hidden && !hidden_since) {
+      hidden_since = now;
+    } else if (!hidden && hidden_since) {
+      both([&](Totals& t) { t.hidden_ns += now - hidden_since; });
+      hidden_since = 0;
+      g_last_sample_ns = 0;
+    }
     if (const int64_t blocked = __atomic_exchange_n(&g_blocked_ns, 0, __ATOMIC_RELAXED)) {
       if (!g_said_blocked) {
         emit("[perf] one present call held the render thread %.0f ms", static_cast<double>(blocked) / 1e6);
@@ -1242,13 +1255,17 @@ DWORD WINAPI reporter(void*) {
     load_modules();
     const int64_t current = __atomic_load_n(&g_last_ns, __ATOMIC_ACQUIRE);
     take_hitches();
-    if (g_hitch_from_ns && current != g_hitch_from_ns) g_hitch_from_ns = 0;
-    sample(now, g_hitch_from_ns != 0);
+    if (g_hitch_from_ns && (current != g_hitch_from_ns || hidden)) g_hitch_from_ns = 0;
+    if (!hidden) sample(now, g_hitch_from_ns != 0);
     if (now >= next_probe) {
       probe();
       next_probe = now + kProbeNs;
     }
     if (now < next_report) continue;
+    if (hidden_since) {
+      both([&](Totals& t) { t.hidden_ns += now - hidden_since; });
+      hidden_since = now;
+    }
     take_frames(now);
     walk_threads();
     report(g_interval, "");
@@ -1259,6 +1276,7 @@ DWORD WINAPI reporter(void*) {
     next_report = now + kReportNs;
   }
   now = w32_monotonic_ns();
+  if (hidden_since) both([&](Totals& t) { t.hidden_ns += now - hidden_since; });
   probe();
   take_hitches();
   take_frames(now);
@@ -1294,7 +1312,9 @@ void w32_perf_frame() {
     put(&g_log.blocked, g_log.blocked + 1);
     if (present > get(&g_blocked_ns)) put(&g_blocked_ns, present);
   }
-  if (last) note_frame(now, now - last, present, pacing);
+  const uint32_t epoch = __atomic_load_n(&g_shown_epoch, __ATOMIC_ACQUIRE);
+  if (last && epoch == g_frame_epoch && !get(&g_hidden)) note_frame(now, now - last, present, pacing);
+  g_frame_epoch = epoch;
   __atomic_store_n(&g_last_ns, now, __ATOMIC_RELEASE);
   if (!get(&g_started) && !__atomic_exchange_n(&g_started, true, __ATOMIC_ACQ_REL)) start_reporter();
 }
@@ -1314,6 +1334,12 @@ extern "C" __attribute__((visibility("default"))) void __w32_present_pacing(int 
   if (g_pacing_begin_ns) g_frame_pacing_ns += now - g_pacing_begin_ns;
   g_pacing_begin_ns = 0;
   set_phase(kRun);
+}
+
+extern "C" __attribute__((visibility("default"))) void __w32_perf_shown(int shown) {
+  if (get(&g_hidden) == !shown) return;
+  put(&g_hidden, !shown);
+  __atomic_add_fetch(&g_shown_epoch, 1, __ATOMIC_RELEASE);
 }
 
 extern "C" __attribute__((visibility("default"))) void __w32_perf_finish() {
