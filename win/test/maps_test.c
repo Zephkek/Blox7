@@ -46,18 +46,20 @@ static size_t read_maps(double* ms) {
 
 struct Line {
   uintptr_t start, end;
+  uint64_t offset;
   unsigned major, minor;
   uint64_t inode;
   const char* path;
 };
 
 static int parse(const char* line, struct Line* out) {
-  unsigned long long start, end, inode;
+  unsigned long long start, end, offset, inode;
   unsigned maj, min;
   int name = 0;
-  if (sscanf(line, "%llx-%llx %*4s %*llx %x:%x %llu %n", &start, &end, &maj, &min, &inode, &name) != 5) return 0;
+  if (sscanf(line, "%llx-%llx %*4s %llx %x:%x %llu %n", &start, &end, &offset, &maj, &min, &inode, &name) != 6) return 0;
   out->start = (uintptr_t)start;
   out->end = (uintptr_t)end;
+  out->offset = offset;
   out->major = maj;
   out->minor = min;
   out->inode = inode;
@@ -204,6 +206,27 @@ static void replaced(const char* dir, int shared) {
   unlink(path);
 }
 
+static void shared_offset(const char* dir) {
+  char path[512], seen[1024];
+  snprintf(path, sizeof path, "%s/maps_test_offset.bin", dir);
+  write_file(path, 'c');
+  const int fd = open(path, O_RDWR | O_CLOEXEC);
+  void* p = fd < 0 ? MAP_FAILED : mmap(NULL, 65536, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 2 * 65536);
+  if (fd >= 0) close(fd);
+  if (p == MAP_FAILED) {
+    printf("FAILED: MAP_SHARED at 128 KB into the file: %s\n", strerror(errno));
+    g_failed = 1;
+    return;
+  }
+  read_maps(NULL);
+  struct Line l;
+  const int found = find_line((uintptr_t)p, &l, seen, sizeof seen) && strcmp(seen, path) == 0;
+  printf("MAP_SHARED at 128 KB into the file shows offset %llx\n", found ? (unsigned long long)l.offset : 0ull);
+  expect(found && l.offset == 2 * 65536, "a MAP_SHARED view 128 KB into its file shows that offset");
+  munmap(p, 65536);
+  unlink(path);
+}
+
 int main(int argc, char** argv) {
   const char* dir = argc > 1 ? argv[1] : "/tmp";
   double first_ms, second_ms;
@@ -220,6 +243,7 @@ int main(int argc, char** argv) {
   expect(n1 > 0 && n1 == n2 && strcmp(files_first, files_second) == 0, "two reads in a row list the same file mappings");
   replaced(dir, 0);
   replaced(dir, 1);
+  shared_offset(dir);
   read_maps(NULL);
   every_file_line("last read");
   printf(g_failed ? "FAILED\n" : "maps checks passed\n");
