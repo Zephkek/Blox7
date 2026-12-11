@@ -371,7 +371,7 @@ AuthSession AuthService::ResolveSession(std::string_view cookie_header,
   session.http_status = response.status_code;
   if (!response.transport_ok) {
     session.status = AuthSessionStatus::kUnavailable;
-    session.error = "authentication service unavailable";
+    session.error = "authentication service unavailable: " + response.error;
   } else if (response.status_code == 200) {
     if (!ParseIdentity(response.body, &session.identity)) {
       session.status = AuthSessionStatus::kUnavailable;
