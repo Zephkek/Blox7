@@ -169,6 +169,34 @@ bool UpdateLatestLink(const std::filesystem::path& logs_root,
   return true;
 }
 
+constexpr std::array<std::string_view, 9> kTimedLines = {
+    "[stage ",
+    "  [compat]",
+    "  [window]",
+    "  [linker]",
+    "  [ctor]",
+    "  [engine]",
+    "  [settings]",
+    "  [auth]",
+    "  [dns]",
+};
+
+bool TimedLine(std::string_view line) {
+  return std::any_of(kTimedLines.begin(), kTimedLines.end(),
+                     [line](std::string_view tag) {
+                       return line.substr(0, tag.size()) == tag;
+                     });
+}
+
+std::string Elapsed(std::chrono::steady_clock::time_point since) {
+  const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                           std::chrono::steady_clock::now() - since)
+                           .count();
+  char text[32];
+  std::snprintf(text, sizeof text, "+%lld.%03llds ", ms / 1000, ms % 1000);
+  return text;
+}
+
 bool WriteAll(int descriptor, const char* bytes, std::size_t size) {
   std::size_t offset = 0;
   while (offset < size) {
@@ -185,7 +213,8 @@ bool WriteAll(int descriptor, const char* bytes, std::size_t size) {
 
 void CopySessionStreams(int stdout_reader, int stderr_reader,
                         int log_descriptor, int original_stdout,
-                        int original_stderr) {
+                        int original_stderr,
+                        std::chrono::steady_clock::time_point started) {
   struct Source {
     int reader;
     int output;
@@ -193,17 +222,41 @@ void CopySessionStreams(int stdout_reader, int stderr_reader,
     bool output_active;
     std::string held;
     std::chrono::steady_clock::time_point held_since;
+    bool line_start;
   };
   constexpr std::size_t kLongestHeldLine = 64 * 1024;
   constexpr std::chrono::milliseconds kLongestHold(200);
   std::array<Source, 2> sources = {
-      {{stdout_reader, original_stdout, true, true, {}, {}},
-       {stderr_reader, original_stderr, true, true, {}, {}}}};
+      {{stdout_reader, original_stdout, true, true, {}, {}, true},
+       {stderr_reader, original_stderr, true, true, {}, {}, true}}};
   bool log_active = true;
-  const auto write_held = [&](Source& source) {
-    if (log_active && !source.held.empty() &&
-        !WriteAll(log_descriptor, source.held.data(), source.held.size())) {
+  std::string stamped;
+  const auto write_log = [&](Source& source, const char* bytes,
+                             std::size_t size) {
+    stamped.clear();
+    for (std::size_t at = 0; at < size;) {
+      const void* newline = std::memchr(bytes + at, '\n', size - at);
+      const std::size_t end =
+          newline == nullptr
+              ? size
+              : static_cast<std::size_t>(static_cast<const char*>(newline) -
+                                         bytes) +
+                    1;
+      if (source.line_start &&
+          TimedLine(std::string_view(bytes + at, end - at))) {
+        stamped += Elapsed(started);
+      }
+      stamped.append(bytes + at, end - at);
+      source.line_start = newline != nullptr;
+      at = end;
+    }
+    if (log_active && !WriteAll(log_descriptor, stamped.data(), stamped.size())) {
       log_active = false;
+    }
+  };
+  const auto write_held = [&](Source& source) {
+    if (!source.held.empty()) {
+      write_log(source, source.held.data(), source.held.size());
     }
     source.held.clear();
   };
@@ -248,9 +301,8 @@ void CopySessionStreams(int stdout_reader, int stderr_reader,
         if (whole > 0 && !source.held.empty()) {
           source.held.append(buffer.data(), whole);
           write_held(source);
-        } else if (whole > 0 && log_active &&
-                   !WriteAll(log_descriptor, buffer.data(), whole)) {
-          log_active = false;
+        } else if (whole > 0) {
+          write_log(source, buffer.data(), whole);
         }
         if (whole < size) {
           if (source.held.empty()) {
@@ -456,7 +508,8 @@ SessionLog SessionLog::Start(const Environment& environment,
   if (tee_started) {
     result.logger_thread_ =
         std::thread(CopySessionStreams, stdout_pipe[0], stderr_pipe[0],
-                    log_descriptor, tee_stdout, tee_stderr);
+                    log_descriptor, tee_stdout, tee_stderr,
+                    std::chrono::steady_clock::now());
   } else {
     result.error_ = "cannot start session log writer thread";
     if (tee_stdout >= 0) close(tee_stdout);
