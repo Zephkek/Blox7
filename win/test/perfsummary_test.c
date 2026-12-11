@@ -14,6 +14,8 @@ void __w32_frame_beat(void);
 void __w32_present_pacing(int on);
 void __w32_perf_shown(int shown);
 void __w32_perf_finish(void);
+void __w32_perf_pump(int64_t ns, int events, int moves);
+void __w32_perf_jni(const int64_t* objects, const int64_t* locals);
 void* __w32_pe_open(const char* utf8_path);
 void* __w32_pe_symbol(void* module, const char* name);
 void stale_memset(void* to, int value, size_t size, uintptr_t stale, void* fill);
@@ -173,8 +175,16 @@ static void short_sleeps_and_maps(void) {
   }
 }
 
+static void pump_turns(void) {
+  static const int64_t objects = 1234, locals = 17;
+  __w32_perf_jni(&objects, &locals);
+  for (int i = 0; i < 19999; i++) __w32_perf_pump(20000, i % 4 == 0, i % 4 == 0 ? 3 : 0);
+  __w32_perf_pump(7 * 1000000, 1, 1);
+}
+
 static void run_steady(double seconds) {
   frames_for(seconds * 1000);
+  pump_turns();
   short_sleeps_and_maps();
   __w32_present_begin();
   sleep_ms(300);
@@ -212,6 +222,16 @@ static void check_steady(void) {
   expect(number_after(memory, "spin sleep ") > 0, "short sleeps show up as sleep spin");
   expect(number_after(memory, "maps reads ") >= 3, "the three maps reads are counted");
   expect(number_after(memory, "longest ") > 0, "the longest maps read has a time");
+  const char* input = session ? strstr(session, "[perf] input pump ") : NULL;
+  const double turns = number_after(input, "input pump "), with_input = number_after(input, " turns/s, ");
+  expect(turns > 0 && with_input > 0.23 * turns && with_input < 0.27 * turns, "a quarter of the pump turns had input");
+  expect(number_after(input, "mouse moves ") > 2.8 * with_input && number_after(input, "mouse moves ") < 3.2 * with_input,
+         "three mouse moves per turn with input");
+  expect(number_after(input, "taking ") > 0.018 * turns && number_after(input, "taking ") < 0.024 * turns,
+         "the pump time is about 20 us a turn");
+  expect(number_after(input, "longest ") > 6.9 && number_after(input, "longest ") < 7.1, "the longest turn is 7 ms");
+  expect(number_after(input, "jni objects ") == 1234 && number_after(input, "largest local frame ") == 17,
+         "jni objects and the largest local frame");
   const char* render = session ? strstr(session, "[perf] render thread ") : NULL;
   const double roblox = number_after(render, " roblox "), ours = number_after(render, " ours ");
   expect(number_after(render, " busy ") > 40 && number_after(render, " busy ") <= 101,
