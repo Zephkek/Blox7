@@ -19,7 +19,7 @@ constexpr int64_t kMs = 1000000;
 constexpr int64_t kFirstReportNs = 60000 * kMs, kReportNs = 300000 * kMs, kShortestTailNs = 10000 * kMs;
 constexpr int64_t kHitchFloorNs = 25 * kMs, kFastSamplingNs = 2000 * kMs, kBlockedNs = 250 * kMs;
 constexpr int64_t kSleptNs = 500 * kMs, kListNs = 5000 * kMs, kLongestWeightNs = 200 * kMs, kProbeNs = 1000 * kMs;
-constexpr int64_t kTickNs = 50 * kMs, kHitchTickNs = 4 * kMs;
+constexpr int64_t kTickNs = 100 * kMs, kHitchTickNs = 4 * kMs;
 constexpr DWORD kFinishWaitMs = 3000;
 constexpr int kBuckets = 640, kRing = 64, kWorst = 4, kStackWords = 512, kModules = 512, kTries = 3;
 constexpr int kThreads = 1024, kGroups = 48, kShownGroups = 6, kWaitStubs = 64, kAdapters = 8, kCpus = 256;
