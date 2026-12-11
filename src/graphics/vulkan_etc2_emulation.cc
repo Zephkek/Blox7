@@ -266,10 +266,10 @@ bool EncodeRows(const EtcDecodeJob& job, std::uint32_t first_block_row,
       first_block_row, block_row_count, job.destination, job.destination_bytes);
 }
 
-unsigned DecodeWorkerCount() {
-  static const unsigned count =
-      std::min(8U, std::max(1U, std::thread::hardware_concurrency() / 2));
-  return count;
+unsigned WorkerCount(bool encode) {
+  static const unsigned cpus =
+      std::max(1U, std::thread::hardware_concurrency());
+  return std::min(8U, encode ? cpus : std::max(1U, cpus / 2));
 }
 
 struct StagingMemory {
@@ -2267,7 +2267,7 @@ void VulkanEtc2Emulation::PrepareSubmit(VkQueue queue,
   }
   memory_lock.unlock();
   const auto started = std::chrono::steady_clock::now();
-  DecodeEtcJobs(jobs.data(), jobs.size(), DecodeWorkerCount());
+  DecodeEtcJobs(jobs.data(), jobs.size(), WorkerCount(encoded_uploads != 0));
   if (encoded_uploads != 0) {
     NoteCpuEncodes(encoded_uploads, encoded_blocks,
                    std::chrono::duration_cast<std::chrono::nanoseconds>(
