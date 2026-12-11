@@ -1220,7 +1220,7 @@ void ApplyAuthStartupDefaults(bool credential_available) {
   }
 }
 
-std::string ResolveClientSettingsJson() {
+blox7::services::ClientSettingsOptions ClientSettingsOptionsFromEnvironment() {
   blox7::services::ClientSettingsOptions options;
   options.explicit_json =
       GetEnvString("BLOX7_CLIENT_SETTINGS_JSON", "");
@@ -1236,12 +1236,22 @@ std::string ResolveClientSettingsJson() {
       (Blox7CacheRoot() + "/clientsettings/" + options.application +
        ".json")
           .c_str());
+  return options;
+}
 
-  static blox7::services::CurlHttpClient http_client;
-  static blox7::services::ClientSettingsService settings_service(
-      http_client);
-  const blox7::services::ClientSettingsResult result =
-      settings_service.Resolve(options);
+std::shared_future<blox7::services::ClientSettingsResult>&
+ClientSettingsFetch() {
+  static std::shared_future<blox7::services::ClientSettingsResult> fetch;
+  return fetch;
+}
+
+std::string ResolveClientSettingsJson() {
+  if (!ClientSettingsFetch().valid()) blox7::legacy::PrefetchClientSettings();
+  const blox7::services::ClientSettingsOptions options =
+      ClientSettingsOptionsFromEnvironment();
+  const std::shared_future<blox7::services::ClientSettingsResult> fetch =
+      std::move(ClientSettingsFetch());
+  const blox7::services::ClientSettingsResult& result = fetch.get();
 
   using blox7::services::ClientSettingsSource;
   switch (result.source) {
@@ -2199,6 +2209,12 @@ void* EngineStartupThread(void* arg) {
 }
 
 }  // namespace
+
+void blox7::legacy::PrefetchClientSettings() {
+  ClientSettingsFetch() = blox7::services::FetchClientSettings(
+      std::make_unique<blox7::services::CurlHttpClient>(),
+      ClientSettingsOptionsFromEnvironment());
+}
 
 int blox7::legacy::Run(const runtime::CommandLineOptions& options,
                           RuntimeDependencies dependencies) {

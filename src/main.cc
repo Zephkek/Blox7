@@ -940,6 +940,7 @@ int main(int argc, char* argv[]) {
                  "absolute regular file\n";
     return 2;
   }
+  blox7::legacy::PrefetchClientSettings();
   auto http_client = std::make_shared<blox7::services::CurlHttpClient>();
   blox7::services::AuthService auth_service(*http_client);
   std::future<blox7::runtime::AuthRuntimeComposition> composing =

@@ -8,10 +8,12 @@
 #include <array>
 #include <cerrno>
 #include <cstdint>
+#include <cstdio>
 #include <fstream>
 #include <nlohmann/json.hpp>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <utility>
 
 #include "runtime/runtime_paths.h"
@@ -225,7 +227,7 @@ FflagsMergeResult LoadAndMergeFflagsFile(const std::filesystem::path& path,
 }
 
 ClientSettingsResult ClientSettingsService::Resolve(
-    const ClientSettingsOptions& options) {
+    const ClientSettingsOptions& options, std::string* cache_update) {
   if (!options.explicit_json.empty()) {
     return {options.explicit_json, ClientSettingsSource::kExplicitJson, false,
             {}};
@@ -248,19 +250,15 @@ ClientSettingsResult ClientSettingsService::Resolve(
     request.maximum_body_bytes = 16 * 1024 * 1024;
     request.headers.push_back("Accept: application/json");
     HttpResponse response = http_client_.Get(request);
-    if (response.transport_ok && response.status_code >= 200 &&
-        response.status_code < 300 && !response.body.empty() &&
-        IsValidJson(response.body)) {
-      const std::string cached = ReadFile(options.cache_file);
-      bool updated = false;
-      if (cached != response.body) {
-        updated =
-            AtomicWriteFile(options.cache_file, response.body, &update_error);
-      }
-      if (cached == response.body || updated) {
-        return {response.body, ClientSettingsSource::kDownloaded, updated,
-                update_error};
-      }
+    const bool answered = response.transport_ok &&
+                          response.status_code >= 200 &&
+                          response.status_code < 300 && !response.body.empty();
+    const bool unchanged =
+        answered && ReadFile(options.cache_file) == response.body;
+    if (unchanged || (answered && IsValidJson(response.body))) {
+      if (!unchanged) *cache_update = response.body;
+      return {std::move(response.body), ClientSettingsSource::kDownloaded,
+              !unchanged, {}};
     } else if (!response.transport_ok) {
       update_error = std::move(response.error);
     } else if (response.status_code < 200 || response.status_code >= 300) {
@@ -280,6 +278,25 @@ ClientSettingsResult ClientSettingsService::Resolve(
 
   return {kEmptyDefaults, ClientSettingsSource::kEmptyDefaults, false,
           std::move(update_error)};
+}
+
+std::shared_future<ClientSettingsResult> FetchClientSettings(
+    std::unique_ptr<HttpClient> http_client, ClientSettingsOptions options) {
+  std::promise<ClientSettingsResult> promise;
+  std::shared_future<ClientSettingsResult> result = promise.get_future().share();
+  std::thread([promise = std::move(promise),
+               http_client = std::move(http_client),
+               options = std::move(options)]() mutable {
+    std::string cache_update;
+    promise.set_value(
+        ClientSettingsService(*http_client).Resolve(options, &cache_update));
+    std::string error;
+    if (!cache_update.empty() &&
+        !AtomicWriteFile(options.cache_file, cache_update, &error)) {
+      std::fprintf(stderr, "  [settings] %s\n", error.c_str());
+    }
+  }).detach();
+  return result;
 }
 
 std::string ClientSettingsService::DefaultUrl(const std::string& application) {

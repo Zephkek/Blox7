@@ -3,6 +3,8 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <future>
+#include <memory>
 #include <string>
 #include <string_view>
 
@@ -50,7 +52,8 @@ class ClientSettingsService {
   explicit ClientSettingsService(HttpClient& http_client)
       : http_client_(http_client) {}
 
-  ClientSettingsResult Resolve(const ClientSettingsOptions& options);
+  ClientSettingsResult Resolve(const ClientSettingsOptions& options,
+                               std::string* cache_update);
 
   static std::string DefaultUrl(const std::string& application);
   static bool IsValidJson(const std::string& content);
@@ -58,6 +61,9 @@ class ClientSettingsService {
  private:
   HttpClient& http_client_;
 };
+
+std::shared_future<ClientSettingsResult> FetchClientSettings(
+    std::unique_ptr<HttpClient> http_client, ClientSettingsOptions options);
 
 }  // namespace services
 }  // namespace blox7

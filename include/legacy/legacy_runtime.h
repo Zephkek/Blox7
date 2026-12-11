@@ -98,6 +98,8 @@ class RuntimeDependencies final {
   ShutdownBeforePlatformCallback shutdown_before_platform_ = nullptr;
 };
 
+void PrefetchClientSettings();
+
 int Run(const runtime::CommandLineOptions& options,
         RuntimeDependencies dependencies);
 
