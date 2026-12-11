@@ -53,6 +53,7 @@ extern "C" void __w32_present_pacing(int on);
 extern "C" void __w32_perf_shown(int shown);
 extern "C" int blox7_angle_blob_cache(const char* dir);
 extern "C" int blox7_angle_build(SDL_Window* window, char* out, size_t capacity);
+extern "C" int blox7_angle_report(char* out, size_t capacity);
 extern "C" int blox7_gl_program_cache(const char* dir);
 extern "C" int blox7_egl_has_extension(void* display, const char* name);
 
@@ -629,6 +630,15 @@ void TellAngleWhetherFramesMayTear() {
   }
 }
 
+bool g_angle_report = false;
+
+void LogAngleReport(const char* when) {
+  char report[512] = {};
+  if (g_angle_report && blox7_angle_report(report, sizeof report) != 0) {
+    fprintf(stderr, "  [window] ANGLE %s: %s\n", when, report);
+  }
+}
+
 void LogAngleBuild() {
   char build[64] = {};
   if (blox7_angle_build(g_state.sdl_window, build, sizeof build) == 0) {
@@ -636,6 +646,8 @@ void LogAngleBuild() {
     return;
   }
   fprintf(stderr, "  [window] ANGLE build %s\n", build);
+  g_angle_report = true;
+  LogAngleReport("at start");
 }
 
 void EnableAngleShaderCache() {
@@ -2708,6 +2720,7 @@ void Shutdown() {
   ::blox7::win32::DestroyNoticeLayer();
   g_present_window.store(nullptr, std::memory_order_release);
   g_present_window_hidden.store(false, std::memory_order_relaxed);
+  LogAngleReport("at exit");
   if (!g_state.direct_vulkan && g_state.egl_context != nullptr) {
     SDL_GL_MakeCurrent(g_state.sdl_window, nullptr);
   }

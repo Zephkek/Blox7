@@ -422,6 +422,13 @@ BRIDGE_EXPORT int blox7_angle_build(SDL_Window* window, char* out, size_t capaci
   return 0;
 }
 
+BRIDGE_EXPORT int blox7_angle_report(char* out, size_t capacity) {
+  void* module = angle_module();
+  int (BRIDGE_MS *report)(char*, size_t) =
+      module ? (int (BRIDGE_MS*)(char*, size_t))__w32_pe_symbol(module, "blox7_angle_report") : NULL;
+  return report && capacity && report(out, capacity) > 0;
+}
+
 BRIDGE_EXPORT int blox7_gl_program_cache(const char* dir) { return gles_program_cache(dir); }
 
 BRIDGE_EXPORT bool SDL_Vulkan_LoadLibrary(const char* path) {
