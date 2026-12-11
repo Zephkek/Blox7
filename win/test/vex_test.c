@@ -18,20 +18,23 @@ typedef long (*ScanFn)(long, long, long, long);
 typedef long (*PlainFn)(void);
 typedef long (*WaitFn)(int*, int, const struct timespec*);
 typedef long (*WakeFn)(int*);
+typedef void (*RegsFn)(unsigned long*);
 typedef long (*DecoyFn)(long);
 
 static const char* const kSites[] = {"vex_site_openat",     "vex_site_fstatfs",    "vex_site_read",
                                      "vex_site_close_eof",  "vex_site_lseek",      "vex_site_close_seek",
                                      "vex_site_read_again", "vex_site_close_found", "vex_site_close_done",
                                      "vex_site_gettid",     "vex_site_getpid",     "vex_site_futex_wait",
-                                     "vex_site_futex_wake", "vex_site_paged",      "vex_site_edge"};
-enum { kSiteCount = sizeof kSites / sizeof kSites[0], kGettid = 9, kGetpid, kWait, kWake, kPaged, kEdge };
+                                     "vex_site_futex_wake", "vex_site_paged",      "vex_site_edge",
+                                     "vex_site_regs"};
+enum { kSiteCount = sizeof kSites / sizeof kSites[0], kGettid = 9, kGetpid, kWait, kWake, kPaged, kEdge, kRegs };
 
 static void* g_lib;
 static ScanFn g_scan;
 static PlainFn g_gettid, g_getpid, g_paged, g_edge;
 static WaitFn g_wait;
 static WakeFn g_wake;
+static RegsFn g_regs;
 static int g_trapped[kSiteCount];
 static sem_t g_loaded;
 static int g_failed;
@@ -124,6 +127,13 @@ static void checks(const char* who) {
   if (g_trapped[kPaged] && g_trapped[kEdge])
     expect(g_paged() == getpid() && g_edge() == gettid(), who,
            "raw syscalls on later pages and across a page edge work");
+  if (g_trapped[kRegs]) {
+    unsigned long regs[4];
+    g_regs(regs);
+    snprintf(what, sizeof what, "rcx is the return address and r11 the flags (%#lx want %#lx, %#lx want %#lx)", regs[0],
+             regs[3], regs[1], regs[2]);
+    expect(regs[0] == regs[3] && regs[1] == regs[2], who, what);
+  }
 }
 
 static void* early(void* arg) {
@@ -322,10 +332,11 @@ int main(int argc, char** argv) {
     g_getpid = (PlainFn)dlsym(g_lib, "vex_getpid");
     g_wait = (WaitFn)dlsym(g_lib, "vex_futex_wait");
     g_wake = (WakeFn)dlsym(g_lib, "vex_futex_wake");
+    g_regs = (RegsFn)dlsym(g_lib, "vex_regs");
     g_paged = (PlainFn)dlsym(g_lib, "vex_paged");
     g_edge = (PlainFn)dlsym(g_lib, "vex_edge");
   }
-  expect(g_scan && g_gettid && g_getpid && g_wait && g_wake && g_paged && g_edge, "main thread",
+  expect(g_scan && g_gettid && g_getpid && g_wait && g_wake && g_regs && g_paged && g_edge, "main thread",
          "the fake libroblox.so loads with its syscall shapes");
   const unsigned char* edge = g_lib ? dlsym(g_lib, kSites[kEdge]) : NULL;
   expect(edge && ((unsigned long)edge & 4095) == 4095, "main thread",
