@@ -396,6 +396,7 @@ target_link_libraries(blox7_bionic_abi_exports PRIVATE
 
 add_library(blox7_legacy_runtime STATIC
   src/legacy/legacy_runtime.cc
+  src/runtime/roblox_shadow_cull.cc
   src/runtime/roblox_text_input_jni_bridge.cc
 )
 target_include_directories(blox7_legacy_runtime PRIVATE include src)
