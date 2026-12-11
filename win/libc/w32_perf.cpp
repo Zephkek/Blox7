@@ -29,7 +29,7 @@ constexpr DWORD kMemCommit = 0x1000, kMemImage = 0x1000000;
 constexpr uint64_t kPhase = 3, kWaitStep = 4, kDepth = 0x7c, kIo = 0x80;
 
 enum : uint64_t { kRun, kPresent, kPacing };
-enum : uint8_t { kRoblox, kOurs, kAngle, kDriver, kWindows, kOther, kLibc, kStock };
+enum : uint8_t { kRoblox, kOurs, kAngle, kDriver, kWindows, kOther, kLibc, kStock, kJit };
 enum : int { bRoblox, bOurs, bAngle, bDriver, bWindows, bOther, bWait, bIo, bGpu, bReady, bPresent, bPacing, kKinds };
 constexpr unsigned kSkipWindows = 1u << kWindows, kSkipStock = 1u << kStock;
 constexpr unsigned kSkipRuntime = kSkipWindows | kSkipStock | 1u << kLibc;
@@ -474,7 +474,7 @@ Module* module_at(uintptr_t address) {
   if (!w32.VirtualQuery(reinterpret_cast<void*>(address), &m, sizeof m) || m.state != kMemCommit) return nullptr;
   if (m.type == kMemImage) return add_image(reinterpret_cast<uintptr_t>(m.allocation_base));
   if (!(m.protect & 0xf0)) return nullptr;
-  static Module jit{0, 0, 0, 0, 0, kRoblox, "jit"}, isa{0, 0, 0, 0, 0, kOurs, "isa"};
+  static Module jit{0, 0, 0, 0, 0, kJit, "jit"}, isa{0, 0, 0, 0, 0, kOurs, "isa"};
   Module& code = (g_rearm && address - g_rearm < 4096) || (g_isa_owns && g_isa_owns(address)) ? isa : jit;
   code.start = code.code_start = reinterpret_cast<uintptr_t>(m.base);
   code.end = code.code_end = code.start + m.region_size;
@@ -550,8 +550,12 @@ const Module* requester(uintptr_t frame) {
 
 int classify(const WinContext& c, const Module* m) {
   if (!m) return bWindows;
-  if (m->kind != kLibc && m->kind != kStock && m->kind != kWindows) return m->kind;
+  if (m->kind != kLibc && m->kind != kStock && m->kind != kWindows && m->kind != kJit) return m->kind;
   const size_t words = copy_stack(c.rsp);
+  if (m->kind == kJit) {
+    const Module* by = first_caller(0, words, kSkipWindows);
+    return by && (by->kind == kRoblox || by->kind == kDriver) ? by->kind : bOther;
+  }
   if (m->kind != kWindows) {
     const Module* by = first_caller(0, words, m->kind == kStock ? kSkipRuntime : kSkipStock);
     return by && by->kind == kRoblox ? bRoblox : bOurs;
