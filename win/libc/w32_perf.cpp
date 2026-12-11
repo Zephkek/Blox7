@@ -23,6 +23,7 @@ constexpr int kBuckets = 640, kRing = 64, kWorst = 4, kStackWords = 512, kModule
 constexpr int kThreads = 1024, kGroups = 48, kShownGroups = 6, kWaitStubs = 64, kAdapters = 8, kCpus = 256;
 constexpr uint32_t kContextControl = 0x00100001;
 constexpr DWORD kQueryThread = 0x0040 | 0x0800, kSampleThread = 0x0008 | 0x0040 | 0x00100000;
+constexpr int kTimeCritical = 15;
 constexpr DWORD kMemCommit = 0x1000, kMemImage = 0x1000000;
 constexpr uint64_t kPhase = 3, kWaitStep = 4, kDepth = 0xfc;
 
@@ -1291,6 +1292,7 @@ uint64_t next_random() {
 
 DWORD WINAPI reporter(void*) {
   __w32_attach_thread();
+  w32.SetThreadPriority(w32.GetCurrentThread(), kTimeCritical);
   init_api();
   report_system();
   open_adapters();
