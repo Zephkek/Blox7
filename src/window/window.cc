@@ -170,6 +170,7 @@ static HardwareCursorPicture g_hardware_picture;
 static float g_hardware_cursor_scale = 0.0f;
 static uint64_t g_gamepads_due_ns = 0;
 static int64_t g_turn_delivery_tsc = 0;
+static bool g_wait_pumped = false;
 static bool g_auto_angle_retry_attempted = false;
 static bool g_angle_failed_first = false;
 static std::string g_remembered_angle;
@@ -2576,7 +2577,7 @@ bool PumpEvents() {
   };
 
   SDL_Event event;
-  if (!g_in_live_resize_tick) {
+  if (!g_in_live_resize_tick && !std::exchange(g_wait_pumped, false)) {
     const uint64_t before = __rdtsc();
     SDL_PumpEvents();
     spent[1] = static_cast<int64_t>(__rdtsc() - before);
@@ -2849,7 +2850,8 @@ uint64_t PaceInputPump() {
   const uint64_t delay_ns =
       g_input_pump_pacer.DelayBeforeNextPump(SDL_GetTicksNS());
   if (delay_ns != 0) {
-    SDL_WaitEventTimeout(nullptr, static_cast<Sint32>((delay_ns + 999999) / 1000000));
+    g_wait_pumped = SDL_WaitEventTimeout(
+        nullptr, static_cast<Sint32>((delay_ns + 999999) / 1000000));
   }
   return delay_ns;
 }
@@ -2928,6 +2930,7 @@ void Shutdown() {
   g_composited_seen = -1;
   g_composition_check_ns = 0;
   g_gamepads_due_ns = 0;
+  g_wait_pumped = false;
   g_flush_failed_ns.store(0, std::memory_order_relaxed);
   g_state.fullscreen_readiness_requested = false;
   g_state.fullscreen_readiness_return_requested = false;
