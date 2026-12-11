@@ -1238,6 +1238,11 @@ bool Init(int width, int height, const char* title) {
     Shutdown();
     return false;
   }
+  if (!g_present_progress_gate.Activate()) {
+    fprintf(stderr, "  [window] present progress gate is already active\n");
+    Shutdown();
+    return false;
+  }
   if (!ActivateWindowEventLifecycles()) {
     Shutdown();
     return false;
@@ -1851,7 +1856,9 @@ bool SwapBuffers() {
     }
   }
   const uint64_t stall_start_ns = stall_log ? SDL_GetTicksNS() : 0;
+  g_present_progress_gate.NotifyHostPresentBegin();
   if (!SDL_GL_SwapWindow(g_state.sdl_window)) {
+    g_present_progress_gate.NotifyHostPresentEnd();
     fprintf(stderr, "  [window] SDL_GL_SwapWindow failed: %s\n",
             SDL_GetError());
     return false;
@@ -1860,6 +1867,7 @@ bool SwapBuffers() {
   const bool hidden = g_present_window_hidden.load(std::memory_order_relaxed);
   WaitForCompositor();
   WaitForSwapTimer(hidden);
+  g_present_progress_gate.NotifyHostPresentEnd();
   const int pacing = g_pacing.load(std::memory_order_relaxed);
   if (pacing != kPacingFixed && !hidden) {
     WatchPacing(pacing, SDL_GetTicksNS());
@@ -1879,6 +1887,7 @@ bool SwapBuffers() {
 
   const int swap_count =
       g_real_swap_count.fetch_add(1, std::memory_order_relaxed) + 1;
+  g_present_progress_gate.NotifyFramePresented(CurrentThreadId());
   RecordFirstPresentTime(swap_count);
   present_scope.NotifyObserver(static_cast<uint64_t>(swap_count));
   ShowIfHidden();
@@ -2206,7 +2215,7 @@ void PrintMemory(char* out, std::size_t size) {
 }
 
 void MaybeReportPresentStall() {
-  if (!g_state.direct_vulkan || g_state.sdl_window == nullptr) {
+  if (g_state.sdl_window == nullptr) {
     return;
   }
   static StallCounters before;
@@ -2223,13 +2232,14 @@ void MaybeReportPresentStall() {
   } else if (before.ticks_ns == 0) {
     before = ReadStallCounters();
   }
+  const char* renderer = g_state.direct_vulkan ? "vulkan" : "window";
   const auto ms = [](uint64_t ns) {
     return static_cast<unsigned long long>(ns / 1000000ULL);
   };
   if (event == PresentProgressEvent::kResumed) {
     std::fprintf(stderr,
-                 "  [vulkan] progress watchdog: frames resumed after %llu ms\n",
-                 ms(report.stalled_ns));
+                 "  [%s] progress watchdog: frames resumed after %llu ms\n",
+                 renderer, ms(report.stalled_ns));
     return;
   }
   if (event != PresentProgressEvent::kStalled) {
@@ -2237,8 +2247,9 @@ void MaybeReportPresentStall() {
   }
   char where[256];
   if (report.stage == PresentStallStage::kInsideHostPresent) {
-    std::snprintf(where, sizeof where,
-                  "the driver's vkQueuePresentKHR has been running for %llu ms",
+    std::snprintf(where, sizeof where, "%s has been running for %llu ms",
+                  g_state.direct_vulkan ? "the driver's vkQueuePresentKHR"
+                                        : "the swap",
                   ms(report.call_ns));
   } else if (report.stage == PresentStallStage::kInsideVulkanCall) {
     std::snprintf(where, sizeof where,
@@ -2251,8 +2262,8 @@ void MaybeReportPresentStall() {
                   report.last_call_name, report.last_call_result,
                   ms(report.last_call_ago_ns));
   } else {
-    std::snprintf(where, sizeof where,
-                  "the render thread is not in a watched Vulkan call");
+    std::snprintf(where, sizeof where, "the render thread is not in %s",
+                  g_state.direct_vulkan ? "a watched Vulkan call" : "the swap");
   }
   char other[160] = "";
   if (report.other_call_name != nullptr) {
@@ -2282,9 +2293,9 @@ void MaybeReportPresentStall() {
   char memory[96];
   PrintMemory(memory, sizeof memory);
   std::fprintf(stderr,
-               "  [vulkan] progress watchdog: no frame for %llu ms with the "
-               "window open: %s%s%s; %s\n",
-               ms(report.stalled_ns), where, other, load, memory);
+               "  [%s] progress watchdog: no frame for %llu ms with the window "
+               "open: %s%s%s; %s\n",
+               renderer, ms(report.stalled_ns), where, other, load, memory);
 }
 
 static void NotifyPointerWarp() {
