@@ -457,7 +457,9 @@ bool CreateStaging(const HostDevice& dev, VkDeviceSize size,
   VkBufferCreateInfo buffer_info{};
   buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
   buffer_info.size = size;
-  buffer_info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+  buffer_info.usage =
+      VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+      (dev.bc ? VK_BUFFER_USAGE_STORAGE_BUFFER_BIT : 0);
   buffer_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
   VkBuffer buffer = VK_NULL_HANDLE;
   if (dev.create_buffer(dev.device, &buffer_info, nullptr, &buffer) !=
@@ -733,7 +735,7 @@ bool PrepareStaging(const HostDevice& dev, bool gpu, VkDeviceSize total,
     if (host) {
       upload.target = staging->memory.mapped + upload.target_offset;
       upload.target_cached = staging->memory.host_cached;
-      upload.gpu = false;
+      upload.gpu = upload.gpu && upload.bc;
     }
   }
   for (Region& region : *regions) {
