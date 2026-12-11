@@ -2655,8 +2655,7 @@ bool PumpEvents() {
       __w32_present_priority_hold(kHoldWindow,
                                   (flags & SDL_WINDOW_INPUT_FOCUS) == 0 ||
                                   (flags & SDL_WINDOW_MINIMIZED) != 0);
-      __w32_perf_shown(
-          (flags & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN)) == 0);
+      __w32_perf_shown((flags & SDL_WINDOW_MINIMIZED) == 0);
       __w32_minimized((flags & SDL_WINDOW_MINIMIZED) != 0);
     }
 
