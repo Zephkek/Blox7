@@ -205,15 +205,15 @@ struct CpuPower {
 };
 static_assert(sizeof(CpuPower) == 24);
 
-struct ThreadCycles {
+struct ThreadCpu {
   DWORD id;
-  uint64_t cycles;
+  uint64_t cpu;
 };
 
 struct Group {
   char name[24];
   uint32_t threads;
-  uint64_t cycles;
+  uint64_t cpu;
 };
 
 struct Totals {
@@ -222,8 +222,8 @@ struct Totals {
   int64_t longest_ns, longest_present_ns;
   uint32_t histogram[kBuckets];
   int64_t kind_ns[kKinds], sampled_ns;
-  uint64_t busy_cycles, busy_ticks;
-  uint64_t process_cycles, process_ticks, system_busy, system_all;
+  uint64_t busy_cpu, busy_clock;
+  uint64_t process_cpu, process_clock, system_busy, system_all;
   uint64_t probes, free_sum, free_min, commit_max, commit_limit, private_max, working_max;
   uint64_t gpu_max, gpu_budget, shared_max, faults, page_reads, speed_probes, speed_sum, speed_min;
   uint64_t fs_refaults, fs_emulated, syscall_traps, isa_traps, sleep_spin_ns, futex_spin_ns, maps_reads, maps_ns, maps_max_ns;
@@ -249,7 +249,7 @@ alignas(16) uint8_t g_context[1536];
 uintptr_t g_stack[kStackWords];
 uint8_t g_page[4096];
 CpuPower g_cpus[kCpus];
-ThreadCycles g_seen[kThreads], g_next_seen[kThreads];
+ThreadCpu g_seen[kThreads], g_next_seen[kThreads];
 int g_seen_count;
 uint32_t g_adapters[kAdapters];
 int g_adapter_count;
@@ -258,9 +258,9 @@ Totals g_interval, g_session;
 FrameLog g_taken;
 uint32_t g_ring_tail;
 int64_t g_frame_kind_ns[kKinds], g_frame_from, g_last_sample_ns, g_start_ns, g_gone_beat;
-bool g_sampler_on = true, g_said_off, g_said_blocked, g_thread_states;
+bool g_sampler_on = true, g_said_off, g_said_blocked, g_thread_states, g_invariant_tsc;
 int g_failures, g_logical_cpus;
-uint64_t g_samples, g_sample_ns, g_busy_cycles, g_busy_tsc, g_ram_mb, g_rng = 0x9e3779b97f4a7c15ull;
+uint64_t g_samples, g_sample_ns, g_busy_cpu, g_busy_clock, g_ram_mb, g_rng = 0x9e3779b97f4a7c15ull;
 DWORD g_busy_tid;
 double g_limit, g_saved;
 bool g_limit_display;
@@ -268,7 +268,7 @@ uint64_t g_refresh_ns;
 DWORD g_sampled_tid;
 HANDLE g_sampled;
 uintptr_t g_sampled_teb;
-uint64_t g_last_process_cycles, g_last_process_tsc, g_last_idle, g_last_all, g_last_faults, g_last_reads;
+uint64_t g_last_process_cpu, g_last_process_clock, g_last_idle, g_last_all, g_last_faults, g_last_reads;
 uint64_t g_last_refaults, g_last_emulated, g_last_syscalls, g_last_isa, g_last_sleep_spin, g_last_futex_spin, g_last_maps_reads,
     g_last_maps_ns;
 char g_render_name[24] = "?";
@@ -318,6 +318,26 @@ void add_wait_stub(void* module, const char* name) {
   }
 }
 
+uint64_t filetime(W32_FILETIME t) { return static_cast<uint64_t>(t.hi) << 32 | t.lo; }
+
+uint64_t cpu_clock() { return g_invariant_tsc ? __rdtsc() : static_cast<uint64_t>(w32_monotonic_ns() / 100); }
+
+bool thread_cpu(HANDLE thread, uint64_t* cpu) {
+  W32_FILETIME created, exited, kernel, user;
+  if (g_invariant_tsc) return w32.QueryThreadCycleTime(thread, cpu);
+  if (!w32.GetThreadTimes(thread, &created, &exited, &kernel, &user)) return false;
+  *cpu = filetime(kernel) + filetime(user);
+  return true;
+}
+
+bool process_cpu(uint64_t* cpu) {
+  W32_FILETIME created, exited, kernel, user;
+  if (g_invariant_tsc) return w32.QueryProcessCycleTime(w32.GetCurrentProcess(), cpu);
+  if (!w32.GetProcessTimes(w32.GetCurrentProcess(), &created, &exited, &kernel, &user)) return false;
+  *cpu = filetime(kernel) + filetime(user);
+  return true;
+}
+
 void WINAPI dlls_changed(unsigned, const void*, void*) { __atomic_store_n(&g_dlls_changed, true, __ATOMIC_RELEASE); }
 
 void init_api() {
@@ -332,6 +352,10 @@ void init_api() {
   resolve(gdi32, "D3DKMTQueryVideoMemoryInfo", &g_api.video_memory);
   resolve(gdi32, "D3DKMTCloseAdapter", &g_api.close_adapter);
   if (w32.LdrRegisterDllNotification(0, dlls_changed, nullptr, &g_dll_cookie) < 0) g_dll_cookie = nullptr;
+  unsigned top = 0, unused = 0, power = 0;
+  __cpuid(0x80000000, top, unused, unused, unused);
+  if (top >= 0x80000007) __cpuid(0x80000007, unused, unused, unused, power);
+  g_invariant_tsc = power >> 8 & 1;
   for (const char* name : kNtWaits) add_wait_stub(ntdll, name);
   for (const char* name : kWin32uWaits) add_wait_stub(win32u, name);
   for (const char* name : kGdiWaits) add_wait_stub(gdi32, name);
@@ -576,20 +600,20 @@ void sampler_off(const char* why) {
 }
 
 void probe_busy() {
-  uint64_t cycles = 0;
-  const uint64_t tsc = __rdtsc();
-  if (!g_sampled || !w32.QueryThreadCycleTime(g_sampled, &cycles)) {
-    g_busy_tsc = 0;
+  uint64_t cpu = 0;
+  const uint64_t clock = cpu_clock();
+  if (!g_sampled || !thread_cpu(g_sampled, &cpu)) {
+    g_busy_clock = 0;
     return;
   }
-  if (g_busy_tsc && g_busy_tid == g_sampled_tid && cycles >= g_busy_cycles && tsc > g_busy_tsc) {
+  if (g_busy_clock && g_busy_tid == g_sampled_tid && cpu >= g_busy_cpu && clock > g_busy_clock) {
     both([&](Totals& t) {
-      t.busy_cycles += cycles - g_busy_cycles;
-      t.busy_ticks += tsc - g_busy_tsc;
+      t.busy_cpu += cpu - g_busy_cpu;
+      t.busy_clock += clock - g_busy_clock;
     });
   }
-  g_busy_cycles = cycles;
-  g_busy_tsc = tsc;
+  g_busy_cpu = cpu;
+  g_busy_clock = clock;
   g_busy_tid = g_sampled_tid;
 }
 
@@ -728,8 +752,6 @@ void take_hitches() {
   }
 }
 
-uint64_t filetime(W32_FILETIME t) { return static_cast<uint64_t>(t.hi) << 32 | t.lo; }
-
 void probe_speed() {
   const int count = g_logical_cpus < kCpus ? g_logical_cpus : kCpus;
   const unsigned size = static_cast<unsigned>(count) * sizeof(CpuPower);
@@ -777,17 +799,17 @@ void probe() {
     if (g_last_reads && reads >= g_last_reads) both([&](Totals& t) { t.page_reads += reads - g_last_reads; });
     g_last_reads = reads;
   }
-  uint64_t cycles = 0;
-  const uint64_t tsc = __rdtsc();
-  if (w32.QueryProcessCycleTime(w32.GetCurrentProcess(), &cycles)) {
-    if (g_last_process_tsc && cycles >= g_last_process_cycles && tsc > g_last_process_tsc) {
+  uint64_t cpu = 0;
+  const uint64_t clock = cpu_clock();
+  if (process_cpu(&cpu)) {
+    if (g_last_process_clock && cpu >= g_last_process_cpu && clock > g_last_process_clock) {
       both([&](Totals& t) {
-        t.process_cycles += cycles - g_last_process_cycles;
-        t.process_ticks += tsc - g_last_process_tsc;
+        t.process_cpu += cpu - g_last_process_cpu;
+        t.process_clock += clock - g_last_process_clock;
       });
     }
-    g_last_process_cycles = cycles;
-    g_last_process_tsc = tsc;
+    g_last_process_cpu = cpu;
+    g_last_process_clock = clock;
   }
   W32_FILETIME idle, kernel, user;
   if (w32.GetSystemTimes(&idle, &kernel, &user)) {
@@ -870,13 +892,13 @@ void walk_threads() {
     if (thread) w32.CloseHandle(thread);
     thread = next;
     const DWORD tid = w32.GetThreadId(thread);
-    uint64_t cycles = 0, before = 0;
-    if (tid == self || !w32.QueryThreadCycleTime(thread, &cycles)) continue;
+    uint64_t cpu = 0, before = 0;
+    if (tid == self || !thread_cpu(thread, &cpu)) continue;
     for (int i = 0; i < g_seen_count; i++) {
-      if (g_seen[i].id == tid) before = g_seen[i].cycles;
+      if (g_seen[i].id == tid) before = g_seen[i].cpu;
     }
-    if (seen < kThreads) g_next_seen[seen++] = ThreadCycles{tid, cycles};
-    if (cycles <= before) continue;
+    if (seen < kThreads) g_next_seen[seen++] = ThreadCpu{tid, cpu};
+    if (cpu <= before) continue;
     char name[24];
     snprintf(name, sizeof name, "%s", w32_thread_name_of(tid));
     uintptr_t start = 0;
@@ -886,15 +908,15 @@ void walk_threads() {
     }
     Group& group = add_group(walk, *name ? name : "other");
     group.threads++;
-    group.cycles += cycles - before;
+    group.cpu += cpu - before;
   }
   if (thread) w32.CloseHandle(thread);
-  memcpy(g_seen, g_next_seen, static_cast<size_t>(seen) * sizeof(ThreadCycles));
+  memcpy(g_seen, g_next_seen, static_cast<size_t>(seen) * sizeof(ThreadCpu));
   g_seen_count = seen;
   for (int i = 0; i < walk.group_count; i++) {
     both([&](Totals& t) {
       Group& group = add_group(t, walk.groups[i].name);
-      group.cycles += walk.groups[i].cycles;
+      group.cpu += walk.groups[i].cpu;
       if (walk.groups[i].threads > group.threads) group.threads = walk.groups[i].threads;
     });
   }
@@ -996,10 +1018,10 @@ double per_second(uint64_t count, const Totals& t) {
 }
 
 double busy_of(const Totals& t) {
-  return share(t.busy_cycles, t.busy_ticks);
+  return share(t.busy_cpu, t.busy_clock);
 }
 
-double cores_of(const Totals& t) { return share(t.process_cycles, t.process_ticks) / 100; }
+double cores_of(const Totals& t) { return share(t.process_cpu, t.process_clock) / 100; }
 
 double others_of(const Totals& t) {
   const double others = g_logical_cpus ? share(t.system_busy, t.system_all) - 100.0 * cores_of(t) / g_logical_cpus : 0;
@@ -1063,23 +1085,23 @@ void report_cpu(const Totals& t) {
   for (int pick = 0; pick < t.group_count; pick++) {
     int best = -1;
     for (int i = 0; i < t.group_count; i++) {
-      if (!taken[i] && (best < 0 || t.groups[i].cycles > t.groups[best].cycles)) best = i;
+      if (!taken[i] && (best < 0 || t.groups[i].cpu > t.groups[best].cpu)) best = i;
     }
     taken[best] = true;
     const Group& g = t.groups[best];
     if (pick >= kShownGroups) {
-      rest += g.cycles;
+      rest += g.cpu;
       rest_threads += g.threads;
       continue;
     }
     char count[16] = "";
     if (g.threads > 1) snprintf(count, sizeof count, " x%u", g.threads);
     used += snprintf(threads + used, sizeof threads - static_cast<size_t>(used), "%s %s%s %.0f%%", pick ? "," : "",
-                     g.name, count, share(g.cycles, t.process_ticks));
+                     g.name, count, share(g.cpu, t.process_clock));
   }
   if (rest) {
     snprintf(threads + used, sizeof threads - static_cast<size_t>(used), ", %u more %.0f%%", rest_threads,
-             share(rest, t.process_ticks));
+             share(rest, t.process_clock));
   }
   if (t.speed_probes && t.speed_min < 100) {
     snprintf(speed, sizeof speed, ", speed limit %llu%%", static_cast<unsigned long long>(t.speed_min));
@@ -1393,7 +1415,7 @@ DWORD WINAPI reporter(void*) {
     if (wait_until(timer, watch && beat + slow < next_sample ? beat + slow : next_sample)) break;
     now = w32_monotonic_ns();
     const bool hidden = get(&g_hidden);
-    if (hidden) g_busy_tsc = 0;
+    if (hidden) g_busy_clock = 0;
     if (hidden && !hidden_since) {
       hidden_since = now;
     } else if (!hidden && hidden_since) {
