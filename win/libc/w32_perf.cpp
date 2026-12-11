@@ -219,7 +219,8 @@ struct Totals {
   uint64_t frames, frame_ns, present_ns, pacing_ns, hitches, blocked;
   int64_t longest_ns, longest_present_ns;
   uint32_t histogram[kBuckets];
-  int64_t kind_ns[kKinds], sampled_ns, busy_ns;
+  int64_t kind_ns[kKinds], sampled_ns;
+  uint64_t busy_cycles, busy_ticks;
   uint64_t process_cycles, process_ticks, system_busy, system_all;
   uint64_t probes, free_sum, free_min, commit_max, commit_limit, private_max, working_max;
   uint64_t gpu_max, gpu_budget, shared_max, faults, page_reads, speed_probes, speed_sum, speed_min;
@@ -257,7 +258,8 @@ uint32_t g_ring_tail;
 int64_t g_hitch_kind_ns[kKinds], g_hitch_from_ns, g_last_sample_ns, g_start_ns, g_gone_beat;
 bool g_sampler_on = true, g_said_off, g_said_blocked;
 int g_failures, g_logical_cpus;
-uint64_t g_samples, g_sample_ns, g_sampled_cycles, g_sampled_tsc, g_ram_mb, g_rng = 0x9e3779b97f4a7c15ull;
+uint64_t g_samples, g_sample_ns, g_busy_cycles, g_busy_tsc, g_ram_mb, g_rng = 0x9e3779b97f4a7c15ull;
+DWORD g_busy_tid;
 double g_cap;
 DWORD g_sampled_tid;
 HANDLE g_sampled;
@@ -568,6 +570,24 @@ void sampler_off(const char* why) {
   g_said_off = true;
 }
 
+void probe_busy() {
+  uint64_t cycles = 0;
+  const uint64_t tsc = __rdtsc();
+  if (!g_sampled || !w32.QueryThreadCycleTime(g_sampled, &cycles)) {
+    g_busy_tsc = 0;
+    return;
+  }
+  if (g_busy_tsc && g_busy_tid == g_sampled_tid && cycles >= g_busy_cycles && tsc > g_busy_tsc) {
+    both([&](Totals& t) {
+      t.busy_cycles += cycles - g_busy_cycles;
+      t.busy_ticks += tsc - g_busy_tsc;
+    });
+  }
+  g_busy_cycles = cycles;
+  g_busy_tsc = tsc;
+  g_busy_tid = g_sampled_tid;
+}
+
 bool open_sampled(int64_t beat) {
   const DWORD tid = w32_present_thread();
   if (tid != g_sampled_tid) {
@@ -576,7 +596,10 @@ bool open_sampled(int64_t beat) {
   } else if (g_sampled || beat == g_gone_beat || !g_sampler_on) {
     return g_sampled && g_sampler_on;
   }
-  if (g_sampled) w32.CloseHandle(g_sampled);
+  if (g_sampled) {
+    probe_busy();
+    w32.CloseHandle(g_sampled);
+  }
   g_sampled = tid ? w32.OpenThread(kSampleThread, 0, tid) : nullptr;
   g_sampled_tid = tid;
   g_gone_beat = beat;
@@ -593,6 +616,7 @@ bool open_sampled(int64_t beat) {
   }
   const char* name = w32_thread_name_of(tid);
   snprintf(g_render_name, sizeof g_render_name, "%s", *name ? name : "?");
+  probe_busy();
   return g_sampler_on;
 }
 
@@ -610,11 +634,9 @@ void sample(int64_t now, bool late) {
   const bool running = !(state & (kPhase | kDepth));
   auto* context = reinterpret_cast<WinContext*>(g_context);
   context->context_flags = kContextControl;
-  const bool captured = !running || w32.GetThreadContext(g_sampled, context);
-  uint64_t cycles = 0;
-  const uint64_t tsc = __rdtsc();
-  if (!captured || !w32.QueryThreadCycleTime(g_sampled, &cycles)) {
+  if (running && !w32.GetThreadContext(g_sampled, context)) {
     if (w32.WaitForSingleObject(g_sampled, 0) == 0) {
+      probe_busy();
       w32.CloseHandle(g_sampled);
       g_sampled = nullptr;
       g_gone_beat = beat;
@@ -625,22 +647,16 @@ void sample(int64_t now, bool late) {
   }
   g_failures = 0;
   const int64_t since = g_last_sample_ns ? now - g_last_sample_ns : 0;
-  const uint64_t ran = cycles - g_sampled_cycles, ticks = tsc - g_sampled_tsc;
-  const bool counted = since > 0 && cycles >= g_sampled_cycles && tsc > g_sampled_tsc;
   g_last_sample_ns = now;
-  g_sampled_cycles = cycles;
-  g_sampled_tsc = tsc;
-  if (!counted) return;
+  if (since <= 0) return;
   Module* where = running ? module_at(context->rip) : nullptr;
   int kind = (state & kPhase) == kPresent ? bPresent : bPacing;
   if (running) kind = classify(*context, where);
   else if ((state & kPhase) == kRun) kind = waited_on(requester(frame, frame, copy_stack(frame)));
   const int64_t weight = since < kLongestWeightNs ? since : kLongestWeightNs;
-  const double busy = ran < ticks ? static_cast<double>(ran) / static_cast<double>(ticks) : 1.0;
   both([&](Totals& t) {
     t.kind_ns[kind] += weight;
     t.sampled_ns += weight;
-    t.busy_ns += static_cast<int64_t>(busy * static_cast<double>(weight));
   });
   if (where && kind == where->kind) where->sampled_ns += weight;
   if (late) g_hitch_kind_ns[kind] += weight;
@@ -710,6 +726,7 @@ void probe_speed() {
 }
 
 void probe() {
+  probe_busy();
   W32_MEMORYSTATUSEX status{};
   status.length = sizeof status;
   if (w32.GlobalMemoryStatusEx(&status)) {
@@ -958,7 +975,7 @@ double per_second(uint64_t count, const Totals& t) {
 }
 
 double busy_of(const Totals& t) {
-  return share(static_cast<uint64_t>(t.busy_ns), static_cast<uint64_t>(t.sampled_ns));
+  return share(t.busy_cycles, t.busy_ticks);
 }
 
 double cores_of(const Totals& t) { return share(t.process_cycles, t.process_ticks) / 100; }
@@ -1303,6 +1320,7 @@ DWORD WINAPI reporter(void*) {
     }
     now = w32_monotonic_ns();
     const bool hidden = get(&g_hidden);
+    if (hidden) g_busy_tsc = 0;
     if (hidden && !hidden_since) {
       hidden_since = now;
     } else if (!hidden && hidden_since) {
