@@ -162,7 +162,6 @@ struct Module {
 struct Api {
   int(WINAPI* power_info)(int, void*, unsigned, void*, unsigned);
   BOOL(WINAPI* modules)(HANDLE, HANDLE*, DWORD, DWORD*);
-  BOOL(WINAPI* display_mode)(const WCHAR*, DWORD, void*);
   int(WINAPI* enum_adapters)(void*);
   int(WINAPI* video_memory)(void*);
   int(WINAPI* close_adapter)(void*);
@@ -263,7 +262,9 @@ bool g_sampler_on = true, g_said_off, g_said_blocked, g_thread_states;
 int g_failures, g_logical_cpus;
 uint64_t g_samples, g_sample_ns, g_busy_cycles, g_busy_tsc, g_ram_mb, g_rng = 0x9e3779b97f4a7c15ull;
 DWORD g_busy_tid;
-double g_cap;
+double g_limit, g_saved;
+bool g_limit_display;
+uint64_t g_refresh_ns;
 DWORD g_sampled_tid;
 HANDLE g_sampled;
 uintptr_t g_sampled_teb;
@@ -327,7 +328,6 @@ void init_api() {
   resolve(load(u"powrprof.dll"), "CallNtPowerInformation", &g_api.power_info);
   resolve(kernel32, "K32EnumProcessModules", &g_api.modules);
   if (!g_api.modules) resolve(load(u"psapi.dll"), "EnumProcessModules", &g_api.modules);
-  resolve(module_handle(u"user32.dll"), "EnumDisplaySettingsW", &g_api.display_mode);
   resolve(gdi32, "D3DKMTEnumAdapters2", &g_api.enum_adapters);
   resolve(gdi32, "D3DKMTQueryVideoMemoryInfo", &g_api.video_memory);
   resolve(gdi32, "D3DKMTCloseAdapter", &g_api.close_adapter);
@@ -1156,6 +1156,24 @@ void report(const Totals& t, const char* label) {
   report_worst(t);
 }
 
+double refresh_hz() {
+  const uint64_t period = get(&g_refresh_ns);
+  return period ? 1e9 / static_cast<double>(period) : 0;
+}
+
+double frame_cap() {
+  double cap = g_limit_display ? refresh_hz() : g_limit;
+  if (g_saved > 0 && g_saved < 9999 && (cap <= 0 || g_saved < cap)) cap = g_saved;
+  return cap > 0 ? cap : 0;
+}
+
+int refresh_multiple(double p50_ms) {
+  const uint64_t period = get(&g_refresh_ns);
+  const double ratio = period ? p50_ms * 1e6 / static_cast<double>(period) : 0;
+  const int k = static_cast<int>(ratio + 0.5);
+  return k >= 1 && k <= 4 && ratio > 0.96 * k && ratio < 1.04 * k ? k : period ? 0 : -1;
+}
+
 void verdict(const Totals& t) {
   if (!t.frames || t.sampled_ns <= 0) return;
   char text[480];
@@ -1168,12 +1186,22 @@ void verdict(const Totals& t) {
   const double fps = 1e9 * static_cast<double>(t.frames) / static_cast<double>(t.frame_ns);
   const double p50 = percentile(t, 0.5), display = share(t.present_ns + t.pacing_ns, t.frame_ns) + sampled(t, bGpu);
   const double scheduled = sampled(t, bWait);
-  const bool capped = g_cap > 0 && fps >= 0.95 * g_cap && fps <= 1.05 * g_cap;
+  const double cap = frame_cap();
+  const bool capped = cap > 0 && fps >= 0.95 * cap && fps <= 1.05 * cap;
   const bool pinned = !capped && fps >= 20 && percentile(t, 0.9) <= 1.1 * p50 && display + scheduled >= 40;
-  if (capped) add("held at the %.0f fps limit", g_cap);
-  else if (pinned && display >= scheduled) add("held at about %.0f fps by vsync or the display", 1000 / p50);
-  else if (pinned) add("held at about %.0f fps by Roblox's own frame cap or scheduling", 1000 / p50);
-  else if (display >= 40) add("waiting on the gpu or the display %.0f%% of the time", display);
+  const int refresh = refresh_multiple(p50);
+  if (capped) {
+    add("held at the %.0f fps limit", cap);
+  } else if (pinned && display >= scheduled) {
+    add(refresh > 0    ? "held at about %.0f fps by vsync or the display"
+        : refresh == 0 ? "held at about %.0f fps by the gpu, presents wait for it"
+                       : "held at about %.0f fps by the gpu or the display",
+        1000 / p50);
+  } else if (pinned) {
+    add("held at about %.0f fps by Roblox's own frame cap or scheduling", 1000 / p50);
+  } else if (display >= 40) {
+    add("waiting on the gpu or the display %.0f%% of the time", display);
+  }
   if (busy_of(t) >= 85) add("the render thread is busy %.0f%% of the time", busy_of(t));
   if (sampled(t, bRoblox) >= 25) add("Roblox's own code takes %.0f%% of the render thread", sampled(t, bRoblox));
   if (!capped && !pinned && scheduled >= 30) {
@@ -1198,26 +1226,15 @@ void verdict(const Totals& t) {
   emit("[perf] verdict: %s", text);
 }
 
-double display_hz() {
-  uint8_t mode[220] = {};
-  const uint16_t size = sizeof mode;
-  memcpy(mode + 68, &size, sizeof size);
-  DWORD hz = 0;
-  if (g_api.display_mode && g_api.display_mode(nullptr, 0xffffffff, mode)) memcpy(&hz, mode + 184, sizeof hz);
-  return hz > 1 ? hz : 0;
-}
-
-void frame_cap(char* out, size_t cap) {
+void frame_cap_text(char* out, size_t size) {
   const char* limit = getenv("BLOX7_FRAME_RATE_LIMIT");
   const char* saved = getenv("BLOX7_ROBLOX_FRAMERATE_CAP");
-  const bool display = limit && strcmp(limit, "display") == 0;
-  g_cap = display ? display_hz() : limit ? atof(limit) : 0;
-  const double roblox = saved ? atof(saved) : 0;
-  if (roblox > 0 && roblox < 9999 && (g_cap <= 0 || roblox < g_cap)) g_cap = roblox;
-  if (g_cap < 0) g_cap = 0;
+  g_limit_display = limit && strcmp(limit, "display") == 0;
+  g_limit = limit && !g_limit_display ? atof(limit) : 0;
+  g_saved = saved ? atof(saved) : 0;
   const bool unlimited = limit && strcmp(limit, "unlimited") == 0;
-  if (g_cap > 0) snprintf(out, cap, "%.0f", g_cap);
-  else snprintf(out, cap, "%s", unlimited ? "none" : display ? "display" : "roblox default");
+  if (frame_cap() > 0) snprintf(out, size, "%.0f", frame_cap());
+  else snprintf(out, size, "%s", unlimited ? "none" : g_limit_display ? "display" : "roblox default");
 }
 
 void hypervisor(char* out, size_t cap) {
@@ -1295,7 +1312,7 @@ void report_system() {
     snprintf(renderer, sizeof renderer, "angle%s", mode && strcmp(mode, "warp") == 0 ? " warp" : "");
   }
   char cap[24];
-  frame_cap(cap, sizeof cap);
+  frame_cap_text(cap, sizeof cap);
   const char* vsync = getenv("BLOX7_VSYNC");
   emit("[perf] system: %s, %s%s, %d cores %d threads, RAM %llu MB, page file %llu MB%s, timer %.1f ms, qpc %.3g MHz, "
        "clock %lld ns, fs %s | renderer %s, frame cap %s, vsync %s",
@@ -1490,6 +1507,10 @@ extern "C" __attribute__((visibility("default"))) void __w32_present_pacing(int 
   if (g_pacing_begin_ns) g_frame_pacing_ns += now - g_pacing_begin_ns;
   g_pacing_begin_ns = 0;
   set_phase(kRun);
+}
+
+extern "C" __attribute__((visibility("default"))) void __w32_perf_refresh(uint64_t period_ns) {
+  put(&g_refresh_ns, period_ns);
 }
 
 extern "C" __attribute__((visibility("default"))) void __w32_perf_shown(int shown) {

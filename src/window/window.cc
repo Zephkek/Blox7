@@ -53,6 +53,7 @@ extern "C" const char* __w32_exe_dir(void);
 extern "C" void __w32_present_priority_hold(int reason, int on);
 extern "C" void __w32_present_pacing(int on);
 extern "C" void __w32_perf_shown(int shown);
+extern "C" void __w32_perf_refresh(uint64_t period_ns);
 extern "C" void __w32_minimized(int on);
 extern "C" void __w32_perf_pump(int64_t ns, int events, int moves, int step);
 extern "C" uint64_t __w32_perf_thread_cycles();
@@ -832,6 +833,7 @@ void NoteRefreshRate() {
   const uint64_t period_ns = hz > 0.0 ? static_cast<uint64_t>(1e9 / hz) : 0;
   const uint64_t before =
       g_refresh_period_ns.exchange(period_ns, std::memory_order_relaxed);
+  __w32_perf_refresh(period_ns);
   if (before != 0 && before != period_ns) {
     std::fprintf(stderr, "  [window] refresh rate now %.2f Hz\n", hz);
   }
