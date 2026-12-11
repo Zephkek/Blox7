@@ -284,8 +284,10 @@ static void blob_touch(const char* path) {
   if (!touch) return;
   memcpy(touch->path, path, length);
   touch->next = __atomic_load_n(&g_blob_touches, __ATOMIC_RELAXED);
-  while (!__atomic_compare_exchange_n(&g_blob_touches, &touch->next, touch, 1, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {
+  while (!__atomic_compare_exchange_n(&g_blob_touches, &touch->next, touch, 1, __ATOMIC_SEQ_CST, __ATOMIC_RELAXED)) {
   }
+  if (!__atomic_load_n(&g_blob_marks, __ATOMIC_SEQ_CST))
+    blob_free(__atomic_exchange_n(&g_blob_touches, NULL, __ATOMIC_ACQUIRE));
 }
 
 static BRIDGE_MS blob_size blob_get(const void* key, blob_size key_size, void* value, blob_size value_size) {
@@ -318,9 +320,9 @@ static int blob_older(const void* a, const void* b) {
   return (x > y) - (x < y);
 }
 
-static void blob_trim(const char* dir, long long limit) {
+static long long blob_trim(const char* dir, long long limit) {
   DIR* d = opendir(dir);
-  if (!d) return;
+  if (!d) return 0;
   struct blob_aged* files = NULL;
   size_t count = 0, capacity = 0;
   long long total = 0;
@@ -353,13 +355,19 @@ static void blob_trim(const char* dir, long long limit) {
     }
   }
   free(files);
+  return total;
 }
 
 enum { kBlobCacheBytes = 96 << 20 };
 
 static void* blob_keeper(void* dir) {
-  blob_trim(dir, kBlobCacheBytes);
+  const long long total = blob_trim(dir, kBlobCacheBytes);
   free(dir);
+  if (total <= kBlobCacheBytes / 2) {
+    __atomic_store_n(&g_blob_marks, 0, __ATOMIC_SEQ_CST);
+    blob_free(__atomic_exchange_n(&g_blob_touches, NULL, __ATOMIC_SEQ_CST));
+    return NULL;
+  }
   for (;;) {
     struct blob_touch* queued = __atomic_exchange_n(&g_blob_touches, NULL, __ATOMIC_ACQUIRE);
     for (struct blob_touch* touch = queued; touch; touch = touch->next) {
