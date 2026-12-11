@@ -236,7 +236,7 @@ struct Totals {
   uint64_t process_cycles, process_ticks, system_busy, system_all;
   uint64_t probes, free_sum, free_min, commit_max, commit_limit, private_max, working_max;
   uint64_t gpu_max, gpu_budget, shared_max, faults, page_reads, speed_probes, speed_sum, speed_min;
-  uint64_t fs_refaults, fs_emulated, syscall_traps, isa_traps;
+  uint64_t fs_refaults, fs_emulated, syscall_traps, isa_traps, sleep_spin_ns, futex_spin_ns, maps_reads, maps_ns, maps_max_ns;
   Hitch worst[kWorst];
   int worst_count;
   Group groups[kGroups];
@@ -273,7 +273,8 @@ DWORD g_sampled_tid;
 HANDLE g_sampled;
 uintptr_t g_sampled_teb;
 uint64_t g_last_process_cycles, g_last_process_tsc, g_last_idle, g_last_all, g_last_faults, g_last_reads;
-uint64_t g_last_refaults, g_last_emulated, g_last_syscalls, g_last_isa;
+uint64_t g_last_refaults, g_last_emulated, g_last_syscalls, g_last_isa, g_last_sleep_spin, g_last_futex_spin, g_last_maps_reads,
+    g_last_maps_ns;
 char g_render_name[24] = "?";
 
 template <typename Fn>
@@ -899,6 +900,9 @@ void take_frames(int64_t now) {
   const uint64_t refaults = get(&g_w32_fs_refaults), emulated = get(&g_w32_fs_emulated);
   const uint64_t syscalls = get(&g_w32_syscall_traps);
   const uint64_t isa = g_isa_traps ? static_cast<uint64_t>(__atomic_load_n(g_isa_traps, __ATOMIC_RELAXED)) : 0;
+  const uint64_t sleep_spin = get(&g_w32_sleep_spin_ns), futex_spin = get(&g_w32_futex_spin_ns);
+  const uint64_t maps_reads = get(&g_w32_maps_reads), maps_ns = get(&g_w32_maps_ns);
+  const uint64_t maps_max = __atomic_exchange_n(&g_w32_maps_max_ns, 0, __ATOMIC_RELAXED);
   both([&](Totals& t) {
     t.frames += current.frames - g_taken.frames;
     t.frame_ns += current.frame_ns - g_taken.frame_ns;
@@ -913,6 +917,11 @@ void take_frames(int64_t now) {
     t.fs_emulated += emulated - g_last_emulated;
     t.syscall_traps += syscalls - g_last_syscalls;
     t.isa_traps += isa - g_last_isa;
+    t.sleep_spin_ns += sleep_spin - g_last_sleep_spin;
+    t.futex_spin_ns += futex_spin - g_last_futex_spin;
+    t.maps_reads += maps_reads - g_last_maps_reads;
+    t.maps_ns += maps_ns - g_last_maps_ns;
+    if (maps_max > t.maps_max_ns) t.maps_max_ns = maps_max;
     t.end_ns = now;
   });
   g_taken = current;
@@ -920,6 +929,10 @@ void take_frames(int64_t now) {
   g_last_emulated = emulated;
   g_last_syscalls = syscalls;
   g_last_isa = isa;
+  g_last_sleep_spin = sleep_spin;
+  g_last_futex_spin = futex_spin;
+  g_last_maps_reads = maps_reads;
+  g_last_maps_ns = maps_ns;
 }
 
 double percentile(const Totals& t, double q) {
@@ -1058,13 +1071,15 @@ void report_memory(const Totals& t) {
   }
   emit("[perf] memory free %llu MB (min %llu), commit %llu of %llu MB, private %llu MB, working set %llu MB, faults "
        "%.0f/s, paging %.0f reads/s, %s | fs refaults %.0f/s, emulated fs reads %.0f/s, syscall traps %.0f/s, isa "
-       "traps %.0f/s",
+       "traps %.0f/s, spin sleep %.2f ms/s, futex spin %.2f ms/s, maps reads %llu (%.0f ms, longest %.1f ms)",
        static_cast<unsigned long long>(t.probes ? t.free_sum / t.probes : 0),
        static_cast<unsigned long long>(t.free_min), static_cast<unsigned long long>(t.commit_max),
        static_cast<unsigned long long>(t.commit_limit), static_cast<unsigned long long>(t.private_max),
        static_cast<unsigned long long>(t.working_max), per_second(t.faults, t), per_second(t.page_reads, t), gpu,
        per_second(t.fs_refaults, t), per_second(t.fs_emulated, t), per_second(t.syscall_traps, t),
-       per_second(t.isa_traps, t));
+       per_second(t.isa_traps, t), per_second(t.sleep_spin_ns, t) / 1e6, per_second(t.futex_spin_ns, t) / 1e6,
+       static_cast<unsigned long long>(t.maps_reads), static_cast<double>(t.maps_ns) / 1e6,
+       static_cast<double>(t.maps_max_ns) / 1e6);
 }
 
 void report_worst(const Totals& t) {
