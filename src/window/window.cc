@@ -1360,6 +1360,7 @@ std::atomic<bool> g_driver_vsync{false};
 int g_composited_seen = -1;
 uint64_t g_composition_check_ns = 0;
 std::atomic<uint64_t> g_timer_next_ns{0};
+std::atomic<bool> g_present_window_hidden{false};
 
 bool ApplySwapInterval(int interval, bool paced) {
   const bool timed =
@@ -1453,14 +1454,16 @@ void WatchPacing(int pacing, uint64_t now_ns) {
   }
 }
 
-void WaitForSwapTimer() {
+void WaitForSwapTimer(bool hidden) {
+  constexpr uint64_t kSixtyHzNs = 16666667;
   const int interval = g_timer_interval.load(std::memory_order_relaxed);
-  if (interval <= 0) {
+  if (interval <= 0 && !hidden) {
     return;
   }
   const uint64_t refresh_ns = g_refresh_period_ns.load(std::memory_order_relaxed);
   const uint64_t period =
-      static_cast<uint64_t>(interval) * (refresh_ns != 0 ? refresh_ns : 16666667);
+      hidden ? kSixtyHzNs
+             : static_cast<uint64_t>(interval) * (refresh_ns != 0 ? refresh_ns : kSixtyHzNs);
   const uint64_t next = g_timer_next_ns.load(std::memory_order_relaxed);
   const uint64_t now = SDL_GetTicksNS();
   if (next > now && next - now <= period) {
@@ -1505,6 +1508,26 @@ std::atomic<void*> g_present_window{nullptr};
 std::atomic<uint64_t> g_present_window_ticks_ns{0};
 std::atomic<bool> g_present_window_closing{false};
 
+bool WindowHidden(void* hwnd) {
+  static void* const user32 = __w32_pe_open("user32.dll");
+  static const auto is_iconic =
+      reinterpret_cast<int32_t(__attribute__((ms_abi)) *)(void*)>(
+          user32 != nullptr ? __w32_pe_symbol(user32, "IsIconic") : nullptr);
+  static const auto client_rect =
+      reinterpret_cast<int32_t(__attribute__((ms_abi)) *)(void*, int32_t*)>(
+          user32 != nullptr ? __w32_pe_symbol(user32, "GetClientRect")
+                            : nullptr);
+  if (hwnd == nullptr || is_iconic == nullptr || client_rect == nullptr) {
+    return false;
+  }
+  if (is_iconic(hwnd) != 0) {
+    return true;
+  }
+  int32_t client[4] = {};
+  return client_rect(hwnd, client) != 0 &&
+         (client[2] <= client[0] || client[3] <= client[1]);
+}
+
 void PublishPresentWindow() {
   void* hwnd =
       g_state.sdl_window != nullptr
@@ -1515,31 +1538,19 @@ void PublishPresentWindow() {
   g_present_window_closing.store(g_state.quit_requested,
                                  std::memory_order_release);
   g_present_window_ticks_ns.store(SDL_GetTicksNS(), std::memory_order_release);
+  g_present_window_hidden.store(WindowHidden(hwnd), std::memory_order_relaxed);
 }
 
 bool PresentWindowHidden() {
-  static void* const user32 = __w32_pe_open("user32.dll");
-  static const auto is_iconic =
-      reinterpret_cast<int32_t(__attribute__((ms_abi)) *)(void*)>(
-          user32 != nullptr ? __w32_pe_symbol(user32, "IsIconic") : nullptr);
-  static const auto client_rect =
-      reinterpret_cast<int32_t(__attribute__((ms_abi)) *)(void*, int32_t*)>(
-          user32 != nullptr ? __w32_pe_symbol(user32, "GetClientRect")
-                            : nullptr);
   void* hwnd = g_present_window.load(std::memory_order_acquire);
   const uint64_t published =
       g_present_window_ticks_ns.load(std::memory_order_acquire);
-  if (hwnd == nullptr || is_iconic == nullptr || client_rect == nullptr ||
+  if (hwnd == nullptr ||
       (!g_present_window_closing.load(std::memory_order_acquire) &&
        SDL_GetTicksNS() - published >= 1000000000ULL)) {
     return false;
   }
-  if (is_iconic(hwnd) != 0) {
-    return true;
-  }
-  int32_t client[4] = {};
-  return client_rect(hwnd, client) != 0 &&
-         (client[2] <= client[0] || client[3] <= client[1]);
+  return WindowHidden(hwnd);
 }
 
 bool OnPumpThread() {
@@ -1825,10 +1836,11 @@ bool SwapBuffers() {
     return false;
   }
   const uint64_t stall_swap_ns = stall_log ? SDL_GetTicksNS() : 0;
+  const bool hidden = g_present_window_hidden.load(std::memory_order_relaxed);
   WaitForCompositor();
-  WaitForSwapTimer();
+  WaitForSwapTimer(hidden);
   const int pacing = g_pacing.load(std::memory_order_relaxed);
-  if (pacing != kPacingFixed) {
+  if (pacing != kPacingFixed && !hidden) {
     WatchPacing(pacing, SDL_GetTicksNS());
   }
   if (stall_log) {
@@ -2549,6 +2561,7 @@ void Shutdown() {
   ::blox7::win32::DestroyTextLayer();
   ::blox7::win32::DestroyNoticeLayer();
   g_present_window.store(nullptr, std::memory_order_release);
+  g_present_window_hidden.store(false, std::memory_order_relaxed);
   if (!g_state.direct_vulkan && g_state.egl_context != nullptr) {
     SDL_GL_MakeCurrent(g_state.sdl_window, nullptr);
   }
