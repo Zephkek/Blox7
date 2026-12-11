@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <utility>
@@ -155,6 +156,8 @@ static uint64_t g_hardware_cursor_seen = 0;
 static HardwareCursorPicture g_hardware_picture;
 static float g_hardware_cursor_scale = 0.0f;
 static bool g_auto_angle_retry_attempted = false;
+static bool g_angle_failed_first = false;
+static std::string g_remembered_angle;
 static bool g_gpu_lacks_gles3 = false;
 static std::filesystem::path g_window_state_path;
 
@@ -877,15 +880,109 @@ bool ActivateWindowEventLifecycles() {
   return true;
 }
 
+std::filesystem::path AngleFallbackFile() {
+  const blox7::runtime::ProcessEnvironment environment;
+  return blox7::runtime::RuntimePaths::FromEnvironment(environment)
+             .state_root() /
+         "angle-fallback";
+}
+
+std::string PickedGpu() {
+  const char* picked = GetEnvNonEmpty("BLOX7_VULKAN_DEVICE");
+  return picked != nullptr ? picked : "";
+}
+
+void StartOnRememberedAngle() {
+  static bool checked = false;
+  if (checked || !StringEquals(WindowsAngleMode(), "auto") ||
+      StringEquals(GetEnvNonEmpty("BLOX7_GRAPHICS_BACKEND"), "direct-vulkan")) {
+    return;
+  }
+  checked = true;
+  std::ifstream file(AngleFallbackFile());
+  std::string picked;
+  std::string renderer;
+  if (!std::getline(file, picked) || !std::getline(file, renderer) ||
+      picked != PickedGpu() || renderer.empty() || !WindowsAngleReady()) {
+    return;
+  }
+  g_remembered_angle = renderer;
+  g_auto_angle_retry_attempted = true;
+  fprintf(stderr,
+          "  [window] the graphics driver had no OpenGL ES 3.0 last time, "
+          "starting on ANGLE\n");
+}
+
+void RememberAngleFallback() {
+  const char* renderer = WindowsGlString(0x1F01);
+  const std::string drawn = renderer != nullptr ? renderer : "";
+  const std::filesystem::path file = AngleFallbackFile();
+  std::error_code ignored;
+  if (!g_remembered_angle.empty()) {
+    if (drawn != g_remembered_angle) {
+      std::filesystem::remove(file, ignored);
+      fprintf(stderr,
+              "  [window] ANGLE draws on another GPU or driver than last "
+              "time, the next start tries the graphics driver first\n");
+    }
+    return;
+  }
+  if (!StringEquals(WindowsAngleMode(), "auto") || drawn.empty()) {
+    return;
+  }
+  const std::filesystem::path temporary =
+      file.string() + "." + std::to_string(getpid());
+  {
+    std::ofstream out(temporary, std::ios::trunc);
+    out << PickedGpu() << '\n' << drawn << '\n';
+  }
+  std::filesystem::rename(temporary, file, ignored);
+  if (ignored) {
+    std::filesystem::remove(temporary, ignored);
+  }
+}
+
+bool RetryOnTheDriverAfterAngle(int width, int height, const char* title,
+                                const char* failed_step, bool* retried_ok) {
+  std::error_code ignored;
+  std::filesystem::remove(AngleFallbackFile(), ignored);
+  g_remembered_angle.clear();
+  g_auto_angle_retry_attempted = false;
+  SDL_QuitSubSystem(SDL_INIT_VIDEO);
+  if (SDL_WasInit(SDL_INIT_VIDEO) != 0) {
+    fprintf(stderr,
+            "  [window] no retry on the graphics driver (SDL video is still "
+            "in use)\n");
+    return false;
+  }
+  for (const char* hint : {SDL_HINT_VIDEO_FORCE_EGL, SDL_HINT_OPENGL_ES_DRIVER,
+                           SDL_HINT_OPENGL_LIBRARY, SDL_HINT_EGL_LIBRARY,
+                           SDL_HINT_VIDEO_WIN_D3DCOMPILER}) {
+    SDL_ResetHint(hint);
+  }
+  g_angle_failed_first = true;
+  fprintf(stderr,
+          "  [window] %s failed on ANGLE; retrying the graphics driver's "
+          "OpenGL ES\n",
+          failed_step ? failed_step : "OpenGL ES setup");
+  *retried_ok = Init(width, height, title);
+  return true;
+}
+
 bool RetryWithAutoAngleFallback(int width, int height, const char* title,
                                 const char* failed_step, bool* retried_ok) {
-  if (g_auto_angle_retry_attempted || WindowsAngleOff() ||
-      WindowsAngleForced() || !WindowsAngleBundled()) {
+  if (!g_remembered_angle.empty()) {
+    return RetryOnTheDriverAfterAngle(width, height, title, failed_step,
+                                      retried_ok);
+  }
+  if (g_auto_angle_retry_attempted || g_angle_failed_first ||
+      WindowsAngleOff() || WindowsAngleForced() || !WindowsAngleBundled()) {
     fprintf(stderr, "  [window] no ANGLE retry (%s)\n",
-            g_auto_angle_retry_attempted ? "already retried"
-            : WindowsAngleOff()          ? "BLOX7_ANGLE=off"
-            : WindowsAngleForced()       ? "ANGLE was already in use"
-                                         : "ANGLE is not bundled");
+            g_auto_angle_retry_attempted || g_angle_failed_first
+                ? "already retried"
+            : WindowsAngleOff()    ? "BLOX7_ANGLE=off"
+            : WindowsAngleForced() ? "ANGLE was already in use"
+                                   : "ANGLE is not bundled");
     return false;
   }
   SDL_QuitSubSystem(SDL_INIT_VIDEO);
@@ -917,7 +1014,7 @@ Status ConfigureWindowStatePersistence(const std::filesystem::path& path) {
 }
 
 static void NoteAngleCannotDraw() {
-  if (!WindowsAngleForced() || g_gpu_lacks_gles3) {
+  if ((!WindowsAngleForced() && !g_angle_failed_first) || g_gpu_lacks_gles3) {
     return;
   }
   g_gpu_lacks_gles3 = true;
@@ -995,6 +1092,7 @@ bool Init(int width, int height, const char* title) {
   g_fullscreen_menu_request_gate.Reset();
   g_real_swap_count.store(0, std::memory_order_relaxed);
 
+  StartOnRememberedAngle();
   if (!ConfigureGraphicsBackendBeforeSDL()) {
     return false;
   }
@@ -1266,6 +1364,9 @@ bool Init(int width, int height, const char* title) {
     }
     SDL_QuitSubSystem(SDL_INIT_VIDEO);
     return false;
+  }
+  if (g_auto_angle_retry_attempted) {
+    RememberAngleFallback();
   }
 
   ResolveNativeWindowHandle();
