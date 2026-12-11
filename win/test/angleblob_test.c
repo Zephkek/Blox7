@@ -13,7 +13,7 @@
 
 int blox7_angle_blob_cache(const char* dir);
 
-enum { kFiles = 40, kFileBytes = 3 << 20 };
+enum { kFiles = 40, kFileBytes = 3 << 20, kEmpty = 3000 };
 
 static int failures;
 
@@ -90,6 +90,18 @@ static int entry_exists(const char* dir, int index) {
   return stat(path, &st) == 0;
 }
 
+static double now_ms(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
+}
+
+static int oldest_left(const char* dir) {
+  int left = 0;
+  for (int i = 0; i < 16; i++) left += entry_exists(dir, i);
+  return left;
+}
+
 int main(int argc, char** argv) {
   setvbuf(stdout, NULL, _IONBF, 0);
   if (argc < 3) {
@@ -104,6 +116,18 @@ int main(int argc, char** argv) {
   for (int i = 0; written && i < kFiles; i++) written = write_entry(dir, i, block, now - (kFiles - i) * 3600);
   free(block);
   check(written, "120 MB of cache entries, one hour apart");
+  int empty = 1;
+  for (int i = 0; empty && i < kEmpty; i++) {
+    char path[1024];
+    entry_path(dir, kFiles + i, path, sizeof path);
+    FILE* f = fopen(path, "wb");
+    const struct timespec times[2] = {{now - 600, 0}, {now - 600, 0}};
+    empty = f && fclose(f) == 0 && utimensat(AT_FDCWD, path, times, 0) == 0;
+  }
+  check(empty, "3000 empty entries ten minutes old");
+  double started = now_ms();
+  check(entries_at(dir, 0, 0) == kFiles + kEmpty, "every entry is listed");
+  const double stat_ms = now_ms() - started;
   angle_before_init(argv[1]);
   if (!SDL_Init(SDL_INIT_VIDEO)) {
     printf("FAILED: SDL_Init: %s\n", SDL_GetError());
@@ -120,7 +144,14 @@ int main(int argc, char** argv) {
     return 1;
   }
   printf("%s\n", (const char*)glGetString(GL_RENDERER));
+  started = now_ms();
   check(blox7_angle_blob_cache(dir) == 1, "the cache opens");
+  const double open_ms = now_ms() - started;
+  char timing[160];
+  snprintf(timing, sizeof timing, "opening it does not wait for the trim (%.2f ms, a stat of every entry takes %.2f ms)",
+           open_ms, stat_ms);
+  check(open_ms * 4 < stat_ms, timing);
+  for (int waited = 0; oldest_left(dir) && waited < 3000; waited++) usleep(10000);
   int oldest_gone = 1, newest_kept = 1, left = 0;
   for (int i = 0; i < kFiles; i++) {
     const int exists = entry_exists(dir, i);
@@ -141,7 +172,7 @@ int main(int argc, char** argv) {
   set_new_entries(dir, opened, opened);
   link_program();
   check(entries_at(dir, opened, 1) == stored, "a second read in the same session leaves it alone");
-  for (int i = 0; i < kFiles; i++) {
+  for (int i = 0; i < kFiles + kEmpty; i++) {
     char path[1024];
     entry_path(dir, i, path, sizeof path);
     remove(path);
