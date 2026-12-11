@@ -17,7 +17,7 @@ namespace {
 
 constexpr int64_t kMs = 1000000;
 constexpr int64_t kFirstReportNs = 60000 * kMs, kReportNs = 300000 * kMs, kShortestTailNs = 10000 * kMs;
-constexpr int64_t kHitchFloorNs = 25 * kMs, kLateNs = 40 * kMs, kFastSamplingNs = 2000 * kMs, kBlockedNs = 250 * kMs;
+constexpr int64_t kHitchFloorNs = 25 * kMs, kFastSamplingNs = 2000 * kMs, kBlockedNs = 250 * kMs;
 constexpr int64_t kLongestWeightNs = 200 * kMs, kProbeNs = 1000 * kMs, kTickNs = 50 * kMs, kHitchTickNs = 4 * kMs;
 constexpr DWORD kFinishWaitMs = 3000;
 constexpr int kBuckets = 640, kRing = 64, kWorst = 4, kStackWords = 512, kModules = 512, kTries = 3;
@@ -257,7 +257,7 @@ bool g_adapters_chosen;
 Totals g_interval, g_session;
 FrameLog g_taken;
 uint32_t g_ring_tail;
-int64_t g_hitch_kind_ns[kKinds], g_hitch_from_ns, g_last_sample_ns, g_start_ns, g_gone_beat;
+int64_t g_frame_kind_ns[kKinds], g_frame_from, g_last_sample_ns, g_start_ns, g_gone_beat;
 bool g_sampler_on = true, g_said_off, g_said_blocked;
 int g_failures, g_logical_cpus;
 uint64_t g_samples, g_sample_ns, g_busy_cycles, g_busy_tsc, g_ram_mb, g_rng = 0x9e3779b97f4a7c15ull;
@@ -627,7 +627,7 @@ uint64_t sampled_slot(uint32_t at) {
   return g_sampled_teb && peek(g_sampled_teb + at, &value, sizeof value) ? value : 0;
 }
 
-void sample(int64_t now, bool late) {
+void sample(int64_t now) {
   const int64_t beat = __atomic_load_n(&g_last_ns, __ATOMIC_ACQUIRE);
   if (!open_sampled(beat)) return;
   const int64_t begin = w32_monotonic_ns();
@@ -661,7 +661,11 @@ void sample(int64_t now, bool late) {
     t.sampled_ns += weight;
   });
   if (where && kind == where->kind) where->sampled_ns += weight;
-  if (late) g_hitch_kind_ns[kind] += weight;
+  if (beat != g_frame_from) {
+    memset(g_frame_kind_ns, 0, sizeof g_frame_kind_ns);
+    g_frame_from = beat;
+  }
+  g_frame_kind_ns[kind] += weight < now - beat ? weight : now - beat;
   g_samples++;
   g_sample_ns += static_cast<uint64_t>(w32_monotonic_ns() - begin);
 }
@@ -680,14 +684,15 @@ void keep_worst(Totals& t, const Hitch& h) {
 
 void name_cause(Hitch* h) {
   int64_t total = 0;
-  for (int64_t ns : g_hitch_kind_ns) total += ns;
-  for (int pick = 0; pick < 2 && total; pick++) {
+  for (int64_t ns : g_frame_kind_ns) total += ns;
+  if (2 * total < h->frame_ns) return;
+  for (int pick = 0; pick < 2; pick++) {
     int best = -1;
     for (int k = 0; k < kKinds; k++) {
-      if (k == h->cause || k == bPresent || !g_hitch_kind_ns[k]) continue;
-      if (best < 0 || g_hitch_kind_ns[k] > g_hitch_kind_ns[best]) best = k;
+      if (k == h->cause || k == bPresent || !g_frame_kind_ns[k]) continue;
+      if (best < 0 || g_frame_kind_ns[k] > g_frame_kind_ns[best]) best = k;
     }
-    const auto pct = static_cast<uint8_t>(best < 0 ? 0 : 100 * g_hitch_kind_ns[best] / total);
+    const auto pct = static_cast<uint8_t>(best < 0 ? 0 : 100 * g_frame_kind_ns[best] / total);
     if (pct < 10) return;
     if (pick == 0) {
       h->cause = static_cast<int8_t>(best);
@@ -704,7 +709,7 @@ void take_hitches() {
   if (head - g_ring_tail > kRing) g_ring_tail = head - kRing;
   for (; g_ring_tail != head; g_ring_tail++) {
     Hitch h = g_ring[g_ring_tail % kRing];
-    if (g_hitch_from_ns && h.end_ns - h.frame_ns == g_hitch_from_ns) name_cause(&h);
+    if (h.end_ns - h.frame_ns == g_frame_from) name_cause(&h);
     both([&](Totals& t) { keep_worst(t, h); });
   }
 }
@@ -1337,22 +1342,16 @@ DWORD WINAPI reporter(void*) {
   g_interval.begin_ns = g_session.begin_ns = now;
   const HANDLE timer = w32_hires_timer();
   const int64_t period = timer_period(timer != nullptr);
-  int64_t next_sample = now, next_probe = now + kProbeNs, next_report = now + kFirstReportNs, hidden_since = 0;
+  int64_t next_sample = now + next_tick(false), next_probe = now + kProbeNs, next_report = now + kFirstReportNs;
+  int64_t hidden_since = 0;
+  bool was_fast = false;
   for (;;) {
     const int64_t beat = __atomic_load_n(&g_last_ns, __ATOMIC_ACQUIRE);
-    const int64_t at = w32_monotonic_ns();
-    const int64_t since = beat ? at - beat : 0;
-    const int64_t late = 3 * get(&g_average_ns) > kLateNs ? 3 * get(&g_average_ns) : kLateNs;
-    if (!get(&g_hidden) && beat && !g_hitch_from_ns && since > late) {
-      g_hitch_from_ns = beat;
-      memset(g_hitch_kind_ns, 0, sizeof g_hitch_kind_ns);
-    }
-    const bool fast = g_hitch_from_ns && since < late + kFastSamplingNs;
-    if (fast && next_sample > at) next_sample = at;
-    next_sample += next_tick(fast);
-    if (wait_until(timer, next_sample)) break;
+    const int64_t average = get(&g_average_ns);
+    const int64_t slow = 3 * average / 2 > kHitchFloorNs / 2 ? 3 * average / 2 : kHitchFloorNs / 2;
+    const bool watch = beat && !get(&g_hidden) && w32_monotonic_ns() - beat < slow;
+    if (wait_until(timer, watch && beat + slow < next_sample ? beat + slow : next_sample)) break;
     now = w32_monotonic_ns();
-    if (now - next_sample > kTickNs) next_sample = now;
     const bool hidden = get(&g_hidden);
     if (hidden) g_busy_tsc = 0;
     if (hidden && !hidden_since) {
@@ -1369,12 +1368,16 @@ DWORD WINAPI reporter(void*) {
       g_said_blocked = true;
     }
     load_modules();
-    const int64_t current = __atomic_load_n(&g_last_ns, __ATOMIC_ACQUIRE);
     take_hitches();
-    if (g_hitch_from_ns && (current != g_hitch_from_ns || hidden)) g_hitch_from_ns = 0;
-    if (!hidden) {
-      if (!fast) off_tick(period);
-      sample(fast ? now : w32_monotonic_ns(), g_hitch_from_ns != 0);
+    const int64_t current = __atomic_load_n(&g_last_ns, __ATOMIC_ACQUIRE);
+    const bool fast = current && !hidden && now - current >= slow && now - current < slow + kFastSamplingNs;
+    if (fast && !was_fast) next_sample = now;
+    was_fast = fast;
+    if (now >= next_sample) {
+      if (!hidden && !fast) off_tick(period);
+      if (!hidden) sample(fast ? now : w32_monotonic_ns());
+      next_sample += next_tick(fast);
+      if (next_sample <= now) next_sample = now + next_tick(fast);
     }
     if (now >= next_probe) {
       probe();
