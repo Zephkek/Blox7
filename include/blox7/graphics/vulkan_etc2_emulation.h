@@ -33,7 +33,8 @@ enum class Etc2Storage { kDecoded, kBc, kAutomatic };
 Etc2Storage Etc2StorageMode(const char* value);
 Etc2Storage Etc2StorageMode();
 
-inline constexpr VkDeviceSize kEtc2AutomaticBcMaxHeap = VkDeviceSize{1536} << 20;
+inline constexpr VkDeviceSize kEtc2AutomaticBcMaxHeap = VkDeviceSize{4096} << 20;
+inline constexpr std::uint32_t kAmdVendorId = 0x1002;
 VkDeviceSize LargestDeviceLocalHeap(
     const VkPhysicalDeviceMemoryProperties& memory);
 bool Etc2AutomaticStoresBc(const VkPhysicalDeviceProperties& properties,

@@ -218,6 +218,9 @@ VkDeviceSize LargestDeviceLocalHeap(
 
 bool Etc2AutomaticStoresBc(const VkPhysicalDeviceProperties& properties,
                            const VkPhysicalDeviceMemoryProperties& memory) {
+  if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) {
+    return properties.vendorID == kAmdVendorId;
+  }
   const VkDeviceSize heap = LargestDeviceLocalHeap(memory);
   return properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU &&
          heap != 0 && heap <= kEtc2AutomaticBcMaxHeap;
@@ -1313,10 +1316,14 @@ bool VulkanEtc2Emulation::PhysicalDeviceStoresBc(
                        LargestDeviceLocalHeap(device_memory) >> 20),
                    outcome.c_str());
     } else {
-      std::fprintf(stderr,
-                   "  [vulkan] Textures on automatic: %s is not a discrete "
-                   "GPU, %s\n",
-                   device_properties.deviceName, outcome.c_str());
+      std::fprintf(stderr, "  [vulkan] Textures on automatic: %s is %s, %s\n",
+                   device_properties.deviceName,
+                   device_properties.deviceType ==
+                               VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU &&
+                           device_properties.vendorID == kAmdVendorId
+                       ? "an AMD integrated GPU"
+                       : "not a discrete GPU",
+                   outcome.c_str());
     }
   }
   return decided->second;
