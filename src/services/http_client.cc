@@ -60,8 +60,12 @@ size_t WriteHeader(char* data, size_t size, size_t count, void* user_data) {
 
 }  // namespace
 
-HttpResponse PerformRequest(const HttpRequest& request,
-                            const std::string* post_body) {
+CurlHttpClient::~CurlHttpClient() {
+  if (handle_ != nullptr) curl_easy_cleanup(handle_);
+}
+
+HttpResponse CurlHttpClient::Perform(const HttpRequest& request,
+                                     const std::string* post_body) {
   HttpResponse response;
   if (request.url.empty()) {
     response.error = "HTTP request URL is empty";
@@ -74,7 +78,9 @@ HttpResponse PerformRequest(const HttpRequest& request,
     return response;
   }
 
-  CURL* handle = curl_easy_init();
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (handle_ == nullptr) handle_ = curl_easy_init();
+  CURL* handle = handle_;
   if (handle == nullptr) {
     response.error = "curl_easy_init failed";
     return response;
@@ -85,7 +91,6 @@ HttpResponse PerformRequest(const HttpRequest& request,
     curl_slist* next = curl_slist_append(headers, header.c_str());
     if (next == nullptr) {
       curl_slist_free_all(headers);
-      curl_easy_cleanup(handle);
       response.error = "could not allocate HTTP headers";
       return response;
     }
@@ -155,18 +160,18 @@ HttpResponse PerformRequest(const HttpRequest& request,
     response.error = curl_easy_strerror(result);
   }
 
+  curl_easy_reset(handle);
   curl_slist_free_all(headers);
-  curl_easy_cleanup(handle);
   return response;
 }
 
 HttpResponse CurlHttpClient::Get(const HttpRequest& request) {
-  return PerformRequest(request, nullptr);
+  return Perform(request, nullptr);
 }
 
 HttpResponse CurlHttpClient::Post(const HttpRequest& request,
                                   const std::string& body) {
-  return PerformRequest(request, &body);
+  return Perform(request, &body);
 }
 
 }  // namespace services

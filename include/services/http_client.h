@@ -2,6 +2,7 @@
 #define BLOX7_SERVICES_HTTP_CLIENT_H_
 
 #include <cstddef>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -45,9 +46,22 @@ class HttpClient {
 
 class CurlHttpClient final : public HttpClient {
  public:
+  CurlHttpClient() = default;
+  ~CurlHttpClient() override;
+
+  CurlHttpClient(const CurlHttpClient&) = delete;
+  CurlHttpClient& operator=(const CurlHttpClient&) = delete;
+
   HttpResponse Get(const HttpRequest& request) override;
   HttpResponse Post(const HttpRequest& request,
                     const std::string& body) override;
+
+ private:
+  HttpResponse Perform(const HttpRequest& request,
+                       const std::string* post_body);
+
+  std::mutex mutex_;
+  void* handle_ = nullptr;
 };
 
 }  // namespace services
