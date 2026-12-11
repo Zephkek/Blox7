@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -161,8 +162,20 @@ static void frames_for(double ms) {
   while (now_ms() - start < ms) frame(2, 3);
 }
 
+static void short_sleeps_and_maps(void) {
+  for (int i = 0; i < 200; i++) sleep_ms(0.1);
+  for (int i = 0; i < 3; i++) {
+    char text[4096];
+    const int fd = open("/proc/self/maps", O_RDONLY);
+    while (fd >= 0 && read(fd, text, sizeof text) > 0) {
+    }
+    if (fd >= 0) close(fd);
+  }
+}
+
 static void run_steady(double seconds) {
   frames_for(seconds * 1000);
+  short_sleeps_and_maps();
   __w32_present_begin();
   sleep_ms(300);
   __w32_frame_beat();
@@ -195,6 +208,10 @@ static void check_steady(void) {
          "the longest frame is the 300 ms present, not the minimized gap");
   expect(number_before(session, " hitches") >= 3, "the 300, 150 and 220 ms frames are hitches");
   expect(in_line(session, "minimized 0:01"), "the minimized time");
+  const char* memory = session ? strstr(session, "[perf] memory ") : NULL;
+  expect(number_after(memory, "spin sleep ") > 0, "short sleeps show up as sleep spin");
+  expect(number_after(memory, "maps reads ") >= 3, "the three maps reads are counted");
+  expect(number_after(memory, "longest ") > 0, "the longest maps read has a time");
   const char* render = session ? strstr(session, "[perf] render thread ") : NULL;
   const double roblox = number_after(render, " roblox "), ours = number_after(render, " ours ");
   expect(number_after(render, " busy ") > 40 && number_after(render, " busy ") <= 101,
