@@ -180,10 +180,12 @@ void remember(uintptr_t base, int sites, const char* path, const char* id) {
   if (!written || rename(temp, path) != 0) unlink(temp);
 }
 
-bool trap(uintptr_t site) {
-  const long page = static_cast<long>((site + 1) & ~(kPage - 1));
+uintptr_t page_of(uint64_t site) { return (site + 1) & ~(kPage - 1); }
+
+bool trap(const uint64_t* sites, int count) {
+  const long page = static_cast<long>(page_of(sites[0]));
   if (sys_mprotect(page, kPage, PROT_READ | PROT_WRITE, 0, 0, 0) != 0) return false;
-  reinterpret_cast<volatile uint8_t*>(site)[1] = 0x0B;
+  for (int i = 0; i < count; i++) reinterpret_cast<volatile uint8_t*>(sites[i])[1] = 0x0B;
   return sys_mprotect(page, kPage, PROT_READ | PROT_EXEC, 0, 0, 0) == 0;
 }
 
@@ -250,9 +252,11 @@ void w32_vex_trap(uintptr_t base, const ElfW(Phdr)* phdr, size_t phnum) {
   }
   __atomic_store_n(&g_vex_site_count, w.sites, __ATOMIC_RELEASE);
   int trapped = 0;
-  for (int i = 0; i < w.sites; i++) {
-    if (trap(g_vex_site_addr[i])) trapped++;
-    else odd(w, g_vex_site_addr[i]);
+  for (int i = 0, n = 1; i < w.sites; i += n, n = 1) {
+    while (i + n < w.sites && page_of(g_vex_site_addr[i + n]) == page_of(g_vex_site_addr[i])) n++;
+    if (trap(g_vex_site_addr + i, n)) trapped += n;
+    else
+      for (int k = i; k < i + n; k++) odd(w, g_vex_site_addr[k]);
   }
   if (w.odd) {
     char line[160];
