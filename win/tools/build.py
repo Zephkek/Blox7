@@ -287,7 +287,7 @@ def build_boot():
 
 
 def build_bridge_sources():
-    src = os.environ.get('BLOX7_DEPS_SRC', 'D:/toolchains/src')
+    src = os.environ.get('BLOX7_DEPS_SRC', 'D:/toolchains/src-vista')
     work = os.path.join(OUT, 'bridge-ast')
     os.makedirs(work, exist_ok=True)
     gen = os.path.join(WIN, 'bridge', 'gen')
@@ -375,7 +375,7 @@ def build_bridge_sources():
 
 
 def build_bridges():
-    src = os.environ.get('BLOX7_DEPS_SRC', 'D:/toolchains/src')
+    src = os.environ.get('BLOX7_DEPS_SRC', 'D:/toolchains/src-vista')
     flags = ['--target=x86_64-linux-android28', '-O2', '-fPIC', '-shared', '-fuse-ld=lld', '-Wl,--pack-dyn-relocs=relr',
              '-Wl,-z,now', '-Wall', '-Wextra', '-Wno-deprecated-declarations', '-Wl,--no-undefined', f'-L{OUT}',
              f'-I{src}/SDL/include', f'-I{src}/SDL_ttf/include', f'-I{VULKAN_HEADERS}/include', '-DVK_NO_PROTOTYPES',
@@ -516,7 +516,7 @@ def build_blox7():
     except PermissionError:
         exe = os.path.join(release, 'Blox7.new.exe')
         print('Blox7.exe is running, so this build goes to Blox7.new.exe')
-    deps = os.environ.get('BLOX7_DEPS_SRC', 'D:/toolchains/src')
+    deps = os.environ.get('BLOX7_DEPS_SRC', 'D:/toolchains/src-vista')
     objects = os.path.join(gen, 'objects.rsp')
     with open(objects, 'w', encoding='utf-8') as f:
         f.write('\n'.join(f'"{o}"' for o in compile_all(update_jobs(deps) + webview2_jobs(deps),
@@ -625,7 +625,7 @@ def build_studio7_vista_layer(out):
 
 
 def build_studio7():
-    deps = os.environ.get('BLOX7_DEPS_SRC', 'D:/toolchains/src')
+    deps = os.environ.get('BLOX7_DEPS_SRC', 'D:/toolchains/src-vista')
     src = os.path.join(WIN, 'studio7')
     gen = os.path.join(OUT, 'studio7')
     layer = os.path.join(gen, 'layer')

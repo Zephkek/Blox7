@@ -6,7 +6,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 WIN = os.path.dirname(HERE)
 ROOT = os.path.dirname(WIN)
-SRC = os.environ.get('BLOX7_DEPS_SRC', 'D:/toolchains/src')
+SRC = os.environ.get('BLOX7_DEPS_SRC', 'D:/toolchains/src-vista')
 AOSP = os.environ.get('BLOX7_AOSP', 'D:/toolchains/aosp')
 LIC = os.path.join(WIN, 'licenses')
 TP = os.path.join(ROOT, 'third_party')

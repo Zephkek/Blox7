@@ -4,7 +4,7 @@ import os, shlex, shutil, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WIN = os.path.dirname(HERE)
-SRC = os.environ.get('BLOX7_DEPS_SRC', 'D:/toolchains/src')
+SRC = os.environ.get('BLOX7_DEPS_SRC', 'D:/toolchains/src-vista')
 NDK = os.environ.get('BLOX7_NDK', 'D:/toolchains/android-ndk-r28c')
 NINJA = os.environ.get('BLOX7_NINJA',
                        'C:/Program Files/Microsoft Visual Studio/18/Professional/Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja/ninja.exe')
