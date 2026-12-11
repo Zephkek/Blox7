@@ -21,7 +21,7 @@ class PresentObserverRegistry final {
       return false;
     }
     std::lock_guard<std::mutex> lock(mutex_);
-    if (observer_ != nullptr) {
+    if (!open_ || observer_ != nullptr) {
       return false;
     }
     observer_ = observer;
@@ -31,6 +31,13 @@ class PresentObserverRegistry final {
 
   void Clear() {
     std::lock_guard<std::mutex> lock(mutex_);
+    observer_ = nullptr;
+    context_ = nullptr;
+  }
+
+  void Reset(bool open) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    open_ = open;
     observer_ = nullptr;
     context_ = nullptr;
   }
@@ -46,6 +53,7 @@ class PresentObserverRegistry final {
   std::mutex mutex_;
   PresentObserver observer_ = nullptr;
   void* context_ = nullptr;
+  bool open_ = false;
 };
 
 class PresentLifecycleGate final {
@@ -89,7 +97,7 @@ class PresentLifecycleGate final {
     if (active_) {
       return false;
     }
-    observers_.Clear();
+    observers_.Reset(true);
     active_ = true;
     return true;
   }
@@ -97,21 +105,14 @@ class PresentLifecycleGate final {
   void Deactivate() {
     std::lock_guard<std::mutex> lock(lifecycle_mutex_);
     active_ = false;
-    observers_.Clear();
+    observers_.Reset(false);
   }
 
   bool Register(PresentObserver observer, void* context) {
-    std::lock_guard<std::mutex> lock(lifecycle_mutex_);
-    if (!active_) {
-      return false;
-    }
     return observers_.Register(observer, context);
   }
 
-  void Clear() {
-    std::lock_guard<std::mutex> lock(lifecycle_mutex_);
-    observers_.Clear();
-  }
+  void Clear() { observers_.Clear(); }
 
   PresentScope EnterPresent() {
     std::unique_lock<std::mutex> lock(lifecycle_mutex_);
