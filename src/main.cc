@@ -901,8 +901,6 @@ int main(int argc, char* argv[]) {
       std::cerr << "[FATAL] Cannot export runtime client-settings policy\n";
       return EXIT_FAILURE;
     }
-    std::cout << "  [runtime] HttpClient compatibility mode enabled: "
-                 "generic LuaApp retry disabled\n";
     std::cout << "  [runtime] Roblox crash-report uploads disabled by "
                  "mandatory policy\n";
     const auto physics_worker_mode =

@@ -15,9 +15,8 @@ struct ClientSetting {
   std::string_view value;
 };
 
-constexpr std::array<ClientSetting, 2> kHttpClientSettings = {{
+constexpr std::array<ClientSetting, 1> kHttpClientSettings = {{
     {"DFFlagHttpClientSkipRetryForStreamingRequests", "True"},
-    {"FFlagLuaAppDefaultHttpRetry", "False"},
 }};
 
 }  // namespace
