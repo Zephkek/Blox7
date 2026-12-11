@@ -24,12 +24,12 @@ static const char* const kSites[] = {"vex_site_openat",     "vex_site_fstatfs", 
                                      "vex_site_close_eof",  "vex_site_lseek",      "vex_site_close_seek",
                                      "vex_site_read_again", "vex_site_close_found", "vex_site_close_done",
                                      "vex_site_gettid",     "vex_site_getpid",     "vex_site_futex_wait",
-                                     "vex_site_futex_wake"};
-enum { kSiteCount = sizeof kSites / sizeof kSites[0], kGettid = 9, kGetpid, kWait, kWake };
+                                     "vex_site_futex_wake", "vex_site_paged",      "vex_site_edge"};
+enum { kSiteCount = sizeof kSites / sizeof kSites[0], kGettid = 9, kGetpid, kWait, kWake, kPaged, kEdge };
 
 static void* g_lib;
 static ScanFn g_scan;
-static PlainFn g_gettid, g_getpid;
+static PlainFn g_gettid, g_getpid, g_paged, g_edge;
 static WaitFn g_wait;
 static WakeFn g_wake;
 static int g_trapped[kSiteCount];
@@ -121,6 +121,9 @@ static void checks(const char* who) {
     snprintf(what, sizeof what, "a raw futex wake wakes the raw waiter (woken %ld, wait returned %ld)", woken, waited);
     expect(woken == 1 && waited == 0, who, what);
   }
+  if (g_trapped[kPaged] && g_trapped[kEdge])
+    expect(g_paged() == getpid() && g_edge() == gettid(), who,
+           "raw syscalls on later pages and across a page edge work");
 }
 
 static void* early(void* arg) {
@@ -193,19 +196,21 @@ static int odd_library(void) {
   const unsigned char* good = lib ? dlsym(lib, "vex_site_good") : NULL;
   const unsigned char* bare = lib ? dlsym(lib, "vex_site_bare") : NULL;
   const unsigned char* prefixed = lib ? dlsym(lib, "vex_site_prefixed") : NULL;
+  const unsigned char* lost = lib ? dlsym(lib, "vex_site_lost") : NULL;
   Dl_info info;
   memset(&info, 0, sizeof info);
   if (bare) dladdr(bare, &info);
   printf("odd library said: %s", said[0] ? said : "nothing\n");
-  expect(good && bare && prefixed && info.dli_fbase, "odd library", "loads with its three syscall shapes");
-  if (!good || !bare || !prefixed || !info.dli_fbase) return g_failed;
-  snprintf(want, sizeof want, "[syscalls] libroblox.so: 1 raw syscalls trapped, 2 left alone, first at +0x%lx\n",
+  expect(good && bare && prefixed && lost && info.dli_fbase, "odd library", "loads with its four syscall shapes");
+  if (!good || !bare || !prefixed || !lost || !info.dli_fbase) return g_failed;
+  snprintf(want, sizeof want, "[syscalls] libroblox.so: 1 raw syscalls trapped, 3 left alone, first at +0x%lx\n",
            (unsigned long)(bare - (const unsigned char*)info.dli_fbase));
   expect(strstr(said, want) != NULL, "odd library", "the load says loudly what it left alone");
   expect(is_trap(good), "odd library", "the syscall inside a function is trapped");
   expect(bare[0] == 0x0F && bare[1] == 0x05, "odd library", "the syscall outside every function is left alone");
   expect(prefixed[0] == 0x48 && prefixed[1] == 0x0F && prefixed[2] == 0x05, "odd library",
          "the prefixed syscall is left alone");
+  expect(lost[0] == 0x0F && lost[1] == 0x05, "odd library", "the syscall after undecodable code is left alone");
   if (is_trap(good))
     expect(((PlainFn)dlsym(lib, "vex_good"))() == getpid(), "odd library", "the trapped one still works");
   printf(g_failed ? "FAILED\n" : "raw syscall checks passed\n");
@@ -317,9 +322,14 @@ int main(int argc, char** argv) {
     g_getpid = (PlainFn)dlsym(g_lib, "vex_getpid");
     g_wait = (WaitFn)dlsym(g_lib, "vex_futex_wait");
     g_wake = (WakeFn)dlsym(g_lib, "vex_futex_wake");
+    g_paged = (PlainFn)dlsym(g_lib, "vex_paged");
+    g_edge = (PlainFn)dlsym(g_lib, "vex_edge");
   }
-  expect(g_scan && g_gettid && g_getpid && g_wait && g_wake, "main thread",
+  expect(g_scan && g_gettid && g_getpid && g_wait && g_wake && g_paged && g_edge, "main thread",
          "the fake libroblox.so loads with its syscall shapes");
+  const unsigned char* edge = g_lib ? dlsym(g_lib, kSites[kEdge]) : NULL;
+  expect(edge && ((unsigned long)edge & 4095) == 4095, "main thread",
+         "vex_site_edge starts on the last byte of a page");
   for (int i = 0; g_lib && i < kSiteCount; i++) {
     char what[96];
     g_trapped[i] = is_trap(dlsym(g_lib, kSites[i]));

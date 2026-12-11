@@ -36,4 +36,18 @@ __asm__(
     "  ret\n"
     "  .cfi_endproc\n"
     ".size vex_prefixed, . - vex_prefixed\n"
+
+    ".p2align 4\n"
+    ".globl vex_lost\n"
+    ".type vex_lost, @function\n"
+    "vex_lost:\n"
+    "  .cfi_startproc\n"
+    "  .byte 0x06\n"
+    "  movl $0x27, %eax\n"
+    ".globl vex_site_lost\n"
+    "vex_site_lost:\n"
+    "  syscall\n"
+    "  ret\n"
+    "  .cfi_endproc\n"
+    ".size vex_lost, . - vex_lost\n"
     ".space 196608, 0xcc\n");
