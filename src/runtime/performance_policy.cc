@@ -68,13 +68,16 @@ int LogicalCpuFallback(const cpu_set_t* allowed) {
   return static_cast<int>(std::max(1U, std::thread::hardware_concurrency()));
 }
 
-constexpr std::array<ClientSetting, 10> kClientFixSettings = {{
+constexpr std::array<ClientSetting, 6> kClientFixSettings = {{
     {"DFFlagDebugEnableToggleForNonWindows", "True"},
     {"DFFlagGImageUseFpngEncoder", "True"},
     {"FFlagSlowDownRenderingHonorEarlyRelease", "True"},
     {"FStringGraphicsGLShlangExcludeListSuperHQShaders", ""},
     {"FFlagGraphicsGLErrorOnBeginFrame", "True"},
     {"FFlagVulkanAllocatorPoolSmallOnly", "False"},
+}};
+
+constexpr std::array<ClientSetting, 4> kLoggingDefaults = {{
     {"FFlagDebugLogFRMFeatureTunables", "True"},
     {"FLogGraphics", "Info"},
     {"DFFlagPerformanceControlMemoryBudgetDebugPrint", "True"},
@@ -94,6 +97,11 @@ bool MergeClientFixSettingsOverrides(std::string_view base_json,
   }
   for (const ClientSetting &setting : kClientFixSettings) {
     overrides[std::string(setting.name)] = std::string(setting.value);
+  }
+  for (const ClientSetting &setting : kLoggingDefaults) {
+    if (overrides.find(std::string(setting.name)) == overrides.end()) {
+      overrides[std::string(setting.name)] = std::string(setting.value);
+    }
   }
   *merged_json = overrides.dump();
   return true;
