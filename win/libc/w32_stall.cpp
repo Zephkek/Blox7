@@ -187,6 +187,8 @@ namespace {
 constexpr int kAboveNormal = 1;
 constexpr int kPriorityError = 0x7fffffff;
 constexpr int kThreadPowerThrottling = 3;
+constexpr int kProcessPowerThrottling = 4;
+constexpr DWORD kExecutionSpeed = 0x1, kIgnoreTimerResolution = 0x4;
 constexpr DWORD kDuplicateSameAccess = 2;
 
 constexpr int kHoldWindow = 1;
@@ -218,6 +220,7 @@ struct ProcessorNumber {
 };
 
 using SetThreadInformationFn = BOOL(WINAPI*)(HANDLE, int, void*, DWORD);
+using SetProcessInformationFn = BOOL(WINAPI*)(HANDLE, int, void*, DWORD);
 using AffinityFn = BOOL(WINAPI*)(HANDLE, uintptr_t*, uintptr_t*);
 using CoresFn = BOOL(WINAPI*)(void*, DWORD*);
 using CpuSetsFn = BOOL(WINAPI*)(void*, DWORD, DWORD*, HANDLE, DWORD);
@@ -442,6 +445,19 @@ extern "C" __attribute__((visibility("default"))) void __w32_present_priority_ho
               (after & kHoldWindow) ? ", the window is minimized or in the background" : "",
               (after & kHoldVsync) ? ", the driver's own vsync waits unwatched" : "",
               (after & kHoldOldDesktop) ? ", vista or 7 without desktop composition" : "");
+  }
+}
+
+extern "C" __attribute__((visibility("default"))) void __w32_minimized(int on) {
+  static int minimized;
+  const int now = on ? 1 : 0;
+  if (__atomic_exchange_n(&minimized, now, __ATOMIC_RELAXED) == now) return;
+  void* kernel32 = w32_boot->GetModuleHandleW(reinterpret_cast<const uint16_t*>(u"kernel32.dll"));
+  const auto set = reinterpret_cast<SetProcessInformationFn>(w32_boot->GetProcAddress(kernel32, "SetProcessInformation"));
+  static const DWORD kMasks[2][2] = {{kExecutionSpeed | kIgnoreTimerResolution, kExecutionSpeed}, {kIgnoreTimerResolution, 0}};
+  for (const DWORD mask : kMasks[now]) {
+    PowerThrottling state{1, mask, 0};
+    if (set && set(w32.GetCurrentProcess(), kProcessPowerThrottling, &state, sizeof state)) return;
   }
 }
 
