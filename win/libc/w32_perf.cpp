@@ -20,7 +20,7 @@ constexpr int64_t kHitchFloorNs = 25 * kMs, kLateNs = 40 * kMs, kFastSamplingNs 
 constexpr int64_t kLongestWeightNs = 200 * kMs, kProbeNs = 1000 * kMs;
 constexpr DWORD kTickMs = 50, kHitchTickMs = 4, kFinishWaitMs = 3000;
 constexpr int kBuckets = 640, kRing = 64, kWorst = 4, kStackWords = 512, kModules = 512, kTries = 3;
-constexpr int kThreads = 1024, kGroups = 48, kShownGroups = 6, kWaitStubs = 40, kAdapters = 8, kCpus = 256;
+constexpr int kThreads = 1024, kGroups = 48, kShownGroups = 6, kWaitStubs = 64, kAdapters = 8, kCpus = 256;
 constexpr uint32_t kContextControl = 0x00100001;
 constexpr DWORD kQueryThread = 0x0040 | 0x0800, kSampleThread = 0x0008 | 0x0040 | 0x00100000;
 constexpr DWORD kMemCommit = 0x1000, kMemImage = 0x1000000;
@@ -42,8 +42,9 @@ const char* const kWin32uWaits[] = {"NtUserMsgWaitForMultipleObjectsEx",
                                     "NtGdiDdDDIWaitForSynchronizationObjectFromCpu",
                                     "NtGdiDdDDIWaitForSynchronizationObject", "NtGdiDdDDIWaitForVerticalBlankEvent",
                                     "NtGdiDdDDIWaitForVerticalBlankEvent2"};
-const char* const kGdiWaits[] = {"D3DKMTWaitForSynchronizationObject", "D3DKMTWaitForSynchronizationObjectFromCpu",
-                                 "D3DKMTWaitForVerticalBlankEvent", "D3DKMTWaitForVerticalBlankEvent2"};
+const char* const kGdiWaits[] = {"D3DKMTWaitForSynchronizationObject", "D3DKMTWaitForSynchronizationObject2",
+                                 "D3DKMTWaitForSynchronizationObjectFromCpu", "D3DKMTWaitForVerticalBlankEvent",
+                                 "D3DKMTWaitForVerticalBlankEvent2", "D3DKMTWaitForIdle"};
 const char* const kAngleFiles[] = {"libGLESv2.dll", "libEGL.dll", "d3dcompiler_47.dll"};
 const char* const kDriverPrefixes[] = {"nv", "ati", "amd", "ig", "vm3d", "vbox", "d3d10warp"};
 const char* const kStockLibraries[] = {"libc++_shared.so", "libz.so"};
@@ -300,14 +301,21 @@ bool peek(uintptr_t at, void* out, size_t size) {
          g_api.read_memory(w32.GetCurrentProcess(), reinterpret_cast<const void*>(at), out, size, &got) && got == size;
 }
 
+void add_wait_return(uintptr_t at) {
+  for (int i = 0; i < g_wait_count; i++) {
+    if (g_wait_returns[i] == at) return;
+  }
+  g_wait_returns[g_wait_count++] = at;
+}
+
 void add_wait_stub(void* module, const char* name) {
   const auto at = reinterpret_cast<uintptr_t>(module ? w32_boot->GetProcAddress(module, name) : nullptr);
   uint8_t p[40];
   if (!at || !peek(at, p, sizeof p) || p[0] != 0x4c || p[1] != 0x8b || p[2] != 0xd1 || p[3] != 0xb8) return;
   for (int i = 8; i < 30 && g_wait_count + 2 <= kWaitStubs; i++) {
     if (p[i] != 0x0f || p[i + 1] != 0x05) continue;
-    g_wait_returns[g_wait_count++] = at + i + 2;
-    if (p[i + 2] == 0xc3 && p[i + 3] == 0xcd && p[i + 4] == 0x2e) g_wait_returns[g_wait_count++] = at + i + 5;
+    add_wait_return(at + i + 2);
+    if (p[i + 2] == 0xc3 && p[i + 3] == 0xcd && p[i + 4] == 0x2e) add_wait_return(at + i + 5);
     return;
   }
 }
