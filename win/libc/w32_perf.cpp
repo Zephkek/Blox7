@@ -885,21 +885,17 @@ void probe() {
   probe_speed();
   KmtVideoMemory best{}, best_shared{};
   bool used[kAdapters] = {};
-  int used_count = 0;
   for (int i = 0; i < g_adapter_count; i++) {
     KmtVideoMemory local{nullptr, g_adapters[i], 0, 0, 0, 0, 0, 0};
     KmtVideoMemory shared{nullptr, g_adapters[i], 1, 0, 0, 0, 0, 0};
     if (g_api.video_memory(&local) < 0 || g_api.video_memory(&shared) < 0) continue;
-    if (local.usage) {
-      used[i] = true;
-      used_count++;
-    }
+    used[i] = local.usage != 0;
     if (local.usage > best.usage || (local.usage == best.usage && local.budget > best.budget)) {
       best = local;
       best_shared = shared;
     }
   }
-  if (!g_adapters_chosen && used_count) {
+  if (!g_adapters_chosen) {
     int kept = 0;
     for (int i = 0; i < g_adapter_count; i++) {
       if (used[i]) g_adapters[kept++] = g_adapters[i];
