@@ -1,13 +1,15 @@
+#include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
 
 static char g_from[1 << 18], g_to[1 << 18];
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_never = PTHREAD_COND_INITIALIZER;
-static int g_pipe[2] = {-1, -1};
+static int g_pipe[2] = {-1, -1}, g_feed[2] = {-1, -1};
 volatile unsigned long g_roblox_sink;
 
 static double now_ms(void) {
@@ -75,6 +77,86 @@ void roblox_poll(double ms) {
 static void* nap(void* ms) {
   roblox_sleep(*(double*)ms);
   return NULL;
+}
+
+static void* feed(void* ms) {
+  for (;;) {
+    roblox_sleep(*(double*)ms);
+    if (write(g_feed[1], "x", 1) != 1) return NULL;
+  }
+}
+
+void roblox_read(double ms) {
+  static double every;
+  char byte;
+  if (g_feed[0] < 0) {
+    pthread_t thread;
+    every = ms;
+    if (pipe(g_feed) != 0 || pthread_create(&thread, NULL, feed, &every) != 0) return;
+  }
+  if (read(g_feed[0], &byte, 1) != 1) return;
+}
+
+static const unsigned char kLoop[] = {0x48, 0x89, 0xf8, 0x48, 0x31, 0xc9, 0x48, 0xff, 0xc1, 0x48, 0x01, 0xc8,
+                                      0x48, 0x81, 0xf9, 0x00, 0x00, 0x01, 0x00, 0x75, 0xf1, 0xc3};
+
+void roblox_jit(double ms) {
+  static unsigned long (*code)(unsigned long);
+  if (!code) {
+    void* page = mmap(NULL, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (page == MAP_FAILED) return;
+    memcpy(page, kLoop, sizeof kLoop);
+    code = (unsigned long (*)(unsigned long))page;
+  }
+  const double end = now_ms() + ms;
+  while (now_ms() < end) g_roblox_sink += code(g_roblox_sink);
+}
+
+void roblox_call(unsigned long (*code)(unsigned long), double ms) {
+  const double end = now_ms() + ms;
+  while (now_ms() < end) g_roblox_sink += code(g_roblox_sink);
+}
+
+static pthread_mutex_t g_hand_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_hand_cv = PTHREAD_COND_INITIALIZER;
+static int g_hand_asked, g_hand_done;
+static double g_hand_ms;
+
+static void* hand_worker(void* unused) {
+  (void)unused;
+  for (;;) {
+    pthread_mutex_lock(&g_hand_lock);
+    while (!g_hand_asked) pthread_cond_wait(&g_hand_cv, &g_hand_lock);
+    g_hand_asked = 0;
+    pthread_mutex_unlock(&g_hand_lock);
+    const double end = now_ms() + g_hand_ms;
+    while (now_ms() < end) {
+      char text[4096];
+      const int fd = open("/proc/self/maps", O_RDONLY);
+      while (fd >= 0 && read(fd, text, sizeof text) > 0) {
+      }
+      if (fd >= 0) close(fd);
+    }
+    pthread_mutex_lock(&g_hand_lock);
+    g_hand_done = 1;
+    pthread_cond_broadcast(&g_hand_cv);
+    pthread_mutex_unlock(&g_hand_lock);
+  }
+  return NULL;
+}
+
+void roblox_handoff(double ms) {
+  static pthread_t worker;
+  if (!worker) {
+    g_hand_ms = ms;
+    if (pthread_create(&worker, NULL, hand_worker, NULL) != 0) return;
+  }
+  pthread_mutex_lock(&g_hand_lock);
+  g_hand_done = 0;
+  g_hand_asked = 1;
+  pthread_cond_broadcast(&g_hand_cv);
+  while (!g_hand_done) pthread_cond_wait(&g_hand_cv, &g_hand_lock);
+  pthread_mutex_unlock(&g_hand_lock);
 }
 
 void roblox_join(double ms) {

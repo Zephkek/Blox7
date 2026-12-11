@@ -49,6 +49,10 @@ struct Fake {
   void (*wait)(double);
   void (*poll)(double);
   void (*join)(double);
+  void (*read)(double);
+  void (*jit)(double);
+  void (*handoff)(double);
+  void (*call)(unsigned long (*)(unsigned long), double);
 };
 
 static struct Fake g_roblox, g_peer;
@@ -67,7 +71,12 @@ static int load_fake(const char* program, const char* name, struct Fake* fake) {
   fake->wait = (void (*)(double))dlsym(library, "roblox_wait");
   fake->poll = (void (*)(double))dlsym(library, "roblox_poll");
   fake->join = (void (*)(double))dlsym(library, "roblox_join");
-  return fake->spin && fake->copy && fake->sleep && fake->pace && fake->wait && fake->poll && fake->join;
+  fake->read = (void (*)(double))dlsym(library, "roblox_read");
+  fake->jit = (void (*)(double))dlsym(library, "roblox_jit");
+  fake->handoff = (void (*)(double))dlsym(library, "roblox_handoff");
+  fake->call = (void (*)(unsigned long (*)(unsigned long), double))dlsym(library, "roblox_call");
+  return fake->spin && fake->copy && fake->sleep && fake->pace && fake->wait && fake->poll && fake->join && fake->read &&
+         fake->jit && fake->handoff && fake->call;
 }
 
 static void expect(int ok, const char* what) {
@@ -541,6 +550,75 @@ static void check_contended(void) {
   expect(in_line(line_with("[perf] verdict: "), "the render thread waited for a cpu"), "the verdict says so");
 }
 
+static void run_reads(void) {
+  const double start = now_ms();
+  while (now_ms() - start < 6000) {
+    __w32_present_begin();
+    __w32_frame_beat();
+    g_roblox.spin(4);
+    g_roblox.read(12);
+  }
+}
+
+static void check_reads(void) {
+  const char* render = line_with("[perf] render thread ");
+  expect(number_after(render, " i/o for roblox ") > 40, "a pipe read inside libroblox is i/o for roblox");
+  expect(number_after(render, " ours ") < 15, "the time blocked in the read is not blox7's own code");
+  expect(in_line(line_with("[perf] verdict: "), "file and network i/o Roblox asked for takes"), "the verdict names it");
+}
+
+static void run_foreign(void) {
+  static const unsigned char loop[] = {0x48, 0x89, 0xf8, 0x48, 0x31, 0xc9, 0x48, 0xff, 0xc1, 0x48, 0x01,
+                                       0xc8, 0x48, 0x81, 0xf9, 0x00, 0x00, 0x01, 0x00, 0x75, 0xf1, 0xc3};
+  void* kernel32 = __w32_pe_open("kernel32.dll");
+  void* (__attribute__((ms_abi)) * allocate)(void*, size_t, uint32_t, uint32_t) =
+      (void* (__attribute__((ms_abi)) *)(void*, size_t, uint32_t, uint32_t))__w32_pe_symbol(kernel32, "VirtualAlloc");
+  unsigned char* page = allocate ? allocate(NULL, 4096, 0x3000, 0x40) : NULL;
+  expect(page != NULL, "an executable page from VirtualAlloc, like an overlay's");
+  if (!page) return;
+  memcpy(page, loop, sizeof loop);
+  unsigned long (*code)(unsigned long) = (unsigned long (*)(unsigned long))page;
+  const double start = now_ms();
+  while (now_ms() - start < 6000) {
+    __w32_present_begin();
+    __w32_frame_beat();
+    const double end = now_ms() + 8;
+    while (now_ms() < end) g_sink += code(g_sink);
+    g_roblox.jit(4);
+    g_roblox.call(code, 4);
+  }
+}
+
+static void check_foreign(void) {
+  const char* render = line_with("[perf] render thread ");
+  const double other = number_after(render, " other "), roblox = number_after(render, " roblox ");
+  expect(other > 35 && other < 65, "executable memory that the test's own code calls is other");
+  expect(roblox > 35 && roblox < 65, "roblox's jit and the foreign code that libroblox calls count for the caller, roblox");
+}
+
+static void run_peer_work(void) {
+  g_roblox.handoff(12);
+  const double start = now_ms();
+  while (now_ms() - start < 6000) {
+    __w32_present_begin();
+    __w32_frame_beat();
+    g_roblox.spin(1);
+    g_roblox.handoff(12);
+  }
+}
+
+static void check_peer_work(void) {
+  const char* render = line_with("[perf] render thread ");
+  const char* cpu = line_with("[perf] cpu ");
+  const char* work = cpu ? strstr(cpu, "work on other threads:") : NULL;
+  expect(number_after(render, " waiting on roblox ") > 60, "the render thread waits on a roblox worker");
+  expect(work && number_after(work, " ours ") > 50, "maps reads on that worker are blox7's own code");
+  const char* verdict = line_with("[perf] verdict: ");
+  expect(in_line(verdict, "of the work on the other threads"), "the verdict says so too");
+  expect(!in_line(verdict, "Roblox's own frame cap or scheduling"), "waits on a worker that runs blox7 code are not roblox's");
+  expect(in_line(verdict, "by Roblox's frame cap or by waits on other threads"), "the verdict names the waits on that worker");
+}
+
 static void run_blocked(void) {
   const double start = now_ms();
   while (now_ms() - start < 6000) {
@@ -602,6 +680,9 @@ int main(int argc, char** argv) {
   else if (strcmp(mode, "tick") == 0) run_tick();
   else if (strcmp(mode, "short-hitches") == 0) run_short_hitches();
   else if (strcmp(mode, "contended") == 0) run_contended();
+  else if (strcmp(mode, "reads") == 0) run_reads();
+  else if (strcmp(mode, "foreign") == 0) run_foreign();
+  else if (strcmp(mode, "peer-work") == 0) run_peer_work();
   else if (strcmp(mode, "shared-cpu") == 0) run_shared_cpu();
   else run_steady(argc > 2 ? atof(argv[2]) : 8);
   __w32_perf_finish();
@@ -621,6 +702,9 @@ int main(int argc, char** argv) {
   else if (strcmp(mode, "tick") == 0) check_tick();
   else if (strcmp(mode, "short-hitches") == 0) check_short_hitches();
   else if (strcmp(mode, "contended") == 0) check_contended();
+  else if (strcmp(mode, "reads") == 0) check_reads();
+  else if (strcmp(mode, "foreign") == 0) check_foreign();
+  else if (strcmp(mode, "peer-work") == 0) check_peer_work();
   else if (strcmp(mode, "shared-cpu") == 0) check_shared_cpu();
   else check_steady();
   printf(g_failed ? "FAILED\n" : "ok\n");
