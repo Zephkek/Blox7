@@ -897,14 +897,14 @@ VulkanCaptureSwapchains::~VulkanCaptureSwapchains() {
   }
 }
 
-void VulkanCaptureSwapchains::RegisterDevice(
+bool VulkanCaptureSwapchains::RegisterDevice(
     VkInstance instance, VkPhysicalDevice physical_device, VkDevice device,
     PFN_vkGetInstanceProcAddr get_instance_proc_addr,
     PFN_vkGetDeviceProcAddr get_device_proc_addr, VkQueue spare_queue,
     std::mutex* spare_queue_mutex) {
   if (device == VK_NULL_HANDLE || get_instance_proc_addr == nullptr ||
       get_device_proc_addr == nullptr) {
-    return;
+    return false;
   }
   auto d = std::make_shared<Device>();
   d->handle = device;
@@ -928,7 +928,7 @@ void VulkanCaptureSwapchains::RegisterDevice(
   if (!loaded || memory_properties == nullptr) {
     std::fprintf(stderr,
                  "  [vulkan] device functions missing, no capture swapchains\n");
-    return;
+    return false;
   }
   memory_properties(physical_device, &d->memory);
   impl_->queue_families.store(
@@ -938,6 +938,7 @@ void VulkanCaptureSwapchains::RegisterDevice(
       std::memory_order_release);
   std::lock_guard<std::mutex> lock(impl_->mutex);
   impl_->devices[device] = std::move(d);
+  return true;
 }
 
 void VulkanCaptureSwapchains::DestroyDevice(VkDevice device) {
@@ -991,6 +992,22 @@ void VulkanCaptureSwapchains::RegisterQueue(VkDevice device, VkQueue queue,
   }
   std::lock_guard<std::mutex> lock(impl_->mutex);
   impl_->queues[queue] = {device, family};
+}
+
+void VulkanCaptureSwapchains::SignalWithNextSubmit(VkDevice device,
+                                                   VkSemaphore semaphore,
+                                                   VkFence fence) {
+  if (semaphore == VK_NULL_HANDLE && fence == VK_NULL_HANDLE) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(impl_->mutex);
+  if (semaphore != VK_NULL_HANDLE) {
+    impl_->pending_semaphores[semaphore] = device;
+  }
+  if (fence != VK_NULL_HANDLE) {
+    impl_->pending_fences.emplace_back(device, fence);
+  }
+  impl_->CountPendingLocked();
 }
 
 bool VulkanCaptureSwapchains::CreateSurface(const void* create_info,
@@ -1393,17 +1410,8 @@ bool VulkanCaptureSwapchains::AcquireImage(VkDevice device,
         owner->f.vkQueueSubmit(owner->spare_queue, 0, nullptr, fence) ==
         VK_SUCCESS;
   }
-  if (semaphore != VK_NULL_HANDLE ||
-      (fence != VK_NULL_HANDLE && !signaled_fence)) {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    if (semaphore != VK_NULL_HANDLE) {
-      impl_->pending_semaphores[semaphore] = device;
-    }
-    if (fence != VK_NULL_HANDLE && !signaled_fence) {
-      impl_->pending_fences.emplace_back(device, fence);
-    }
-    impl_->CountPendingLocked();
-  }
+  SignalWithNextSubmit(device, semaphore,
+                       signaled_fence ? VK_NULL_HANDLE : fence);
   *result = VK_SUCCESS;
   return true;
 }

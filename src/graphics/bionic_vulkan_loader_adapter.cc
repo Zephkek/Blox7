@@ -189,6 +189,7 @@ struct AdapterState {
     VkPhysicalDevice physical_device = VK_NULL_HANDLE;
     bool full_screen_exclusive = false;
     VkQueue spare_queue = VK_NULL_HANDLE;
+    bool signals_with_next_submit = false;
     PFN_vkQueuePresentKHR queue_present = nullptr;
     PFN_vkQueueSubmit queue_submit = nullptr;
     PFN_vkQueueSubmit2 queue_submit2 = nullptr;
@@ -276,6 +277,7 @@ struct AdapterState {
   std::unordered_map<VkSwapchainKHR, std::vector<std::uint32_t>>
       hidden_images;
   std::atomic<std::size_t> hidden_image_count{0};
+  std::atomic<bool> acquire_fences{false};
   std::mutex spare_queue_mutex;
   VkSurfaceKHR shown_surface = VK_NULL_HANDLE;
   VkSurfaceCapabilitiesKHR shown_capabilities{};
@@ -745,7 +747,8 @@ void RegisterHostDeviceDispatch(VkDevice device,
                                 VkPhysicalDevice physical_device,
                                 PFN_vkGetDeviceProcAddr get_device_proc_addr,
                                 bool full_screen_exclusive,
-                                VkQueue spare_queue) {
+                                VkQueue spare_queue,
+                                bool signals_with_next_submit) {
   if (device == VK_NULL_HANDLE || get_device_proc_addr == nullptr) {
     return;
   }
@@ -754,6 +757,7 @@ void RegisterHostDeviceDispatch(VkDevice device,
   dispatch.physical_device = physical_device;
   dispatch.full_screen_exclusive = full_screen_exclusive;
   dispatch.spare_queue = spare_queue;
+  dispatch.signals_with_next_submit = signals_with_next_submit;
   dispatch.queue_present = reinterpret_cast<PFN_vkQueuePresentKHR>(
       get_device_proc_addr(device, "vkQueuePresentKHR"));
   dispatch.queue_submit = reinterpret_cast<PFN_vkQueueSubmit>(
@@ -851,7 +855,10 @@ bool KeepHiddenPresent(VkQueue queue, const VkPresentInfoKHR* present_info,
   }
   const AdapterState::DeviceDispatch& dispatch = HostDispatchForQueue(queue);
   const PFN_vkQueueSubmit host_submit = dispatch.queue_submit;
-  if (dispatch.spare_queue == VK_NULL_HANDLE || host_submit == nullptr) {
+  if ((dispatch.spare_queue == VK_NULL_HANDLE &&
+       (!dispatch.signals_with_next_submit ||
+        State().acquire_fences.load(std::memory_order_relaxed))) ||
+      host_submit == nullptr) {
     return false;
   }
   if (present_info->waitSemaphoreCount != 0) {
@@ -899,8 +906,8 @@ bool TakeHiddenImage(VkDevice device, VkSwapchainKHR swapchain,
   const AdapterState::DeviceDispatch& dispatch = HostDispatchForDevice(device);
   const VkQueue spare_queue = dispatch.spare_queue;
   const PFN_vkQueueSubmit host_submit = dispatch.queue_submit;
-  if (spare_queue == VK_NULL_HANDLE || host_submit == nullptr ||
-      image_index == nullptr) {
+  if ((spare_queue == VK_NULL_HANDLE && !dispatch.signals_with_next_submit) ||
+      host_submit == nullptr || image_index == nullptr) {
     return false;
   }
   {
@@ -913,6 +920,11 @@ bool TakeHiddenImage(VkDevice device, VkSwapchainKHR swapchain,
     found->second.erase(found->second.begin());
     state.hidden_image_count.fetch_sub(1, std::memory_order_release);
   }
+  if (spare_queue == VK_NULL_HANDLE) {
+    state.capture.SignalWithNextSubmit(device, semaphore, fence);
+    *result = VK_SUCCESS;
+    return true;
+  }
   VkSubmitInfo submit{};
   submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
   submit.signalSemaphoreCount = semaphore != VK_NULL_HANDLE ? 1 : 0;
@@ -920,6 +932,24 @@ bool TakeHiddenImage(VkDevice device, VkSwapchainKHR swapchain,
   std::lock_guard<std::mutex> lock(state.spare_queue_mutex);
   *result = host_submit(spare_queue, 1, &submit, fence);
   return true;
+}
+
+void NoteAcquireFence(VkDevice device, VkFence fence) {
+  if (fence == VK_NULL_HANDLE) {
+    return;
+  }
+  AdapterState& state = State();
+  if (state.acquire_fences.load(std::memory_order_relaxed) ||
+      state.acquire_fences.exchange(true, std::memory_order_relaxed)) {
+    return;
+  }
+  const AdapterState::DeviceDispatch& dispatch = HostDispatchForDevice(device);
+  if (dispatch.spare_queue == VK_NULL_HANDLE &&
+      dispatch.signals_with_next_submit) {
+    std::fprintf(stderr,
+                 "  [vulkan] Roblox passes acquire fences, minimized frames "
+                 "wait until the window is restored\n");
+  }
 }
 
 VkResult NoteQueueResult(VkQueue queue, VkResult result, bool drawing) {
@@ -2611,13 +2641,33 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(
       host_get_queue(*device, spare_family, spare_index, &spare_queue);
     }
   }
+  const bool signals_with_next_submit = State().capture.RegisterDevice(
+      instance, physical_device, *device, host_get_instance_proc_addr,
+      host_get_device_proc_addr, spare_queue, &State().spare_queue_mutex);
   RegisterHostDeviceDispatch(*device, physical_device,
                              host_get_device_proc_addr, full_screen_exclusive,
-                             spare_queue);
-  State().capture.RegisterDevice(instance, physical_device, *device,
-                                 host_get_instance_proc_addr,
-                                 host_get_device_proc_addr, spare_queue,
-                                 &State().spare_queue_mutex);
+                             spare_queue, signals_with_next_submit);
+  static std::atomic<int> hidden_path_logged{-1};
+  const bool deferred = signals_with_next_submit &&
+                        !State().acquire_fences.load(std::memory_order_relaxed);
+  const int hidden_path = spare_queue != VK_NULL_HANDLE ? 0
+                          : deferred                    ? 1
+                                                        : 2;
+  if (hidden_path_logged.exchange(hidden_path, std::memory_order_relaxed) !=
+      hidden_path) {
+    if (hidden_path == 0) {
+      std::fprintf(stderr,
+                   "  [vulkan] minimized frames go back to Roblox through a "
+                   "spare queue (family %u)\n",
+                   spare_family);
+    } else {
+      std::fprintf(stderr,
+                   "  [vulkan] no spare queue on this GPU, minimized frames %s\n",
+                   hidden_path == 1
+                       ? "go back to Roblox with its next submit"
+                       : "wait until the window is restored");
+    }
+  }
   VkPhysicalDeviceMemoryProperties memory_properties{};
   if (const auto host_memory_properties =
           reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(
@@ -3027,6 +3077,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkAcquireNextImageKHR(
     VkDevice device, VkSwapchainKHR swapchain, std::uint64_t timeout,
     VkSemaphore semaphore, VkFence fence, std::uint32_t* image_index) {
   VulkanCallObservation observation("vkAcquireNextImageKHR");
+  NoteAcquireFence(device, fence);
   VkResult captured = VK_SUCCESS;
   if (State().capture.AcquireImage(device, swapchain, timeout, semaphore, fence,
                                    image_index, &captured)) {
@@ -3059,6 +3110,9 @@ VKAPI_ATTR VkResult VKAPI_CALL vkAcquireNextImage2KHR(
     VkDevice device, const VkAcquireNextImageInfoKHR* acquire_info,
     std::uint32_t* image_index) {
   VulkanCallObservation observation("vkAcquireNextImage2KHR");
+  if (acquire_info != nullptr) {
+    NoteAcquireFence(device, acquire_info->fence);
+  }
   VkResult captured = VK_SUCCESS;
   if (acquire_info != nullptr &&
       State().capture.AcquireImage(device, acquire_info->swapchain,

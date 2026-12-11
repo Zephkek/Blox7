@@ -17,13 +17,15 @@ class VulkanCaptureSwapchains final {
   VulkanCaptureSwapchains(const VulkanCaptureSwapchains&) = delete;
   VulkanCaptureSwapchains& operator=(const VulkanCaptureSwapchains&) = delete;
 
-  void RegisterDevice(VkInstance instance, VkPhysicalDevice physical_device,
+  bool RegisterDevice(VkInstance instance, VkPhysicalDevice physical_device,
                       VkDevice device,
                       PFN_vkGetInstanceProcAddr get_instance_proc_addr,
                       PFN_vkGetDeviceProcAddr get_device_proc_addr,
                       VkQueue spare_queue, std::mutex* spare_queue_mutex);
   void DestroyDevice(VkDevice device);
   void RegisterQueue(VkDevice device, VkQueue queue, std::uint32_t family);
+  void SignalWithNextSubmit(VkDevice device, VkSemaphore semaphore,
+                            VkFence fence);
 
   bool CreateSurface(const void* create_info, VkSurfaceKHR* surface,
                      VkResult* result);
