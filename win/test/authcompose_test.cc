@@ -100,7 +100,8 @@ struct Run {
   int requests = 0;
 };
 
-Run Compose(const std::shared_ptr<MemorySecretStore>& secrets, Answer answer) {
+Run Compose(const std::shared_ptr<MemorySecretStore>& secrets, Answer answer,
+            const blox7::runtime::CheckedRobloxSession* checked = nullptr) {
   MapEnvironment environment;
   environment.values["HOME"] = kRoot;
   environment.values["BLOX7_DATA_ROOT"] = std::string(kRoot) + "/data";
@@ -109,7 +110,7 @@ Run Compose(const std::shared_ptr<MemorySecretStore>& secrets, Answer answer) {
   http->answer = answer;
   blox7::services::AuthService auth_service(*http);
   Run run;
-  run.composition = blox7::runtime::ComposeAuthRuntime(environment, paths, auth_service, http, secrets);
+  run.composition = blox7::runtime::ComposeAuthRuntime(environment, paths, auth_service, http, secrets, checked);
   run.requests = http->requests;
   return run;
 }
@@ -183,6 +184,24 @@ int main() {
     const Run run = Compose(secrets, Answer::kUnreachable);
     check(run.composition.status == AuthRuntimeStatus::kGuest || run.composition.status == AuthRuntimeStatus::kInvalidCredentials,
           "with no saved cookie nothing is recalled");
+  }
+
+  {
+    secrets->value = ".ROBLOSECURITY=COOKIE_D";
+    const blox7::runtime::CheckedRobloxSession website{blox7::runtime::SecureRobloxCredential(".ROBLOSECURITY=COOKIE_D"),
+                                                       {77, "website", "Website"}};
+    const Run run = Compose(secrets, Answer::kUnreachable, &website);
+    check(run.requests == 0 && run.composition.status == AuthRuntimeStatus::kAuthenticated &&
+              run.composition.account_identity.user_id == 77,
+          "a cookie the website join just checked is not checked again (" + std::to_string(run.requests) + " requests)");
+  }
+  {
+    secrets->value = ".ROBLOSECURITY=COOKIE_E";
+    const blox7::runtime::CheckedRobloxSession website{blox7::runtime::SecureRobloxCredential(".ROBLOSECURITY=COOKIE_D"),
+                                                       {77, "website", "Website"}};
+    const Run run = Compose(secrets, Answer::kIdentity, &website);
+    check(run.requests == 1 && run.composition.account_identity.user_id == 42,
+          "a check made for another cookie is not reused");
   }
 
   std::filesystem::remove_all(kRoot, ignored);
