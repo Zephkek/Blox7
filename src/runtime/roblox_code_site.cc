@@ -151,6 +151,14 @@ void WriteCodeSiteCache(const std::filesystem::path& file,
   }
 }
 
+void WriteJump(std::uint8_t* at, const void* target) {
+  at[0] = 0x48;
+  at[1] = 0xB8;
+  std::memcpy(at + 2, &target, sizeof target);
+  at[10] = 0xFF;
+  at[11] = 0xE0;
+}
+
 bool WriteCode(void* at, const void* bytes, std::size_t size) {
   const auto page_size = static_cast<std::uintptr_t>(sysconf(_SC_PAGESIZE));
   const auto first = reinterpret_cast<std::uintptr_t>(at);

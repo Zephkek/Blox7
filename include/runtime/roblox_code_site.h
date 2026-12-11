@@ -36,6 +36,9 @@ void WriteCodeSiteCache(const std::filesystem::path& file,
                         std::optional<std::uintptr_t> rva);
 bool WriteCode(void* at, const void* bytes, std::size_t size);
 
+constexpr std::size_t kJumpSize = 12;
+void WriteJump(std::uint8_t* at, const void* target);
+
 }  // namespace runtime
 }  // namespace blox7
 

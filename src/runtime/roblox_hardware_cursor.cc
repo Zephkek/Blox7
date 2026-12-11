@@ -62,7 +62,6 @@ namespace runtime {
 namespace {
 
 constexpr char kAnchor[] = "[FLog::CursorCache] Invalid asset ID: %s";
-constexpr std::size_t kJumpSize = 12;
 constexpr std::size_t kLongestPrologue = 16;
 constexpr std::uint8_t kEhPeUdata4 = 0x03;
 constexpr std::uint8_t kEhPeDatarelSdata4 = 0x3B;
@@ -335,14 +334,6 @@ std::optional<CursorFrame> ReadCursorFrame(const RobloxImage& image,
     return std::nullopt;
   }
   return frame;
-}
-
-void WriteJump(std::uint8_t* at, const void* target) {
-  at[0] = 0x48;
-  at[1] = 0xB8;
-  std::memcpy(at + 2, &target, sizeof target);
-  at[10] = 0xFF;
-  at[11] = 0xE0;
 }
 
 CursorFrame g_frame;
