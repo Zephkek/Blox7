@@ -28,6 +28,7 @@
 #define W32BOOT_FS_THREAD_ID 0x08u
 #define W32BOOT_FS_STACK_GUARD 0x28u
 enum { W32BOOT_FS_AUTO, W32BOOT_FS_GS, W32BOOT_FS_TRAP };
+enum { W32BOOT_ISA_SCANNED, W32BOOT_ISA_REUSED, W32BOOT_ISA_SAVED, W32BOOT_ISA_STALE, W32BOOT_ISA_UNSAVED };
 
 struct w32boot {
     uint32_t version;
@@ -49,6 +50,8 @@ struct w32boot {
     const volatile int64_t *isa_traps;
     int (HOSTCALL *isa_owns)(uintptr_t address);
     int (HOSTCALL *isa_length)(const uint8_t *code);
+    int (HOSTCALL *isa_code_saved)(uintptr_t base, uintptr_t lo, uintptr_t hi, const char *path,
+                                   const uint16_t *saved);
 };
 
 typedef int (ELFCALL *w32_libc_start_fn)(struct w32boot *boot);

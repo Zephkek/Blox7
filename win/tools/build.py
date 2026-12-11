@@ -273,9 +273,18 @@ def build_libc():
     print('built', os.path.join(OUT, 'libc.so'))
 
 
+def isa_scanner():
+    digest = hashlib.sha256()
+    for part in (('boot', 'isa.c'), ('boot', 'isa.h'), ('include', 'w32boot.h')):
+        with open(os.path.join(WIN, *part), 'rb') as f:
+            digest.update(f.read().replace(b'\r\n', b'\n'))
+    return f'-DBLOX7_ISA_SCANNER=0x{digest.hexdigest()[:16]}ull'
+
+
 def build_boot():
     os.makedirs(OUT, exist_ok=True)
-    cmd = [f'{MINGW}/bin/clang.exe', '-O2', '-Wall', '-Wextra', '-municode', '-mwindows', '-o', os.path.join(OUT, 'blox7.exe'),
+    cmd = [f'{MINGW}/bin/clang.exe', '-O2', '-Wall', '-Wextra', isa_scanner(), '-municode', '-mwindows', '-o',
+           os.path.join(OUT, 'blox7.exe'),
            os.path.join(WIN, 'boot', 'blox7.c'), os.path.join(WIN, 'boot', 'boot.c'), os.path.join(WIN, 'boot', 'isa.c'),
            os.path.join(WIN, 'boot', 'vista.c'), *VISTA, '-static']
     subprocess.check_call(cmd)
@@ -502,8 +511,8 @@ def build_blox7():
     subprocess.check_call([f'{MINGW}/bin/clang.exe', '-O2', '-Wall', '-Wextra', '-c', os.path.join(WIN, 'boot', 'boot.c'),
                            '-o', boot])
     isa = os.path.join(gen, 'isa.o')
-    subprocess.check_call([f'{MINGW}/bin/clang.exe', '-O2', '-Wall', '-Wextra', '-c', os.path.join(WIN, 'boot', 'isa.c'),
-                           '-o', isa])
+    subprocess.check_call([f'{MINGW}/bin/clang.exe', '-O2', '-Wall', '-Wextra', isa_scanner(), '-c',
+                           os.path.join(WIN, 'boot', 'isa.c'), '-o', isa])
     vista = os.path.join(gen, 'vista.o')
     subprocess.check_call([f'{MINGW}/bin/clang.exe', '-O2', '-Wall', '-Wextra', '-c', os.path.join(WIN, 'boot', 'vista.c'),
                            '-o', vista])

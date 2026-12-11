@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "w32_kernel.h"
@@ -282,6 +283,33 @@ bool is_roblox(const char* path) {
 }
 
 bool patched() { return w32_boot->size >= sizeof(struct w32boot) && w32_boot->isa_code; }
+
+int g_saved_scans;
+
+void scan_code(const Object* o, uintptr_t start, uintptr_t end) {
+  const char* slash = strrchr(o->path, '/');
+  char name[W32_PATH_MAX];
+  WCHAR saved[W32_PATH_MAX];
+  snprintf(name, sizeof name, "/.isa/%s", slash ? slash + 1 : o->path);
+  if (!g_saved_scans) {
+    g_saved_scans = mkdir("/.isa", 0755) == 0 || errno == EEXIST ? 1 : -1;
+    if (g_saved_scans < 0) dprintf(2, "  [isa] cannot keep code scans in /.isa: %s\n", strerror(errno));
+  }
+  if (g_saved_scans < 0 || !w32_boot->isa_code_saved || w32_path(AT_FDCWD, name, saved, W32_PATH_MAX) < 0) {
+    w32_boot->isa_code(o->base, start, end, o->path);
+    return;
+  }
+  const int64_t started = w32_monotonic_ns();
+  const int state =
+      w32_boot->isa_code_saved(o->base, start, end, o->path, reinterpret_cast<const uint16_t*>(saved));
+  if (state == W32BOOT_ISA_STALE)
+    dprintf(2, "  [isa] %s: the saved code scan was out of date, scanned it all again\n", o->path);
+  if (state == W32BOOT_ISA_UNSAVED) dprintf(2, "  [isa] %s: cannot save the code scan in %s\n", o->path, name);
+  if (w32_log_wanted() && is_roblox(o->path))
+    w32_debug("loader: %s, code scan %s in %lld us", o->path,
+              state == W32BOOT_ISA_REUSED ? "reused" : state == W32BOOT_ISA_SAVED ? "saved" : "scanned",
+              static_cast<long long>((w32_monotonic_ns() - started) / 1000));
+}
 
 size_t view_size(const char* path, const ElfW(Phdr)* ph, size_t phnum, uintptr_t lo, size_t span) {
   if (!is_roblox(path) || w32.IsDebuggerPresent()) return 0;
@@ -565,7 +593,7 @@ void protect(Object* o) {
       }
       w32_mem_note_run(own, end, copy, protection(p.p_flags));
     }
-    if ((p.p_flags & PF_X) && patched()) w32_boot->isa_code(o->base, start, end, o->path);
+    if ((p.p_flags & PF_X) && patched()) scan_code(o, start, end);
   }
   for (size_t i = 0; i < o->phnum; i++) {
     const ElfW(Phdr)& p = o->phdr[i];

@@ -1,10 +1,15 @@
 #include <windows.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 #include <cpuid.h>
 
 #include "../include/w32boot.h"
 #include "isa.h"
+
+#ifndef BLOX7_ISA_SCANNER
+#define BLOX7_ISA_SCANNER 0
+#endif
 
 typedef union {
     uint8_t b[16];
@@ -3518,16 +3523,16 @@ static uint8_t *prefetchw_at(uint8_t *p, int len) {
     return p[i + 2] >> 6 != 3 && (p[i + 2] >> 3 & 7) < 3 ? p + i + 1 : NULL;
 }
 
-static void prefetchw_out(uint64_t start, uint64_t end) {
+static int prefetchw_out(uint64_t start, uint64_t end) {
     const uint8_t *b = (const uint8_t *)(uintptr_t)start;
     size_t n = (size_t)(end - start), i;
     uint64_t at;
     for (i = 0; i + 1 < n && (b[i] != 0x0F || b[i + 1] != 0x0D); i++) {
     }
-    if (i + 1 >= n) return;
+    if (i + 1 >= n) return 0;
     for (at = start; at < end;) {
         int len = insn_len((const uint8_t *)(uintptr_t)at);
-        if (!len || at + (uint64_t)len > end) return;
+        if (!len || at + (uint64_t)len > end) return 1;
         at += (uint64_t)len;
     }
     for (at = start; at < end;) {
@@ -3540,6 +3545,7 @@ static void prefetchw_out(uint64_t start, uint64_t end) {
         }
         at += (uint64_t)len;
     }
+    return 1;
 }
 
 static int fs_slot_read(const uint8_t *p, size_t n) {
@@ -3564,12 +3570,13 @@ static int fs_slots_filled(void) {
     return *(void **)((char *)NtCurrentTeb() + g_fs_disp[1]) != NULL;
 }
 
-static void fs_out(uint64_t start, uint64_t end) {
+static int fs_out(uint64_t start, uint64_t end) {
     uint64_t at;
-    if (!has_fs_slot_read((const uint8_t *)(uintptr_t)start, (size_t)(end - start)) || !fs_slots_filled()) return;
+    if (!has_fs_slot_read((const uint8_t *)(uintptr_t)start, (size_t)(end - start))) return 0;
+    if (!fs_slots_filled()) return 1;
     for (at = start; at < end;) {
         int len = insn_len((const uint8_t *)(uintptr_t)at);
-        if (!len || at + (uint64_t)len > end) return;
+        if (!len || at + (uint64_t)len > end) return 1;
         at += (uint64_t)len;
     }
     for (at = start; at < end;) {
@@ -3581,22 +3588,23 @@ static void fs_out(uint64_t start, uint64_t end) {
         }
         at += (uint64_t)len;
     }
+    return 1;
 }
 
-static void scan_function(uint64_t start, uint64_t end, uint64_t next) {
+static int scan_function(uint64_t start, uint64_t end, uint64_t next) {
     fninfo fi;
-    int terminal = 0, shorts = 0;
+    int terminal = 0, shorts = 0, found = 0;
     uint64_t at, run = 0, target;
-    if (g_prefetchw) prefetchw_out(start, end);
-    if (g_fs_gs) fs_out(start, end);
-    if (!g_missing || !has_escape((const uint8_t *)(uintptr_t)start, (size_t)(end - start))) return;
+    if (g_prefetchw) found |= prefetchw_out(start, end);
+    if (g_fs_gs) found |= fs_out(start, end);
+    if (!g_missing || !has_escape((const uint8_t *)(uintptr_t)start, (size_t)(end - start))) return found;
     memset(&fi, 0, sizeof fi);
     fi.start = start;
     fi.end = end;
     for (at = start; at < end;) {
         const uint8_t *p = (const uint8_t *)(uintptr_t)at;
         int len = insn_len(p);
-        if (!len || at + (uint64_t)len > end) return;
+        if (!len || at + (uint64_t)len > end) return found;
         if (len == 4 && p[0] == 0xF3 && p[1] == 0x0F && p[2] == 0xB8) shorts = 1;
         if (is_padding(p, len) && (run || terminal)) {
             if (!run) run = at;
@@ -3650,6 +3658,7 @@ static void scan_function(uint64_t start, uint64_t end, uint64_t next) {
                 fi.orig = HeapAlloc(GetProcessHeap(), 0, (size_t)(end - start));
                 if (fi.orig) memcpy(fi.orig, (const void *)(uintptr_t)start, (size_t)(end - start));
             }
+            found |= site;
             if (site) moved = patch_now(at, &in, &fi, align);
             if (moved) {
                 k.st = after;
@@ -3661,9 +3670,10 @@ static void scan_function(uint64_t start, uint64_t end, uint64_t next) {
     }
     if (fi.targets) HeapFree(GetProcessHeap(), 0, fi.targets);
     if (fi.orig) HeapFree(GetProcessHeap(), 0, fi.orig);
+    return found;
 }
 
-static void scan_module(uintptr_t base, uintptr_t lo, uintptr_t hi) {
+static void scan_module(uintptr_t base, uintptr_t lo, uintptr_t hi, const uint8_t *only, uint8_t *found) {
     uint32_t n = 0, i;
     const uint8_t *h = eh_table(base, &n);
     int a;
@@ -3674,6 +3684,7 @@ static void scan_module(uintptr_t base, uintptr_t lo, uintptr_t hi) {
     g_bulk = 1;
     for (a = 0; a < g_narenas; a++) VirtualProtect(g_arenas[a].base, ARENA_SIZE, PAGE_EXECUTE_READWRITE, &old);
     for (i = 0; i < n; i++) {
+        if (only && !(only[i >> 3] >> (i & 7) & 1)) continue;
         if (!fde_range(h, i, &s, &e) || s < lo || e > hi || e <= s) continue;
         if (i + 1 >= n || !fde_range(h, i + 1, &ns, &ne)) ns = 0;
         need = ns > e && ns - e <= 64 && ns <= hi ? ns : e;
@@ -3685,10 +3696,11 @@ static void scan_module(uintptr_t base, uintptr_t lo, uintptr_t hi) {
             if (!code_protect(from, to, 0)) {
                 code_protect(from, to, m.Protect);
                 from = to = 0;
+                if (found) found[i >> 3] |= (uint8_t)(1u << (i & 7));
                 continue;
             }
         }
-        scan_function(s, e, ns);
+        if (scan_function(s, e, ns) && found) found[i >> 3] |= (uint8_t)(1u << (i & 7));
     }
     if (to > from) code_protect(from, to, m.Protect);
     for (a = 0; a < g_narenas; a++) {
@@ -3926,7 +3938,106 @@ static void HOSTCALL front(void) {
     g_veh = h;
 }
 
-static void HOSTCALL code_range(uintptr_t base, uintptr_t lo, uintptr_t hi, const char *path) {
+typedef struct {
+    char magic[8];
+    uint64_t scanner;
+    uint8_t build[32];
+    uint32_t build_size, missing, prefetchw, fs_gs, test, count;
+    uint64_t lo, hi, sum;
+} scankey;
+
+static uint32_t build_id(uintptr_t base, uint8_t *out) {
+    const uint8_t *e = (const uint8_t *)base;
+    uint64_t phoff;
+    uint16_t phnum, i;
+    memcpy(&phoff, e + 0x20, 8);
+    memcpy(&phnum, e + 0x38, 2);
+    for (i = 0; i < phnum; i++) {
+        const elfphdr *ph = (const elfphdr *)(e + phoff) + i;
+        const uint8_t *note = e + ph->vaddr, *end = note + ph->memsz;
+        while (ph->type == 4 && note + 12 <= end) {
+            uint32_t name, desc, type;
+            memcpy(&name, note, 4);
+            memcpy(&desc, note + 4, 4);
+            memcpy(&type, note + 8, 4);
+            note += 12 + ((name + 3) & ~3u);
+            if (type == 3 && name == 4 && !memcmp(note - 4, "GNU", 4) && desc <= 32 && note + desc <= end) {
+                memcpy(out, note, desc);
+                return desc;
+            }
+            note += (desc + 3) & ~3u;
+        }
+    }
+    return 0;
+}
+
+static int scan_key(uintptr_t base, uintptr_t lo, uintptr_t hi, scankey *k) {
+    memset(k, 0, sizeof *k);
+    memcpy(k->magic, "blox7isa", 8);
+    k->scanner = BLOX7_ISA_SCANNER;
+    k->missing = (uint32_t)g_missing;
+    k->prefetchw = (uint32_t)g_prefetchw;
+    k->fs_gs = (uint32_t)g_fs_gs;
+#ifdef BLOX7_ISA_TEST
+    k->test = 1;
+#endif
+    k->lo = lo - base;
+    k->hi = hi - base;
+    return k->scanner && eh_table(base, &k->count) && k->count && (k->build_size = build_id(base, k->build)) != 0;
+}
+
+static uint64_t scan_sum(const uint8_t *p, size_t n) {
+    uint64_t h = 0xCBF29CE484222325ull;
+    while (n--) h = (h ^ *p++) * 0x100000001B3ull;
+    return h;
+}
+
+static uint8_t *saved_scan(const uint16_t *path, const scankey *k, size_t bytes) {
+    HANDLE f = CreateFileW((const wchar_t *)path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                           0, NULL);
+    LARGE_INTEGER size;
+    uint8_t *data = NULL;
+    DWORD got = 0;
+    if (f == INVALID_HANDLE_VALUE) return NULL;
+    if (GetFileSizeEx(f, &size) && size.QuadPart == (LONGLONG)(sizeof *k + bytes))
+        data = HeapAlloc(GetProcessHeap(), 0, sizeof *k + bytes);
+    if (data && (!ReadFile(f, data, (DWORD)(sizeof *k + bytes), &got, NULL) || got != sizeof *k + bytes ||
+                 memcmp(data, k, offsetof(scankey, sum)) != 0 ||
+                 ((const scankey *)data)->sum != scan_sum(data + sizeof *k, bytes))) {
+        HeapFree(GetProcessHeap(), 0, data);
+        data = NULL;
+    }
+    CloseHandle(f);
+    return data;
+}
+
+static int save_scan(const uint16_t *path, const scankey *k, const uint8_t *found, size_t bytes) {
+    size_t n = wcslen((const wchar_t *)path), i;
+    wchar_t *temp = HeapAlloc(GetProcessHeap(), 0, (n + 10) * sizeof *temp);
+    DWORD pid = GetCurrentProcessId(), put = 0, put2 = 0;
+    scankey head = *k;
+    HANDLE f;
+    int ok;
+    if (!temp) return 0;
+    head.sum = scan_sum(found, bytes);
+    memcpy(temp, path, n * sizeof *temp);
+    temp[n] = L'.';
+    for (i = 0; i < 8; i++) temp[n + 1 + i] = L"0123456789abcdef"[pid >> (28 - 4 * i) & 15];
+    temp[n + 9] = 0;
+    f = CreateFileW(temp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    ok = f != INVALID_HANDLE_VALUE && WriteFile(f, &head, sizeof head, &put, NULL) && put == sizeof head &&
+         WriteFile(f, found, (DWORD)bytes, &put2, NULL) && put2 == bytes;
+    if (f != INVALID_HANDLE_VALUE) ok = CloseHandle(f) && ok;
+    ok = ok && MoveFileExW(temp, (const wchar_t *)path, MOVEFILE_REPLACE_EXISTING);
+    if (!ok) DeleteFileW(temp);
+    HeapFree(GetProcessHeap(), 0, temp);
+    return ok;
+}
+
+static int scan_range(uintptr_t base, uintptr_t lo, uintptr_t hi, const char *path, uint8_t *only, uint8_t *found,
+                      size_t bytes) {
+    int stale = 0;
+    size_t i;
     AcquireSRWLockExclusive(&g_lock);
     g_owner = GetCurrentThreadId();
     if (g_ncode < (int)(sizeof g_code / sizeof g_code[0])) {
@@ -3942,7 +4053,10 @@ static void HOSTCALL code_range(uintptr_t base, uintptr_t lo, uintptr_t hi, cons
         g_ncode++;
     }
     if (g_patching) {
-        scan_module(base, lo, hi);
+        scan_module(base, lo, hi, only, found);
+        stale = only && memcmp(only, found, bytes) != 0;
+        for (i = 0; stale && i < bytes; i++) only[i] = (uint8_t)~only[i];
+        if (stale) scan_module(base, lo, hi, only, found);
         FlushInstructionCache(GetCurrentProcess(), (void *)lo, hi - lo);
     }
     g_owner = 0;
@@ -3952,6 +4066,33 @@ static void HOSTCALL code_range(uintptr_t base, uintptr_t lo, uintptr_t hi, cons
 #else
     (void)path;
 #endif
+    return stale;
+}
+
+static void HOSTCALL code_range(uintptr_t base, uintptr_t lo, uintptr_t hi, const char *path) {
+    scan_range(base, lo, hi, path, NULL, NULL, 0);
+}
+
+static int HOSTCALL code_range_saved(uintptr_t base, uintptr_t lo, uintptr_t hi, const char *path,
+                                     const uint16_t *saved) {
+    scankey k;
+    uint8_t *found = NULL, *last = NULL;
+    size_t bytes = 0;
+    int stale, state;
+    if (g_patching && saved && scan_key(base, lo, hi, &k)) {
+        bytes = (k.count + 7) / 8;
+        found = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, bytes);
+        last = found ? saved_scan(saved, &k, bytes) : NULL;
+    }
+    stale = scan_range(base, lo, hi, path, last ? last + sizeof k : NULL, found, bytes);
+    state = !found                                ? W32BOOT_ISA_SCANNED
+            : last && !stale                      ? W32BOOT_ISA_REUSED
+            : !save_scan(saved, &k, found, bytes) ? W32BOOT_ISA_UNSAVED
+            : stale                               ? W32BOOT_ISA_STALE
+                                                  : W32BOOT_ISA_SAVED;
+    if (last) HeapFree(GetProcessHeap(), 0, last);
+    if (found) HeapFree(GetProcessHeap(), 0, found);
+    return state;
 }
 
 #ifdef BLOX7_ISA_TEST
@@ -4055,5 +4196,6 @@ void isa_start(struct w32boot *boot, uintptr_t libc_base, uintptr_t code_lo, uin
     g_fs_disp[2] = W32BOOT_TEB_TLS_SLOTS + 8 * boot->fs_guard_slot;
     if (!old_cpu && !g_fs_gs) return;
     boot->isa_code = code_range;
+    boot->isa_code_saved = code_range_saved;
     code_range(libc_base, code_lo, code_hi, "libc.so");
 }
