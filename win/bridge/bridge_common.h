@@ -48,7 +48,7 @@ static inline void* bridge_context(void* fn, void* userdata) {
       return &table[i];
     }
   }
-  if (used == kSlots) abort();
+  if (used == kSlots) __w32_fatal("the bridge callback table is full");
   table[used].fn = fn;
   table[used].userdata = userdata;
   void* c = &table[used++];
