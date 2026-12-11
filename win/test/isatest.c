@@ -887,6 +887,14 @@ int main(int argc, char **argv) {
     }
 #endif
     bad = differential(iterations, mode);
+    if (!strcmp(mode, "veh") && !g_ud_traps) {
+        printf("no trap was counted\n");
+        bad++;
+    }
+    if (g_narenas && (!owns((uintptr_t)g_arenas[0].base + ARENA_SIZE - 1) || owns((uintptr_t)g_region))) {
+        printf("the stub arenas are not told apart\n");
+        bad++;
+    }
     for (i = 1; i < K_COUNT; i++)
         if (g_failures[i]) printf("  %-10s %d/%d bad\n", k_kind_names[i], g_failures[i], g_runs[i]);
     return bad != 0;
