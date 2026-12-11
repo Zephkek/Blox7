@@ -29,9 +29,6 @@ extern char** environ;
 namespace blox7::update {
 namespace {
 
-constexpr std::string_view kVulkanOverrides =
-    R"({"FStringGraphicsVulkanShaderMTDenyPattern":"4318:.*"})";
-
 bool IsEnvironmentEntry(std::string_view entry, std::string_view name) {
   return entry.size() > name.size() && entry[name.size()] == '=' &&
          entry.substr(0, name.size()) == name;
@@ -398,21 +395,19 @@ CanaryResult RunReadinessCanary(const CanaryOptions& options) {
                          "BLOX7_NO_DIALOGS=1",
                          "BLOX7_AUTO_EXIT_AFTER_PRESENT_MS=5000",
                          "BLOX7_STARTUP_THREAD_TIMEOUT_MS=120000",
+                         "BLOX7_CLIENT_SETTINGS_OVERRIDES_JSON={}",
                      });
   if (options.graphics_backend == CanaryGraphicsBackend::kDirectVulkan) {
     environment.insert(
         environment.end(),
         {"BLOX7_GRAPHICS_BACKEND=direct-vulkan",
-         "BLOX7_PRELOAD_VULKAN_SHIM=1",
-         "BLOX7_CLIENT_SETTINGS_OVERRIDES_JSON=" +
-             std::string(kVulkanOverrides)});
+         "BLOX7_PRELOAD_VULKAN_SHIM=1"});
   } else {
     environment.insert(
         environment.end(),
         {"BLOX7_GRAPHICS_BACKEND=" +
              std::string(CanaryGraphicsBackendName(options.graphics_backend)),
-         "BLOX7_PRELOAD_VULKAN_SHIM=0",
-         "BLOX7_CLIENT_SETTINGS_OVERRIDES_JSON={}"});
+         "BLOX7_PRELOAD_VULKAN_SHIM=0"});
   }
   std::vector<char*> environment_pointers;
   for (std::string& entry : environment)

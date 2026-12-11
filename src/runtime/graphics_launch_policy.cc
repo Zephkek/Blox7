@@ -7,9 +7,6 @@ namespace blox7 {
 namespace runtime {
 namespace {
 
-constexpr char kVulkanClientSettingsOverrides[] =
-    R"({"FStringGraphicsVulkanShaderMTDenyPattern":"4318:.*"})";
-
 bool SetValue(const char* name, const std::string& value, std::string* error) {
   if (setenv(name, value.c_str(), 1) == 0) {
     return true;
@@ -55,10 +52,8 @@ bool ApplyGraphicsLaunchPolicy(const RuntimeConfig& config,
   }
 
   if (direct_vulkan &&
-      (!SetDefault("BLOX7_CLIENT_SETTINGS_OVERRIDES_JSON",
-                   kVulkanClientSettingsOverrides, error) ||
-       !SetDefault("VK_LOADER_DRIVERS_DISABLE", "lvp_icd:dzn_icd:virtio_icd",
-                   error))) {
+      !SetDefault("VK_LOADER_DRIVERS_DISABLE", "lvp_icd:dzn_icd:virtio_icd",
+                  error)) {
     return false;
   }
   return true;
