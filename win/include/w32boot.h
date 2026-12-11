@@ -46,6 +46,7 @@ struct w32boot {
     void (HOSTCALL *isa_code)(uintptr_t base, uintptr_t lo, uintptr_t hi, const char *path);
     uint32_t fs_mode;
     uint32_t fs_thread_slot, fs_guard_slot;
+    const volatile int64_t *isa_traps;
 };
 
 typedef int (ELFCALL *w32_libc_start_fn)(struct w32boot *boot);

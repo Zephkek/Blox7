@@ -146,7 +146,7 @@ void give_fs_block(uintptr_t* block) {
 }  // namespace
 
 bool g_w32_fs_modern;
-uint64_t g_w32_fs_emulated;
+uint64_t g_w32_fs_emulated, g_w32_fs_refaults;
 
 void w32_fs_rearm_now() {
   const auto block = reinterpret_cast<uintptr_t>(teb()[kTlsSlots + g_fs_block_slot]);
@@ -178,6 +178,7 @@ bool w32_fs_redirect(WinContext* c) {
   if (!t[kTlsSlots + g_fs_block_slot]) return false;
   t[kTlsSlots + g_fs_rip_slot] = reinterpret_cast<void*>(c->rip);
   c->rip = reinterpret_cast<uint64_t>(g_fs_rearm);
+  __atomic_add_fetch(&g_w32_fs_refaults, 1, __ATOMIC_RELAXED);
   return true;
 }
 

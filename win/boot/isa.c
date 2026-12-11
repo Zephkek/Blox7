@@ -2497,6 +2497,7 @@ static coderange g_code[256];
 static int g_ncode;
 static slot *g_slots;
 static size_t g_cap, g_used;
+static volatile LONG64 g_ud_traps;
 
 #ifdef BLOX7_ISA_TEST
 static void poison(uintptr_t base, uintptr_t lo, uintptr_t hi, const char *path);
@@ -3908,7 +3909,11 @@ static LONG CALLBACK veh(EXCEPTION_POINTERS *e) {
         return EXCEPTION_CONTINUE_EXECUTION;
     }
     if (g_owner == GetCurrentThreadId()) return EXCEPTION_CONTINUE_SEARCH;
-    if (code == STATUS_ILLEGAL_INSTRUCTION) return on_ud(rec, c);
+    if (code == STATUS_ILLEGAL_INSTRUCTION) {
+        const LONG result = on_ud(rec, c);
+        if (result == EXCEPTION_CONTINUE_EXECUTION) InterlockedIncrement64(&g_ud_traps);
+        return result;
+    }
     if (code == STATUS_BREAKPOINT) return on_int3(c);
     if (memory) return on_fault(rec, c);
     return EXCEPTION_CONTINUE_SEARCH;
@@ -4033,6 +4038,7 @@ static int old_cpu_start(struct w32boot *boot) {
 
 void isa_start(struct w32boot *boot, uintptr_t libc_base, uintptr_t code_lo, uintptr_t code_hi) {
     const int old_cpu = old_cpu_start(boot);
+    boot->isa_traps = &g_ud_traps;
     g_fs_gs = boot->fs_mode == W32BOOT_FS_GS;
     g_fs_disp[0] = W32BOOT_TEB_TLS_SLOTS + 8 * W32BOOT_TLS_SLOT;
     g_fs_disp[1] = W32BOOT_TEB_TLS_SLOTS + 8 * boot->fs_thread_slot;

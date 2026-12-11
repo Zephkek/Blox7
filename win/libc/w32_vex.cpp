@@ -66,9 +66,12 @@ bool trap(uintptr_t site) {
 
 } //nmspc
 
+uint64_t g_w32_syscall_traps;
+
 extern "C" {
 
 long WINAPI w32_vex_hit(WinExceptionPointers* ep, long) {
+  __atomic_add_fetch(&g_w32_syscall_traps, 1, __ATOMIC_RELAXED);
   WinContext* c = ep->context;
   const long nr = static_cast<int>(c->rax);
   c->rax = static_cast<uint64_t>(__w32_syscall_raw(nr, static_cast<long>(c->rdi), static_cast<long>(c->rsi),

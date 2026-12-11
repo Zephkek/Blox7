@@ -236,6 +236,7 @@ struct Totals {
   uint64_t process_cycles, process_ticks, system_busy, system_all;
   uint64_t probes, free_sum, free_min, commit_max, commit_limit, private_max, working_max;
   uint64_t gpu_max, gpu_budget, shared_max, faults, page_reads, speed_probes, speed_sum, speed_min;
+  uint64_t fs_refaults, fs_emulated, syscall_traps, isa_traps;
   Hitch worst[kWorst];
   int worst_count;
   Group groups[kGroups];
@@ -250,6 +251,7 @@ void* g_dll_cookie;
 char g_exe_dir[1024], g_windows_dir[520];
 uintptr_t g_wait_returns[kWaitStubs];
 int g_wait_count;
+const volatile int64_t* g_isa_traps;
 alignas(16) uint8_t g_context[1536];
 uintptr_t g_stack[kStackWords];
 uint8_t g_page[4096];
@@ -270,6 +272,7 @@ DWORD g_sampled_tid;
 HANDLE g_sampled;
 uintptr_t g_sampled_teb;
 uint64_t g_last_process_cycles, g_last_process_tsc, g_last_idle, g_last_all, g_last_faults, g_last_reads;
+uint64_t g_last_refaults, g_last_emulated, g_last_syscalls, g_last_isa;
 char g_render_name[24] = "?";
 
 template <typename Fn>
@@ -337,6 +340,7 @@ void init_api() {
   for (const char* name : kNtWaits) add_wait_stub(ntdll, name);
   for (const char* name : kWin32uWaits) add_wait_stub(win32u, name);
   for (const char* name : kGdiWaits) add_wait_stub(gdi32, name);
+  if (w32_boot->size >= sizeof(struct w32boot)) g_isa_traps = w32_boot->isa_traps;
   W32_SYSTEM_INFO si;
   w32.GetSystemInfo(&si);
   g_logical_cpus = static_cast<int>(si.processor_count);
@@ -886,6 +890,9 @@ void take_frames(int64_t now) {
   for (int b = 0; b < kBuckets; b++) current.histogram[b] = get(&g_log.histogram[b]);
   const int64_t longest = __atomic_exchange_n(&g_longest_ns, 0, __ATOMIC_RELAXED);
   const int64_t longest_present = __atomic_exchange_n(&g_longest_present_ns, 0, __ATOMIC_RELAXED);
+  const uint64_t refaults = get(&g_w32_fs_refaults), emulated = get(&g_w32_fs_emulated);
+  const uint64_t syscalls = get(&g_w32_syscall_traps);
+  const uint64_t isa = g_isa_traps ? static_cast<uint64_t>(__atomic_load_n(g_isa_traps, __ATOMIC_RELAXED)) : 0;
   both([&](Totals& t) {
     t.frames += current.frames - g_taken.frames;
     t.frame_ns += current.frame_ns - g_taken.frame_ns;
@@ -896,9 +903,17 @@ void take_frames(int64_t now) {
     for (int b = 0; b < kBuckets; b++) t.histogram[b] += current.histogram[b] - g_taken.histogram[b];
     if (longest > t.longest_ns) t.longest_ns = longest;
     if (longest_present > t.longest_present_ns) t.longest_present_ns = longest_present;
+    t.fs_refaults += refaults - g_last_refaults;
+    t.fs_emulated += emulated - g_last_emulated;
+    t.syscall_traps += syscalls - g_last_syscalls;
+    t.isa_traps += isa - g_last_isa;
     t.end_ns = now;
   });
   g_taken = current;
+  g_last_refaults = refaults;
+  g_last_emulated = emulated;
+  g_last_syscalls = syscalls;
+  g_last_isa = isa;
 }
 
 double percentile(const Totals& t, double q) {
@@ -1036,11 +1051,14 @@ void report_memory(const Totals& t) {
              static_cast<unsigned long long>(t.gpu_budget), static_cast<unsigned long long>(t.shared_max));
   }
   emit("[perf] memory free %llu MB (min %llu), commit %llu of %llu MB, private %llu MB, working set %llu MB, faults "
-       "%.0f/s, paging %.0f reads/s, %s",
+       "%.0f/s, paging %.0f reads/s, %s | fs refaults %.0f/s, emulated fs reads %.0f/s, syscall traps %.0f/s, isa "
+       "traps %.0f/s",
        static_cast<unsigned long long>(t.probes ? t.free_sum / t.probes : 0),
        static_cast<unsigned long long>(t.free_min), static_cast<unsigned long long>(t.commit_max),
        static_cast<unsigned long long>(t.commit_limit), static_cast<unsigned long long>(t.private_max),
-       static_cast<unsigned long long>(t.working_max), per_second(t.faults, t), per_second(t.page_reads, t), gpu);
+       static_cast<unsigned long long>(t.working_max), per_second(t.faults, t), per_second(t.page_reads, t), gpu,
+       per_second(t.fs_refaults, t), per_second(t.fs_emulated, t), per_second(t.syscall_traps, t),
+       per_second(t.isa_traps, t));
 }
 
 void report_worst(const Totals& t) {
