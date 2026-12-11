@@ -376,15 +376,12 @@ bool PersistWindowState() {
   return true;
 }
 
-void MarkWindowStateDirty(bool flush_immediately) {
+void MarkWindowStateDirty() {
   if (!g_state.state_persistence_active) {
     return;
   }
   g_state.state_persistence_dirty = true;
   g_state.state_persistence_change_ticks_ns = SDL_GetTicksNS();
-  if (flush_immediately) {
-    (void)PersistWindowState();
-  }
 }
 
 void MaybePersistWindowState() {
@@ -2162,19 +2159,7 @@ bool RequestFullscreenState(bool fullscreen, const char* reason) {
             reason != nullptr ? reason : "toggle",
             fullscreen ? "fullscreen" : "windowed");
   }
-  if (g_state.state_persistence_active) {
-    g_state.persisted_window.fullscreen = fullscreen;
-    g_state.state_persistence_dirty = true;
-    g_state.state_persistence_change_ticks_ns = SDL_GetTicksNS();
-    const Status store_status =
-        StoreWindowState(g_window_state_path, g_state.persisted_window);
-    if (!store_status.ok()) {
-      std::fprintf(stderr, "  [window-state] fullscreen save failed: %s\n",
-                   store_status.message().c_str());
-    } else {
-      g_state.state_persistence_dirty = false;
-    }
-  }
+  MarkWindowStateDirty();
   if (!g_fullscreen_state_sync.Notify(fullscreen)) {
     fprintf(stderr,
             "  [fullscreen] Roblox settings state synchronization failed\n");
@@ -2610,7 +2595,7 @@ bool PumpEvents() {
         g_state.persisted_window.fullscreen =
             event.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN;
       }
-      MarkWindowStateDirty(fullscreen_changed);
+      MarkWindowStateDirty();
     }
 
     const bool fullscreen_shortcut = HandleFullscreenShortcut(event);
