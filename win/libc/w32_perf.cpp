@@ -18,7 +18,7 @@ namespace {
 constexpr int64_t kMs = 1000000;
 constexpr int64_t kFirstReportNs = 60000 * kMs, kReportNs = 300000 * kMs, kShortestTailNs = 10000 * kMs;
 constexpr int64_t kHitchFloorNs = 25 * kMs, kFastSamplingNs = 2000 * kMs, kBlockedNs = 250 * kMs;
-constexpr int64_t kLongestWeightNs = 200 * kMs, kProbeNs = 1000 * kMs, kTickNs = 50 * kMs, kHitchTickNs = 4 * kMs;
+constexpr int64_t kSleptNs = 500 * kMs, kLongestWeightNs = 200 * kMs, kProbeNs = 1000 * kMs, kTickNs = 50 * kMs, kHitchTickNs = 4 * kMs;
 constexpr DWORD kFinishWaitMs = 3000;
 constexpr int kBuckets = 640, kRing = 64, kWorst = 4, kStackWords = 512, kModules = 512, kTries = 3;
 constexpr int kThreads = 1024, kGroups = 48, kShownGroups = 6, kWaitStubs = 64, kAdapters = 8, kCpus = 256;
@@ -71,6 +71,8 @@ bool g_hidden, g_started, g_finish, g_dlls_changed;
 FrameLog g_log;
 Hitch g_ring[kRing];
 HANDLE g_wake, g_done;
+BOOL(WINAPI* g_unbiased)(uint64_t*);
+int64_t g_awake_offset;
 
 template <typename T>
 void put(T* at, T value) {
@@ -80,6 +82,11 @@ void put(T* at, T value) {
 template <typename T>
 T get(const T* at) {
   return __atomic_load_n(at, __ATOMIC_RELAXED);
+}
+
+int64_t awake_offset(int64_t now) {
+  uint64_t unbiased = 0;
+  return g_unbiased && g_unbiased(&unbiased) ? now - static_cast<int64_t>(unbiased) * 100 : 0;
 }
 
 uint64_t* own_slot(uint32_t at) {
@@ -217,7 +224,7 @@ struct Group {
 };
 
 struct Totals {
-  int64_t begin_ns, end_ns, hidden_ns;
+  int64_t begin_ns, end_ns, hidden_ns, asleep_ns;
   uint64_t frames, frame_ns, present_ns, pacing_ns, hitches, blocked;
   int64_t longest_ns, longest_present_ns;
   uint32_t histogram[kBuckets];
@@ -1038,13 +1045,17 @@ const char* top_module(uint8_t kind) {
 }
 
 void report_frames(const Totals& t, const char* label) {
-  char from[24], to[24], hidden[48] = "";
+  char from[24], to[24], hidden[96] = "", away[24];
   clock_text(t.begin_ns - g_start_ns, false, from, sizeof from);
   clock_text(t.end_ns - g_start_ns, false, to, sizeof to);
+  int used = 0;
   if (t.hidden_ns >= 1000 * kMs) {
-    char away[24];
     clock_text(t.hidden_ns, false, away, sizeof away);
-    snprintf(hidden, sizeof hidden, ", minimized %s", away);
+    used = snprintf(hidden, sizeof hidden, ", minimized %s", away);
+  }
+  if (t.asleep_ns >= 1000 * kMs) {
+    clock_text(t.asleep_ns, false, away, sizeof away);
+    snprintf(hidden + used, sizeof hidden - static_cast<size_t>(used), ", asleep %s", away);
   }
   if (!t.frames) {
     emit("[perf] %s%s-%s no frames%s", label, from, to, hidden);
@@ -1414,6 +1425,15 @@ DWORD WINAPI reporter(void*) {
     const bool watch = beat && !get(&g_hidden) && w32_monotonic_ns() - beat < slow;
     if (wait_until(timer, watch && beat + slow < next_sample ? beat + slow : next_sample)) break;
     now = w32_monotonic_ns();
+    const int64_t offset = awake_offset(now), slept = offset - g_awake_offset;
+    if (slept > kSleptNs) {
+      both([&](Totals& t) { t.asleep_ns += slept; });
+      __atomic_add_fetch(&g_shown_epoch, 1, __ATOMIC_RELEASE);
+      g_busy_clock = g_last_process_clock = g_last_all = 0;
+      g_last_sample_ns = 0;
+      if (hidden_since) hidden_since += slept;
+    }
+    __atomic_store_n(&g_awake_offset, offset, __ATOMIC_RELEASE);
     const bool hidden = get(&g_hidden);
     if (hidden) g_busy_clock = 0;
     if (hidden && !hidden_since) {
@@ -1481,6 +1501,9 @@ DWORD WINAPI reporter(void*) {
 }  // namespace
 
 void w32_perf_start() {
+  void* kernel32 = w32_boot->GetModuleHandleW(reinterpret_cast<const uint16_t*>(u"kernel32.dll"));
+  resolve(kernel32, "QueryUnbiasedInterruptTime", &g_unbiased);
+  g_awake_offset = awake_offset(w32_monotonic_ns());
   const DWORD state = w32.TlsAlloc(), frame = w32.TlsAlloc();
   if (state >= 64 || frame >= 64) return;
   g_state_at = W32BOOT_TEB_TLS_SLOTS + state * sizeof(void*);
@@ -1511,8 +1534,10 @@ void w32_perf_frame() {
     put(&g_log.blocked, g_log.blocked + 1);
     if (present > get(&g_blocked_ns)) put(&g_blocked_ns, present);
   }
+  const bool slept = last && now - last > kSleptNs &&
+                     awake_offset(now) - __atomic_load_n(&g_awake_offset, __ATOMIC_ACQUIRE) > kSleptNs;
   const uint32_t epoch = __atomic_load_n(&g_shown_epoch, __ATOMIC_ACQUIRE);
-  if (last && epoch == g_frame_epoch && !get(&g_hidden)) note_frame(now, now - last, present, pacing);
+  if (last && !slept && epoch == g_frame_epoch && !get(&g_hidden)) note_frame(now, now - last, present, pacing);
   g_frame_epoch = epoch;
   __atomic_store_n(&g_last_ns, now, __ATOMIC_RELEASE);
   if (!get(&g_started) && !__atomic_exchange_n(&g_started, true, __ATOMIC_ACQ_REL)) start_reporter();
