@@ -24,6 +24,7 @@ struct ExternalHostAbiProfileRequest {
   std::string compatibility_manifest_path;
   std::string expected_build_id;
   std::string approval_receipt_path;
+  std::string payload_stamp;
   bool candidate_canary = false;
   bool candidate_process_authorization = false;
   bool explicit_unverified_authorization = false;

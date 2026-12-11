@@ -1268,7 +1268,12 @@ ExternalHostAbiProfileResult LoadExternalHostAbiProfile(
         "external host ABI profile Build ID does not match payload ELF");
   }
 
-  const FileSha256Result payload_hash = ComputeFileSha256(*canonical_payload);
+  const std::string payload_stamp =
+      FileStamp(*canonical_payload, encoded_payload_sha256);
+  const FileSha256Result payload_hash =
+      !payload_stamp.empty() && payload_stamp == request.payload_stamp
+          ? FileSha256Result{encoded_payload_sha256, {}}
+          : ComputeFileSha256(*canonical_payload);
   if (!payload_hash || payload_hash.sha256 != encoded_payload_sha256) {
     return Failure(
         "external host ABI profile SHA-256 does not match payload bytes");
@@ -1317,6 +1322,7 @@ ExternalHostAbiProfileResult InitializeHostAbiProfileFromEnvironment(
   const char* candidate_process =
       std::getenv("BLOX7_ALLOW_CANDIDATE_HOST_ABI");
   const char* receipt = std::getenv("BLOX7_HOST_ABI_APPROVAL_RECEIPT");
+  const char* payload_stamp = std::getenv("BLOX7_HOST_ABI_PAYLOAD_STAMP");
   const bool has_profile = profile_file != nullptr && profile_file[0] != '\0';
   const bool has_canary_marker = canary != nullptr && canary[0] != '\0';
   const bool candidate_canary =
@@ -1348,6 +1354,7 @@ ExternalHostAbiProfileResult InitializeHostAbiProfileFromEnvironment(
   request.compatibility_manifest_path = compatibility_manifest_path;
   request.expected_build_id = expected_build_id;
   request.approval_receipt_path = has_receipt ? receipt : "";
+  request.payload_stamp = payload_stamp != nullptr ? payload_stamp : "";
   request.candidate_canary = candidate_canary;
   request.candidate_process_authorization = candidate_process_authorization;
   request.explicit_unverified_authorization = explicit_unverified_authorization;

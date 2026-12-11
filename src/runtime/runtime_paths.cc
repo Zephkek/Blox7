@@ -458,6 +458,10 @@ ActivePayloadPaths RuntimePaths::ResolveActivePayload() const {
   result.base_apk = base_apk;
   result.arch_split_apk = arch_split_apk;
   result.assets_content = assets;
+  const auto payload_stamp = manifest.find("payload_stamp");
+  if (payload_stamp != manifest.end() && payload_stamp->is_string()) {
+    result.payload_stamp = payload_stamp->get<std::string>();
+  }
 
   const auto compatibility_manifest =
       manifest.find("compatibility_manifest_path");

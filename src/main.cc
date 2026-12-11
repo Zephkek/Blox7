@@ -704,7 +704,9 @@ int main(int argc, char* argv[]) {
               setenv("BLOX7_HOST_ABI_PROFILE_FILE",
                      active.host_abi_profile.c_str(), 1) != 0 ||
               setenv("BLOX7_HOST_ABI_APPROVAL_RECEIPT",
-                     active.host_abi_approval_receipt.c_str(), 1) != 0) {
+                     active.host_abi_approval_receipt.c_str(), 1) != 0 ||
+              setenv("BLOX7_HOST_ABI_PAYLOAD_STAMP",
+                     active.payload_stamp.c_str(), 1) != 0) {
             std::cerr
                 << "[FATAL] Cannot activate approved Roblox ABI profile\n";
             return EXIT_FAILURE;
@@ -712,7 +714,8 @@ int main(int argc, char* argv[]) {
         } else if (setenv("BLOX7_COMPATIBILITY_MANIFEST",
                           built_in_compatibility_manifest.c_str(), 1) != 0 ||
                    unsetenv("BLOX7_HOST_ABI_PROFILE_FILE") != 0 ||
-                   unsetenv("BLOX7_HOST_ABI_APPROVAL_RECEIPT") != 0) {
+                   unsetenv("BLOX7_HOST_ABI_APPROVAL_RECEIPT") != 0 ||
+                   unsetenv("BLOX7_HOST_ABI_PAYLOAD_STAMP") != 0) {
           std::cerr << "[FATAL] Cannot activate built-in Roblox ABI profile\n";
           return EXIT_FAILURE;
         }

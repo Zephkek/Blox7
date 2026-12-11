@@ -19,6 +19,7 @@ struct ActivePayloadPaths {
   std::filesystem::path compatibility_manifest;
   std::filesystem::path host_abi_profile;
   std::filesystem::path host_abi_approval_receipt;
+  std::string payload_stamp;
   std::string error;
 
   explicit operator bool() const { return error.empty(); }
