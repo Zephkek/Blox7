@@ -3016,6 +3016,7 @@ struct StorageCase {
   VkPhysicalDeviceType type;
   std::vector<std::pair<std::uint64_t, VkMemoryHeapFlags>> heaps;
   bool bc;
+  std::uint32_t vendor = 0x10de;
 };
 
 void StorageModeTests() {
@@ -3030,6 +3031,10 @@ void StorageModeTests() {
   constexpr VkMemoryHeapFlags kLocal = VK_MEMORY_HEAP_DEVICE_LOCAL_BIT;
   constexpr VkPhysicalDeviceType kDiscrete =
       VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+  constexpr VkPhysicalDeviceType kIntegrated =
+      VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+  constexpr std::uint32_t kAmd = 0x1002;
+  constexpr std::uint32_t kIntel = 0x8086;
   const StorageCase cases[] = {
       {"discrete, 1024 MB and a 214 MB window", kDiscrete,
        {{1024, kLocal}, {16384, 0}, {214, kLocal}}, true},
@@ -3037,25 +3042,43 @@ void StorageModeTests() {
       {"discrete, 768 MB and a 256 MB window", kDiscrete,
        {{768, kLocal}, {8192, 0}, {256, kLocal}}, true},
       {"discrete, 1536 MB", kDiscrete, {{1536, kLocal}, {8192, 0}}, true},
-      {"discrete, 1537 MB", kDiscrete, {{1537, kLocal}, {8192, 0}}, false},
+      {"discrete, 1537 MB", kDiscrete, {{1537, kLocal}, {8192, 0}}, true},
       {"discrete, 1792 MB and a 256 MB window", kDiscrete,
-       {{1792, kLocal}, {8192, 0}, {256, kLocal}}, false},
-      {"discrete, 2048 MB", kDiscrete, {{2048, kLocal}, {8192, 0}}, false},
+       {{1792, kLocal}, {8192, 0}, {256, kLocal}}, true},
+      {"discrete, 2048 MB", kDiscrete, {{2048, kLocal}, {8192, 0}}, true},
+      {"discrete, 3072 MB", kDiscrete, {{3072, kLocal}, {8192, 0}}, true},
+      {"discrete AMD, 3840 MB and a 256 MB window", kDiscrete,
+       {{3840, kLocal}, {16384, 0}, {256, kLocal}}, true, kAmd},
+      {"discrete, 4096 MB and a 214 MB window", kDiscrete,
+       {{4096, kLocal}, {16384, 0}, {214, kLocal}}, true},
+      {"discrete, 4097 MB", kDiscrete, {{4097, kLocal}, {8192, 0}}, false},
+      {"discrete, 6144 MB", kDiscrete, {{6144, kLocal}, {16384, 0}}, false},
+      {"discrete AMD, 8176 MB in one window", kDiscrete,
+       {{8176, kLocal}, {16384, 0}}, false, kAmd},
       {"discrete, 16303 MB and a 214 MB window", kDiscrete,
        {{16303, kLocal}, {32768, 0}, {214, kLocal}}, false},
       {"discrete, no device-local heap", kDiscrete, {{8192, 0}}, false},
-      {"integrated, 512 MB carve-out", VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU,
-       {{512, kLocal}, {8192, 0}}, false},
-      {"integrated, 32768 MB shared", VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU,
-       {{32768, kLocal}}, false},
+      {"integrated AMD, 512 MB carve-out", kIntegrated,
+       {{512, kLocal}, {8192, 0}}, true, kAmd},
+      {"integrated AMD, 2048 MB carve-out", kIntegrated,
+       {{2048, kLocal}, {14336, 0}}, true, kAmd},
+      {"integrated AMD, 32768 MB shared", kIntegrated, {{32768, kLocal}},
+       true, kAmd},
+      {"integrated Intel, 512 MB carve-out", kIntegrated,
+       {{512, kLocal}, {8192, 0}}, false, kIntel},
+      {"integrated Intel, 32768 MB shared", kIntegrated, {{32768, kLocal}},
+       false, kIntel},
       {"virtual, 1024 MB", VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU,
        {{1024, kLocal}}, false},
+      {"virtual AMD, 1024 MB", VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU,
+       {{1024, kLocal}}, false, kAmd},
       {"CPU, 1024 MB", VK_PHYSICAL_DEVICE_TYPE_CPU, {{1024, kLocal}}, false},
   };
   bool all = true;
   for (const StorageCase& test : cases) {
     VkPhysicalDeviceProperties device_properties{};
     device_properties.deviceType = test.type;
+    device_properties.vendorID = test.vendor;
     VkPhysicalDeviceMemoryProperties memory{};
     for (const auto& [mib, flags] : test.heaps) {
       memory.memoryHeaps[memory.memoryHeapCount++] = {VkDeviceSize{mib} << 20,
@@ -3068,9 +3091,29 @@ void StorageModeTests() {
       all = false;
     }
   }
-  Result(all, "automatic storage picks BC only on a discrete GPU with 1536 "
-              "MB or less of its own memory: " +
+  Result(all, "automatic storage picks BC only on a discrete GPU with 4096 "
+              "MB or less of its own memory and on an AMD integrated GPU: " +
                   std::to_string(std::size(cases)) + " cases");
+  std::string apu_log;
+  std::string card_log;
+  fake_type = kIntegrated;
+  fake_vendor = kAmd;
+  fake_device = 0x15d8;
+  fake_driver = 1;
+  fake_heap_mib = 512;
+  const bool apu = AutomaticSession(-1, 0, &apu_log);
+  fake_type = kDiscrete;
+  fake_vendor = 0x10de;
+  fake_device = 0x1f82;
+  fake_heap_mib = 4096;
+  const bool card = AutomaticSession(-1, 0, &card_log);
+  fake_heap_mib = 1024;
+  Result(
+      apu && card &&
+          Has(apu_log, "is an AMD integrated GPU, ETC2 is stored as BC") &&
+          Has(card_log, "is a discrete GPU with 4096 MB, ETC2 is stored as BC"),
+      "the device setup stores BC on an AMD APU and on a 4 GB card and "
+      "says why in the log");
   std::printf("     automatic storage on this GPU: %s (%llu MB, %s)\n",
               Etc2AutomaticStoresBc(properties, memory_properties) ? "BC"
                                                                    : "decoded",
