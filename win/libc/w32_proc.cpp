@@ -666,20 +666,12 @@ void anon_lines(Text& t, uintptr_t start, uintptr_t end, const char* perms, cons
   }
 }
 
-int run_order(const void* a, const void* b) {
-  const uintptr_t x = static_cast<const W32Run*>(a)->start, y = static_cast<const W32Run*>(b)->start;
-  return x < y ? -1 : x > y;
-}
-
 W32Run* sorted_runs(size_t* count) {
   const size_t cap = w32_mem_runs(nullptr, 0) + 16;
   auto* runs = static_cast<W32Run*>(malloc(cap * sizeof(W32Run)));
   if (!runs) return nullptr;
   const size_t n = w32_mem_runs(runs, cap);
-  bool apart = n <= cap;
-  if (apart) qsort(runs, n, sizeof(W32Run), run_order);
-  for (size_t i = 1; apart && i < n; i++) apart = runs[i - 1].end <= runs[i].start;
-  if (!apart) {
+  if (n > cap) {
     free(runs);
     return nullptr;
   }

@@ -91,23 +91,25 @@ struct Run {
   DWORD protect;
   DWORD state;
 };
-constexpr int kRuns = 1024;
-Run g_runs[kRuns];
-int g_run_next;
-int g_run_hint;
+constexpr size_t kMaxRuns = 65536;
+Run* g_runs;
+size_t g_run_count, g_run_cap;
 uint64_t g_run_generation;
 W32_SRWLOCK g_runs_lock;
 
-const Run* find_run_locked(uintptr_t start, uintptr_t end) {
-  const int hint = __atomic_load_n(&g_run_hint, __ATOMIC_RELAXED);
-  if (g_runs[hint].start <= start && end <= g_runs[hint].end) return &g_runs[hint];
-  for (int i = 0; i < kRuns; i++) {
-    if (g_runs[i].start <= start && end <= g_runs[i].end) {
-      __atomic_store_n(&g_run_hint, i, __ATOMIC_RELAXED);
-      return &g_runs[i];
-    }
+size_t run_index_locked(uintptr_t a) {
+  size_t lo = 0, hi = g_run_count;
+  while (lo < hi) {
+    const size_t mid = lo + (hi - lo) / 2;
+    if (g_runs[mid].end <= a) lo = mid + 1;
+    else hi = mid;
   }
-  return nullptr;
+  return lo;
+}
+
+const Run* find_run_locked(uintptr_t start, uintptr_t end) {
+  const size_t i = run_index_locked(start);
+  return i < g_run_count && g_runs[i].start <= start && end <= g_runs[i].end ? &g_runs[i] : nullptr;
 }
 
 bool cached_run(uintptr_t start, uintptr_t end, DWORD* protect) {
@@ -129,47 +131,68 @@ bool known_reservation(uintptr_t start, uintptr_t end, uintptr_t* allocation) {
 
 uint64_t run_generation() { return __atomic_load_n(&g_run_generation, __ATOMIC_ACQUIRE); }
 
-void insert_run_locked(Run r) {
+bool same_kind(const Run& a, const Run& b) {
+  return a.allocation == b.allocation && a.protect == b.protect && a.state == b.state;
+}
+
+void drop_runs_locked(size_t from, size_t to) {
+  if (from == to) return;
+  memmove(g_runs + from, g_runs + to, (g_run_count - to) * sizeof(Run));
+  g_run_count -= to - from;
+}
+
+void put_run_locked(size_t at, const Run& r) {
+  if (g_run_count == g_run_cap) {
+    if (g_run_cap == kMaxRuns) return;
+    if (!g_runs) g_runs = static_cast<Run*>(w32.VirtualAlloc(nullptr, kMaxRuns * sizeof(Run), MEM_RESERVE, PAGE_NOACCESS));
+    const size_t want = g_run_cap ? g_run_cap * 2 : 1024;
+    if (!g_runs || !w32.VirtualAlloc(g_runs, want * sizeof(Run), MEM_COMMIT, PAGE_READWRITE)) return;
+    g_run_cap = want;
+  }
+  memmove(g_runs + at + 1, g_runs + at, (g_run_count - at) * sizeof(Run));
+  g_runs[at] = r;
+  g_run_count++;
+}
+
+void insert_run_locked(const Run& r) {
   if (r.start >= r.end || r.allocation == 0) return;
-  for (bool merged = true; merged;) {
-    merged = false;
-    for (int i = 0; i < kRuns; i++) {
-      Run& o = g_runs[i];
-      if (o.end != 0 && o.allocation == r.allocation && o.protect == r.protect && o.state == r.state && o.start <= r.end && r.start <= o.end) {
-        if (o.start < r.start) r.start = o.start;
-        if (o.end > r.end) r.end = o.end;
-        o = Run{0, 0, 0, 0, 0};
-        merged = true;
-      }
-    }
+  const size_t at = run_index_locked(r.start);
+  const bool left = at > 0 && g_runs[at - 1].end == r.start && same_kind(g_runs[at - 1], r);
+  const bool right = at < g_run_count && g_runs[at].start == r.end && same_kind(g_runs[at], r);
+  if (left && right) {
+    g_runs[at - 1].end = g_runs[at].end;
+    drop_runs_locked(at, at + 1);
+  } else if (left) {
+    g_runs[at - 1].end = r.end;
+  } else if (right) {
+    g_runs[at].start = r.start;
+  } else {
+    put_run_locked(at, r);
   }
-  for (int i = 0; i < kRuns; i++) {
-    if (g_runs[i].end == 0) {
-      g_runs[i] = r;
-      return;
-    }
-  }
-  g_runs[g_run_next] = r;
-  g_run_next = (g_run_next + 1) % kRuns;
 }
 
 void forget_runs_locked(uintptr_t start, uintptr_t end) {
   __atomic_store_n(&g_run_generation, g_run_generation + 1, __ATOMIC_RELEASE);
-  Run parts[16];  // past 16 we just forget the rest
-  int kept = 0;
-  for (int i = 0; i < kRuns; i++) {
-    Run& o = g_runs[i];
-    if (o.end == 0 || o.end <= start || o.start >= end) continue;
-    if (o.start < start && kept < 16) parts[kept++] = Run{o.start, start, o.allocation, o.protect, o.state};
-    if (o.end > end && kept < 16) parts[kept++] = Run{end, o.end, o.allocation, o.protect, o.state};
-    o = Run{0, 0, 0, 0, 0};
+  size_t first = run_index_locked(start);
+  if (first < g_run_count && g_runs[first].start < start) {
+    const Run tail{end, g_runs[first].end, g_runs[first].allocation, g_runs[first].protect, g_runs[first].state};
+    g_runs[first++].end = start;
+    if (tail.start < tail.end) {
+      put_run_locked(first, tail);
+      return;
+    }
   }
-  for (int i = 0; i < kept; i++) insert_run_locked(parts[i]);
+  const size_t last = run_index_locked(end);
+  if (last < g_run_count && g_runs[last].start < end) g_runs[last].start = end;
+  drop_runs_locked(first, last);
 }
 
 void remember_run(uintptr_t start, uintptr_t end, uintptr_t allocation, DWORD protect, uint64_t seen) {
   w32.AcquireSRWLockExclusive(&g_runs_lock);
-  if (g_run_generation == seen) insert_run_locked(Run{start, end, allocation, protect, MEM_COMMIT});
+  if (g_run_generation == seen) {
+    forget_runs_locked(start, end);
+    insert_run_locked(Run{start, end, allocation, protect, MEM_COMMIT});
+  }
   w32.ReleaseSRWLockExclusive(&g_runs_lock);
 }
 
@@ -1326,12 +1349,8 @@ bool w32_mem_run_at(uintptr_t a, uintptr_t* end, DWORD* protect, DWORD* state) {
 
 size_t w32_mem_runs(W32Run* out, size_t cap) {
   w32.AcquireSRWLockShared(&g_runs_lock);
-  size_t n = 0;
-  for (int i = 0; i < kRuns; i++) {
-    if (g_runs[i].end == 0) continue;
-    if (n < cap) out[n] = W32Run{g_runs[i].start, g_runs[i].end, g_runs[i].protect, g_runs[i].state};
-    n++;
-  }
+  const size_t n = g_run_count;
+  for (size_t i = 0; i < n && i < cap; i++) out[i] = W32Run{g_runs[i].start, g_runs[i].end, g_runs[i].protect, g_runs[i].state};
   w32.ReleaseSRWLockShared(&g_runs_lock);
   return n;
 }
