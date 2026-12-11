@@ -249,6 +249,7 @@ namespace {
 
 constexpr std::uint64_t kBlocksPerBand = 1024;
 constexpr std::uint64_t kParallelMinimumBlocks = 4096;
+constexpr std::uint64_t kRowsJobCost = 16;
 
 bool ImageFits(EtcFormat format, const std::uint8_t* source,
                std::size_t source_bytes, std::uint32_t width,
@@ -443,7 +444,7 @@ void DecodeEtcJobs(EtcDecodeJob* jobs, std::size_t count,
     return;
   }
   std::vector<DecodeBand> bands;
-  std::uint64_t total_blocks = 0;
+  std::uint64_t work = 0;
   for (std::size_t index = 0; index < count; ++index) {
     EtcDecodeJob& job = jobs[index];
     job.ok =
@@ -459,17 +460,18 @@ void DecodeEtcJobs(EtcDecodeJob* jobs, std::size_t count,
         (static_cast<std::uint64_t>(job.width) + 3) / 4;
     const std::uint32_t blocks_high =
         (static_cast<std::uint64_t>(job.height) + 3) / 4;
+    const std::uint64_t cost = job.rows != nullptr ? kRowsJobCost : 1;
     const std::uint32_t rows_per_band = static_cast<std::uint32_t>(
-        std::max<std::uint64_t>(1, kBlocksPerBand / blocks_wide));
+        std::max<std::uint64_t>(1, kBlocksPerBand / cost / blocks_wide));
     for (std::uint32_t row = 0; row < blocks_high; row += rows_per_band) {
       bands.push_back(
           {&job, row, std::min(rows_per_band, blocks_high - row)});
     }
-    total_blocks += static_cast<std::uint64_t>(blocks_wide) * blocks_high;
+    work += cost * blocks_wide * blocks_high;
   }
 
   const std::size_t threads =
-      total_blocks < kParallelMinimumBlocks
+      work < kParallelMinimumBlocks
           ? 1
           : std::min<std::size_t>(std::max(worker_count, 1U), bands.size());
   if (threads <= 1) {
