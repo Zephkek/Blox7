@@ -610,6 +610,24 @@ bool LogWindowsGlesProvider() {
   return angle;
 }
 
+bool AngleMayTear() {
+  return graphics::CachedPresentModePolicy() ==
+             graphics::PresentModePolicy::kHostDefault ||
+         UnthrottledPresentationRequested();
+}
+
+void TellAngleWhetherFramesMayTear() {
+  static void* const kernel32 = __w32_pe_open("kernel32.dll");
+  const auto set_variable =
+      reinterpret_cast<int32_t(__attribute__((ms_abi)) *)(const char*, const char*)>(
+          kernel32 != nullptr ? __w32_pe_symbol(kernel32, "SetEnvironmentVariableA")
+                              : nullptr);
+  if (set_variable == nullptr ||
+      set_variable("BLOX7_ANGLE_TEARING", AngleMayTear() ? "1" : "0") == 0) {
+    fprintf(stderr, "  [window] cannot tell ANGLE whether frames may tear\n");
+  }
+}
+
 void EnableAngleShaderCache() {
   if (IsDisabledEnv("BLOX7_ANGLE_SHADER_CACHE")) {
     return;
@@ -687,6 +705,7 @@ bool ConfigureGraphicsBackendAfterSDLInit() {
     }
     SDL_EGL_SetAttributeCallbacks(AngleD3D11PlatformAttributes, nullptr,
                                   AngleContextAttributes, nullptr);
+    TellAngleWhetherFramesMayTear();
     const char* level = GetEnvNonEmpty("BLOX7_ANGLE_FEATURE_LEVEL");
     int major = 0;
     int minor = 0;
