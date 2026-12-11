@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdlib>
+#include <initializer_list>
 #include <limits>
 #include <mutex>
 
@@ -58,7 +59,35 @@ size_t WriteHeader(char* data, size_t size, size_t count, void* user_data) {
   return bytes;
 }
 
+std::string FirstEnvironmentValue(std::initializer_list<const char*> names) {
+  for (const char* name : names) {
+    const char* value = std::getenv(name);
+    if (value != nullptr && *value != '\0') return value;
+  }
+  return {};
+}
+
 }  // namespace
+
+CurlHttpClient::CurlHttpClient() {
+  std::call_once(g_curl_init_once, InitialiseCurl);
+  const char* user_agent = std::getenv("BLOX7_USER_AGENT");
+  user_agent_ = user_agent != nullptr && *user_agent != '\0'
+                    ? user_agent
+                    : runtime::RobloxFallbackUserAgent();
+  if (const char* ca_bundle = std::getenv("BLOX7_CA_BUNDLE")) {
+    ca_bundle_ = ca_bundle;
+  }
+  if (const auto proxy = runtime::ReadNetworkProxy(runtime::ProcessEnvironment())) {
+    proxy_url_ = runtime::BuildNetworkProxyUrl(*proxy);
+    proxy_username_ = proxy->username;
+    proxy_password_ = proxy->password;
+  } else {
+    proxy_url_ = FirstEnvironmentValue(
+        {"https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"});
+    no_proxy_ = FirstEnvironmentValue({"no_proxy", "NO_PROXY"});
+  }
+}
 
 CurlHttpClient::~CurlHttpClient() {
   if (handle_ != nullptr) curl_easy_cleanup(handle_);
@@ -72,7 +101,6 @@ HttpResponse CurlHttpClient::Perform(const HttpRequest& request,
     return response;
   }
 
-  std::call_once(g_curl_init_once, InitialiseCurl);
   if (g_curl_init_result != CURLE_OK) {
     response.error = curl_easy_strerror(g_curl_init_result);
     return response;
@@ -118,31 +146,21 @@ HttpResponse CurlHttpClient::Perform(const HttpRequest& request,
                    request.timeout_ms > 0 ? request.timeout_ms : 15000L);
   curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT_MS, 5000L);
   curl_easy_setopt(handle, CURLOPT_ACCEPT_ENCODING, "");
-  const char* configured_user_agent = std::getenv("BLOX7_USER_AGENT");
-  const std::string fallback_user_agent = blox7::runtime::RobloxFallbackUserAgent();
-  curl_easy_setopt(handle, CURLOPT_USERAGENT,
-                   configured_user_agent != nullptr && *configured_user_agent != '\0'
-                       ? configured_user_agent
-                       : fallback_user_agent.c_str());
+  curl_easy_setopt(handle, CURLOPT_USERAGENT, user_agent_.c_str());
   curl_easy_setopt(handle, CURLOPT_ERRORBUFFER, error_buffer.data());
   curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, WriteResponse);
   curl_easy_setopt(handle, CURLOPT_WRITEDATA, &writer);
   curl_easy_setopt(handle, CURLOPT_HEADERFUNCTION, WriteHeader);
   curl_easy_setopt(handle, CURLOPT_HEADERDATA, &response.headers);
   curl_easy_setopt(handle, CURLOPT_SUPPRESS_CONNECT_HEADERS, 1L);
-  if (const char* ca_bundle = std::getenv("BLOX7_CA_BUNDLE")) {
-    curl_easy_setopt(handle, CURLOPT_CAINFO, ca_bundle);
+  if (ca_bundle_.has_value()) {
+    curl_easy_setopt(handle, CURLOPT_CAINFO, ca_bundle_->c_str());
   }
-  std::string proxy_url;
-  const auto proxy = runtime::ReadNetworkProxy(runtime::ProcessEnvironment());
-  if (proxy.has_value()) {
-    proxy_url = runtime::BuildNetworkProxyUrl(*proxy);
-    curl_easy_setopt(handle, CURLOPT_PROXY, proxy_url.c_str());
-    if (!proxy->username.empty()) {
-      curl_easy_setopt(handle, CURLOPT_PROXYUSERNAME, proxy->username.c_str());
-      curl_easy_setopt(handle, CURLOPT_PROXYPASSWORD, proxy->password.c_str());
-    }
-    curl_easy_setopt(handle, CURLOPT_NOPROXY, "");
+  curl_easy_setopt(handle, CURLOPT_PROXY, proxy_url_.c_str());
+  curl_easy_setopt(handle, CURLOPT_NOPROXY, no_proxy_.c_str());
+  if (!proxy_username_.empty()) {
+    curl_easy_setopt(handle, CURLOPT_PROXYUSERNAME, proxy_username_.c_str());
+    curl_easy_setopt(handle, CURLOPT_PROXYPASSWORD, proxy_password_.c_str());
   }
   if (headers != nullptr) {
     curl_easy_setopt(handle, CURLOPT_HTTPHEADER, headers);

@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -46,7 +47,7 @@ class HttpClient {
 
 class CurlHttpClient final : public HttpClient {
  public:
-  CurlHttpClient() = default;
+  CurlHttpClient();
   ~CurlHttpClient() override;
 
   CurlHttpClient(const CurlHttpClient&) = delete;
@@ -62,6 +63,12 @@ class CurlHttpClient final : public HttpClient {
 
   std::mutex mutex_;
   void* handle_ = nullptr;
+  std::string user_agent_;
+  std::optional<std::string> ca_bundle_;
+  std::string proxy_url_;
+  std::string no_proxy_;
+  std::string proxy_username_;
+  std::string proxy_password_;
 };
 
 }  // namespace services

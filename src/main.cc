@@ -134,9 +134,9 @@ std::string AccountName(const blox7::services::AuthIdentity& identity) {
 constexpr std::string_view kWebsiteSignInUserAgent = "Roblox/WinInet";
 
 void EndSessionInBackground(std::string cookie_header) {
-  std::thread([cookie = std::move(cookie_header)]() mutable {
-    blox7::services::CurlHttpClient http_client;
-    blox7::services::AuthService auth_service(http_client);
+  std::thread([http_client = std::make_unique<blox7::services::CurlHttpClient>(),
+               cookie = std::move(cookie_header)]() mutable {
+    blox7::services::AuthService auth_service(*http_client);
     auth_service.set_user_agent(std::string(kWebsiteSignInUserAgent));
     (void)auth_service.EndSession(cookie);
     WipeString(&cookie);
