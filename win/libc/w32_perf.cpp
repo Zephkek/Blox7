@@ -1070,7 +1070,7 @@ void report_memory(const Totals& t) {
              static_cast<unsigned long long>(t.gpu_budget), static_cast<unsigned long long>(t.shared_max));
   }
   emit("[perf] memory free %llu MB (min %llu), commit %llu of %llu MB, private %llu MB, working set %llu MB, faults "
-       "%.0f/s, paging %.0f reads/s, %s | fs refaults %.0f/s, emulated fs reads %.0f/s, syscall traps %llu, isa "
+       "%.0f/s, pc page reads %.0f/s, %s | fs refaults %.0f/s, emulated fs reads %.0f/s, syscall traps %llu, isa "
        "traps %llu, spin sleep %.2f ms/s, futex spin %.2f ms/s, maps reads %llu (%.0f ms, longest %.1f ms)",
        static_cast<unsigned long long>(t.probes ? t.free_sum / t.probes : 0),
        static_cast<unsigned long long>(t.free_min), static_cast<unsigned long long>(t.commit_max),
