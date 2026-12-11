@@ -203,7 +203,7 @@ std::filesystem::path RejectionMarker(const UpdatePaths& paths,
 }
 
 constexpr std::string_view kDerivationRejection = "derivation";
-constexpr std::time_t kRejectionRetrySeconds = 24 * 60 * 60;
+constexpr std::time_t kRejectionRetrySeconds = 60 * 60;
 
 std::string EarlierRejection(const UpdatePaths& paths,
                              const Candidate& candidate) {
