@@ -30,6 +30,20 @@ bool HasDrawingQueue(PFN_vkGetPhysicalDeviceQueueFamilyProperties queues_of,
   return false;
 }
 
+void DriverVersion(const VkPhysicalDeviceProperties& device, char* out,
+                   std::size_t size) {
+  const std::uint32_t version = device.driverVersion;
+  if (device.vendorID == 0x10de) {
+    std::snprintf(out, size, "%u.%02u", version >> 22,
+                  (version >> 14) & 0xffU);
+  } else if (device.vendorID == 0x8086) {
+    std::snprintf(out, size, "%u.%u", version >> 14, version & 0x3fffU);
+  } else {
+    std::snprintf(out, size, "%u.%u.%u", VK_API_VERSION_MAJOR(version),
+                  VK_API_VERSION_MINOR(version), VK_API_VERSION_PATCH(version));
+  }
+}
+
 bool AnyDeviceRobloxPicks(PFN_vkGetInstanceProcAddr get_proc,
                           VkInstance instance) {
   const auto enumerate = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(
@@ -80,8 +94,10 @@ bool AnyDeviceRobloxPicks(PFN_vkGetInstanceProcAddr get_proc,
                                          device.deviceID != picked_device);
     const bool cpu = device.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
     const bool draws = HasDrawingQueue(queues_of, devices[i]);
-    std::fprintf(stderr, "  [vulkan] device %s (%04x:%04x)%s\n",
-                 device.deviceName, device.vendorID, device.deviceID,
+    char driver[32];
+    DriverVersion(device, driver, sizeof driver);
+    std::fprintf(stderr, "  [vulkan] device %s (%04x:%04x) driver %s%s\n",
+                 device.deviceName, device.vendorID, device.deviceID, driver,
                  hidden ? ": not the picked gpu"
                  : cpu  ? ": a CPU device, Roblox skips those"
                  : !draws ? ": no queue that draws"
