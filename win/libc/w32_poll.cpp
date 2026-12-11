@@ -215,6 +215,7 @@ bool check_other(Item& it) {
     case W32Kind::kRandom:
     case W32Kind::kMemory:
     case W32Kind::kDirectory:
+    case W32Kind::kDns:
       it.revents |= it.events & (POLLIN | POLLOUT | POLLRDNORM | POLLWRNORM);
       return false;
     case W32Kind::kPipe: {

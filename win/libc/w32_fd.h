@@ -16,6 +16,7 @@ enum class W32Kind : uint8_t {
   kEpoll,
   kTimerFd,
   kMemory,
+  kDns,
 };
 
 struct W32File {
@@ -35,6 +36,8 @@ long w32_socket_read(W32File* f, void* buf, size_t len);
 long w32_socket_write(W32File* f, const void* buf, size_t len);
 long w32_special_read(W32File* f, void* buf, size_t len);
 long w32_special_write(W32File* f, const void* buf, size_t len);
+long w32_dns_read(W32File* f, void* buf, size_t len);
+long w32_dns_write(W32File* f, const void* buf, size_t len);
 long w32_readable(W32File* f);
 struct iovec;
 long w32_socket_vector_io(W32File* f, const struct iovec* iov, int count, bool writing);

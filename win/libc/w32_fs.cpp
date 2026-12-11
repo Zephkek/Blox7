@@ -940,6 +940,8 @@ long do_read(W32File* f, void* buf, size_t len, int64_t offset) {
     case W32Kind::kEventFd:
     case W32Kind::kTimerFd:
       return w32_special_read(f, buf, len);
+    case W32Kind::kDns:
+      return offset >= 0 ? -ESPIPE : w32_dns_read(f, buf, len);
     case W32Kind::kDirectory:
       return -EISDIR;
     default:
@@ -980,6 +982,8 @@ long do_write(W32File* f, const void* buf, size_t len, int64_t offset) {
     case W32Kind::kEventFd:
     case W32Kind::kTimerFd:
       return w32_special_write(f, buf, len);
+    case W32Kind::kDns:
+      return offset >= 0 ? -ESPIPE : w32_dns_write(f, buf, len);
     case W32Kind::kDirectory:
       return -EISDIR;
     default:

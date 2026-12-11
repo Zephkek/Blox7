@@ -1,5 +1,5 @@
 // af_unix is loopback tcp with the port in a file at the path, pipes are socket pairs so one select() waits on all
-// dns: bionic asks netd over a socket, a thread on the other end answers with GetAddrInfoW
+// dns: bionic asks netd over a socket, here an fd that answers with GetAddrInfoW on the caller's thread
 
 #include <errno.h>
 #include <fcntl.h>
@@ -3023,61 +3023,66 @@ void answer_hostent(const char* name, int af, Out& out) {
   w32.FreeAddrInfoW(res);
 }
 
-__attribute__((ms_abi)) DWORD dns_serve(void* param) {
-  SOCKET s = reinterpret_cast<SOCKET>(param);
+struct Query {
   char line[2048];
-  size_t n = 0;
-  while (n < sizeof line - 1) {
-    int r = w32.recv(s, line + n, 1, 0);
-    if (r <= 0) break;
-    if (line[n] == 0) break;
-    n++;
-  }
-  line[n] = 0;
+  size_t n, at;
+  bool answered;
+  Out out;
+};
+
+void answer(Query* q) {
+  q->line[q->n] = 0;
   char* w[16];
-  int count = words(line, w, 16);
-  // VirtualAlloc: this thread isn't bionic's, so no malloc
-  Out* out = static_cast<Out*>(w32.VirtualAlloc(nullptr, sizeof(Out), 0x3000, 0x04));
-  if (out) {
-    out->n = 0;
-    out->ok = true;
-    if (count >= 1 && strcmp(w[0], "getaddrinfo") == 0) {
-      answer_getaddrinfo(w, count, *out);
-    } else if (count >= 4 && strcmp(w[0], "gethostbyname") == 0) {
-      answer_hostent(w[2], parse_int(w[3]), *out);
-    } else {
-      out->code(500);
-      out->be32(0);
-    }
-    for (size_t sent = 0; out->ok && sent < out->n;) {
-      int r = w32.send(s, out->data + sent, static_cast<int>(out->n - sent), 0);
-      if (r <= 0) break;
-      sent += static_cast<size_t>(r);
-    }
-    w32.VirtualFree(out, 0, 0x8000);
+  int count = words(q->line, w, 16);
+  if (count >= 1 && strcmp(w[0], "getaddrinfo") == 0) {
+    answer_getaddrinfo(w, count, q->out);
+  } else if (count >= 4 && strcmp(w[0], "gethostbyname") == 0) {
+    answer_hostent(w[2], parse_int(w[3]), q->out);
+  } else {
+    q->out.code(500);
+    q->out.be32(0);
   }
-  w32.shutdown(s, 1);
-  w32.closesocket(s);
-  return 0;
+  q->answered = true;
 }
 
+void destroy_query(W32File* f) { free(f->extra); }
+
 int dns_open_proxy() {
-  SOCKET pair[2];
-  if (loopback_pair(SOCK_STREAM, pair) < 0) return -1;
-  HANDLE t = w32.CreateThread(nullptr, 256 * 1024, reinterpret_cast<DWORD(WINAPI*)(void*)>(dns_serve),
-                              reinterpret_cast<void*>(pair[1]), 0x10000, nullptr);
-  if (!t) {
-    w32.closesocket(pair[0]);
-    w32.closesocket(pair[1]);
+  W32File* f = w32_file_new(W32Kind::kDns, nullptr, O_RDWR);
+  Query* q = static_cast<Query*>(calloc(1, sizeof(Query)));
+  if (!f || !q) {
+    free(f);
+    free(q);
     return -1;
   }
-  w32.CloseHandle(t);
-  long fd = install_socket(pair[0], AF_UNIX, SOCK_STREAM, 0, SOCK_CLOEXEC);
-  if (fd < 0) return -1;
-  return static_cast<int>(fd);
+  q->out.ok = true;
+  f->extra = q;
+  f->destroy = destroy_query;
+  int fd = w32_fd_install(f, true);
+  w32_file_put(f);
+  return fd < 0 ? -1 : fd;
 }
 
 }  // namespace
+
+long w32_dns_write(W32File* f, const void* buf, size_t len) {
+  Query* q = static_cast<Query*>(f->extra);
+  const char* in = static_cast<const char*>(buf);
+  for (size_t i = 0; i < len && !q->answered; i++) {
+    if (in[i] == 0) answer(q);
+    else if (q->n < sizeof q->line - 1) q->line[q->n++] = in[i];
+  }
+  return static_cast<long>(len);
+}
+
+long w32_dns_read(W32File* f, void* buf, size_t len) {
+  Query* q = static_cast<Query*>(f->extra);
+  if (!q->answered || !q->out.ok || q->at >= q->out.n) return 0;
+  const size_t n = q->out.n - q->at < len ? q->out.n - q->at : len;
+  memcpy(buf, q->out.data + q->at, n);
+  q->at += n;
+  return static_cast<long>(n);
+}
 
 void w32_init_net() {
   char data[512];
