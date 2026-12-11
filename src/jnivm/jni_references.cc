@@ -1,6 +1,7 @@
 #include "jni_references.h"
 
 #include <atomic>
+#include <cstdio>
 #include <cstdlib>
 
 namespace jnivm {
@@ -120,6 +121,12 @@ int AllocateSegmentSlot(void* value, std::shared_ptr<void> owner = nullptr,
              static_cast<uint32_t>(g_jni_ref_index) < kJniSegmentCapacity) {
     index = g_jni_ref_index++;
   } else {
+    static bool said_full = false;
+    if (!said_full) {
+      said_full = true;
+      std::fprintf(stderr,
+                   "  [jni] object table full, new Java objects are null\n");
+    }
     return 0;
   }
   my_segment[index] = value;
