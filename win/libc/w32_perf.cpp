@@ -780,7 +780,7 @@ void probe() {
   uint64_t cycles = 0;
   const uint64_t tsc = __rdtsc();
   if (g_api.process_cycles && g_api.process_cycles(w32.GetCurrentProcess(), &cycles)) {
-    if (g_last_process_tsc && cycles >= g_last_process_cycles) {
+    if (g_last_process_tsc && cycles >= g_last_process_cycles && tsc > g_last_process_tsc) {
       both([&](Totals& t) {
         t.process_cycles += cycles - g_last_process_cycles;
         t.process_ticks += tsc - g_last_process_tsc;
