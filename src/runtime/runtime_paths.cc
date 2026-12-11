@@ -555,6 +555,8 @@ bool ExportRuntimePathEnvironment(const RuntimePaths& paths,
                                paths.android_cache_root(), error) &&
          SetEnvironmentDefault("BLOX7_VULKAN_SHADER_CACHE_HOST_PATH",
                                paths.vulkan_shader_cache_file(), error) &&
+         SetEnvironmentDefault("BLOX7_SYSCALL_CACHE_HOST_PATH",
+                               paths.cache_root() / "raw-syscalls", error) &&
          SetEnvironmentDefault("BLOX7_TEXTURE_OVERRIDE_DIR",
                                paths.config_root() / "textures", error);
 }

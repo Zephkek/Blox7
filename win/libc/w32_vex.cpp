@@ -1,9 +1,11 @@
 // Intercept syscalls by parking a ud2 on each one and cosplay as Linux yes
 
 #include <emmintrin.h>
+#include <fcntl.h>
 #include <link.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -120,6 +122,64 @@ void scan(Walk& w, uintptr_t lo, uintptr_t hi) {
     if (reinterpret_cast<const uint8_t*>(p)[0] == 0x0F && reinterpret_cast<const uint8_t*>(p)[1] == 0x05) pair(w, p);
 }
 
+bool build_id(uintptr_t base, const ElfW(Phdr)* phdr, size_t phnum, char* out) {
+  for (size_t i = 0; i < phnum; i++) {
+    if (phdr[i].p_type != PT_NOTE) continue;
+    for (uintptr_t at = base + phdr[i].p_vaddr, end = at + phdr[i].p_filesz; end - at >= sizeof(ElfW(Nhdr));) {
+      ElfW(Nhdr) note;
+      memcpy(&note, reinterpret_cast<const void*>(at), sizeof note);
+      const uintptr_t name = at + sizeof note, desc = name + ((note.n_namesz + 3ull) & ~3ull);
+      const uintptr_t next = desc + ((note.n_descsz + 3ull) & ~3ull);
+      if (next > end) break;
+      if (note.n_type == NT_GNU_BUILD_ID && note.n_namesz == 4 && note.n_descsz && note.n_descsz <= 64 &&
+          memcmp(reinterpret_cast<const void*>(name), "GNU", 4) == 0) {
+        for (uint32_t k = 0; k < note.n_descsz; k++)
+          snprintf(out + 2 * k, 3, "%02x", reinterpret_cast<const uint8_t*>(desc)[k]);
+        return true;
+      }
+      at = next;
+    }
+  }
+  return false;
+}
+
+bool cached(Walk& w, uintptr_t base, const char* path, const char* id) {
+  char text[2048];
+  const int fd = open(path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return false;
+  const ssize_t got = read(fd, text, sizeof text - 1);
+  close(fd);
+  if (got <= 0) return false;
+  text[got] = 0;
+  const size_t length = strlen(id);
+  if (strncmp(text, "1 ", 2) != 0 || strncmp(text + 2, id, length) != 0) return false;
+  char* at = text + 2 + length;
+  int listed = 0;
+  uint64_t previous = 0;
+  while (*at == ' ' && listed < kMaxSites) {
+    const uint64_t rva = strtoull(at + 1, &at, 16);
+    if (listed++ && rva <= previous) return false;
+    previous = rva;
+    pair(w, base + rva);
+    if (w.sites != listed || memcmp(reinterpret_cast<const void*>(base + rva), "\x0f\x05", 2) != 0) return false;
+  }
+  return *at == '\n';
+}
+
+void remember(uintptr_t base, int sites, const char* path, const char* id) {
+  char text[2048], temp[W32_PATH_MAX];
+  int used = snprintf(text, sizeof text, "1 %s", id);
+  for (int i = 0; i < sites; i++)
+    used += snprintf(text + used, sizeof text - used, " %lx", static_cast<unsigned long>(g_vex_site_addr[i] - base));
+  used += snprintf(text + used, sizeof text - used, "\n");
+  if (snprintf(temp, sizeof temp, "%s.%d", path, getpid()) >= static_cast<int>(sizeof temp)) return;
+  const int fd = open(temp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+  if (fd < 0) return;
+  const bool written = write(fd, text, static_cast<size_t>(used)) == used;
+  close(fd);
+  if (!written || rename(temp, path) != 0) unlink(temp);
+}
+
 bool trap(uintptr_t site) {
   const long page = static_cast<long>((site + 1) & ~(kPage - 1));
   if (sys_mprotect(page, kPage, PROT_READ | PROT_WRITE, 0, 0, 0) != 0) return false;
@@ -178,7 +238,16 @@ void w32_vex_trap(uintptr_t base, const ElfW(Phdr)* phdr, size_t phnum) {
     return;
   }
   const int64_t started = w32_log_wanted() ? w32_monotonic_ns() : 0;
-  scan(w, lo, hi);
+  const char* cache = getenv("BLOX7_SYSCALL_CACHE_HOST_PATH");
+  char id[129];
+  const bool keyed = cache && *cache && build_id(base, phdr, phnum, id);
+  const Walk fresh = w;
+  const bool hit = keyed && cached(w, base, cache, id);
+  if (!hit) {
+    w = fresh;
+    scan(w, lo, hi);
+    if (keyed && !w.odd) remember(base, w.sites, cache, id);
+  }
   __atomic_store_n(&g_vex_site_count, w.sites, __ATOMIC_RELEASE);
   int trapped = 0;
   for (int i = 0; i < w.sites; i++) {
@@ -193,8 +262,8 @@ void w32_vex_trap(uintptr_t base, const ElfW(Phdr)* phdr, size_t phnum) {
     if (n > 0) write(2, line, static_cast<size_t>(n));
   }
   if (w32_log_wanted())
-    w32_debug("w32_vex: %d raw syscalls trapped in %lld us", trapped,
-              static_cast<long long>((w32_monotonic_ns() - started) / 1000));
+    w32_debug("w32_vex: %d raw syscalls trapped in %lld us%s", trapped,
+              static_cast<long long>((w32_monotonic_ns() - started) / 1000), hit ? ", sites from the cache" : "");
 }
 
 }
