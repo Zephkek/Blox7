@@ -1,5 +1,5 @@
 """assembles win/out/dist, the runtime folder Blox7.exe carries"""
-import os, shutil, struct, subprocess, sys
+import hashlib, os, re, shutil, struct, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WIN = os.path.dirname(HERE)
@@ -22,6 +22,18 @@ for d in (BIN, LIB, META, CERTS):
     os.makedirs(d, exist_ok=True)
 
 
+def angle_file(name):
+    folder = os.path.join(deps.SRC, 'angle-win')
+    path = os.path.join(folder, name)
+    digest = hashlib.sha256(open(path, 'rb').read()).hexdigest()
+    notes = open(os.path.join(folder, 'BUILD.txt'), encoding='utf-8').read()
+    listed = re.search(rf'^{re.escape(name)}\s+\d+ bytes\s+sha256 ([0-9a-f]{{64}})', notes, re.M)
+    if not listed or listed.group(1) != digest:
+        sys.exit(f'{path} is sha256 {digest[:8]}, but BUILD.txt next to it lists '
+                 f'{listed.group(1)[:8] if listed else "no hash"}: describe the dll there before packing it')
+    return path
+
+
 def put(src, where, name=None, strip=False):
     dst = os.path.join(where, name or os.path.basename(src))
     if strip:
@@ -42,7 +54,7 @@ for name in ('libSDL3.so', 'libSDL3_ttf.so', 'libGLESv2.so.2'):
 put(os.path.join(deps.SRC, 'sdl3-win', 'SDL3.dll'), BIN)
 put(os.path.join(deps.SRC, 'sdl3ttf-win', 'SDL3_ttf.dll'), BIN)
 for name in ('libEGL.dll', 'libGLESv2.dll', 'd3dcompiler_47.dll'):
-    put(os.path.join(deps.SRC, 'angle-win', name), BIN)
+    put(angle_file(name), BIN)
 for name in ('libEGL.so', 'libGLESv2.so', 'libOpenMAXAL.so', 'libOpenSLES.so', 'libandroid.so', 'liblog.so',
              'libmediandk.so', 'libblox7_audio_sdl.so', 'libvulkan.so'):
     if os.path.exists(os.path.join(MB, name)):
