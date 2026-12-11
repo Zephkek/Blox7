@@ -20,8 +20,6 @@ enum class PresentProgressEvent { kNone, kStalled, kResumed };
 struct PresentStallReport {
   PresentStallStage stage = PresentStallStage::kBeforeHostPresent;
   uint64_t stalled_ns = 0;
-  uint64_t frame_count = 0;
-  uint64_t render_thread_id = 0;
   const char* call_name = nullptr;
   uint64_t call_ns = 0;
   const char* last_call_name = nullptr;
@@ -131,7 +129,6 @@ class PresentProgressGate final {
       if (resumed) {
         *report = PresentStallReport{};
         report->stalled_ns = stalled_ns;
-        report->frame_count = frames;
         return PresentProgressEvent::kResumed;
       }
       return PresentProgressEvent::kNone;
@@ -142,9 +139,7 @@ class PresentProgressGate final {
     stalled_ = true;
     *report = PresentStallReport{};
     report->stalled_ns = now_ns - last_progress_ns_;
-    report->frame_count = frames;
     const uint64_t render = render_thread_id_.load(std::memory_order_relaxed);
-    report->render_thread_id = render;
     if (host_busy) {
       report->stage = PresentStallStage::kInsideHostPresent;
       report->call_ns = now_ns - host_since_ns_;
