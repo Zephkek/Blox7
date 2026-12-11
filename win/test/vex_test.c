@@ -252,6 +252,9 @@ static int cache_mode(const char* mode) {
   } else if (strcmp(mode, "cache-bad") == 0) {
     snprintf(full, sizeof full, "1 %s %lx\n", id, first + 1);
     spill(cache, full);
+  } else if (strcmp(mode, "cache-wrong") == 0) {
+    snprintf(full, sizeof full, "1 %s %lx\n", id, first - 5);
+    spill(cache, full);
   } else {
     before[2] = before[2] == '0' ? '1' : '0';
     spill(cache, before);
@@ -274,6 +277,14 @@ static int cache_mode(const char* mode) {
     expect(trapped == 1 && rvas[kGettid] == first && is_trap(dlsym(lib, kSites[kGettid])), mode, what);
     printf(g_failed ? "FAILED\n" : "raw syscall checks passed\n");
     return g_failed;
+  }
+  if (strcmp(mode, "cache-wrong") == 0) {
+    const unsigned char* start = dlsym(lib, "vex_gettid");
+    snprintf(what, sizeof what, "the mov the cache named is left as it was (%02x %02x)", start ? start[0] : 0,
+             start ? start[1] : 0);
+    expect(start && (unsigned long)(start - (const unsigned char*)info.dli_fbase) == first - 5 &&
+               memcmp(start, "\xb8\xba\x00\x00\x00", 5) == 0,
+           mode, what);
   }
   snprintf(what, sizeof what, "every site is trapped (%d of %d)", trapped, kSiteCount);
   expect(trapped == kSiteCount, mode, what);
