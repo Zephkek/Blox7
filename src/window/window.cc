@@ -28,9 +28,9 @@
 #include "window/hardware_cursor.h"
 #include "window/input_pump_pacer.h"
 #include "window/main_thread_command_gate.h"
+#include "window/present_progress_gate.h"
 #include "window/roblox_fullscreen_menu_request_gate.h"
 #include "window/swap_pacing_watch.h"
-#include "window/vulkan_present_progress_gate.h"
 #include "window/vulkan_surface_recovery_gate.h"
 #include "window/window_fullscreen_request_gate.h"
 #include "window/window_fullscreen_state_sync.h"
@@ -135,8 +135,7 @@ void SetLiveResizeTick(void (*tick)(void*), void* context) {
 }
 static InputPumpPacer g_input_pump_pacer;
 static PresentLifecycleGate g_present_lifecycle;
-static VulkanPresentProgressGate g_vulkan_present_progress_gate;
-static thread_local uint64_t g_vulkan_host_present_sequence = 0;
+static PresentProgressGate g_present_progress_gate;
 static VulkanSurfaceRecoveryGate g_vulkan_surface_recovery_gate;
 static WindowSurfaceLifecycle g_window_surface_lifecycle;
 static PlatformEventObserverGate g_platform_event_observer;
@@ -1019,10 +1018,10 @@ bool Init(int width, int height, const char* title) {
       g_state.initialised = false;
       return false;
     }
-    if (!g_vulkan_present_progress_gate.Activate()) {
+    if (!g_present_progress_gate.Activate()) {
       fprintf(stderr,
               "  [window] Vulkan present progress gate is already active\n");
-      g_vulkan_present_progress_gate.Deactivate();
+      g_present_progress_gate.Deactivate();
       g_vulkan_surface_recovery_gate.Deactivate();
       g_present_lifecycle.Deactivate();
       SDL_DestroyWindow(g_state.sdl_window);
@@ -1034,7 +1033,7 @@ bool Init(int width, int height, const char* title) {
       return false;
     }
     if (!ActivateWindowEventLifecycles()) {
-      g_vulkan_present_progress_gate.Deactivate();
+      g_present_progress_gate.Deactivate();
       g_vulkan_surface_recovery_gate.Deactivate();
       g_present_lifecycle.Deactivate();
       SDL_DestroyWindow(g_state.sdl_window);
@@ -1812,6 +1811,14 @@ bool SetSwapInterval(int interval) {
   return true;
 }
 
+uint64_t CurrentThreadId() {
+  static thread_local uint64_t id = 0;
+  if (id == 0) {
+    id = SDL_GetCurrentThreadID();
+  }
+  return id;
+}
+
 bool SwapBuffers() {
   auto present_scope = g_present_lifecycle.EnterPresent();
   if (!present_scope) {
@@ -1899,10 +1906,7 @@ void NoteVulkanPresent() {
   g_vulkan_surface_recovery_gate.NotifyPresent();
   const int present_count =
       g_real_swap_count.fetch_add(1, std::memory_order_relaxed) + 1;
-  const uint64_t now_ticks_ns = SDL_GetTicksNS();
-  g_vulkan_present_progress_gate.NotifyFramePresented(
-      now_ticks_ns, static_cast<uint64_t>(present_count),
-      SDL_GetCurrentThreadID());
+  g_present_progress_gate.NotifyFramePresented(CurrentThreadId());
   RecordFirstPresentTime(present_count);
   present_scope.NotifyObserver(static_cast<uint64_t>(present_count));
   ShowIfHidden();
@@ -1953,28 +1957,21 @@ extern "C" bool blox7_window_uses_direct_vulkan() {
 extern "C" void blox7_window_note_vulkan_present() { NoteVulkanPresent(); }
 
 extern "C" void blox7_window_note_vulkan_host_present_begin() {
-  g_vulkan_host_present_sequence =
-      g_vulkan_present_progress_gate.NotifyHostPresentBegin(
-          SDL_GetTicksNS(), SDL_GetCurrentThreadID());
+  g_present_progress_gate.NotifyHostPresentBegin();
 }
 
-extern "C" void blox7_window_note_vulkan_host_present_end(
-    std::int32_t) {
-  g_vulkan_present_progress_gate.NotifyHostPresentEnd(
-      g_vulkan_host_present_sequence);
-  g_vulkan_host_present_sequence = 0;
+extern "C" void blox7_window_note_vulkan_host_present_end(std::int32_t) {
+  g_present_progress_gate.NotifyHostPresentEnd();
 }
 
 extern "C" std::uint64_t blox7_window_note_vulkan_call_begin(
     const char* call_name) {
-  return g_vulkan_present_progress_gate.NotifyCallBegin(
-      call_name, SDL_GetTicksNS(), SDL_GetCurrentThreadID());
+  return g_present_progress_gate.NotifyCallBegin(call_name, CurrentThreadId());
 }
 
-extern "C" void blox7_window_note_vulkan_call_end(std::uint64_t sequence,
+extern "C" void blox7_window_note_vulkan_call_end(std::uint64_t token,
                                                      std::int32_t result) {
-  g_vulkan_present_progress_gate.NotifyCallEnd(
-      sequence, result, SDL_GetTicksNS(), SDL_GetCurrentThreadID());
+  g_present_progress_gate.NotifyCallEnd(token, result);
 }
 
 extern "C" void blox7_window_note_vulkan_surface_out_of_date() {
@@ -2138,62 +2135,36 @@ void MaybeReportVulkanPresentStall() {
   const SDL_WindowFlags flags = SDL_GetWindowFlags(g_state.sdl_window);
   const bool window_can_present =
       (flags & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED)) == 0;
-  VulkanPresentStallReport report;
-  if (!g_vulkan_present_progress_gate.Poll(SDL_GetTicksNS(), window_can_present,
-                                           &report)) {
+  PresentStallReport report;
+  if (g_present_progress_gate.Poll(SDL_GetTicksNS(), window_can_present,
+                                   &report) != PresentProgressEvent::kStalled) {
     return;
   }
-  const uint64_t now_ticks_ns = SDL_GetTicksNS();
-  const uint64_t completed_ago_ms =
-      report.last_completed_call_completed_ns != 0 &&
-              now_ticks_ns >= report.last_completed_call_completed_ns
-          ? (now_ticks_ns - report.last_completed_call_completed_ns) /
-                1000000ULL
-          : 0;
-  const uint64_t completed_duration_ms =
-      report.last_completed_call_completed_ns >=
-                  report.last_completed_call_started_ns &&
-              report.last_completed_call_started_ns != 0
-          ? (report.last_completed_call_completed_ns -
-             report.last_completed_call_started_ns) /
-                1000000ULL
-          : 0;
   const char* stage = "before_host_present";
-  if (report.stage == VulkanPresentStallStage::kInsideVulkanCall) {
+  if (report.stage == PresentStallStage::kInsideVulkanCall) {
     stage = "inside_vulkan_call";
-  } else if (report.stage == VulkanPresentStallStage::kInsideHostPresent) {
+  } else if (report.stage == PresentStallStage::kInsideHostPresent) {
     stage = "inside_host_present";
   }
-  fprintf(
-      stderr,
-      "  [vulkan] progress watchdog: stage=%s stalled_for=%llu ms "
-      "frame=%llu host_presents=%llu render_tid=%llu primary_call=%s "
-      "primary_id=%llu primary_tid=%llu last_snapshot=%s last_call=%s "
-      "last_id=%llu last_tid=%llu last_result=%d last_duration=%llu ms "
-      "completed_ago=%llu ms secondary_call=%s secondary_id=%llu "
-      "secondary_tid=%llu secondary_for=%llu ms\n",
-      stage, static_cast<unsigned long long>(report.elapsed_ns / 1000000ULL),
-      static_cast<unsigned long long>(report.frame_count),
-      static_cast<unsigned long long>(report.host_present_count),
-      static_cast<unsigned long long>(report.last_present_thread_id),
-      report.call_name != nullptr ? report.call_name : "none",
-      static_cast<unsigned long long>(report.call_sequence),
-      static_cast<unsigned long long>(report.thread_id),
-      report.last_completed_call_snapshot_coherent ? "coherent" : "unavailable",
-      report.last_completed_call_name != nullptr
-          ? report.last_completed_call_name
-          : "none",
-      static_cast<unsigned long long>(report.last_completed_call_sequence),
-      static_cast<unsigned long long>(report.last_completed_call_thread_id),
-      report.last_completed_call_result,
-      static_cast<unsigned long long>(completed_duration_ms),
-      static_cast<unsigned long long>(completed_ago_ms),
-      report.oldest_active_call_name != nullptr ? report.oldest_active_call_name
-                                                : "none",
-      static_cast<unsigned long long>(report.oldest_active_call_sequence),
-      static_cast<unsigned long long>(report.oldest_active_call_thread_id),
-      static_cast<unsigned long long>(report.oldest_active_call_elapsed_ns /
-                                      1000000ULL));
+  fprintf(stderr,
+          "  [vulkan] progress watchdog: stage=%s stalled_for=%llu ms "
+          "frame=%llu render_tid=%llu primary_call=%s primary_for=%llu ms "
+          "last_call=%s last_result=%d completed_ago=%llu ms "
+          "secondary_call=%s secondary_tid=%llu secondary_for=%llu ms\n",
+          stage, static_cast<unsigned long long>(report.stalled_ns / 1000000ULL),
+          static_cast<unsigned long long>(report.frame_count),
+          static_cast<unsigned long long>(report.render_thread_id),
+          report.stage == PresentStallStage::kInsideHostPresent
+              ? "vkQueuePresentKHR(host)"
+          : report.call_name != nullptr ? report.call_name
+                                        : "none",
+          static_cast<unsigned long long>(report.call_ns / 1000000ULL),
+          report.last_call_name != nullptr ? report.last_call_name : "none",
+          report.last_call_result,
+          static_cast<unsigned long long>(report.last_call_ago_ns / 1000000ULL),
+          report.other_call_name != nullptr ? report.other_call_name : "none",
+          static_cast<unsigned long long>(report.other_thread_id),
+          static_cast<unsigned long long>(report.other_call_ns / 1000000ULL));
 }
 
 static void NotifyPointerWarp() {
@@ -2537,7 +2508,7 @@ void Shutdown() {
   g_input_pump_pacer.Reset();
   g_pre_text_input_pump_gate.Deactivate();
   g_platform_event_observer.Deactivate();
-  g_vulkan_present_progress_gate.Deactivate();
+  g_present_progress_gate.Deactivate();
   g_vulkan_surface_recovery_gate.Deactivate();
   g_window_surface_lifecycle.Deactivate();
   g_present_lifecycle.Deactivate();
