@@ -2401,9 +2401,11 @@ void MaybeReportPresentStall() {
                   "one, %s, returned %d %llu ms ago",
                   report.last_call_name, report.last_call_result,
                   ms(report.last_call_ago_ns));
+  } else if (g_state.direct_vulkan) {
+    std::snprintf(where, sizeof where,
+                  "the render thread's Vulkan calls are not watched");
   } else {
-    std::snprintf(where, sizeof where, "the render thread is not in %s",
-                  g_state.direct_vulkan ? "a watched Vulkan call" : "the swap");
+    std::snprintf(where, sizeof where, "the render thread is not in the swap");
   }
   char other[160] = "";
   if (report.other_call_name != nullptr) {
