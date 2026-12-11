@@ -161,6 +161,7 @@ long wait_on_slot(Bucket& b, Waiter& w, Slot& s, const volatile int* addr, int v
       break;
     }
     w32.ReleaseSRWLockExclusive(&b.lock);
+    w32_perf_wait(true);
     consumed = false;
     if (left <= tail) {
       int64_t last = now;
@@ -179,6 +180,7 @@ long wait_on_slot(Bucket& b, Waiter& w, Slot& s, const volatile int* addr, int v
       const int64_t due = short_wait ? -1 : -((left + 99) / 100);
       consumed = g_nt_wait(s.event, 0, &due) == 0;
     }
+    w32_perf_wait(false);
     w32.AcquireSRWLockExclusive(&b.lock);
     if (!w.woken && word_moved(w, addr, value)) break;
     now = clock_now(realtime);
@@ -232,6 +234,7 @@ long futex_wait_counted(const volatile int* addr, int value, int64_t deadline_ns
   if (slot) {
     result = wait_on_slot(b, w, *slot, addr, value, deadline_ns, realtime);
   } else {
+    const W32Waiting waiting;
     while (!w.woken) {
       DWORD ms = wait_ms(deadline_ns, realtime);
       if (ms == 0 || !w32.SleepConditionVariableSRW(&w.cv, &b.lock, ms, 0)) {

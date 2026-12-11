@@ -300,12 +300,15 @@ long wait_items(Item* items, size_t n, int64_t deadline, SOCKET extra_wake = INV
     int got = 0;
     if (rd->count || wr->count || ex->count) {
       WinTimeval tv = to_timeval(wait);
+      w32_perf_wait(true);
       got = w32.select(0, rd->count ? rd : nullptr, wr->count ? wr : nullptr, ex->count ? ex : nullptr, wait < 0 ? nullptr : &tv);
+      w32_perf_wait(false);
       if (got < 0) {
         ready = -w32_errno_from_wsa(w32.WSAGetLastError());
         break;
       }
     } else if (wait != 0) {
+      const W32Waiting waiting;
       w32.Sleep(wait < 0 ? 0xfffffffe : static_cast<DWORD>((wait + 999999) / 1000000));
     }
     if (got > 0) {

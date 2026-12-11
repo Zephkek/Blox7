@@ -24,16 +24,16 @@ constexpr int kThreads = 1024, kGroups = 48, kShownGroups = 6, kWaitStubs = 40, 
 constexpr uint32_t kContextControl = 0x00100001;
 constexpr DWORD kQueryThread = 0x0040 | 0x0800, kSampleThread = 0x0008 | 0x0040 | 0x00100000;
 constexpr DWORD kMemCommit = 0x1000, kMemImage = 0x1000000;
-constexpr uint64_t kPhase = 3, kSeq = 4;
+constexpr uint64_t kPhase = 3, kWaitStep = 4, kDepth = 0xfc, kSeq = 0x100;
 
 enum : uint64_t { kRun, kPresent, kPacing };
 enum : uint8_t { kRoblox, kOurs, kAngle, kDriver, kWindows, kOther, kLibc, kStock };
-enum : int { bRoblox, bOurs, bAngle, bDriver, bWindows, bOther, bGpu, bPresent, bPacing, kKinds };
+enum : int { bRoblox, bOurs, bAngle, bDriver, bWindows, bOther, bWait, bGpu, bPresent, bPacing, kKinds };
 constexpr unsigned kSkipWindows = 1u << kWindows, kSkipStock = 1u << kStock;
 constexpr unsigned kSkipRuntime = kSkipWindows | kSkipStock | 1u << kLibc;
 
 const char* const kKindNames[kKinds] = {"roblox", "ours", "angle", "driver", "windows", "other",
-                                        "waiting on the gpu", "present", "pacing"};
+                                        "waiting on roblox", "waiting on the gpu", "present", "pacing"};
 const char* const kNtWaits[] = {"NtWaitForSingleObject", "NtWaitForMultipleObjects", "NtWaitForAlertByThreadId",
                                 "NtWaitForKeyedEvent", "NtDelayExecution", "NtRemoveIoCompletion",
                                 "NtRemoveIoCompletionEx", "NtSignalAndWaitForSingleObject",
@@ -59,7 +59,7 @@ struct FrameLog {
   uint32_t histogram[kBuckets];
 };
 
-uint32_t g_state_at;
+uint32_t g_state_at, g_frame_at;
 int64_t g_present_begin_ns, g_pacing_begin_ns, g_frame_pacing_ns, g_last_ns, g_average_ns;
 int64_t g_longest_ns, g_longest_present_ns, g_blocked_ns;
 uint32_t g_shown_epoch, g_frame_epoch, g_ring_head;
@@ -535,9 +535,33 @@ bool in_kernel(uintptr_t rip, const Module* m) {
   return (p[0] == 0x0f && p[1] == 0x05) || (p[0] == 0xcd && p[1] == 0x2e);
 }
 
-int classify(uintptr_t rip, uint64_t state, size_t words, const Module* m) {
+int waited_on(const Module* by) {
+  if (!by) return bOurs;
+  if (by->kind == kRoblox) return bWait;
+  if (by->kind == kDriver || by->kind == kAngle) return bGpu;
+  return by->kind == kOther ? bOther : bOurs;
+}
+
+const Module* requester(uintptr_t rsp, uintptr_t frame, size_t words) {
+  size_t from = 0;
+  for (int hops = 0; hops < 64 && frame >= rsp && !(frame & 7) && (frame - rsp) / 8 + 1 < words; hops++) {
+    const size_t at = (frame - rsp) / 8;
+    const Module* m = find_module(g_stack[at + 1]);
+    from = at + 2;
+    if (!m || m->kind != kLibc) {
+      if (m && m->kind != kStock && m->kind != kWindows) return m;
+      break;
+    }
+    if (g_stack[at] <= frame) break;
+    frame = g_stack[at];
+  }
+  return first_caller(from, words, kSkipRuntime);
+}
+
+int classify(const WinContext& c, uint64_t state, uintptr_t frame, size_t words, const Module* m) {
   if ((state & kPhase) == kPresent) return bPresent;
   if ((state & kPhase) == kPacing) return bPacing;
+  if (state & kDepth) return waited_on(requester(c.rsp, frame, words));
   if (!m) return bWindows;
   if (m->kind == kLibc || m->kind == kStock) {
     const Module* by = first_caller(0, words, m->kind == kStock ? kSkipRuntime : kSkipStock);
@@ -546,7 +570,7 @@ int classify(uintptr_t rip, uint64_t state, size_t words, const Module* m) {
   if (m->kind != kWindows) return m->kind;
   const Module* by = first_caller(0, words, kSkipWindows);
   const int kind = by ? by->kind : kWindows;
-  if (in_wait(rip)) {
+  if (in_wait(c.rip)) {
     if (kind == kDriver || kind == kAngle) return bGpu;
     return kind == kOther || kind == kWindows ? kind : bOurs;
   }
@@ -601,6 +625,7 @@ void sample(int64_t now, bool late) {
   context->context_flags = kContextControl;
   const uint64_t before = sampled_slot(g_state_at);
   const bool captured = w32.GetThreadContext(g_sampled, context);
+  const uintptr_t frame = before & kDepth ? sampled_slot(g_frame_at) : 0;
   const uint64_t state = sampled_slot(g_state_at);
   uint64_t cycles = 0;
   const uint64_t tsc = __rdtsc();
@@ -634,7 +659,7 @@ void sample(int64_t now, bool late) {
     words = bytes / sizeof(uintptr_t);
   }
   Module* where = module_at(context->rip);
-  const int kind = classify(context->rip, state, words, where);
+  const int kind = classify(*context, state, frame, words, where);
   const bool running = !in_kernel(context->rip, where);
   const int64_t weight = since < kLongestWeightNs ? since : kLongestWeightNs;
   const double busy = ran < ticks ? static_cast<double>(ran) / static_cast<double>(ticks) : 1.0;
@@ -1067,13 +1092,18 @@ void verdict(const Totals& t) {
   };
   const double fps = 1e9 * static_cast<double>(t.frames) / static_cast<double>(t.frame_ns);
   const double p50 = percentile(t, 0.5), display = share(t.present_ns + t.pacing_ns, t.frame_ns) + sampled(t, bGpu);
+  const double scheduled = sampled(t, bWait);
   const bool capped = g_cap > 0 && fps >= 0.95 * g_cap;
-  const bool pinned = !capped && fps >= 20 && percentile(t, 0.9) <= 1.1 * p50 && display >= 40;
+  const bool pinned = !capped && fps >= 20 && percentile(t, 0.9) <= 1.1 * p50 && display + scheduled >= 40;
   if (capped) add("held at the %.0f fps limit", g_cap);
-  else if (pinned) add("held at about %.0f fps by vsync or the display", 1000 / p50);
+  else if (pinned && display >= scheduled) add("held at about %.0f fps by vsync or the display", 1000 / p50);
+  else if (pinned) add("held at about %.0f fps by Roblox's own frame cap or scheduling", 1000 / p50);
   else if (display >= 40) add("waiting on the gpu or the display %.0f%% of the time", display);
   if (busy_of(t) >= 85 && sampled(t, bRoblox) >= 50) {
     add("Roblox's own work keeps the render thread %.0f%% busy", busy_of(t));
+  }
+  if (!capped && !pinned && scheduled >= 30) {
+    add("the render thread waits on Roblox's own scheduling or frame cap %.0f%% of the time", scheduled);
   }
   if (sampled(t, bDriver) >= 25) add("graphics driver code takes %.0f%% of the render thread", sampled(t, bDriver));
   if (stalled_of(t) >= 10 && share(t.system_busy, t.system_all) >= 90 && others_of(t) >= 25) {
@@ -1296,8 +1326,17 @@ DWORD WINAPI reporter(void*) {
 }  // namespace
 
 void w32_perf_start() {
-  const DWORD slot = w32.TlsAlloc();
-  if (slot < 64) g_state_at = W32BOOT_TEB_TLS_SLOTS + slot * sizeof(void*);
+  const DWORD state = w32.TlsAlloc(), frame = w32.TlsAlloc();
+  if (state >= 64 || frame >= 64) return;
+  g_state_at = W32BOOT_TEB_TLS_SLOTS + state * sizeof(void*);
+  g_frame_at = W32BOOT_TEB_TLS_SLOTS + frame * sizeof(void*);
+}
+
+__attribute__((noinline)) void w32_perf_wait(bool on) {
+  if (!g_state_at) return;
+  uint64_t* state = own_slot(g_state_at);
+  if (on && !(*state & kDepth)) put(own_slot(g_frame_at), *static_cast<uint64_t*>(__builtin_frame_address(0)));
+  put(state, *state + kSeq + (on ? kWaitStep : 0 - kWaitStep));
 }
 
 void w32_perf_frame() {

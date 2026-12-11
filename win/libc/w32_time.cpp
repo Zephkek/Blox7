@@ -183,6 +183,7 @@ void next_tick() {
 }
 
 void sleep_until(int64_t deadline, bool realtime) {
+  const W32Waiting waiting;
   const bool stats = g_w32_stats;
   int64_t now = realtime ? w32_realtime_ns() : w32_monotonic_ns();
   const int64_t begin = now;
