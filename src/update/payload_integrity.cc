@@ -401,13 +401,23 @@ PayloadIntegrityResult VerifyPreparedPayload(
   const std::string stamp = PreparedPayloadStamp(directory);
   PayloadIntegrityResult result = InspectPreparedPayload(directory);
   if (!result) return result;
+  const std::filesystem::path split =
+      std::filesystem::path("sober_apk") / compat::kGuestSplitApkFile;
   const std::array<std::pair<std::filesystem::path, std::string>, 3> files = {{
       {"libroblox.so", result.metadata.library_sha256},
       {"sober_apk/base.apk", result.metadata.base_apk_sha256},
-      {std::filesystem::path("sober_apk") / compat::kGuestSplitApkFile,
-       result.metadata.split_apk_sha256},
+      {split, result.metadata.split_apk_sha256},
   }};
+  struct stat base_status = {};
+  struct stat split_status = {};
+  const bool shared_apk =
+      result.metadata.split_apk_sha256 == result.metadata.base_apk_sha256 &&
+      lstat((directory / "sober_apk/base.apk").c_str(), &base_status) == 0 &&
+      lstat((directory / split).c_str(), &split_status) == 0 &&
+      base_status.st_dev == split_status.st_dev &&
+      base_status.st_ino == split_status.st_ino;
   for (const auto& [relative, expected] : files) {
+    if (shared_apk && relative == split) continue;
     const std::string actual =
         HashRegularFile(directory / relative, &result.error);
     if (!result.error.empty()) return result;

@@ -615,8 +615,11 @@ PreparedPayload PreparePayloadFromArchives(
       HashRegularFile(prepared / "libroblox.so", &hash_error);
   const std::string base_hash =
       HashRegularFile(prepared / "sober_apk/base.apk", &hash_error);
-  const std::string split_hash = HashRegularFile(
-      prepared / "sober_apk" / compat::kGuestSplitApkFile, &hash_error);
+  const std::string split_hash =
+      base->path == split->path
+          ? base_hash
+          : HashRegularFile(prepared / "sober_apk" / compat::kGuestSplitApkFile,
+                            &hash_error);
   const std::string webrtc_hash =
       voice != nullptr
           ? HashRegularFile(prepared / "librobloxwebrtc.so", &hash_error)
