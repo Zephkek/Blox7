@@ -28,6 +28,10 @@ std::atomic<int> g_state_saves{0};
 std::filesystem::path g_state_path;
 std::atomic<int> g_cursor_builds{0};
 std::atomic<SDL_Cursor*> g_last_destroyed{nullptr};
+uint64_t g_counted_turns = 0;
+uint64_t g_counted_input = 0;
+uint64_t g_counted_moves = 0;
+int64_t g_counted_ns = 0;
 
 void Expect(bool ok, const std::string& what) {
   std::printf("%s  %s\n", ok ? "ok  " : "FAIL", what.c_str());
@@ -198,7 +202,45 @@ void CursorPictures() {
   Show({});
 }
 
+void TurnCounters() {
+  const uint64_t turns0 = g_counted_turns, input0 = g_counted_input, moves0 = g_counted_moves;
+  const int64_t ns0 = g_counted_ns;
+  const uint64_t seen0 = g_moves.load();
+  uint64_t turns = 0;
+  double inside_s = 0;
+  for (int rate : {0, 2000}) {
+    g_push_rate.store(rate);
+    const double start = NowS();
+    while (NowS() - start < 0.5) {
+      const double before = NowS();
+      blox7::window::PumpEvents();
+      inside_s += NowS() - before;
+      blox7::window::PaceInputPump();
+      ++turns;
+    }
+  }
+  g_push_rate.store(0);
+  const uint64_t moves = g_counted_moves - moves0;
+  const uint64_t input = g_counted_input - input0;
+  const double counted_s = static_cast<double>(g_counted_ns - ns0) / 1e9;
+  std::printf("      %llu turns, %llu with input, %llu moves, %.1f of %.1f ms\n",
+              static_cast<unsigned long long>(g_counted_turns - turns0),
+              static_cast<unsigned long long>(input), static_cast<unsigned long long>(moves),
+              counted_s * 1e3, inside_s * 1e3);
+  Expect(g_counted_turns - turns0 == turns, "the perf summary counts every pump turn");
+  Expect(moves > 0 && moves == g_moves.load() - seen0, "and every mouse move sent to Roblox");
+  Expect(input > 0 && input >= moves / 2 && input <= turns, "turns with input are counted");
+  Expect(counted_s > 0.5 * inside_s && counted_s <= inside_s, "the counted pump time is the time inside the turns");
+}
+
 }  // namespace
+
+extern "C" void __w32_perf_pump(int64_t ns, int events, int moves) {
+  ++g_counted_turns;
+  if (events != 0) ++g_counted_input;
+  g_counted_moves += static_cast<uint64_t>(moves);
+  g_counted_ns += ns;
+}
 
 extern "C" SDL_Cursor* SDL_CreateColorCursor(SDL_Surface* surface, int hot_x, int hot_y) {
   g_cursor_builds.fetch_add(1);
@@ -248,6 +290,7 @@ int main(int argc, char** argv) {
   GamepadReads();
   FullscreenSave();
   CursorPictures();
+  TurnCounters();
   g_stop.store(true);
   pthread_join(pusher, nullptr);
   blox7::window::ClearMouseLockQueryCallback();
