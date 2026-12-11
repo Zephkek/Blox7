@@ -1656,7 +1656,8 @@ long sys_mprotect(long addr_l, long length, long prot_l, long, long, long) {
       result = protect_rigid(image, s, e, prot);
       if (result) return false;
     } else if (!w32.VirtualProtect(reinterpret_cast<void*>(s), e - s, protection(prot), &old) &&
-               !(w32_mem_in_image(s) && (prot & PROT_WRITE) && copy_on_write(s, e, prot))) {
+               !(w32_mem_in_image(s) && (prot & PROT_WRITE) && copy_on_write(s, e, prot)) &&
+               !(m.type == MEM_PRIVATE && w32.VirtualAlloc(reinterpret_cast<void*>(s), e - s, MEM_COMMIT, protection(prot)))) {
       result = m.type == MEM_MAPPED ? -EACCES : w32_fail();
       return false;
     }
