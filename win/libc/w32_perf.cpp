@@ -24,7 +24,7 @@ constexpr int kThreads = 1024, kGroups = 48, kShownGroups = 6, kWaitStubs = 64, 
 constexpr uint32_t kContextControl = 0x00100001;
 constexpr DWORD kQueryThread = 0x0040 | 0x0800, kSampleThread = 0x0008 | 0x0040 | 0x00100000;
 constexpr DWORD kMemCommit = 0x1000, kMemImage = 0x1000000;
-constexpr uint64_t kPhase = 3, kWaitStep = 4, kDepth = 0xfc, kSeq = 0x100;
+constexpr uint64_t kPhase = 3, kWaitStep = 4, kDepth = 0xfc;
 
 enum : uint64_t { kRun, kPresent, kPacing };
 enum : uint8_t { kRoblox, kOurs, kAngle, kDriver, kWindows, kOther, kLibc, kStock };
@@ -88,7 +88,7 @@ uint64_t* own_slot(uint32_t at) {
 void set_phase(uint64_t phase) {
   if (!g_state_at) return;
   uint64_t* state = own_slot(g_state_at);
-  put(state, ((*state & ~kPhase) + kSeq) | phase);
+  put(state, (*state & ~kPhase) | phase);
 }
 
 int bucket_of(int64_t ns) {
@@ -532,16 +532,27 @@ const Module* requester(uintptr_t rsp, uintptr_t frame, size_t words) {
   return first_caller(from, words, kSkipRuntime);
 }
 
-int classify(const WinContext& c, uint64_t state, uintptr_t frame, size_t words, const Module* m) {
-  if ((state & kPhase) == kPresent) return bPresent;
-  if ((state & kPhase) == kPacing) return bPacing;
-  if (state & kDepth) return waited_on(requester(c.rsp, frame, words));
+size_t copy_stack(uintptr_t from) {
+  W32_MEMORY_BASIC_INFORMATION m;
+  if (!w32.VirtualQuery(reinterpret_cast<void*>(from), &m, sizeof m) || m.state != kMemCommit ||
+      !(m.protect & 0x66) || (m.protect & 0x101)) {
+    return 0;
+  }
+  const size_t room = reinterpret_cast<uintptr_t>(m.base) + m.region_size - from;
+  size_t bytes = 0;
+  w32.ReadProcessMemory(w32.GetCurrentProcess(), reinterpret_cast<const void*>(from), g_stack,
+                        room < sizeof g_stack ? room : sizeof g_stack, &bytes);
+  return bytes / sizeof(uintptr_t);
+}
+
+int classify(const WinContext& c, const Module* m) {
   if (!m) return bWindows;
-  if (m->kind == kLibc || m->kind == kStock) {
+  if (m->kind != kLibc && m->kind != kStock && m->kind != kWindows) return m->kind;
+  const size_t words = copy_stack(c.rsp);
+  if (m->kind != kWindows) {
     const Module* by = first_caller(0, words, m->kind == kStock ? kSkipRuntime : kSkipStock);
     return by && by->kind == kRoblox ? bRoblox : bOurs;
   }
-  if (m->kind != kWindows) return m->kind;
   const Module* by = first_caller(0, words, kSkipWindows);
   const int kind = by ? by->kind : kWindows;
   if (in_wait(c.rip)) {
@@ -594,12 +605,12 @@ void sample(int64_t now, bool late) {
   const int64_t beat = __atomic_load_n(&g_last_ns, __ATOMIC_ACQUIRE);
   if (!open_sampled(beat)) return;
   const int64_t begin = w32_monotonic_ns();
+  const uint64_t state = sampled_slot(g_state_at);
+  const uintptr_t frame = state & kDepth ? sampled_slot(g_frame_at) : 0;
+  const bool running = !(state & (kPhase | kDepth));
   auto* context = reinterpret_cast<WinContext*>(g_context);
   context->context_flags = kContextControl;
-  const uint64_t before = sampled_slot(g_state_at);
-  const bool captured = w32.GetThreadContext(g_sampled, context);
-  const uintptr_t frame = before & kDepth ? sampled_slot(g_frame_at) : 0;
-  const uint64_t state = sampled_slot(g_state_at);
+  const bool captured = !running || w32.GetThreadContext(g_sampled, context);
   uint64_t cycles = 0;
   const uint64_t tsc = __rdtsc();
   if (!captured || !w32.QueryThreadCycleTime(g_sampled, &cycles)) {
@@ -613,7 +624,6 @@ void sample(int64_t now, bool late) {
     return;
   }
   g_failures = 0;
-  if (state != before) return;
   const int64_t since = g_last_sample_ns ? now - g_last_sample_ns : 0;
   const uint64_t ran = cycles - g_sampled_cycles, ticks = tsc - g_sampled_tsc;
   const bool counted = since > 0 && cycles >= g_sampled_cycles && tsc > g_sampled_tsc;
@@ -621,18 +631,10 @@ void sample(int64_t now, bool late) {
   g_sampled_cycles = cycles;
   g_sampled_tsc = tsc;
   if (!counted) return;
-  size_t words = 0;
-  W32_MEMORY_BASIC_INFORMATION m;
-  if (w32.VirtualQuery(reinterpret_cast<void*>(context->rsp), &m, sizeof m) && m.state == kMemCommit &&
-      (m.protect & 0x66) && !(m.protect & 0x101)) {
-    const size_t room = reinterpret_cast<uintptr_t>(m.base) + m.region_size - context->rsp;
-    size_t bytes = 0;
-    w32.ReadProcessMemory(w32.GetCurrentProcess(), reinterpret_cast<const void*>(context->rsp), g_stack,
-                          room < sizeof g_stack ? room : sizeof g_stack, &bytes);
-    words = bytes / sizeof(uintptr_t);
-  }
-  Module* where = module_at(context->rip);
-  const int kind = classify(*context, state, frame, words, where);
+  Module* where = running ? module_at(context->rip) : nullptr;
+  int kind = (state & kPhase) == kPresent ? bPresent : bPacing;
+  if (running) kind = classify(*context, where);
+  else if ((state & kPhase) == kRun) kind = waited_on(requester(frame, frame, copy_stack(frame)));
   const int64_t weight = since < kLongestWeightNs ? since : kLongestWeightNs;
   const double busy = ran < ticks ? static_cast<double>(ran) / static_cast<double>(ticks) : 1.0;
   both([&](Totals& t) {
@@ -1368,7 +1370,7 @@ __attribute__((noinline)) void w32_perf_wait(bool on) {
   if (!g_state_at) return;
   uint64_t* state = own_slot(g_state_at);
   if (on && !(*state & kDepth)) put(own_slot(g_frame_at), *static_cast<uint64_t*>(__builtin_frame_address(0)));
-  put(state, *state + kSeq + (on ? kWaitStep : 0 - kWaitStep));
+  __atomic_store_n(state, *state + (on ? kWaitStep : 0 - kWaitStep), __ATOMIC_RELEASE);
 }
 
 void w32_perf_frame() {
