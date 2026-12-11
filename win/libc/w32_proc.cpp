@@ -796,8 +796,8 @@ void maps(Text& t) {
       const FileRange* own = known_range(files, start);
       const Identity mine = own ? stamped(*own) : Identity{};
       const Identity* id = own ? &mine : image_named ? identity_of(seen, base, image) : nullptr;
-      map_line(t, start, end, perms, start - base, id ? id->dev_major : 0, id ? id->dev_minor : 0, id ? id->inode : 0,
-               image_named ? image : nullptr);
+      map_line(t, start, end, perms, own ? own->offset + (start - own->start) : start - base, id ? id->dev_major : 0,
+               id ? id->dev_minor : 0, id ? id->inode : 0, image_named ? image : nullptr);
       continue;
     }
     while (cursor < files.count && files.items[cursor].end <= start) cursor++;
