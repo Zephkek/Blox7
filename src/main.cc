@@ -448,6 +448,13 @@ int main(int argc, char* argv[]) {
     std::cerr << "[FATAL] " << command_line_error << '\n';
     return EXIT_FAILURE;
   }
+  std::future<blox7::graphics::VulkanDeviceCheck> vulkan_check;
+  if (runtime_config.config.graphics_backend() ==
+      blox7::runtime::GraphicsBackend::kVulkan) {
+    vulkan_check =
+        std::async(std::launch::async, &blox7::graphics::CheckVulkanDevice,
+                   environment.Get("BLOX7_VULKAN_DEVICE").value_or(""));
+  }
   blox7::runtime::MemoryLimitWatchdog memory_limit_watchdog;
   const bool use_memory_limit =
       runtime_config.config.performance().memory_limit_enabled();
@@ -536,10 +543,13 @@ int main(int argc, char* argv[]) {
     std::cout << "  [runtime] removed settings Blox7 no longer has from "
               << paths.config_file() << '\n';
   }
-  bool reshade_loaded = false;
-  if (runtime_config.config.graphics_backend() ==
-          blox7::runtime::GraphicsBackend::kVulkan &&
-      !blox7::graphics::RobloxFindsVulkanDevice(&reshade_loaded)) {
+  const blox7::graphics::VulkanDeviceCheck vulkan =
+      vulkan_check.valid()
+          ? vulkan_check.get()
+          : blox7::graphics::VulkanDeviceCheck{true, false, ""};
+  std::cerr << vulkan.log;
+  const bool reshade_loaded = vulkan.reshade_loaded;
+  if (!vulkan.found) {
     std::cout << "  [runtime] Roblox finds no Vulkan device to draw with "
                  "here, running OpenGL ES instead\n";
     if (setenv("BLOX7_GRAPHICS_BACKEND", "opengl", 1) != 0) {

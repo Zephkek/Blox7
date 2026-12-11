@@ -457,6 +457,12 @@ BRIDGE_EXPORT SDL_FunctionPointer SDL_Vulkan_GetVkGetInstanceProcAddr(void) {
   return loader ? (SDL_FunctionPointer)vkb_install(loader) : NULL;
 }
 
+BRIDGE_EXPORT PFN_vkGetInstanceProcAddr blox7_vulkan_loader(void) {
+  void* loader = __w32_pe_symbol(__w32_pe_open("vulkan-1.dll"), "vkGetInstanceProcAddr");
+  if (loader) pin_vulkan_loader(loader);
+  return loader ? (PFN_vkGetInstanceProcAddr)vkb_install(loader) : NULL;
+}
+
 BRIDGE_EXPORT bool SDL_Vulkan_CreateSurface(SDL_Window* window, VkInstance instance,
                                             const struct VkAllocationCallbacks* allocator, VkSurfaceKHR* surface) {
   static bool (BRIDGE_MS *create)(SDL_Window*, VkInstance, const struct VkAllocationCallbacks*, VkSurfaceKHR*);

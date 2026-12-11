@@ -1,19 +1,29 @@
 #include "blox7/graphics/roblox_renderer_checks.h"
 
-#include <SDL3/SDL.h>
-#include <SDL3/SDL_vulkan.h>
 #include <vulkan/vulkan.h>
 
 #include <algorithm>
+#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <vector>
+
+extern "C" PFN_vkGetInstanceProcAddr blox7_vulkan_loader(void);
 
 namespace blox7 {
 namespace graphics {
 namespace {
+
+__attribute__((format(printf, 2, 3))) void Note(std::string* log,
+                                                const char* format, ...) {
+  char line[512];
+  va_list args;
+  va_start(args, format);
+  std::vsnprintf(line, sizeof line, format, args);
+  va_end(args);
+  *log += line;
+}
 
 bool HasDrawingQueue(PFN_vkGetPhysicalDeviceQueueFamilyProperties queues_of,
                      VkPhysicalDevice device) {
@@ -45,7 +55,8 @@ void DriverVersion(const VkPhysicalDeviceProperties& device, char* out,
 }
 
 bool AnyDeviceRobloxPicks(PFN_vkGetInstanceProcAddr get_proc,
-                          VkInstance instance) {
+                          VkInstance instance, const std::string& picked,
+                          std::string* log) {
   const auto enumerate = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(
       get_proc(instance, "vkEnumeratePhysicalDevices"));
   const auto properties_of =
@@ -68,17 +79,15 @@ bool AnyDeviceRobloxPicks(PFN_vkGetInstanceProcAddr get_proc,
   }
   devices.resize(count);
   if (devices.empty()) {
-    std::fprintf(stderr, "  [vulkan] the Vulkan loader lists no devices\n");
+    Note(log, "  [vulkan] the Vulkan loader lists no devices\n");
     return false;
   }
 
   unsigned picked_vendor = 0;
   unsigned picked_device = 0;
-  const char* picked = std::getenv("BLOX7_VULKAN_DEVICE");
-  const bool has_pick =
-      picked != nullptr &&
-      std::sscanf(picked, "%x:%x", &picked_vendor, &picked_device) == 2 &&
-      picked_vendor != 0;
+  const bool has_pick = std::sscanf(picked.c_str(), "%x:%x", &picked_vendor,
+                                    &picked_device) == 2 &&
+                        picked_vendor != 0;
   std::vector<VkPhysicalDeviceProperties> properties(devices.size());
   bool pick_present = false;
   for (std::size_t i = 0; i < devices.size(); ++i) {
@@ -96,12 +105,12 @@ bool AnyDeviceRobloxPicks(PFN_vkGetInstanceProcAddr get_proc,
     const bool draws = HasDrawingQueue(queues_of, devices[i]);
     char driver[32];
     DriverVersion(device, driver, sizeof driver);
-    std::fprintf(stderr, "  [vulkan] device %s (%04x:%04x) driver %s%s\n",
-                 device.deviceName, device.vendorID, device.deviceID, driver,
-                 hidden ? ": not the picked gpu"
-                 : cpu  ? ": a CPU device, Roblox skips those"
-                 : !draws ? ": no queue that draws"
-                          : "");
+    Note(log, "  [vulkan] device %s (%04x:%04x) driver %s%s\n",
+         device.deviceName, device.vendorID, device.deviceID, driver,
+         hidden ? ": not the picked gpu"
+         : cpu  ? ": a CPU device, Roblox skips those"
+         : !draws ? ": no queue that draws"
+                  : "");
     found |= !hidden && !cpu && draws;
   }
   return found;
@@ -151,55 +160,48 @@ bool RobloxAcceptsGlesVersion(const char* gl_version) {
          gl_version[10] > '2';
 }
 
-bool RobloxFindsVulkanDevice(bool* reshade_loaded) {
-  *reshade_loaded = false;
-  if (!SDL_Init(SDL_INIT_VIDEO)) {
-    return true;
+VulkanDeviceCheck CheckVulkanDevice(std::string picked_device) {
+  VulkanDeviceCheck check;
+  const PFN_vkGetInstanceProcAddr get_proc = blox7_vulkan_loader();
+  if (get_proc == nullptr) {
+    Note(&check.log, "  [vulkan] no Vulkan loader (vulkan-1.dll)\n");
+    return check;
   }
-  bool found = false;
-  if (!SDL_Vulkan_LoadLibrary(nullptr)) {
-    std::fprintf(stderr, "  [vulkan] no Vulkan loader: %s\n", SDL_GetError());
-  } else {
-    const auto get_proc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(
-        SDL_Vulkan_GetVkGetInstanceProcAddr());
-    const auto create =
-        get_proc != nullptr ? reinterpret_cast<PFN_vkCreateInstance>(
-                                  get_proc(VK_NULL_HANDLE, "vkCreateInstance"))
-                            : nullptr;
-    const auto instance_version =
-        get_proc != nullptr
-            ? reinterpret_cast<PFN_vkEnumerateInstanceVersion>(
-                  get_proc(VK_NULL_HANDLE, "vkEnumerateInstanceVersion"))
-            : nullptr;
-    VkApplicationInfo application{};
-    application.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-    application.apiVersion = VK_API_VERSION_1_0;
-    std::uint32_t host_api = VK_API_VERSION_1_0;
-    if (instance_version != nullptr &&
-        instance_version(&host_api) == VK_SUCCESS &&
-        host_api >= VK_API_VERSION_1_2) {
-      application.apiVersion = VK_API_VERSION_1_2;
-    }
-    VkInstanceCreateInfo info{};
-    info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
-    info.pApplicationInfo = &application;
-    VkInstance instance = VK_NULL_HANDLE;
-    if (create == nullptr || create(&info, nullptr, &instance) != VK_SUCCESS) {
-      std::fprintf(stderr,
-                   "  [vulkan] the Vulkan loader cannot make an instance\n");
-    } else {
-      found = AnyDeviceRobloxPicks(get_proc, instance);
-      *reshade_loaded = found && ReShadeLoaded(get_proc, instance);
-      const auto destroy = reinterpret_cast<PFN_vkDestroyInstance>(
-          get_proc(instance, "vkDestroyInstance"));
-      if (!found && destroy != nullptr) {
-        destroy(instance, nullptr);
-      }
-    }
-    SDL_Vulkan_UnloadLibrary();
+  const auto create = reinterpret_cast<PFN_vkCreateInstance>(
+      get_proc(VK_NULL_HANDLE, "vkCreateInstance"));
+  const auto instance_version =
+      reinterpret_cast<PFN_vkEnumerateInstanceVersion>(
+          get_proc(VK_NULL_HANDLE, "vkEnumerateInstanceVersion"));
+  VkApplicationInfo application{};
+  application.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+  application.apiVersion = VK_API_VERSION_1_0;
+  std::uint32_t host_api = VK_API_VERSION_1_0;
+  if (instance_version != nullptr &&
+      instance_version(&host_api) == VK_SUCCESS &&
+      host_api >= VK_API_VERSION_1_2) {
+    application.apiVersion = VK_API_VERSION_1_2;
   }
-  SDL_QuitSubSystem(SDL_INIT_VIDEO);
-  return found;
+  static const char* const kSurfaceExtensions[] = {"VK_KHR_surface",
+                                                   "VK_KHR_win32_surface"};
+  VkInstanceCreateInfo info{};
+  info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+  info.pApplicationInfo = &application;
+  info.enabledExtensionCount = 2;
+  info.ppEnabledExtensionNames = kSurfaceExtensions;
+  VkInstance instance = VK_NULL_HANDLE;
+  if (create == nullptr || create(&info, nullptr, &instance) != VK_SUCCESS) {
+    Note(&check.log, "  [vulkan] the Vulkan loader cannot make an instance\n");
+    return check;
+  }
+  check.found =
+      AnyDeviceRobloxPicks(get_proc, instance, picked_device, &check.log);
+  check.reshade_loaded = check.found && ReShadeLoaded(get_proc, instance);
+  const auto destroy = reinterpret_cast<PFN_vkDestroyInstance>(
+      get_proc(instance, "vkDestroyInstance"));
+  if (!check.found && destroy != nullptr) {
+    destroy(instance, nullptr);
+  }
+  return check;
 }
 
 }  // namespace graphics

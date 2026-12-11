@@ -1,6 +1,8 @@
 #ifndef BLOX7_GRAPHICS_ROBLOX_RENDERER_CHECKS_H_
 #define BLOX7_GRAPHICS_ROBLOX_RENDERER_CHECKS_H_
 
+#include <string>
+
 namespace blox7 {
 namespace graphics {
 
@@ -12,8 +14,14 @@ inline constexpr char kNoGles3Reason[] =
     "no OpenGL ES 3.0 from the graphics driver or from ANGLE (Direct3D 11), "
     "Roblox needs a DirectX 10 or newer graphics card";
 
+struct VulkanDeviceCheck {
+  bool found = false;
+  bool reshade_loaded = false;
+  std::string log;
+};
+
 bool RobloxAcceptsGlesVersion(const char* gl_version);
-bool RobloxFindsVulkanDevice(bool* reshade_loaded);
+VulkanDeviceCheck CheckVulkanDevice(std::string picked_device);
 
 }  // namespace graphics
 }  // namespace blox7
