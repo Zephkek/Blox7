@@ -219,7 +219,7 @@ struct Totals {
   uint64_t frames, frame_ns, present_ns, pacing_ns, hitches, blocked;
   int64_t longest_ns, longest_present_ns;
   uint32_t histogram[kBuckets];
-  int64_t kind_ns[kKinds], sampled_ns, running_ns, busy_ns;
+  int64_t kind_ns[kKinds], sampled_ns, busy_ns;
   uint64_t process_cycles, process_ticks, system_busy, system_all;
   uint64_t probes, free_sum, free_min, commit_max, commit_limit, private_max, working_max;
   uint64_t gpu_max, gpu_budget, shared_max, faults, page_reads, speed_probes, speed_sum, speed_min;
@@ -509,12 +509,6 @@ bool in_wait(uintptr_t rip) {
   return false;
 }
 
-bool in_kernel(uintptr_t rip, const Module* m) {
-  uint8_t p[2];
-  if (!m || rip < m->code_start + 2 || rip > m->code_end || !peek(rip - sizeof p, p, sizeof p)) return false;
-  return (p[0] == 0x0f && p[1] == 0x05) || (p[0] == 0xcd && p[1] == 0x2e);
-}
-
 int waited_on(const Module* by) {
   if (!by) return bOurs;
   if (by->kind == kRoblox) return bWait;
@@ -639,14 +633,12 @@ void sample(int64_t now, bool late) {
   }
   Module* where = module_at(context->rip);
   const int kind = classify(*context, state, frame, words, where);
-  const bool running = !in_kernel(context->rip, where);
   const int64_t weight = since < kLongestWeightNs ? since : kLongestWeightNs;
   const double busy = ran < ticks ? static_cast<double>(ran) / static_cast<double>(ticks) : 1.0;
   both([&](Totals& t) {
     t.kind_ns[kind] += weight;
     t.sampled_ns += weight;
     t.busy_ns += static_cast<int64_t>(busy * static_cast<double>(weight));
-    if (running) t.running_ns += weight;
   });
   if (where && kind == where->kind) where->sampled_ns += weight;
   if (late) g_hitch_kind_ns[kind] += weight;
@@ -967,11 +959,6 @@ double busy_of(const Totals& t) {
   return share(static_cast<uint64_t>(t.busy_ns), static_cast<uint64_t>(t.sampled_ns));
 }
 
-double stalled_of(const Totals& t) {
-  const double running = share(static_cast<uint64_t>(t.running_ns), static_cast<uint64_t>(t.sampled_ns));
-  return running > busy_of(t) ? running - busy_of(t) : 0;
-}
-
 double cores_of(const Totals& t) { return share(t.process_cycles, t.process_ticks) / 100; }
 
 double others_of(const Totals& t) {
@@ -1010,7 +997,7 @@ void report_frames(const Totals& t, const char* label) {
 void report_render(const Totals& t) {
   char split[400] = "", blocked[40] = "";
   if (t.sampled_ns > 0) {
-    int used = snprintf(split, sizeof split, " busy %.0f%% stalled %.0f%%:", busy_of(t), stalled_of(t));
+    int used = snprintf(split, sizeof split, " busy %.0f%%:", busy_of(t));
     for (int k = 0; k < kKinds && used < static_cast<int>(sizeof split) - 64; k++) {
       const double part = sampled(t, k);
       if (k == bPresent || k == bPacing || (part < 0.5 && k != bRoblox && k != bOurs)) continue;
@@ -1158,11 +1145,6 @@ void verdict(const Totals& t) {
   }
   if (sampled(t, bDriver) >= 25) add("graphics driver code takes %.0f%% of the render thread", sampled(t, bDriver));
   if (sampled(t, bAngle) >= 10) add("ANGLE and Direct3D take %.0f%% of the render thread", sampled(t, bAngle));
-  if (stalled_of(t) >= 10 && share(t.system_busy, t.system_all) >= 90 && others_of(t) >= 25) {
-    add("other programs kept the render thread off the cpu %.0f%% of the time", stalled_of(t));
-  } else if (stalled_of(t) >= 10) {
-    add("the render thread was ready but not running %.0f%% of the time", stalled_of(t));
-  }
   if (t.speed_probes && t.speed_sum < 90 * t.speed_probes) {
     add("the cpu was held to %.0f%% of its top speed", static_cast<double>(t.speed_sum) / t.speed_probes);
   }
