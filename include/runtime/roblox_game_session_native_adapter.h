@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "blox7/status.h"
+#include "runtime/game_activity.h"
 #include "runtime/game_session_coordinator.h"
 #include "runtime/roblox_app_lifecycle.h"
 #include "runtime/roblox_capability_resolver.h"
@@ -218,6 +219,7 @@ class RobloxGameSessionRuntime final {
   static void SuccessfulPresentCallback(void* context, uint64_t frame_serial);
 
  private:
+  GameRunning running_;
   RobloxGameSessionNativeAdapter adapter_;
   GameSessionCoordinator coordinator_;
   mutable std::mutex lifecycle_mutex_;

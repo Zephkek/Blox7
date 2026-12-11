@@ -63,6 +63,7 @@ using RobloxImageSavedToAlbumFinished = void (*)(JNIEnv* env, jclass clazz,
                                                  jstring path,
                                                  jboolean success,
                                                  jstring message);
+using RobloxGameLoadedHook = void (*)();
 
 struct RobloxCredentialSinkCallbacks {
   bool (*store)(void *context, const char *data, std::size_t size) = nullptr;
@@ -252,6 +253,8 @@ public:
                            RobloxImageSavedToAlbumFinished finished);
   bool SaveRobloxImageToAlbum(JNIEnv* env, jstring path);
   bool RefreshRobloxCredentialFromEngine(JNIEnv* env);
+  void SetRobloxGameLoadedHook(RobloxGameLoadedHook hook);
+  void DispatchRobloxGameLoaded();
 
   void SetRobloxCredentialSink(std::shared_ptr<void> context,
                                const RobloxCredentialSinkCallbacks &callbacks);
@@ -399,6 +402,9 @@ private:
   RobloxAlbumSaver roblox_album_saver_ = nullptr;
   RobloxImageSavedToAlbumFinished roblox_image_saved_to_album_finished_ =
       nullptr;
+
+  mutable std::mutex roblox_game_loaded_hook_mutex_;
+  RobloxGameLoadedHook roblox_game_loaded_hook_ = nullptr;
 
   struct RobloxCredentialSinkBinding {
     std::shared_ptr<void> context;

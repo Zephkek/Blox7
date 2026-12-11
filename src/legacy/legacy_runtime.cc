@@ -55,6 +55,7 @@
 #include "runtime/device_memory_profile.h"
 #include "runtime/display_size.h"
 #include "runtime/environment.h"
+#include "runtime/game_activity.h"
 #include "runtime/jnivm_platform_web_callbacks.h"
 #include "runtime/memory_pressure.h"
 #include "runtime/owned_pthread.h"
@@ -3369,6 +3370,7 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
           "Java_com_roblox_engine_jni_NativeSettingsInterface_"
           "nativeGetCookiesForDomain"));
   jni_vm->SetRobloxCookieGetter(native_get_cookies_for_domain);
+  jni_vm->SetRobloxGameLoadedHook(&blox7::runtime::NoteGameLoaded);
   jni_vm->SetRobloxAlbumSaver(
       [](const std::string& path, std::string* message) {
         return blox7::runtime::SaveCaptureToWindowsMediaFolder(

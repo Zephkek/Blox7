@@ -1167,6 +1167,10 @@ void HandleVoidMethod(jobject obj, jmethodID method_id, va_list args) {
     SetLongFieldRaw(obj, "placeId", place_id);
     SetBooleanFieldRaw(obj, "j", place_id > 0 ? JNI_TRUE : JNI_FALSE);
     RecordNativeHelperCallback(obj, name);
+    VM* vm = CurrentVM();
+    if (place_id > 0 && vm != nullptr) {
+      vm->DispatchRobloxGameLoaded();
+    }
     return;
   }
   if (std::strcmp(name, "gameActivity_onExperienceStart") == 0) {
@@ -3340,6 +3344,10 @@ void HandleVoidMethodA(jobject obj, jmethodID method_id, const jvalue *args) {
     SetLongFieldRaw(obj, "placeId", args[0].j);
     SetBooleanFieldRaw(obj, "j", args[0].j > 0 ? JNI_TRUE : JNI_FALSE);
     RecordNativeHelperCallback(obj, name);
+    VM* vm = CurrentVM();
+    if (args[0].j > 0 && vm != nullptr) {
+      vm->DispatchRobloxGameLoaded();
+    }
     return;
   }
   if (std::strcmp(name, "gameActivity_onExperienceStart") == 0) {
@@ -5017,6 +5025,22 @@ void VM::SetRobloxAlbumSaver(RobloxAlbumSaver saver,
   std::lock_guard<std::mutex> lock(roblox_album_saver_mutex_);
   roblox_album_saver_ = saver;
   roblox_image_saved_to_album_finished_ = finished;
+}
+
+void VM::SetRobloxGameLoadedHook(RobloxGameLoadedHook hook) {
+  std::lock_guard<std::mutex> lock(roblox_game_loaded_hook_mutex_);
+  roblox_game_loaded_hook_ = hook;
+}
+
+void VM::DispatchRobloxGameLoaded() {
+  RobloxGameLoadedHook hook = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(roblox_game_loaded_hook_mutex_);
+    hook = roblox_game_loaded_hook_;
+  }
+  if (hook != nullptr) {
+    hook();
+  }
 }
 
 bool VM::SaveRobloxImageToAlbum(JNIEnv* env, jstring path) {
