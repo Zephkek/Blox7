@@ -31,6 +31,8 @@ std::unordered_set<jstring> g_known_strings;
 std::unordered_map<jarray, std::unique_ptr<PseudoArray>> g_array_storage;
 static std::atomic<uint8_t> g_segment_types[kJniSegmentCapacity] = {};
 std::vector<int> g_free_slots;
+int64_t g_jni_objects = 0;
+int64_t g_jni_most_locals = 0;
 
 static bool g_shutting_down_jnivm = false;
 
@@ -40,6 +42,14 @@ struct JniVmShutdownHook {
   }
 };
 static JniVmShutdownHook g_shutdown_hook;
+
+void CountJniObjects() {
+  const int64_t slots = static_cast<int64_t>(g_jni_ref_index - 1) -
+                        static_cast<int64_t>(g_free_slots.size());
+  __atomic_store_n(&g_jni_objects,
+                   slots + static_cast<int64_t>(g_array_storage.size()),
+                   __ATOMIC_RELAXED);
+}
 
 jobject JniHandleFromIndex(uint32_t index) {
   return reinterpret_cast<jobject>(static_cast<uintptr_t>(index)
@@ -63,6 +73,12 @@ void RegisterLocalRef(jobject obj) {
   }
   EnsureLocalFrame();
   g_local_frames.back().push_back(obj);
+  const auto locals = static_cast<int64_t>(g_local_frames.back().size());
+  int64_t most = __atomic_load_n(&g_jni_most_locals, __ATOMIC_RELAXED);
+  while (locals > most &&
+         !__atomic_compare_exchange_n(&g_jni_most_locals, &most, locals, true,
+                                      __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+  }
 }
 
 void UnregisterLocalRef(jobject obj) {
@@ -110,6 +126,7 @@ int AllocateSegmentSlot(void* value, std::shared_ptr<void> owner = nullptr,
   g_segment_owners[index] = std::move(owner);
   g_segment_types[index].store(static_cast<uint8_t>(type),
                                std::memory_order_release);
+  CountJniObjects();
   return index;
 }
 
@@ -202,6 +219,7 @@ void ReleaseJniReference(jobject obj) {
   if (arr_it != g_array_storage.end()) {
     std::unique_ptr<PseudoArray> dying_array = std::move(arr_it->second);
     g_array_storage.erase(arr_it);
+    CountJniObjects();
     return;
   }
   if (g_known_classes.find(reinterpret_cast<jclass>(obj)) !=
@@ -220,6 +238,7 @@ void ReleaseJniReference(jobject obj) {
     my_segment[index] = nullptr;
     g_segment_owners[index].reset();
     g_free_slots.push_back(static_cast<int>(index));
+    CountJniObjects();
   }
   g_known_strings.erase(reinterpret_cast<jstring>(obj));
   std::unique_ptr<Object> dying_object;
@@ -301,6 +320,7 @@ jbyteArray MakeByteArray(jsize len) {
   }
   jbyteArray ref = reinterpret_cast<jbyteArray>(array.get());
   g_array_storage[ref] = std::move(array);
+  CountJniObjects();
   g_jni_ref_counts[reinterpret_cast<jobject>(ref)] = 1;
   RegisterLocalRef(reinterpret_cast<jobject>(ref));
   return ref;
@@ -314,6 +334,7 @@ jfloatArray MakeFloatArray(jsize len) {
   }
   jfloatArray ref = reinterpret_cast<jfloatArray>(array.get());
   g_array_storage[ref] = std::move(array);
+  CountJniObjects();
   g_jni_ref_counts[reinterpret_cast<jobject>(ref)] = 1;
   RegisterLocalRef(reinterpret_cast<jobject>(ref));
   return ref;
@@ -328,6 +349,7 @@ jobjectArray MakeObjectArray(jsize len, jobject init) {
   }
   jobjectArray ref = reinterpret_cast<jobjectArray>(array.get());
   g_array_storage[ref] = std::move(array);
+  CountJniObjects();
   g_jni_ref_counts[reinterpret_cast<jobject>(ref)] = 1;
   RegisterLocalRef(reinterpret_cast<jobject>(ref));
   return ref;

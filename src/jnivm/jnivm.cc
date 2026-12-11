@@ -28,6 +28,8 @@
 
 #include "runtime/display_size.h"
 
+extern "C" void __w32_perf_jni(const int64_t* objects, const int64_t* locals);
+
 namespace jnivm {
 
 using namespace internal;
@@ -3792,6 +3794,7 @@ VM::VM() {
   InitJNIFunctionTables();
   std::lock_guard<std::recursive_mutex> lock(g_jni_state_mutex);
   g_live_vms.push_back(this);
+  __w32_perf_jni(&g_jni_objects, &g_jni_most_locals);
 }
 
 VM::~VM() {

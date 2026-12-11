@@ -10,6 +10,8 @@ namespace jnivm::internal {
 
 extern std::recursive_mutex g_jni_state_mutex;
 extern std::unordered_set<jstring> g_known_strings;
+extern int64_t g_jni_objects;
+extern int64_t g_jni_most_locals;
 
 struct PseudoArray {
   ~PseudoArray();
