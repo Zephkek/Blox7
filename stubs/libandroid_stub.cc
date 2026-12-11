@@ -124,8 +124,20 @@ std::string AssetCacheKey(const std::string& root,
 }
 
 std::string AssetRoot() {
-  const char* root = GetEnvNonEmpty("BLOX7_ASSET_ROOT");
-  return root != nullptr ? root : "rbx_bin/assets";
+  if (const char* root = GetEnvNonEmpty("BLOX7_ASSET_ROOT")) {
+    return root;
+  }
+  const char* content = GetEnvNonEmpty("BLOX7_ASSET_PATH");
+  std::string_view root = content != nullptr ? content : "";
+  while (root.size() > 1 && root.back() == '/') {
+    root.remove_suffix(1);
+  }
+  constexpr std::string_view kContent = "/content";
+  if (root.size() > kContent.size() &&
+      root.substr(root.size() - kContent.size()) == kContent) {
+    return std::string(root.substr(0, root.size() - kContent.size()));
+  }
+  return "rbx_bin/assets";
 }
 
 std::string ResolveAssetPath(const char* filename) {
