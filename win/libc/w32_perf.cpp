@@ -11,14 +11,15 @@
 #include "w32_kernel.h"
 
 extern "C" void* __w32_attach_thread();
+HANDLE w32_hires_timer();
 
 namespace {
 
 constexpr int64_t kMs = 1000000;
 constexpr int64_t kFirstReportNs = 60000 * kMs, kReportNs = 300000 * kMs, kShortestTailNs = 10000 * kMs;
 constexpr int64_t kHitchFloorNs = 25 * kMs, kLateNs = 40 * kMs, kFastSamplingNs = 2000 * kMs, kBlockedNs = 250 * kMs;
-constexpr int64_t kLongestWeightNs = 200 * kMs, kProbeNs = 1000 * kMs;
-constexpr DWORD kTickMs = 50, kHitchTickMs = 4, kFinishWaitMs = 3000;
+constexpr int64_t kLongestWeightNs = 200 * kMs, kProbeNs = 1000 * kMs, kTickNs = 50 * kMs, kHitchTickNs = 4 * kMs;
+constexpr DWORD kFinishWaitMs = 3000;
 constexpr int kBuckets = 640, kRing = 64, kWorst = 4, kStackWords = 512, kModules = 512, kTries = 3;
 constexpr int kThreads = 1024, kGroups = 48, kShownGroups = 6, kWaitStubs = 64, kAdapters = 8, kCpus = 256;
 constexpr uint32_t kContextControl = 0x00100001;
@@ -1290,6 +1291,35 @@ uint64_t next_random() {
   return g_rng;
 }
 
+int64_t next_tick(bool fast) {
+  const int64_t tick = fast ? kHitchTickNs : kTickNs;
+  return tick * 3 / 4 + static_cast<int64_t>(next_random() % static_cast<uint64_t>(tick / 2));
+}
+
+int64_t timer_period(bool hires) {
+  DWORD coarse = 0, fine = 0, current = 0;
+  if (__builtin_popcountll(w32_usable_cpus()) < 2 || w32.NtQueryTimerResolution(&coarse, &fine, &current) < 0) return 0;
+  return 100 * static_cast<int64_t>(hires ? fine : current);
+}
+
+void off_tick(int64_t period) {
+  if (period <= 0) return;
+  const int64_t until = w32_monotonic_ns() + static_cast<int64_t>(next_random() % static_cast<uint64_t>(period));
+  while (w32_monotonic_ns() < until) _mm_pause();
+}
+
+bool wait_until(HANDLE timer, int64_t due) {
+  const int64_t left = due - w32_monotonic_ns();
+  const int64_t when = -((left + 99) / 100);
+  HANDLE both[2] = {g_wake, timer};
+  if (left > 0 && timer && w32.SetWaitableTimer(timer, &when, 0, nullptr, nullptr, 0)) {
+    w32.WaitForMultipleObjects(2, both, 0, 0xffffffff);
+  } else if (left > 0) {
+    w32.WaitForSingleObject(g_wake, static_cast<DWORD>((left + kMs - 1) / kMs));
+  }
+  return __atomic_load_n(&g_finish, __ATOMIC_ACQUIRE);
+}
+
 DWORD WINAPI reporter(void*) {
   __w32_attach_thread();
   w32.SetThreadPriority(w32.GetCurrentThread(), kTimeCritical);
@@ -1305,22 +1335,24 @@ DWORD WINAPI reporter(void*) {
   g_interval = Totals{};
   g_session = Totals{};
   g_interval.begin_ns = g_session.begin_ns = now;
-  int64_t next_probe = now + kProbeNs, next_report = now + kFirstReportNs, hidden_since = 0;
+  const HANDLE timer = w32_hires_timer();
+  const int64_t period = timer_period(timer != nullptr);
+  int64_t next_sample = now, next_probe = now + kProbeNs, next_report = now + kFirstReportNs, hidden_since = 0;
   for (;;) {
     const int64_t beat = __atomic_load_n(&g_last_ns, __ATOMIC_ACQUIRE);
-    const int64_t since = beat ? w32_monotonic_ns() - beat : 0;
+    const int64_t at = w32_monotonic_ns();
+    const int64_t since = beat ? at - beat : 0;
     const int64_t late = 3 * get(&g_average_ns) > kLateNs ? 3 * get(&g_average_ns) : kLateNs;
     if (!get(&g_hidden) && beat && !g_hitch_from_ns && since > late) {
       g_hitch_from_ns = beat;
       memset(g_hitch_kind_ns, 0, sizeof g_hitch_kind_ns);
     }
     const bool fast = g_hitch_from_ns && since < late + kFastSamplingNs;
-    const DWORD tick = static_cast<DWORD>(kTickMs * 3 / 4 + next_random() % (kTickMs / 2));
-    if (w32.WaitForSingleObject(g_wake, fast ? kHitchTickMs : tick) == 0 &&
-        __atomic_load_n(&g_finish, __ATOMIC_ACQUIRE)) {
-      break;
-    }
+    if (fast && next_sample > at) next_sample = at;
+    next_sample += next_tick(fast);
+    if (wait_until(timer, next_sample)) break;
     now = w32_monotonic_ns();
+    if (now - next_sample > kTickNs) next_sample = now;
     const bool hidden = get(&g_hidden);
     if (hidden) g_busy_tsc = 0;
     if (hidden && !hidden_since) {
@@ -1340,7 +1372,10 @@ DWORD WINAPI reporter(void*) {
     const int64_t current = __atomic_load_n(&g_last_ns, __ATOMIC_ACQUIRE);
     take_hitches();
     if (g_hitch_from_ns && (current != g_hitch_from_ns || hidden)) g_hitch_from_ns = 0;
-    if (!hidden) sample(now, g_hitch_from_ns != 0);
+    if (!hidden) {
+      if (!fast) off_tick(period);
+      sample(fast ? now : w32_monotonic_ns(), g_hitch_from_ns != 0);
+    }
     if (now >= next_probe) {
       probe();
       next_probe = now + kProbeNs;
@@ -1373,6 +1408,7 @@ DWORD WINAPI reporter(void*) {
          static_cast<double>(g_sample_ns) / 1e3 / static_cast<double>(g_samples));
   }
   close_adapters();
+  if (timer) w32.CloseHandle(timer);
   w32.SetEvent(g_done);
   return 0;
 }

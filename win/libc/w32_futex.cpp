@@ -346,6 +346,11 @@ bool w32_hires_timers() {
   return g_create_hires_timer != nullptr;
 }
 
+HANDLE w32_hires_timer() {
+  if (!__atomic_load_n(&g_timers_ready, __ATOMIC_ACQUIRE)) init_timers();
+  return g_create_hires_timer ? g_create_hires_timer(nullptr, nullptr, 2, 0x1f0003) : nullptr;
+}
+
 bool w32_hires_sleep(int64_t ns) {
   Slot* s = take_slot();
   if (!s || !s->timer) {
