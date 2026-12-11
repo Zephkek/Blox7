@@ -192,5 +192,23 @@ bool SdlGamepadManager::HandleEvent(const PlatformEvent& event) {
   return true;
 }
 
+SdlGamepadWarmup::~SdlGamepadWarmup() { Release(); }
+
+void SdlGamepadWarmup::Start() {
+  if (started_) {
+    return;
+  }
+  started_ = true;
+  held_ = SDL_InitSubSystem(SDL_INIT_GAMEPAD);
+}
+
+void SdlGamepadWarmup::Release() {
+  if (!held_) {
+    return;
+  }
+  held_ = false;
+  SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+}
+
 }  // namespace platform
 }  // namespace blox7

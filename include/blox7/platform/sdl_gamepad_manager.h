@@ -37,6 +37,21 @@ class SdlGamepadManager final {
   bool initialized_ = false;
 };
 
+class SdlGamepadWarmup final {
+ public:
+  ~SdlGamepadWarmup();
+  SdlGamepadWarmup() = default;
+  SdlGamepadWarmup(const SdlGamepadWarmup&) = delete;
+  SdlGamepadWarmup& operator=(const SdlGamepadWarmup&) = delete;
+
+  void Start();
+  void Release();
+
+ private:
+  bool started_ = false;
+  bool held_ = false;
+};
+
 }  // namespace platform
 }  // namespace blox7
 

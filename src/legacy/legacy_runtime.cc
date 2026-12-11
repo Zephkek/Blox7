@@ -49,6 +49,7 @@
 #include "libc_shim/libc_shim.h"
 #include "linker/linker.h"
 #include "blox7/graphics/bionic_egl_bridge.h"
+#include "blox7/platform/sdl_gamepad_manager.h"
 #include "runtime/album_saver.h"
 #include "runtime/client_settings_patch.h"
 #include "runtime/device_memory_profile.h"
@@ -461,12 +462,12 @@ bool InvokeTaskSchedulerForeground(
   return true;
 }
 
-void RunPendingMainThreadTaskSchedulerForeground() {
+bool RunPendingMainThreadTaskSchedulerForeground() {
   int expected = kMainThreadTaskSchedulerPending;
   if (!g_pending_main_thread_task_scheduler_state.compare_exchange_strong(
           expected, kMainThreadTaskSchedulerRunning,
           std::memory_order_acq_rel)) {
-    return;
+    return false;
   }
 
   JNIEnv* env = AttachMainThreadJniEnv();
@@ -477,6 +478,7 @@ void RunPendingMainThreadTaskSchedulerForeground() {
                                                        std::memory_order_release);
   g_pending_main_thread_task_scheduler_state.store(
       kMainThreadTaskSchedulerComplete, std::memory_order_release);
+  return true;
 }
 
 bool RunTaskSchedulerForegroundOnMainThread(
@@ -601,9 +603,12 @@ void PumpRobloxMainThreadMessagesOnce() {
   }
 }
 
-void PumpStartupOwnerThread(void*) {
-  RunPendingMainThreadTaskSchedulerForeground();
+void PumpStartupOwnerThread(void* gamepads) {
+  const bool handed_over = RunPendingMainThreadTaskSchedulerForeground();
   PumpRobloxMainThreadMessagesOnce();
+  if (handed_over) {
+    static_cast<blox7::platform::SdlGamepadWarmup*>(gamepads)->Start();
+  }
 }
 
 std::string GetEnvString(const char* name, const char* default_value) {
@@ -3708,10 +3713,11 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
               << std::flush;
   }
 
+  blox7::platform::SdlGamepadWarmup gamepad_warmup;
   const blox7::runtime::OwnedPthreadWaitResult wait_result =
       startup_thread.WaitFor(startup_timeout_ms > 0 ? startup_timeout_ms
                                                     : -1,
-                             10, &PumpStartupOwnerThread);
+                             10, &PumpStartupOwnerThread, &gamepad_warmup);
   if (!wait_result.joined()) {
     if (wait_result.status ==
         blox7::runtime::OwnedPthreadWaitStatus::kTimedOut) {
@@ -3728,7 +3734,8 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
     const int cancel_join_grace_ms = 5000;
     const blox7::runtime::OwnedPthreadCancelResult cancel_result =
         startup_thread.CancelAndJoinFor(
-            cancel_join_grace_ms, 10, &PumpStartupOwnerThread);
+            cancel_join_grace_ms, 10, &PumpStartupOwnerThread,
+            &gamepad_warmup);
     if (cancel_result.cancel_error != 0) {
       std::cerr << "  [engine] startup thread cancel failed: "
                 << cancel_result.cancel_error << '\n'
@@ -3783,6 +3790,7 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
       std::make_shared<blox7::runtime::RobloxWindowInputRuntime>(
           input_environment, roblox_capabilities.input);
   const blox7::Status input_status = window_input_runtime->Initialize();
+  gamepad_warmup.Release();
   if (!input_status.ok()) {
     std::cerr << "[FATAL] Typed production input did not initialize: "
               << input_status.message() << '\n';
