@@ -136,7 +136,7 @@ void note_frame(int64_t now, int64_t frame, int64_t present, int64_t pacing) {
 void emit(const char* format, ...) __printflike(1, 2);
 
 void emit(const char* format, ...) {
-  char line[640];
+  char line[1024];
   va_list ap;
   va_start(ap, format);
   int n = vsnprintf(line, sizeof line - 1, format, ap);
@@ -1308,7 +1308,7 @@ int refresh_multiple(double p50_ms) {
 
 void verdict(const Totals& t) {
   if (!t.frames || t.sampled_ns <= 0) return;
-  char text[480];
+  char text[896];
   int used = 0;
   const auto add = [&](const char* format, double value) {
     if (used >= static_cast<int>(sizeof text) - 128) return;
