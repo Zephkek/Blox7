@@ -156,27 +156,13 @@ struct Module {
   char name[31];
 };
 
-using DllNotification = void(WINAPI*)(unsigned, const void*, void*);
-
 struct Api {
-  int(WINAPI* next_thread)(HANDLE, HANDLE, DWORD, DWORD, DWORD, HANDLE*);
-  DWORD(WINAPI* thread_id)(HANDLE);
-  int(WINAPI* thread_info)(HANDLE, unsigned, void*, unsigned, unsigned*);
-  BOOL(WINAPI* process_cycles)(HANDLE, uint64_t*);
-  BOOL(WINAPI* system_times)(W32_FILETIME*, W32_FILETIME*, W32_FILETIME*);
-  int(WINAPI* system_info)(unsigned, void*, unsigned, unsigned*);
-  int(WINAPI* timer_resolution)(DWORD*, DWORD*, DWORD*);
-  int(WINAPI* os_version)(void*);
-  BOOL(WINAPI* power_status)(uint8_t*);
   int(WINAPI* power_info)(int, void*, unsigned, void*, unsigned);
-  BOOL(WINAPI* processors)(W32_LOGICAL_PROCESSOR_INFORMATION*, DWORD*);
   BOOL(WINAPI* modules)(HANDLE, HANDLE*, DWORD, DWORD*);
-  int(WINAPI* watch_dlls)(unsigned, DllNotification, void*, void**);
   BOOL(WINAPI* display_mode)(const WCHAR*, DWORD, void*);
   int(WINAPI* enum_adapters)(void*);
   int(WINAPI* video_memory)(void*);
   int(WINAPI* close_adapter)(void*);
-  BOOL(WINAPI* read_memory)(HANDLE, const void*, void*, size_t, size_t*);
 };
 
 struct KmtAdapter {
@@ -304,8 +290,7 @@ void* load(const char16_t* name) { return w32_boot->LoadLibraryW(reinterpret_cas
 
 bool peek(uintptr_t at, void* out, size_t size) {
   size_t got = 0;
-  return g_api.read_memory &&
-         g_api.read_memory(w32.GetCurrentProcess(), reinterpret_cast<const void*>(at), out, size, &got) && got == size;
+  return w32.ReadProcessMemory(w32.GetCurrentProcess(), reinterpret_cast<const void*>(at), out, size, &got) && got == size;
 }
 
 void add_wait_return(uintptr_t at) {
@@ -334,26 +319,14 @@ void init_api() {
   void* kernel32 = module_handle(u"kernel32.dll");
   void* win32u = module_handle(u"win32u.dll");
   void* gdi32 = load(u"gdi32.dll");
-  resolve(ntdll, "NtGetNextThread", &g_api.next_thread);
-  resolve(kernel32, "GetThreadId", &g_api.thread_id);
-  resolve(ntdll, "NtQueryInformationThread", &g_api.thread_info);
-  resolve(kernel32, "QueryProcessCycleTime", &g_api.process_cycles);
-  resolve(kernel32, "GetSystemTimes", &g_api.system_times);
-  resolve(ntdll, "NtQuerySystemInformation", &g_api.system_info);
-  resolve(ntdll, "NtQueryTimerResolution", &g_api.timer_resolution);
-  resolve(ntdll, "RtlGetVersion", &g_api.os_version);
-  resolve(kernel32, "GetSystemPowerStatus", &g_api.power_status);
   resolve(load(u"powrprof.dll"), "CallNtPowerInformation", &g_api.power_info);
-  resolve(kernel32, "GetLogicalProcessorInformation", &g_api.processors);
-  resolve(kernel32, "ReadProcessMemory", &g_api.read_memory);
   resolve(kernel32, "K32EnumProcessModules", &g_api.modules);
   if (!g_api.modules) resolve(load(u"psapi.dll"), "EnumProcessModules", &g_api.modules);
-  resolve(ntdll, "LdrRegisterDllNotification", &g_api.watch_dlls);
   resolve(module_handle(u"user32.dll"), "EnumDisplaySettingsW", &g_api.display_mode);
   resolve(gdi32, "D3DKMTEnumAdapters2", &g_api.enum_adapters);
   resolve(gdi32, "D3DKMTQueryVideoMemoryInfo", &g_api.video_memory);
   resolve(gdi32, "D3DKMTCloseAdapter", &g_api.close_adapter);
-  if (!g_api.watch_dlls || g_api.watch_dlls(0, dlls_changed, nullptr, &g_dll_cookie) < 0) g_dll_cookie = nullptr;
+  if (w32.LdrRegisterDllNotification(0, dlls_changed, nullptr, &g_dll_cookie) < 0) g_dll_cookie = nullptr;
   for (const char* name : kNtWaits) add_wait_stub(ntdll, name);
   for (const char* name : kWin32uWaits) add_wait_stub(win32u, name);
   for (const char* name : kGdiWaits) add_wait_stub(gdi32, name);
@@ -604,8 +577,7 @@ bool open_sampled(int64_t beat) {
   g_gone_beat = beat;
   g_last_sample_ns = 0;
   ThreadBasics basics{};
-  if (g_sampled && g_state_at && g_api.thread_info &&
-      g_api.thread_info(g_sampled, 0, &basics, sizeof basics, nullptr) >= 0) {
+  if (g_sampled && g_state_at && w32.NtQueryInformationThread(g_sampled, 0, &basics, sizeof basics, nullptr) >= 0) {
     g_sampled_teb = basics.teb;
   } else {
     g_sampled_teb = 0;
@@ -657,12 +629,12 @@ void sample(int64_t now, bool late) {
   if (!counted) return;
   size_t words = 0;
   W32_MEMORY_BASIC_INFORMATION m;
-  if (g_api.read_memory && w32.VirtualQuery(reinterpret_cast<void*>(context->rsp), &m, sizeof m) &&
-      m.state == kMemCommit && (m.protect & 0x66) && !(m.protect & 0x101)) {
+  if (w32.VirtualQuery(reinterpret_cast<void*>(context->rsp), &m, sizeof m) && m.state == kMemCommit &&
+      (m.protect & 0x66) && !(m.protect & 0x101)) {
     const size_t room = reinterpret_cast<uintptr_t>(m.base) + m.region_size - context->rsp;
     size_t bytes = 0;
-    g_api.read_memory(w32.GetCurrentProcess(), reinterpret_cast<const void*>(context->rsp), g_stack,
-                      room < sizeof g_stack ? room : sizeof g_stack, &bytes);
+    w32.ReadProcessMemory(w32.GetCurrentProcess(), reinterpret_cast<const void*>(context->rsp), g_stack,
+                          room < sizeof g_stack ? room : sizeof g_stack, &bytes);
     words = bytes / sizeof(uintptr_t);
   }
   Module* where = module_at(context->rip);
@@ -768,14 +740,14 @@ void probe() {
     });
   }
   uint32_t performance[256] = {};
-  if (g_api.system_info && g_api.system_info(2, performance, sizeof performance, nullptr) >= 0) {
+  if (w32.NtQuerySystemInformation(2, performance, sizeof performance, nullptr) >= 0) {
     const uint32_t reads = performance[0x54 / 4];
     if (g_last_reads && reads >= g_last_reads) both([&](Totals& t) { t.page_reads += reads - g_last_reads; });
     g_last_reads = reads;
   }
   uint64_t cycles = 0;
   const uint64_t tsc = __rdtsc();
-  if (g_api.process_cycles && g_api.process_cycles(w32.GetCurrentProcess(), &cycles)) {
+  if (w32.QueryProcessCycleTime(w32.GetCurrentProcess(), &cycles)) {
     if (g_last_process_tsc && cycles >= g_last_process_cycles && tsc > g_last_process_tsc) {
       both([&](Totals& t) {
         t.process_cycles += cycles - g_last_process_cycles;
@@ -786,7 +758,7 @@ void probe() {
     g_last_process_tsc = tsc;
   }
   W32_FILETIME idle, kernel, user;
-  if (g_api.system_times && g_api.system_times(&idle, &kernel, &user)) {
+  if (w32.GetSystemTimes(&idle, &kernel, &user)) {
     const uint64_t all = filetime(kernel) + filetime(user), quiet = filetime(idle);
     if (g_last_all && all >= g_last_all && quiet >= g_last_idle && all - g_last_all >= quiet - g_last_idle) {
       both([&](Totals& t) {
@@ -858,15 +830,14 @@ Group& add_group(Totals& t, const char* name) {
 }
 
 void walk_threads() {
-  if (!g_api.next_thread || !g_api.thread_id) return;
   Totals walk{};
   const DWORD self = w32.GetCurrentThreadId();
   int seen = 0;
   HANDLE thread = nullptr, next = nullptr;
-  while (g_api.next_thread(w32.GetCurrentProcess(), thread, kQueryThread, 0, 0, &next) >= 0) {
+  while (w32.NtGetNextThread(w32.GetCurrentProcess(), thread, kQueryThread, 0, 0, &next) >= 0) {
     if (thread) w32.CloseHandle(thread);
     thread = next;
-    const DWORD tid = g_api.thread_id(thread);
+    const DWORD tid = w32.GetThreadId(thread);
     uint64_t cycles = 0, before = 0;
     if (tid == self || !w32.QueryThreadCycleTime(thread, &cycles)) continue;
     for (int i = 0; i < g_seen_count; i++) {
@@ -877,7 +848,7 @@ void walk_threads() {
     char name[24];
     snprintf(name, sizeof name, "%s", w32_thread_name_of(tid));
     uintptr_t start = 0;
-    if (!*name && g_api.thread_info && g_api.thread_info(thread, 9, &start, sizeof start, nullptr) >= 0) {
+    if (!*name && w32.NtQueryInformationThread(thread, 9, &start, sizeof start, nullptr) >= 0) {
       const Module* m = find_module(start);
       snprintf(name, sizeof name, "%s", m ? m->name : "other");
     }
@@ -1246,7 +1217,7 @@ void report_system() {
   char os[96] = "Windows ?";
   OsVersion version{};
   version.size = sizeof version;
-  if (g_api.os_version && g_api.os_version(&version) >= 0) {
+  if (w32.RtlGetVersion(&version) >= 0) {
     char service[64] = "";
     if (w32_utf16_to_utf8(version.service, service, sizeof service) < 0) service[0] = 0;
     snprintf(os, sizeof os, "Windows %lu.%lu.%lu%s%s", static_cast<unsigned long>(version.major),
@@ -1265,7 +1236,7 @@ void report_system() {
   int cores = 0, threads = 0;
   W32_LOGICAL_PROCESSOR_INFORMATION list[256];
   DWORD bytes = sizeof list;
-  if (g_api.processors && g_api.processors(list, &bytes)) {
+  if (w32.GetLogicalProcessorInformation(list, &bytes)) {
     for (DWORD i = 0; i < bytes / sizeof list[0]; i++) {
       if (list[i].relationship != W32_RELATION_PROCESSOR_CORE) continue;
       cores++;
@@ -1274,12 +1245,12 @@ void report_system() {
   }
   char power[48] = "";
   uint8_t battery[12] = {};
-  if (g_api.power_status && g_api.power_status(battery) && battery[1] != 128 && battery[1] != 255) {
+  if (w32.GetSystemPowerStatus(battery) && battery[1] != 128 && battery[1] != 255) {
     if (battery[0] == 1) snprintf(power, sizeof power, ", on mains");
     else snprintf(power, sizeof power, ", on battery %u%%%s", battery[2], battery[3] & 1 ? " saver on" : "");
   }
   DWORD coarse = 0, fine = 0, current = 0;
-  const bool timer = g_api.timer_resolution && g_api.timer_resolution(&coarse, &fine, &current) >= 0;
+  const bool timer = w32.NtQueryTimerResolution(&coarse, &fine, &current) >= 0;
   int64_t qpc = 0;
   w32.QueryPerformanceFrequency(&qpc);
   const int64_t clock_begin = w32_monotonic_ns();
