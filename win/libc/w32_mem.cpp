@@ -91,9 +91,14 @@ struct Run {
   DWORD protect;
   DWORD state;
 };
+struct Span {
+  uintptr_t start, end;
+};
 constexpr size_t kMaxRuns = 65536;
+constexpr uint64_t kForgotten = 256;
 Run* g_runs;
 size_t g_run_count, g_run_cap;
+Span g_forgotten[kForgotten];
 uint64_t g_run_generation;
 W32_SRWLOCK g_runs_lock;
 
@@ -171,7 +176,15 @@ void insert_run_locked(const Run& r) {
   }
 }
 
+bool forgotten_since_locked(uintptr_t start, uintptr_t end, uint64_t seen) {
+  if (g_run_generation - seen > kForgotten) return true;
+  for (uint64_t at = seen; at < g_run_generation; at++)
+    if (g_forgotten[at % kForgotten].start < end && start < g_forgotten[at % kForgotten].end) return true;
+  return false;
+}
+
 void forget_runs_locked(uintptr_t start, uintptr_t end) {
+  g_forgotten[g_run_generation % kForgotten] = Span{start, end};
   __atomic_store_n(&g_run_generation, g_run_generation + 1, __ATOMIC_RELEASE);
   size_t first = run_index_locked(start);
   if (first < g_run_count && g_runs[first].start < start) {
@@ -189,7 +202,7 @@ void forget_runs_locked(uintptr_t start, uintptr_t end) {
 
 void remember_run(uintptr_t start, uintptr_t end, uintptr_t allocation, DWORD protect, uint64_t seen) {
   w32.AcquireSRWLockExclusive(&g_runs_lock);
-  if (g_run_generation == seen) {
+  if (!forgotten_since_locked(start, end, seen)) {
     forget_runs_locked(start, end);
     insert_run_locked(Run{start, end, allocation, protect, MEM_COMMIT});
   }
@@ -738,9 +751,6 @@ bool stuck(bool write, uintptr_t rip, uintptr_t page) {
   return ++t.rounds >= 16;
 }
 
-struct Span {
-  uintptr_t start, end;
-};
 constexpr int kKept = 2048;
 Span g_kept[kKept];
 int g_kept_count;
