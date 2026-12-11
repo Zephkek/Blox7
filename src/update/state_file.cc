@@ -57,16 +57,10 @@ bool WriteStateFile(const std::filesystem::path& path,
     if (size <= 0) break;
     offset += static_cast<std::size_t>(size);
   }
-  bool success = offset == contents.size() && fsync(descriptor) == 0;
+  bool success = offset == contents.size();
   close(descriptor);
   if (success) success = rename(temporary.data(), path.c_str()) == 0;
   if (!success) unlink(temporary.data());
-  if (success) {
-    const int directory =
-        open(path.parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    success = directory >= 0 && fsync(directory) == 0;
-    if (directory >= 0) close(directory);
-  }
   return success;
 }
 
