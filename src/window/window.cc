@@ -1361,6 +1361,7 @@ int g_composited_seen = -1;
 uint64_t g_composition_check_ns = 0;
 std::atomic<uint64_t> g_timer_next_ns{0};
 std::atomic<bool> g_present_window_hidden{false};
+std::atomic<uint64_t> g_flush_failed_ns{0};
 
 bool ApplySwapInterval(int interval, bool paced) {
   const bool timed =
@@ -1399,6 +1400,12 @@ void HoldPriorityWhileVsyncSpins() {
 }
 
 void NoteDesktopComposition() {
+  uint64_t failed_ns = g_flush_failed_ns.load(std::memory_order_relaxed);
+  if (failed_ns != 0 && SDL_GetTicksNS() - failed_ns >= 1000000000ULL &&
+      g_flush_failed_ns.compare_exchange_strong(failed_ns, 0,
+                                                std::memory_order_relaxed)) {
+    g_paced_period_ns.store(~uint64_t{0}, std::memory_order_relaxed);
+  }
   if (!WindowsBefore8()) {
     return;
   }
@@ -1488,9 +1495,16 @@ void WaitForCompositor() {
     g_pacing.store(kPacingFixed, std::memory_order_relaxed);
     (void)ApplySwapInterval(1, false);
     HoldPriorityWhileVsyncSpins();
-    std::fprintf(
-        stderr, "  [window] desktop composition is off: %s paces swaps\n",
-        g_vmware_gl.load(std::memory_order_relaxed) ? "Blox7" : "the driver");
+    g_flush_failed_ns.store(SDL_GetTicksNS(), std::memory_order_relaxed);
+    static uint32_t told = 0;
+    if (told < 16) {
+      ++told;
+      std::fprintf(stderr,
+                   "  [window] the desktop compositor did not answer (0x%08x), %s "
+                   "paces swaps for now\n",
+                   static_cast<uint32_t>(flushed),
+                   g_vmware_gl.load(std::memory_order_relaxed) ? "Blox7" : "the driver");
+    }
   }
 }
 
@@ -2587,6 +2601,7 @@ void Shutdown() {
   __w32_present_priority_hold(kHoldOldDesktop, 0);
   g_composited_seen = -1;
   g_composition_check_ns = 0;
+  g_flush_failed_ns.store(0, std::memory_order_relaxed);
   g_state.fullscreen_readiness_requested = false;
   g_state.fullscreen_readiness_return_requested = false;
   g_state.restored_fullscreen_sync_pending = false;
