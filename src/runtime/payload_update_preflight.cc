@@ -1,5 +1,6 @@
 #include "runtime/payload_update_preflight.h"
 
+#define JSON_NOEXCEPTION 1
 #include <fcntl.h>
 #include <signal.h>
 #include <spawn.h>
@@ -11,7 +12,10 @@
 #include <cerrno>
 #include <cstddef>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
+#include <fstream>
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -169,6 +173,22 @@ class UpdaterStderrRelay final {
   std::string failure_;
 };
 
+std::chrono::milliseconds FirstCheckDelay(const std::filesystem::path& state) {
+  std::ifstream input(state);
+  const nlohmann::json document = nlohmann::json::parse(input, nullptr, false);
+  if (!document.is_object()) return std::chrono::seconds(5);
+  const auto checked = document.find("checked_at");
+  const auto stale = document.find("stale");
+  const std::time_t now = std::time(nullptr);
+  if (checked != document.end() && checked->is_number_integer() &&
+      checked->get<std::time_t>() <= now &&
+      now - checked->get<std::time_t>() < 24 * 60 * 60 &&
+      (stale == document.end() || *stale == false)) {
+    return std::chrono::minutes(2);
+  }
+  return std::chrono::seconds(5);
+}
+
 std::vector<std::string> ChildEnvironment(const RuntimePaths& paths) {
   const std::vector<std::pair<std::string_view, std::filesystem::path>>
       overrides = {
@@ -303,9 +323,10 @@ void BackgroundPayloadUpdate::Start(const Environment& environment,
   const auto helper = UpdateHelper(environment);
   if (helper.empty()) return;
   auto child_environment = ChildEnvironment(paths);
+  const std::filesystem::path state = paths.data_root() / "update.json";
   stopped_ = false;
   worker_ =
-      std::thread([this, helper, interval,
+      std::thread([this, helper, interval, state,
                    child_environment = std::move(child_environment)]() mutable {
         std::vector<char*> environment_pointers;
         for (auto& entry : child_environment)
@@ -315,8 +336,8 @@ void BackgroundPayloadUpdate::Start(const Environment& environment,
         char update[] = "update";
         char download_only[] = "--download-only";
         char* arguments[] = {executable.data(), update, download_only, nullptr};
+        auto delay = std::min(interval, FirstCheckDelay(state));
         std::unique_lock<std::mutex> lock(mutex_);
-        auto delay = std::min(interval, std::chrono::milliseconds(5000));
         while (!wake_.wait_for(lock, delay, [this] { return stopped_; })) {
           delay = interval;
           pid_t process = -1;
