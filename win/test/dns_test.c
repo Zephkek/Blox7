@@ -7,6 +7,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <time.h>
+#include <unistd.h>
 
 void* __w32_pe_open(const char* utf8_path);
 void* __w32_pe_symbol(void* module, const char* name);
@@ -65,6 +66,20 @@ static int compare(const void* a, const void* b) {
   return x < y ? -1 : x > y;
 }
 
+struct slow_lookup {
+  char name[32];
+  double seconds;
+};
+
+static void* look_up(void* arg) {
+  struct slow_lookup* s = arg;
+  struct addrinfo* res = NULL;
+  const int64_t start = now_ns();
+  if (getaddrinfo(s->name, "443", NULL, &res) == 0) freeaddrinfo(res);
+  s->seconds = (now_ns() - start) / 1e9;
+  return NULL;
+}
+
 int main(void) {
   int port = 0;
   expect(loopback_answer("localhost", "443", AF_UNSPEC, &port) && port == 443, "localhost resolves to loopback with its port");
@@ -121,6 +136,50 @@ int main(void) {
   }
   qsort(took, kRuns, sizeof took[0], compare);
   printf("     getaddrinfo(localhost) p50 %.0f us p90 %.0f us\n", took[kRuns / 2] / 1e3, took[kRuns * 9 / 10] / 1e3);
+
+  int pipe_fds[2];
+  if (pipe(pipe_fds) == 0) {
+    fflush(stdout);
+    const int saved = dup(2);
+    dup2(pipe_fds[1], 2);
+    res = NULL;
+    if (getaddrinfo("localhost", "443", NULL, &res) == 0) freeaddrinfo(res);
+    enum { kSlow = 8 };
+    struct slow_lookup slow[kSlow];
+    pthread_t lookups[kSlow];
+    for (int i = 0; i < kSlow; i++) {
+      snprintf(slow[i].name, sizeof slow[i].name, "blox7nosuchhost%d", i);
+      pthread_create(&lookups[i], NULL, look_up, &slow[i]);
+    }
+    int over = 0;
+    for (int i = 0; i < kSlow; i++) {
+      pthread_join(lookups[i], NULL);
+      over += slow[i].seconds >= 1.2;
+    }
+    dup2(saved, 2);
+    close(saved);
+    close(pipe_fds[1]);
+    char said[4096] = {0};
+    size_t have = 0;
+    for (ssize_t n; have < sizeof said - 1 && (n = read(pipe_fds[0], said + have, sizeof said - 1 - have)) > 0;) have += (size_t)n;
+    close(pipe_fds[0]);
+    int lines = 0;
+    for (const char* at = said; (at = strstr(at, "  [dns] looking up blox7nosuchhost")) != NULL; at++) lines++;
+    printf("     %d of %d single-label names took over 1.2 s, the log got %d lines:\n%s", over, kSlow, lines, said);
+    expect(strstr(said, "localhost") == NULL, "a fast lookup is not logged");
+    if (over > 0) {
+      expect(lines > 0, "a lookup over a second is logged with its name");
+    } else {
+      printf("skip a lookup over a second is logged: none took that long here\n");
+    }
+    if (over > 5) {
+      expect(lines <= 5, "no more than five slow lookups are logged");
+    } else {
+      printf("skip no more than five slow lookups are logged: only %d took over a second here\n", over);
+    }
+  } else {
+    expect(0, "a pipe for stderr");
+  }
 
   printf(g_failed ? "FAILED\n" : "ok\n");
   return g_failed;
