@@ -3,6 +3,7 @@
 
 #include <pthread.h>
 
+#include <atomic>
 #include <cstddef>
 
 namespace blox7 {
@@ -49,7 +50,14 @@ class OwnedPthread final {
 
   bool joinable() const { return joinable_; }
 
+  static void WakeWaiters();
+
  private:
+  static void* Run(void* self);
+
+  PthreadEntryPoint entry_point_ = nullptr;
+  void* context_ = nullptr;
+  std::atomic<bool> finished_{false};
   pthread_t thread_{};
   bool joinable_ = false;
 };

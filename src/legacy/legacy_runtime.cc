@@ -496,6 +496,7 @@ bool RunTaskSchedulerForegroundOnMainThread(
       0, std::memory_order_release);
   g_pending_main_thread_task_scheduler_state.store(
       kMainThreadTaskSchedulerPending, std::memory_order_release);
+  blox7::runtime::OwnedPthread::WakeWaiters();
   std::cout << "  [engine] NativeGLInterface.setTaskSchedulerBackgroundMode "
             << "scheduled on main thread\n"
             << std::flush;

@@ -4,15 +4,39 @@
 
 #include "runtime/owned_pthread.h"
 
+#include <linux/futex.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
 #include <cerrno>
 #include <chrono>
+#include <climits>
 #include <cstdlib>
-#include <thread>
+#include <ctime>
 
 extern "C" int pthread_tryjoin_np(pthread_t thread, void** result);
 
 namespace blox7 {
 namespace runtime {
+namespace {
+
+std::atomic<int> g_wakes{0};
+
+}  // namespace
+
+void OwnedPthread::WakeWaiters() {
+  g_wakes.fetch_add(1, std::memory_order_release);
+  syscall(SYS_futex, &g_wakes, FUTEX_WAKE_PRIVATE, INT_MAX, nullptr, nullptr,
+          0);
+}
+
+void* OwnedPthread::Run(void* self) {
+  auto* owner = static_cast<OwnedPthread*>(self);
+  void* result = owner->entry_point_(owner->context_);
+  owner->finished_.store(true, std::memory_order_release);
+  WakeWaiters();
+  return result;
+}
 
 OwnedPthread::~OwnedPthread() {
   if (joinable_) {
@@ -38,7 +62,10 @@ int OwnedPthread::Start(PthreadEntryPoint entry_point, void* context,
     result = pthread_attr_setstacksize(&attributes, stack_size);
   }
   if (result == 0) {
-    result = pthread_create(&thread_, &attributes, entry_point, context);
+    entry_point_ = entry_point;
+    context_ = context;
+    finished_.store(false, std::memory_order_relaxed);
+    result = pthread_create(&thread_, &attributes, &OwnedPthread::Run, this);
   }
   pthread_attr_destroy(&attributes);
   if (result == 0) {
@@ -59,6 +86,7 @@ OwnedPthreadWaitResult OwnedPthread::WaitFor(int timeout_ms,
   const int effective_poll_ms = poll_interval_ms > 0 ? poll_interval_ms : 1;
   const auto started_at = std::chrono::steady_clock::now();
   while (true) {
+    const int seen = g_wakes.load(std::memory_order_acquire);
     const int join_result = pthread_tryjoin_np(thread_, nullptr);
     if (join_result == 0) {
       joinable_ = false;
@@ -77,7 +105,8 @@ OwnedPthreadWaitResult OwnedPthread::WaitFor(int timeout_ms,
       pump(pump_context);
     }
 
-    int sleep_ms = effective_poll_ms;
+    int sleep_ms =
+        finished_.load(std::memory_order_acquire) ? 1 : effective_poll_ms;
     if (!wait_forever) {
       const int remaining_ms = timeout_ms - static_cast<int>(elapsed.count());
       if (remaining_ms < sleep_ms) {
@@ -85,7 +114,9 @@ OwnedPthreadWaitResult OwnedPthread::WaitFor(int timeout_ms,
       }
     }
     if (sleep_ms > 0) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(sleep_ms));
+      const timespec timeout = {sleep_ms / 1000, (sleep_ms % 1000) * 1000000L};
+      syscall(SYS_futex, &g_wakes, FUTEX_WAIT_PRIVATE, seen, &timeout, nullptr,
+              0);
     }
   }
 }
