@@ -170,7 +170,7 @@ const char* w32_process_comm();
 const char* w32_process_name();
 struct W32FileView {
   uintptr_t start, end;
-  uint64_t offset;
+  uint64_t offset, dev, inode;
   char path[512];
 };
 size_t w32_mem_file_views(W32FileView* out, size_t cap);

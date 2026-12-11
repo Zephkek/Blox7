@@ -268,13 +268,14 @@ struct FileView {
   uintptr_t start, end;
   uint64_t offset;
   uint64_t id;
+  uint64_t dev, inode;
   uintptr_t base;
   size_t size;
   HANDLE file;
   uint64_t* hashes;
   uint8_t kind;
   bool writable;
-  char path[446];
+  char path[430];
 };
 constexpr size_t kMaxViews = 16384;
 FileView* g_views;
@@ -299,6 +300,13 @@ bool reserve_views_locked() {
 }
 
 uint64_t new_view_id() { return __atomic_add_fetch(&g_view_ids, 1, __ATOMIC_RELAXED); }
+
+void identify(FileView& v, HANDLE file) {
+  W32_BY_HANDLE_FILE_INFORMATION info;
+  if (!w32.GetFileInformationByHandle(file, &info)) return;
+  v.dev = info.volume_serial;
+  v.inode = (static_cast<uint64_t>(info.index_hi) << 32) | info.index_lo;
+}
 
 bool add_view(const FileView& v) {
   w32.AcquireSRWLockExclusive(&g_views_lock);
@@ -366,12 +374,13 @@ void forget_views(uintptr_t start, uintptr_t end) {
   w32.ReleaseSRWLockExclusive(&g_views_lock);
 }
 
-void remember_view(uintptr_t start, uintptr_t end, uint64_t offset, const char* path) {
+void remember_view(uintptr_t start, uintptr_t end, uint64_t offset, const char* path, HANDLE file) {
   FileView v{};
   v.start = start;
   v.end = end;
   v.offset = offset;
   v.id = new_view_id();
+  identify(v, file);
   v.kind = kCopy;
   snprintf(v.path, sizeof v.path, "%s", path);
   add_view(v);
@@ -786,6 +795,7 @@ long note_shared_copy(HANDLE h, bool writable, const char* path, uintptr_t start
   v.end = start + len;
   v.offset = offset;
   v.id = new_view_id();
+  identify(v, h);
   v.base = start;
   v.size = len;
   v.kind = kSharedCopy;
@@ -847,6 +857,7 @@ long map_view(HANDLE h, bool rw, const char* path, uintptr_t addr, size_t len, i
   v.end = result + len;
   v.offset = offset;
   v.id = new_view_id();
+  identify(v, h);
   v.base = base;
   v.size = rem + len;
   v.kind = kView;
@@ -1524,7 +1535,7 @@ long sys_mmap(long addr_l, long length, long prot_l, long flags_l, long fd_l, lo
     if (prot & PROT_EXEC) w32.FlushInstructionCache(w32.GetCurrentProcess(), reinterpret_cast<void*>(result), len);
     if (!shared_file) {
       if (W32File* f = w32_fd_get(fd)) {
-        if (f->upath) remember_view(result, result + len, static_cast<uint64_t>(offset), f->upath);
+        if (f->upath) remember_view(result, result + len, static_cast<uint64_t>(offset), f->upath, f->handle);
         w32_file_put(f);
       }
     }
@@ -1812,6 +1823,8 @@ size_t w32_mem_file_views(W32FileView* out, size_t cap) {
     out[i].start = g_views[i].start;
     out[i].end = g_views[i].end;
     out[i].offset = g_views[i].offset;
+    out[i].dev = g_views[i].dev;
+    out[i].inode = g_views[i].inode;
     snprintf(out[i].path, sizeof out[i].path, "%s", g_views[i].path);
   }
   w32.ReleaseSRWLockExclusive(&g_views_lock);

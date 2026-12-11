@@ -411,12 +411,13 @@ struct FileRange {
   uintptr_t start, end;
   uint64_t offset;
   const char* path;
+  uint64_t dev, inode;
 };
 
 struct Ranges {
   FileRange* items = nullptr;
   size_t count = 0, cap = 0;
-  void add(uintptr_t start, uintptr_t end, uint64_t offset, const char* path) {
+  void add(uintptr_t start, uintptr_t end, uint64_t offset, const char* path, uint64_t dev, uint64_t inode) {
     if (start >= end) return;
     if (count == cap) {
       size_t want = cap ? cap * 2 : 64;
@@ -425,39 +426,99 @@ struct Ranges {
       items = p;
       cap = want;
     }
-    items[count++] = FileRange{start, end, offset, path};
+    items[count++] = FileRange{start, end, offset, path, dev, inode};
   }
 };
 
 void add_segment(void* ctx, uintptr_t start, uintptr_t file_end, uintptr_t, uint64_t offset, const char* path) {
-  static_cast<Ranges*>(ctx)->add(start, file_end, offset, path);
+  static_cast<Ranges*>(ctx)->add(start, file_end, offset, path, 0, 0);
+}
+
+const FileRange* known_range(const Ranges& files, uintptr_t a) {
+  size_t lo = 0, hi = files.count;
+  while (lo < hi) {
+    const size_t mid = lo + (hi - lo) / 2;
+    if (files.items[mid].start <= a) lo = mid + 1; else hi = mid;
+  }
+  const FileRange* f = lo ? &files.items[lo - 1] : nullptr;
+  return f && a < f->end && (f->dev || f->inode) ? f : nullptr;
 }
 
 struct Identity {
-  char path[512];
+  uintptr_t base;
+  char* path;
   unsigned dev_major, dev_minor;
   uint64_t inode;
 };
 
+Identity stamped(const FileRange& f) { return Identity{f.start, nullptr, major(f.dev), minor(f.dev), f.inode}; }
+
+int identity_order(const void* a, const void* b) {
+  const Identity& x = *static_cast<const Identity*>(a);
+  const Identity& y = *static_cast<const Identity*>(b);
+  if (x.base != y.base) return x.base < y.base ? -1 : 1;
+  return strcmp(x.path, y.path);
+}
+
 struct Identities {
-  Identity items[128];
-  size_t count = 0;
-  const Identity* of(const char* path) {
-    for (size_t i = 0; i < count; i++)
-      if (strcmp(items[i].path, path) == 0) return &items[i];
+  Identity* items = nullptr;
+  size_t count = 0, cap = 0;
+  bool add(const Identity& id) {
+    if (count == cap) {
+      size_t want = cap ? cap * 2 : 256;
+      auto* p = static_cast<Identity*>(realloc(items, want * sizeof(Identity)));
+      if (!p) return false;
+      items = p;
+      cap = want;
+    }
+    items[count++] = id;
+    return true;
+  }
+  void clear() {
+    for (size_t i = 0; i < count; i++) free(items[i].path);
+    free(items);
+    *this = Identities{};
+  }
+};
+
+W32_SRWLOCK g_known_lock;
+Identities g_known;
+
+const Identity* identity_of(Identities& seen, uintptr_t base, const char* path) {
+  const Identity* last = seen.count ? &seen.items[seen.count - 1] : nullptr;
+  if (last && last->base == base && strcmp(last->path, path) == 0) return last;
+  Identity id{base, strdup(path), 0, 0, 0};
+  if (!id.path) return nullptr;
+  w32.AcquireSRWLockShared(&g_known_lock);
+  const auto* known =
+      static_cast<const Identity*>(bsearch(&id, g_known.items, g_known.count, sizeof(Identity), identity_order));
+  if (known) id = Identity{base, id.path, known->dev_major, known->dev_minor, known->inode};
+  w32.ReleaseSRWLockShared(&g_known_lock);
+  if (!known) {
     struct stat st;
     if (sys_newfstatat(AT_FDCWD, reinterpret_cast<long>(path), reinterpret_cast<long>(&st), 0, 0, 0) < 0) {
       st.st_dev = 0;
       st.st_ino = 0;
     }
-    Identity* id = count < 128 ? &items[count++] : &items[127];
-    snprintf(id->path, sizeof id->path, "%s", path);
-    id->dev_major = major(st.st_dev);
-    id->dev_minor = minor(st.st_dev);
-    id->inode = st.st_ino;
-    return id;
+    id.dev_major = major(st.st_dev);
+    id.dev_minor = minor(st.st_dev);
+    id.inode = st.st_ino;
   }
-};
+  if (!seen.add(id)) {
+    free(id.path);
+    return nullptr;
+  }
+  return &seen.items[seen.count - 1];
+}
+
+void keep_identities(Identities& seen) {
+  if (seen.count) qsort(seen.items, seen.count, sizeof(Identity), identity_order);
+  w32.AcquireSRWLockExclusive(&g_known_lock);
+  Identities old = g_known;
+  g_known = seen;
+  w32.ReleaseSRWLockExclusive(&g_known_lock);
+  old.clear();
+}
 
 struct Drive {
   WCHAR device[128];
@@ -600,7 +661,8 @@ void maps(Text& t) {
     views = static_cast<W32FileView*>(malloc(view_count * sizeof(W32FileView)));
     size_t n = views ? w32_mem_file_views(views, view_count) : 0;
     if (n < view_count) view_count = n;
-    for (size_t i = 0; views && i < view_count; i++) files.add(views[i].start, views[i].end, views[i].offset, views[i].path);
+    for (size_t i = 0; views && i < view_count; i++)
+      files.add(views[i].start, views[i].end, views[i].offset, views[i].path, views[i].dev, views[i].inode);
   }
   for (size_t i = 1; i < files.count; i++) {
     FileRange r = files.items[i];
@@ -629,7 +691,7 @@ void maps(Text& t) {
     }
   }
   size_t name_cursor = 0;
-  auto* ids = static_cast<Identities*>(calloc(1, sizeof(Identities)));
+  Identities seen;
   const uintptr_t stack_low = w32_boot->stack_low, stack_high = w32_boot->stack_high;
   char image[W32_PATH_MAX];
   void* image_base = nullptr;
@@ -681,9 +743,12 @@ void maps(Text& t) {
         image_base = m.allocation_base;
         image_named = mapped_file(start, image, sizeof image);
       }
-      const Identity* id = image_named && ids ? ids->of(image) : nullptr;
-      map_line(t, start, end, perms, start - reinterpret_cast<uintptr_t>(m.allocation_base), id ? id->dev_major : 0,
-               id ? id->dev_minor : 0, id ? id->inode : 0, image_named ? image : nullptr);
+      const uintptr_t base = reinterpret_cast<uintptr_t>(m.allocation_base);
+      const FileRange* own = known_range(files, start);
+      const Identity mine = own ? stamped(*own) : Identity{};
+      const Identity* id = own ? &mine : image_named ? identity_of(seen, base, image) : nullptr;
+      map_line(t, start, end, perms, start - base, id ? id->dev_major : 0, id ? id->dev_minor : 0, id ? id->inode : 0,
+               image_named ? image : nullptr);
       continue;
     }
     while (cursor < files.count && files.items[cursor].end <= start) cursor++;
@@ -701,14 +766,15 @@ void maps(Text& t) {
       const FileRange& f = files.items[i];
       if (f.end <= at) continue;
       const uintptr_t piece_end = f.end < end ? f.end : end;
-      const Identity* id = ids ? ids->of(f.path) : nullptr;
+      const Identity mine = stamped(f);
+      const Identity* id = f.dev || f.inode ? &mine : identity_of(seen, f.start, f.path);
       map_line(t, at, piece_end, perms, f.offset + (at - f.start), id ? id->dev_major : 0, id ? id->dev_minor : 0,
                id ? id->inode : 0, f.path);
       at = piece_end;
     }
   }
   free(runs);
-  free(ids);
+  keep_identities(seen);
   free(names);
   free(views);
   free(files.items);
