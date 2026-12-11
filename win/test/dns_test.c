@@ -1,0 +1,127 @@
+#include <arpa/inet.h>
+#include <netdb.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <time.h>
+
+void* __w32_pe_open(const char* utf8_path);
+void* __w32_pe_symbol(void* module, const char* name);
+
+typedef int(__attribute__((ms_abi)) * WsaGetLastErrorFn)(void);
+typedef void(__attribute__((ms_abi)) * WsaSetLastErrorFn)(int);
+
+static int g_failed;
+
+static void expect(int ok, const char* what) {
+  printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+  if (!ok) g_failed = 1;
+}
+
+static int64_t now_ns(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
+}
+
+static int loopback_answer(const char* host, const char* service, int family, int* port) {
+  struct addrinfo hints = {0}, *res = NULL;
+  hints.ai_family = family;
+  hints.ai_socktype = SOCK_STREAM;
+  if (getaddrinfo(host, service, &hints, &res) != 0 || res == NULL) return 0;
+  int good = 1;
+  for (struct addrinfo* ai = res; ai; ai = ai->ai_next) {
+    if (ai->ai_family == AF_INET) {
+      const struct sockaddr_in* a = (const struct sockaddr_in*)ai->ai_addr;
+      good &= ai->ai_addrlen == sizeof *a && a->sin_addr.s_addr == htonl(INADDR_LOOPBACK);
+      *port = ntohs(a->sin_port);
+    } else if (ai->ai_family == AF_INET6) {
+      const struct sockaddr_in6* a = (const struct sockaddr_in6*)ai->ai_addr;
+      good &= ai->ai_addrlen == sizeof *a && memcmp(&a->sin6_addr, &in6addr_loopback, sizeof a->sin6_addr) == 0;
+      *port = ntohs(a->sin6_port);
+    } else {
+      good = 0;
+    }
+    good &= ai->ai_socktype == SOCK_STREAM;
+  }
+  freeaddrinfo(res);
+  return good;
+}
+
+static void* hammer(void* arg) {
+  int* bad = arg;
+  for (int i = 0; i < 100; i++) {
+    int port = 0;
+    if (!loopback_answer("localhost", "8080", AF_UNSPEC, &port) || port != 8080) ++*bad;
+  }
+  return NULL;
+}
+
+static int compare(const void* a, const void* b) {
+  const int64_t x = *(const int64_t*)a, y = *(const int64_t*)b;
+  return x < y ? -1 : x > y;
+}
+
+int main(void) {
+  int port = 0;
+  expect(loopback_answer("localhost", "443", AF_UNSPEC, &port) && port == 443, "localhost resolves to loopback with its port");
+  expect(loopback_answer("localhost", "https", AF_INET, &port) && port == 443, "an ipv4-only lookup by service name");
+  expect(loopback_answer("localhost", NULL, AF_INET6, &port) && port == 0, "an ipv6-only lookup without a service");
+
+  struct addrinfo hints = {0}, *res = NULL;
+  hints.ai_flags = AI_CANONNAME;
+  hints.ai_family = AF_INET;
+  int r = getaddrinfo("localhost", NULL, &hints, &res);
+  expect(r == 0 && res && res->ai_canonname && res->ai_canonname[0], "AI_CANONNAME comes back");
+  if (r == 0) freeaddrinfo(res);
+
+  res = NULL;
+  r = getaddrinfo("blox7-test.invalid", "80", NULL, &res);
+  expect(r != 0 && res == NULL, "a name that does not exist fails");
+
+  struct hostent* he = gethostbyname("localhost");
+  expect(he && he->h_addrtype == AF_INET && he->h_length == 4 && he->h_addr_list[0] &&
+             ((const struct in_addr*)he->h_addr_list[0])->s_addr == htonl(INADDR_LOOPBACK),
+         "gethostbyname answers localhost");
+
+  void* ws2 = __w32_pe_open("ws2_32.dll");
+  WsaGetLastErrorFn get_error = (WsaGetLastErrorFn)__w32_pe_symbol(ws2, "WSAGetLastError");
+  WsaSetLastErrorFn set_error = (WsaSetLastErrorFn)__w32_pe_symbol(ws2, "WSASetLastError");
+  if (get_error && set_error) {
+    set_error(0);
+    res = NULL;
+    r = getaddrinfo("blox7-test.invalid", "80", NULL, &res);
+    const int error = get_error();
+    printf("     windows error on this thread after the failed lookup: %d\n", error);
+    expect(r != 0 && error != 0, "the lookup ran on the calling thread");
+  } else {
+    expect(0, "ws2_32 WSAGetLastError and WSASetLastError resolve");
+  }
+
+  int bad[8] = {0};
+  pthread_t threads[8];
+  for (int i = 0; i < 8; i++) pthread_create(&threads[i], NULL, hammer, &bad[i]);
+  int total = 0;
+  for (int i = 0; i < 8; i++) {
+    pthread_join(threads[i], NULL);
+    total += bad[i];
+  }
+  expect(total == 0, "800 lookups from 8 threads at once all come back right");
+
+  enum { kRuns = 300 };
+  static int64_t took[kRuns];
+  for (int i = 0; i < kRuns; i++) {
+    const int64_t start = now_ns();
+    res = NULL;
+    if (getaddrinfo("localhost", "443", NULL, &res) == 0) freeaddrinfo(res);
+    took[i] = now_ns() - start;
+  }
+  qsort(took, kRuns, sizeof took[0], compare);
+  printf("     getaddrinfo(localhost) p50 %.0f us p90 %.0f us\n", took[kRuns / 2] / 1e3, took[kRuns * 9 / 10] / 1e3);
+
+  printf(g_failed ? "FAILED\n" : "ok\n");
+  return g_failed;
+}
