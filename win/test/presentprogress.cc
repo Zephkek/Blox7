@@ -1,3 +1,5 @@
+#include <pthread.h>
+
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -8,6 +10,10 @@
 #include <vector>
 
 #include "window/present_progress_gate.h"
+
+extern "C" void* __w32_pe_open(const char* utf8_path);
+extern "C" void* __w32_pe_symbol(void* module, const char* name);
+extern "C" void* __w32_attach_thread();
 
 namespace {
 
@@ -78,6 +84,218 @@ double NanosecondsPerCall(PresentProgressGate& gate, int threads) {
   go.store(true);
   for (std::thread& worker : workers) worker.join();
   return static_cast<double>(total_ns.load()) / threads / kCalls;
+}
+
+constexpr uint64_t kWorker = 300;
+
+void WaitFor(const std::atomic<int>& value, int expected) {
+  while (value.load() != expected) std::this_thread::yield();
+}
+
+uint64_t BeginWhenASlotFrees(PresentProgressGate& gate, const char* name, uint64_t thread_id) {
+  for (int tries = 0; tries < 2000; ++tries) {
+    if (const uint64_t token = gate.NotifyCallBegin(name, thread_id)) return token;
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  return 0;
+}
+
+int ThreadsThatGetASlot(PresentProgressGate& gate, int threads) {
+  std::atomic<int> got{0};
+  std::atomic<int> done{0};
+  std::atomic<int> release{0};
+  std::vector<std::thread> probes;
+  for (int i = 0; i < threads; ++i) {
+    probes.emplace_back([&, i] {
+      const uint64_t token = BeginWhenASlotFrees(gate, "vkQueueSubmit", 700 + static_cast<uint64_t>(i));
+      gate.NotifyCallEnd(token, 0);
+      if (token != 0) got.fetch_add(1);
+      done.fetch_add(1);
+      WaitFor(release, 1);
+    });
+  }
+  WaitFor(done, threads);
+  release.store(1);
+  for (std::thread& probe : probes) probe.join();
+  return got.load();
+}
+
+PresentProgressGate g_missed_gate;
+
+void AThreadThatMissedASlotGetsOneLater() {
+  Clock clock;
+  PresentStallReport report;
+  g_missed_gate.Activate();
+  std::atomic<int> held{0};
+  std::atomic<int> done{0};
+  std::atomic<int> release{0};
+  std::vector<std::thread> holders;
+  for (int i = 0; i < 32; ++i) {
+    holders.emplace_back([&, i] {
+      const uint64_t token = g_missed_gate.NotifyCallBegin("vkAllocateCommandBuffers", 500 + static_cast<uint64_t>(i));
+      g_missed_gate.NotifyCallEnd(token, 0);
+      if (token != 0) held.fetch_add(1);
+      done.fetch_add(1);
+      WaitFor(release, 1);
+    });
+  }
+  WaitFor(done, 32);
+  const uint64_t missed = g_missed_gate.NotifyCallBegin("vkQueueSubmit", kRender);
+  g_missed_gate.NotifyCallEnd(missed, 0);
+  Expect(held.load() == 32 && missed == 0, "a thread gets no slot while 32 other threads hold them all");
+  release.store(1);
+  for (std::thread& holder : holders) holder.join();
+  const uint64_t token = BeginWhenASlotFrees(g_missed_gate, "vkQueueSubmit", kRender);
+  g_missed_gate.NotifyCallEnd(token, 0);
+  Expect(token != 0, "it gets one once they exit");
+  for (int i = 0; i < 10; ++i) {
+    Frame(g_missed_gate);
+    PollFor(g_missed_gate, clock, 16, true, &report);
+  }
+  const uint64_t stuck = g_missed_gate.NotifyCallBegin("vkWaitForFences", kRender);
+  Expect(PollFor(g_missed_gate, clock, 5200, true, &report) == PresentProgressEvent::kStalled &&
+             report.stage == PresentStallStage::kInsideVulkanCall && Named(report.call_name, "vkWaitForFences"),
+         "so its stuck vkWaitForFences is named");
+  g_missed_gate.NotifyCallEnd(stuck, 0);
+}
+
+PresentProgressGate g_teardown_gate;
+std::atomic<int> g_teardown_step{0};
+
+struct TeardownPool {
+  ~TeardownPool() {
+    const uint64_t token = g_teardown_gate.NotifyCallBegin("vkDestroyCommandPool", kWorker);
+    g_teardown_step.store(1);
+    WaitFor(g_teardown_step, 2);
+    g_teardown_gate.NotifyCallEnd(token, 0);
+  }
+};
+
+void ACallMadeWhileAThreadExitsKeepsItsOwnSlot() {
+  Clock clock;
+  PresentStallReport report;
+  g_teardown_gate.Activate();
+  std::thread worker([] {
+    static thread_local TeardownPool pool;
+    (void)&pool;
+    const uint64_t token = g_teardown_gate.NotifyCallBegin("vkAllocateCommandBuffers", kWorker);
+    g_teardown_gate.NotifyCallEnd(token, 0);
+  });
+  WaitFor(g_teardown_step, 1);
+  std::atomic<int> render_step{0};
+  std::thread render([&] {
+    for (int i = 0; i < 10; ++i) Frame(g_teardown_gate);
+    render_step.store(1);
+    WaitFor(render_step, 2);
+  });
+  WaitFor(render_step, 1);
+  Expect(PollFor(g_teardown_gate, clock, 5200, true, &report) == PresentProgressEvent::kStalled &&
+             report.stage == PresentStallStage::kBeforeHostPresent && Named(report.last_call_name, "vkQueueSubmit"),
+         "a call made while another thread exits leaves the render thread's slot alone");
+  Expect(Named(report.other_call_name, "vkDestroyCommandPool") && report.other_thread_id == kWorker,
+         "and is named on the exiting thread");
+  render_step.store(2);
+  render.join();
+  g_teardown_step.store(2);
+  worker.join();
+}
+
+PresentProgressGate g_handover_gate;
+
+void ASlotLeftInsideACallComesBackOutsideOne() {
+  Clock clock;
+  PresentStallReport report;
+  g_handover_gate.Activate();
+  std::atomic<int> done{0};
+  std::atomic<int> release{0};
+  std::vector<std::thread> holders;
+  for (int i = 0; i < 31; ++i) {
+    holders.emplace_back([&, i] {
+      const uint64_t token = g_handover_gate.NotifyCallBegin("vkAllocateCommandBuffers", 500 + static_cast<uint64_t>(i));
+      g_handover_gate.NotifyCallEnd(token, 0);
+      done.fetch_add(1);
+      WaitFor(release, 1);
+    });
+  }
+  WaitFor(done, 31);
+  std::thread([] { g_handover_gate.NotifyCallBegin("vkQueueSubmit", kWorker); }).join();
+  std::atomic<int> render_step{0};
+  std::thread render([&] {
+    g_handover_gate.NotifyCallEnd(BeginWhenASlotFrees(g_handover_gate, "vkQueueSubmit", kRender), 0);
+    for (int i = 0; i < 10; ++i) Frame(g_handover_gate);
+    render_step.store(1);
+    WaitFor(render_step, 2);
+  });
+  WaitFor(render_step, 1);
+  Expect(PollFor(g_handover_gate, clock, 5200, true, &report) == PresentProgressEvent::kStalled &&
+             report.stage == PresentStallStage::kBeforeHostPresent && Named(report.last_call_name, "vkQueueSubmit"),
+         "a slot whose thread ended inside a call goes to the next thread outside one");
+  render_step.store(2);
+  render.join();
+  release.store(1);
+  for (std::thread& holder : holders) holder.join();
+}
+
+PresentProgressGate g_late_gate;
+pthread_key_t g_late_key;
+std::atomic<int> g_late_round{0};
+std::atomic<uint64_t> g_late_token{0};
+
+void LateKeyDestructor(void*) {
+  if (g_late_round.fetch_add(1) + 1 < 3) {
+    pthread_setspecific(g_late_key, &g_late_round);
+    return;
+  }
+  const uint64_t token = g_late_gate.NotifyCallBegin("vkDestroyCommandPool", kWorker);
+  g_late_gate.NotifyCallEnd(token, 0);
+  g_late_token.store(token);
+}
+
+void ALateKeyDestructorLeavesNoSlotBehind() {
+  pthread_key_create(&g_late_key, LateKeyDestructor);
+  std::thread worker([] {
+    const uint64_t token = g_late_gate.NotifyCallBegin("vkAllocateCommandBuffers", kWorker);
+    g_late_gate.NotifyCallEnd(token, 0);
+    pthread_setspecific(g_late_key, &g_late_round);
+  });
+  worker.join();
+  Expect(g_late_round.load() == 3 && g_late_token.load() != 0,
+         "a key destructor in the third round makes a watched call");
+  const int got = ThreadsThatGetASlot(g_late_gate, 32);
+  Expect(got == 32, "and every slot comes back after the thread exits (" + std::to_string(got) + " of 32)");
+}
+
+PresentProgressGate g_adopted_gate;
+
+__attribute__((ms_abi, no_stack_protector)) uint32_t AdoptedThread(void*) {
+  __w32_attach_thread();
+  const uint64_t token = g_adopted_gate.NotifyCallBegin("vkQueueSubmit", kWorker);
+  g_adopted_gate.NotifyCallEnd(token, 0);
+  return token != 0 ? 0 : 1;
+}
+
+void AWindowsThreadGivesItsSlotBack() {
+  using ThreadProc = uint32_t(__attribute__((ms_abi)) *)(void*);
+  using CreateThreadFn =
+      void*(__attribute__((ms_abi)) *)(void*, size_t, ThreadProc, void*, uint32_t, uint32_t*);
+  using WaitFn = uint32_t(__attribute__((ms_abi)) *)(void*, uint32_t);
+  using ExitCodeFn = int32_t(__attribute__((ms_abi)) *)(void*, uint32_t*);
+  using CloseFn = int32_t(__attribute__((ms_abi)) *)(void*);
+  void* const kernel32 = __w32_pe_open("kernel32.dll");
+  const auto create = reinterpret_cast<CreateThreadFn>(__w32_pe_symbol(kernel32, "CreateThread"));
+  const auto wait = reinterpret_cast<WaitFn>(__w32_pe_symbol(kernel32, "WaitForSingleObject"));
+  const auto exit_code = reinterpret_cast<ExitCodeFn>(__w32_pe_symbol(kernel32, "GetExitCodeThread"));
+  const auto close = reinterpret_cast<CloseFn>(__w32_pe_symbol(kernel32, "CloseHandle"));
+  void* const thread = create(nullptr, 0, AdoptedThread, nullptr, 0, nullptr);
+  uint32_t code = 1;
+  if (thread != nullptr) {
+    wait(thread, 0xffffffffU);
+    exit_code(thread, &code);
+    close(thread);
+  }
+  Expect(code == 0, "a Windows thread that never runs pthread_exit makes a watched call");
+  const int got = ThreadsThatGetASlot(g_adopted_gate, 32);
+  Expect(got == 32, "and its slot comes back when it ends (" + std::to_string(got) + " of 32)");
 }
 
 }  // namespace
@@ -204,6 +422,12 @@ int main() {
 
   gate.Deactivate();
   Expect(PollFor(gate, clock, 6000, true, &report) == PresentProgressEvent::kNone, "nothing after deactivate");
+
+  AThreadThatMissedASlotGetsOneLater();
+  ACallMadeWhileAThreadExitsKeepsItsOwnSlot();
+  ASlotLeftInsideACallComesBackOutsideOne();
+  ALateKeyDestructorLeavesNoSlotBehind();
+  AWindowsThreadGivesItsSlotBack();
 
   std::printf("%s: %d failure(s)\n", g_failures == 0 ? "PASS" : "FAIL", g_failures);
   return g_failures == 0 ? 0 : 1;
