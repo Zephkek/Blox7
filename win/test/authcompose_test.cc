@@ -148,6 +148,8 @@ int main() {
     const Run run = Compose(secrets, Answer::kUnreachable);
     check(run.composition.status == AuthRuntimeStatus::kUnavailable && !run.composition,
           "an identity checked for another cookie is never used");
+    check(run.composition.error.find("Could not resolve host: users.roblox.com") != std::string::npos,
+          "a sign-in check that can't reach roblox says why (" + run.composition.error + ")");
   }
   {
     secrets->value = ".ROBLOSECURITY=COOKIE_A";
