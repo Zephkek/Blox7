@@ -2,6 +2,7 @@
 
 #include <fcntl.h>
 #include <sys/file.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -13,6 +14,7 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <optional>
@@ -163,14 +165,63 @@ struct Candidate {
   bool voice_unchecked = false;
   bool only_voiceless = false;
   bool skip_download = false;
+  std::string rejected;
   std::string error;
 
   explicit operator bool() const { return error.empty() && staged; }
 };
 
+std::filesystem::path RejectionMarker(const UpdatePaths& paths,
+                                      const Candidate& candidate,
+                                      std::string_view kind) {
+  if (!candidate.staged || paths.runtime_binary.empty()) return {};
+  const compat::BuildIdResult runtime =
+      compat::ReadElfBuildId(paths.runtime_binary.string());
+  if (!runtime) return {};
+  std::string fingerprint = HashRegularFile(paths.compatibility_manifest) +
+                            HashRegularFile(paths.data_root / "current.json");
+  std::error_code error;
+  std::vector<std::filesystem::path> references;
+  if (std::filesystem::is_directory(paths.host_abi_reference_profile, error)) {
+    std::filesystem::directory_iterator iterator(
+        paths.host_abi_reference_profile, error);
+    while (!error && iterator != std::filesystem::directory_iterator{}) {
+      if (iterator->path().extension() == ".json")
+        references.push_back(iterator->path());
+      iterator.increment(error);
+    }
+  } else {
+    references.push_back(paths.host_abi_reference_profile);
+  }
+  std::sort(references.begin(), references.end());
+  for (const auto& reference : references)
+    fingerprint += HashRegularFile(reference);
+  return paths.data_root / "rejections" /
+         (candidate.staged.payload_id + "-" + runtime.build_id + "-" +
+          HashText(fingerprint, 16) + "-" + std::string(kind) + ".txt");
+}
+
+constexpr std::string_view kDerivationRejection = "derivation";
+constexpr std::time_t kRejectionRetrySeconds = 24 * 60 * 60;
+
+std::string EarlierRejection(const UpdatePaths& paths,
+                             const Candidate& candidate) {
+  const std::filesystem::path marker =
+      RejectionMarker(paths, candidate, kDerivationRejection);
+  const std::time_t now = std::time(nullptr);
+  struct stat status = {};
+  if (marker.empty() || stat(marker.c_str(), &status) != 0 ||
+      now < status.st_mtime || now - status.st_mtime >= kRejectionRetrySeconds)
+    return {};
+  std::ifstream input(marker);
+  std::string reason;
+  std::getline(input, reason);
+  return reason;
+}
+
 Candidate FindStagedCandidate(const UpdatePaths& paths,
                               const ExpectedPayloadIdentity& identity,
-                              bool exact_supported) {
+                              bool exact_supported, bool skip_rejected) {
   Candidate result;
   const std::filesystem::path payloads = paths.data_root / "payloads";
   std::error_code filesystem_error;
@@ -204,7 +255,9 @@ Candidate FindStagedCandidate(const UpdatePaths& paths,
     iterator.increment(filesystem_error);
   }
   if (filesystem_error) return {};
-  if (result.staged) {
+  if (result.staged && skip_rejected)
+    result.rejected = EarlierRejection(paths, result);
+  if (result.staged && result.rejected.empty()) {
     const PayloadIntegrityResult verified =
         VerifyPreparedPayload(result.staged.payload_directory);
     if (!verified) return {};
@@ -334,42 +387,9 @@ void RemoveOlderArchives(const std::filesystem::path& archives,
   }
 }
 
-std::filesystem::path RejectionMarker(
-    const UpdatePaths& paths, const Candidate& candidate,
-    CanaryGraphicsBackend graphics_backend) {
-  if (!candidate.staged || paths.runtime_binary.empty()) return {};
-  const compat::BuildIdResult runtime =
-      compat::ReadElfBuildId(paths.runtime_binary.string());
-  if (!runtime) return {};
-  std::string fingerprint = HashRegularFile(paths.compatibility_manifest) +
-                            HashRegularFile(paths.data_root / "current.json");
-  std::error_code error;
-  std::vector<std::filesystem::path> references;
-  if (std::filesystem::is_directory(paths.host_abi_reference_profile, error)) {
-    std::filesystem::directory_iterator iterator(
-        paths.host_abi_reference_profile, error);
-    while (!error && iterator != std::filesystem::directory_iterator{}) {
-      if (iterator->path().extension() == ".json")
-        references.push_back(iterator->path());
-      iterator.increment(error);
-    }
-  } else {
-    references.push_back(paths.host_abi_reference_profile);
-  }
-  std::sort(references.begin(), references.end());
-  for (const auto& reference : references)
-    fingerprint += HashRegularFile(reference);
-  return paths.data_root / "rejections" /
-         (candidate.staged.payload_id + "-" + runtime.build_id + "-" +
-          HashText(fingerprint, 16) + "-" +
-          std::string(CanaryGraphicsBackendName(graphics_backend)) + ".txt");
-}
-
 void RecordRejection(const UpdatePaths& paths, const Candidate& candidate,
-                     CanaryGraphicsBackend graphics_backend,
-                     std::string_view reason) {
-  const std::filesystem::path marker =
-      RejectionMarker(paths, candidate, graphics_backend);
+                     std::string_view kind, std::string_view reason) {
+  const std::filesystem::path marker = RejectionMarker(paths, candidate, kind);
   if (marker.empty()) return;
   std::error_code filesystem_error;
   std::filesystem::create_directories(marker.parent_path(), filesystem_error);
@@ -622,7 +642,8 @@ UpdateResult RunUnsafeLatest(
   const std::optional<SupportedPayloadProfile> exact =
       FindSupportedProfile(profiles, identity.version_name, identity.version_code);
   if (exact.has_value()) identity.exact_build_id = exact->elf_build_id;
-  Candidate candidate = FindStagedCandidate(paths, identity, exact.has_value());
+  Candidate candidate =
+      FindStagedCandidate(paths, identity, exact.has_value(), false);
   if (candidate.voice_unchecked &&
       candidate.staged.payload_id != installed.payload_id) {
     candidate =
@@ -943,7 +964,7 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
     const bool already_current =
         current && current.version_code == downloaded.version_code &&
         current.version_name == downloaded.version_name;
-    if (already_current || FindStagedCandidate(paths, identity, false))
+    if (already_current || FindStagedCandidate(paths, identity, false, true))
       latest_version = downloaded;
   }
   if (request.download_only && !latest_version) {
@@ -1021,8 +1042,13 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
       candidate.compatibility = installed.compatibility_manifest;
     } else {
       candidate =
-          FindStagedCandidate(paths, plan.identity, plan.exact_supported);
+          FindStagedCandidate(paths, plan.identity, plan.exact_supported, true);
       waited_on = candidate.staged.payload_id;
+      if (!candidate.rejected.empty()) {
+        examined.push_back(waited_on);
+        blocked = description + " was rejected: " + candidate.rejected;
+        continue;
+      }
       const bool accept_voiceless =
           !current || VoiceWaitOver(state, plan.identity.version_code);
       if (candidate.voice_unchecked &&
@@ -1100,7 +1126,8 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
         }();
         if (!derived) {
           candidate_error = derived.error;
-          candidate_rejected = true;
+          RecordRejection(paths, candidate, kDerivationRejection,
+                          candidate_error);
         } else {
           candidate.profile = derived.profile;
           candidate.compatibility = derived.compatibility_manifest;
@@ -1131,8 +1158,10 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
       return finish();
     }
     if (candidate_rejected) {
-      RecordRejection(paths, candidate, request.canary_graphics_backend,
-                      candidate_error);
+      RecordRejection(
+          paths, candidate,
+          CanaryGraphicsBackendName(request.canary_graphics_backend),
+          candidate_error);
     }
     blocked = description + " was rejected: " + candidate_error;
   }
