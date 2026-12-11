@@ -49,6 +49,7 @@ struct PayloadMetadata {
 struct PayloadIntegrityResult {
   PayloadMetadata metadata;
   std::string payload_id;
+  std::string verified_stamp;
   std::string error;
 
   explicit operator bool() const { return error.empty(); }
@@ -63,6 +64,10 @@ std::string HashAssetTree(const std::filesystem::path& root,
 
 PayloadIntegrityResult VerifyPreparedPayload(
     const std::filesystem::path& directory);
+
+PayloadIntegrityResult VerifyPreparedPayload(
+    const std::filesystem::path& directory,
+    const PayloadIntegrityResult& verified);
 
 PayloadIntegrityResult InspectPreparedPayload(
     const std::filesystem::path& directory);

@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include "update/payload_integrity.h"
+
 namespace blox7::update {
 
 struct PayloadStoreResult {
@@ -40,9 +42,10 @@ class PayloadStore final {
                std::filesystem::path runtime_binary = {});
 
   PayloadStoreResult Stage(const std::filesystem::path& prepared_payload);
-  PayloadStoreResult Promote(std::string_view payload_id);
+  PayloadStoreResult Promote(std::string_view payload_id,
+                             const PayloadIntegrityResult& verified);
   PayloadStoreResult PromoteProbation(
-      std::string_view payload_id,
+      std::string_view payload_id, const PayloadIntegrityResult& verified,
       const std::filesystem::path& candidate_profile,
       const std::filesystem::path& candidate_compatibility,
       const std::array<std::filesystem::path, 2>& canary_logs);

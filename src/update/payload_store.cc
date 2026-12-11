@@ -650,7 +650,8 @@ PayloadStoreResult PayloadStore::Stage(
   return result;
 }
 
-PayloadStoreResult PayloadStore::Promote(std::string_view payload_id) {
+PayloadStoreResult PayloadStore::Promote(
+    std::string_view payload_id, const PayloadIntegrityResult& verified) {
   PayloadStoreResult result;
   if (!ValidPayloadId(payload_id)) {
     result.error = "invalid payload ID";
@@ -661,7 +662,7 @@ PayloadStoreResult PayloadStore::Promote(std::string_view payload_id) {
   result.payload_id = std::string(payload_id);
   result.payload_directory = root_ / "payloads" / result.payload_id;
   const PayloadIntegrityResult payload =
-      VerifyPreparedPayload(result.payload_directory);
+      VerifyPreparedPayload(result.payload_directory, verified);
   if (!payload || payload.payload_id != result.payload_id) {
     result.error =
         payload ? "payload directory identity mismatch" : payload.error;
@@ -692,7 +693,8 @@ PayloadStoreResult PayloadStore::Promote(std::string_view payload_id) {
 }
 
 PayloadStoreResult PayloadStore::PromoteProbation(
-    std::string_view payload_id, const std::filesystem::path& candidate_profile,
+    std::string_view payload_id, const PayloadIntegrityResult& verified,
+    const std::filesystem::path& candidate_profile,
     const std::filesystem::path& candidate_compatibility,
     const std::array<std::filesystem::path, 2>& canary_logs) {
   PayloadStoreResult result;
@@ -705,7 +707,7 @@ PayloadStoreResult PayloadStore::PromoteProbation(
   result.payload_id = std::string(payload_id);
   result.payload_directory = root_ / "payloads" / result.payload_id;
   const PayloadIntegrityResult payload =
-      VerifyPreparedPayload(result.payload_directory);
+      VerifyPreparedPayload(result.payload_directory, verified);
   if (!payload || payload.payload_id != result.payload_id) {
     result.error =
         payload ? "payload directory identity mismatch" : payload.error;

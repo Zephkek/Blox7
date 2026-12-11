@@ -158,6 +158,7 @@ ProviderVersion StoredVersion(const nlohmann::json& value) {
 
 struct Candidate {
   PayloadStoreResult staged;
+  PayloadIntegrityResult verified;
   ExpectedPayloadIdentity identity;
   bool exact_supported = false;
   std::filesystem::path profile;
@@ -258,15 +259,23 @@ Candidate FindStagedCandidate(const UpdatePaths& paths,
   if (result.staged && skip_rejected)
     result.rejected = EarlierRejection(paths, result);
   if (result.staged && result.rejected.empty()) {
-    const PayloadIntegrityResult verified =
-        VerifyPreparedPayload(result.staged.payload_directory);
-    if (!verified) return {};
+    result.verified = VerifyPreparedPayload(result.staged.payload_directory);
+    if (!result.verified) return {};
     result.voice_unchecked =
-        verified.metadata.webrtc_sha256.empty() &&
-        !verified.metadata.voice_library_missing &&
+        result.verified.metadata.webrtc_sha256.empty() &&
+        !result.verified.metadata.voice_library_missing &&
         NeedsVoiceLibrary(result.staged.payload_directory / "libroblox.so");
   }
   return result;
+}
+
+bool StagedFor(const Candidate& candidate,
+               const ExpectedPayloadIdentity& identity) {
+  return candidate.staged &&
+         candidate.staged.version_name == identity.version_name &&
+         candidate.staged.version_code == identity.version_code &&
+         (!identity.exact_build_id.has_value() ||
+          candidate.staged.build_id == *identity.exact_build_id);
 }
 
 Candidate AddVoiceLibrary(const UpdatePaths& paths, PayloadStore* store,
@@ -760,10 +769,10 @@ PayloadStoreResult PromoteCandidate(const UpdatePaths& paths,
   StageTimer promote_timer("promote");
   PayloadStoreResult promoted =
       candidate.exact_supported
-          ? store->Promote(candidate.staged.payload_id)
+          ? store->Promote(candidate.staged.payload_id, candidate.verified)
           : store->PromoteProbation(candidate.staged.payload_id,
-                                    candidate.profile, candidate.compatibility,
-                                    logs);
+                                    candidate.verified, candidate.profile,
+                                    candidate.compatibility, logs);
   if (!promoted) *error = promoted.error;
   return promoted;
 }
@@ -954,6 +963,7 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
     }
   }
   const ProviderVersion downloaded = StoredVersion(state["latest_downloaded"]);
+  Candidate staged_download;
   if (downloaded && (!latest_version ||
                      downloaded.version_code > latest_version->version_code) &&
       (!request.startup_preflight || current ||
@@ -964,8 +974,9 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
     const bool already_current =
         current && current.version_code == downloaded.version_code &&
         current.version_name == downloaded.version_name;
-    if (already_current || FindStagedCandidate(paths, identity, false, true))
-      latest_version = downloaded;
+    if (!already_current)
+      staged_download = FindStagedCandidate(paths, identity, false, true);
+    if (already_current || staged_download) latest_version = downloaded;
   }
   if (request.download_only && !latest_version) {
     result.payload_id = current.payload_id;
@@ -1041,8 +1052,14 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
       candidate.profile = installed.host_abi_profile;
       candidate.compatibility = installed.compatibility_manifest;
     } else {
-      candidate =
-          FindStagedCandidate(paths, plan.identity, plan.exact_supported, true);
+      if (StagedFor(staged_download, plan.identity)) {
+        candidate = staged_download;
+        candidate.identity = plan.identity;
+        candidate.exact_supported = plan.exact_supported;
+      } else {
+        candidate = FindStagedCandidate(paths, plan.identity,
+                                        plan.exact_supported, true);
+      }
       waited_on = candidate.staged.payload_id;
       if (!candidate.rejected.empty()) {
         examined.push_back(waited_on);

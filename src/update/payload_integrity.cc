@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "compat/guest_abi.h"
+#include "compat/host_abi_profile_loader.h"
 
 namespace blox7::update {
 namespace {
@@ -77,6 +78,20 @@ std::string FormatHex(const unsigned char* data, std::size_t size,
     }
   }
   return hex;
+}
+
+std::string PreparedPayloadStamp(const std::filesystem::path& directory) {
+  std::string stamp;
+  for (const std::filesystem::path& relative : {
+           std::filesystem::path("roblox_payload.json"),
+           std::filesystem::path("libroblox.so"),
+           std::filesystem::path("librobloxwebrtc.so"),
+           std::filesystem::path("sober_apk/base.apk"),
+           std::filesystem::path("sober_apk") / compat::kGuestSplitApkFile,
+       }) {
+    stamp += compat::FileStamp((directory / relative).string(), {}) + ";";
+  }
+  return stamp;
 }
 
 }  // namespace
@@ -383,6 +398,7 @@ PayloadIntegrityResult InspectPreparedPayload(
 
 PayloadIntegrityResult VerifyPreparedPayload(
     const std::filesystem::path& directory) {
+  const std::string stamp = PreparedPayloadStamp(directory);
   PayloadIntegrityResult result = InspectPreparedPayload(directory);
   if (!result) return result;
   const std::array<std::pair<std::filesystem::path, std::string>, 3> files = {{
@@ -416,7 +432,17 @@ PayloadIntegrityResult VerifyPreparedPayload(
     result.error = "payload asset tree does not match metadata";
     return result;
   }
+  result.verified_stamp = stamp;
   return result;
+}
+
+PayloadIntegrityResult VerifyPreparedPayload(
+    const std::filesystem::path& directory,
+    const PayloadIntegrityResult& verified) {
+  if (!verified.verified_stamp.empty() &&
+      verified.verified_stamp == PreparedPayloadStamp(directory))
+    return verified;
+  return VerifyPreparedPayload(directory);
 }
 
 }  // namespace blox7::update
