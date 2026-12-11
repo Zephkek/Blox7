@@ -8,6 +8,7 @@
 #include "angle_window.h"
 
 int blox7_angle_build(SDL_Window* window, char* out, size_t capacity);
+int blox7_angle_report(char* out, size_t capacity);
 
 static int failures;
 
@@ -55,10 +56,63 @@ static int file_build_id(const char* path, char* out, size_t capacity) {
   return found;
 }
 
+static GLuint attribute_program(void) {
+  static const char* vs = "#version 300 es\nin vec4 p;\nvoid main() { gl_Position = p; gl_PointSize = 1.0; }\n";
+  static const char* fs = "#version 300 es\nprecision mediump float;\nout vec4 o;\nvoid main() { o = vec4(1.0); }\n";
+  GLuint program = glCreateProgram();
+  for (int i = 0; i < 2; i++) {
+    GLuint shader = glCreateShader(i ? GL_FRAGMENT_SHADER : GL_VERTEX_SHADER);
+    glShaderSource(shader, 1, i ? &fs : &vs, NULL);
+    glCompileShader(shader);
+    glAttachShader(program, shader);
+  }
+  glBindAttribLocation(program, 0, "p");
+  glLinkProgram(program);
+  return program;
+}
+
+static unsigned long long stream_maps(const char* report) {
+  const char* at = strstr(report, "vertex stream ");
+  at = at ? strchr(at, ',') : NULL;
+  return at ? strtoull(at + 2, NULL, 10) : 0;
+}
+
+static void check_report(const char* chain) {
+  char report[512] = {0};
+  const int found = blox7_angle_report(report, sizeof report);
+  printf("report: %s\n", found ? report : "(none)");
+  if (!chain) {
+    check(!found, "a libGLESv2.dll without a report gives no report line");
+    return;
+  }
+  check(found && strncmp(report, chain, strlen(chain)) == 0, "the report names the swap chain ANGLE made");
+  const int stream = strstr(report, "vertex stream on") != NULL;
+  GLuint vao = 0, buffer = 0;
+  glGenVertexArrays(1, &vao);
+  glBindVertexArray(vao);
+  glGenBuffers(1, &buffer);
+  glBindBuffer(GL_ARRAY_BUFFER, buffer);
+  glBufferData(GL_ARRAY_BUFFER, 65536, NULL, GL_DYNAMIC_DRAW);
+  glUseProgram(attribute_program());
+  glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 16, NULL);
+  glEnableVertexAttribArray(0);
+  glDrawArrays(GL_POINTS, 0, 1);
+  const unsigned long long before = stream_maps(report);
+  void* mapped = glMapBufferRange(GL_ARRAY_BUFFER, 0, 65536, GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT);
+  if (mapped) memset(mapped, 0, 65536);
+  glUnmapBuffer(GL_ARRAY_BUFFER);
+  glDrawArrays(GL_POINTS, 0, 1);
+  glFinish();
+  check(glGetError() == GL_NO_ERROR, "the orphaned vertex buffer draws without a GL error");
+  check(blox7_angle_report(report, sizeof report) == 1, "the report can be read again");
+  printf("report: %s\n", report);
+  check(stream_maps(report) == before + (stream ? 1 : 0), "an orphaning map of a vertex buffer counts as a stream map");
+}
+
 int main(int argc, char** argv) {
   setvbuf(stdout, NULL, _IONBF, 0);
-  if (argc < 4) {
-    printf("usage: anglebuild_test <windows bin dir> <libGLESv2.dll> <flip|copy>\n");
+  if (argc < 5) {
+    printf("usage: anglebuild_test <windows bin dir> <libGLESv2.dll> <flip|copy> <report|noreport> [allowed|off]\n");
     return 2;
   }
   angle_before_init(argv[1]);
@@ -92,6 +146,11 @@ int main(int argc, char** argv) {
   char small[8] = {0};
   check(blox7_angle_build(window, small, sizeof small) == 1 && strlen(small) == sizeof small - 1,
         "a short buffer is cut, not overrun");
+  char chain[64];
+  snprintf(chain, sizeof chain, "%s, tearing %s",
+           strcmp(argv[3], "flip") == 0 ? "flip discard chain, 3 buffers" : "sequential chain, 1 buffer",
+           argc > 5 ? argv[5] : "off");
+  check_report(strcmp(argv[4], "report") == 0 ? chain : NULL);
   SDL_GL_DestroyContext(context);
   SDL_DestroyWindow(window);
   SDL_Quit();
