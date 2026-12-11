@@ -4036,9 +4036,18 @@ static int old_cpu_start(struct w32boot *boot) {
     return 1;
 }
 
+static int HOSTCALL owns(uintptr_t address) {
+    int i, found = 0;
+    AcquireSRWLockShared(&g_lock);
+    for (i = 0; i < g_narenas && !found; i++) found = address - (uintptr_t)g_arenas[i].base < ARENA_SIZE;
+    ReleaseSRWLockShared(&g_lock);
+    return found;
+}
+
 void isa_start(struct w32boot *boot, uintptr_t libc_base, uintptr_t code_lo, uintptr_t code_hi) {
     const int old_cpu = old_cpu_start(boot);
     boot->isa_traps = &g_ud_traps;
+    boot->isa_owns = owns;
     g_fs_gs = boot->fs_mode == W32BOOT_FS_GS;
     g_fs_disp[0] = W32BOOT_TEB_TLS_SLOTS + 8 * W32BOOT_TLS_SLOT;
     g_fs_disp[1] = W32BOOT_TEB_TLS_SLOTS + 8 * boot->fs_thread_slot;

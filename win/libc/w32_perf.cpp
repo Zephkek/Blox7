@@ -249,9 +249,10 @@ int g_module_count;
 uint64_t g_module_generation = ~0ull;
 void* g_dll_cookie;
 char g_exe_dir[1024], g_windows_dir[520];
-uintptr_t g_wait_returns[kWaitStubs];
+uintptr_t g_wait_returns[kWaitStubs], g_rearm;
 int g_wait_count;
 const volatile int64_t* g_isa_traps;
+int(HOSTCALL* g_isa_owns)(uintptr_t);
 alignas(16) uint8_t g_context[1536];
 uintptr_t g_stack[kStackWords];
 uint8_t g_page[4096];
@@ -340,7 +341,11 @@ void init_api() {
   for (const char* name : kNtWaits) add_wait_stub(ntdll, name);
   for (const char* name : kWin32uWaits) add_wait_stub(win32u, name);
   for (const char* name : kGdiWaits) add_wait_stub(gdi32, name);
-  if (w32_boot->size >= sizeof(struct w32boot)) g_isa_traps = w32_boot->isa_traps;
+  if (w32_boot->size >= sizeof(struct w32boot)) {
+    g_isa_traps = w32_boot->isa_traps;
+    g_isa_owns = w32_boot->isa_owns;
+  }
+  g_rearm = w32_fs_rearm_code();
   W32_SYSTEM_INFO si;
   w32.GetSystemInfo(&si);
   g_logical_cpus = static_cast<int>(si.processor_count);
@@ -494,7 +499,8 @@ Module* module_at(uintptr_t address) {
   if (!w32.VirtualQuery(reinterpret_cast<void*>(address), &m, sizeof m) || m.state != kMemCommit) return nullptr;
   if (m.type == kMemImage) return add_image(reinterpret_cast<uintptr_t>(m.allocation_base));
   if (!(m.protect & 0xf0)) return nullptr;
-  static Module code{0, 0, 0, 0, 0, kRoblox, "jit"};
+  static Module jit{0, 0, 0, 0, 0, kRoblox, "jit"}, isa{0, 0, 0, 0, 0, kOurs, "isa"};
+  Module& code = (g_rearm && address - g_rearm < 4096) || (g_isa_owns && g_isa_owns(address)) ? isa : jit;
   code.start = code.code_start = reinterpret_cast<uintptr_t>(m.base);
   code.end = code.code_end = code.start + m.region_size;
   return &code;

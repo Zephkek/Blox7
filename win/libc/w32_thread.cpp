@@ -148,6 +148,8 @@ void give_fs_block(uintptr_t* block) {
 bool g_w32_fs_modern;
 uint64_t g_w32_fs_emulated, g_w32_fs_refaults;
 
+uintptr_t w32_fs_rearm_code() { return reinterpret_cast<uintptr_t>(g_fs_rearm); }
+
 void w32_fs_rearm_now() {
   const auto block = reinterpret_cast<uintptr_t>(teb()[kTlsSlots + g_fs_block_slot]);
   if (block && read_fs_base() != block) write_fs_base(block);
