@@ -190,6 +190,7 @@ extern "C" __attribute__((visibility("default"), no_stack_protector)) int __w32_
   w32_init_signals();
   w32_stats_start();
   w32_stall_start();
+  w32_perf_start();
   w32_init_loader();
   w32_init_vex();
   if (boot->size >= sizeof(struct w32boot) && boot->isa_front) boot->isa_front();

@@ -176,6 +176,7 @@ BRIDGE_EXPORT bool SDL_GL_SwapWindow(SDL_Window* window) {
 #ifdef BLOX7_GL_LOSE_CONTEXT
   losec_before_swap(lookup_gl);
 #endif
+  __w32_present_begin();
   const bool ok = window && window == __atomic_load_n(&g_wgl.window, __ATOMIC_ACQUIRE)
                       ? g_wgl.swap(g_wgl.dc) || wgl_swap_failed()
                       : swap(window);

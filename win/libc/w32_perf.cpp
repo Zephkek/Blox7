@@ -16,7 +16,7 @@ namespace {
 
 constexpr int64_t kMs = 1000000;
 constexpr int64_t kFirstReportNs = 60000 * kMs, kReportNs = 300000 * kMs, kShortestTailNs = 10000 * kMs;
-constexpr int64_t kHitchFloorNs = 25 * kMs, kLateNs = 40 * kMs, kFastSamplingNs = 2000 * kMs;
+constexpr int64_t kHitchFloorNs = 25 * kMs, kLateNs = 40 * kMs, kFastSamplingNs = 2000 * kMs, kBlockedNs = 250 * kMs;
 constexpr int64_t kLongestWeightNs = 200 * kMs, kProbeNs = 1000 * kMs;
 constexpr DWORD kTickMs = 50, kHitchTickMs = 4, kFinishWaitMs = 3000;
 constexpr int kBuckets = 640, kRing = 64, kWorst = 4, kStackWords = 512, kModules = 512, kTries = 3;
@@ -24,14 +24,16 @@ constexpr int kThreads = 1024, kGroups = 48, kShownGroups = 6, kWaitStubs = 40, 
 constexpr uint32_t kContextControl = 0x00100001;
 constexpr DWORD kQueryThread = 0x0040 | 0x0800, kSampleThread = 0x0008 | 0x0040 | 0x00100000;
 constexpr DWORD kMemCommit = 0x1000, kMemImage = 0x1000000;
+constexpr uint64_t kPhase = 3, kSeq = 4;
 
+enum : uint64_t { kRun, kPresent };
 enum : uint8_t { kRoblox, kOurs, kAngle, kDriver, kWindows, kOther, kLibc, kStock };
-enum : int { bRoblox, bOurs, bAngle, bDriver, bWindows, bOther, bGpu, kKinds };
+enum : int { bRoblox, bOurs, bAngle, bDriver, bWindows, bOther, bGpu, bPresent, kKinds };
 constexpr unsigned kSkipWindows = 1u << kWindows, kSkipStock = 1u << kStock;
 constexpr unsigned kSkipRuntime = kSkipWindows | kSkipStock | 1u << kLibc;
 
 const char* const kKindNames[kKinds] = {"roblox", "ours", "angle", "driver", "windows", "other",
-                                        "waiting on the gpu"};
+                                        "waiting on the gpu", "present"};
 const char* const kNtWaits[] = {"NtWaitForSingleObject", "NtWaitForMultipleObjects", "NtWaitForAlertByThreadId",
                                 "NtWaitForKeyedEvent", "NtDelayExecution", "NtRemoveIoCompletion",
                                 "NtRemoveIoCompletionEx", "NtSignalAndWaitForSingleObject",
@@ -47,17 +49,19 @@ const char* const kDriverPrefixes[] = {"nv", "ati", "amd", "ig", "vm3d", "vbox",
 const char* const kStockLibraries[] = {"libc++_shared.so", "libz.so"};
 
 struct Hitch {
-  int64_t end_ns, frame_ns;
+  int64_t end_ns, frame_ns, present_ns;
   int8_t cause, second;
   uint8_t cause_pct, second_pct;
 };
 
 struct FrameLog {
-  uint64_t frames, frame_ns, hitches;
+  uint64_t frames, frame_ns, present_ns, hitches, blocked;
   uint32_t histogram[kBuckets];
 };
 
-int64_t g_last_ns, g_average_ns, g_longest_ns;
+uint32_t g_state_at;
+int64_t g_present_begin_ns, g_last_ns, g_average_ns;
+int64_t g_longest_ns, g_longest_present_ns, g_blocked_ns;
 uint32_t g_ring_head;
 bool g_started, g_finish, g_dlls_changed;
 FrameLog g_log;
@@ -74,6 +78,18 @@ T get(const T* at) {
   return __atomic_load_n(at, __ATOMIC_RELAXED);
 }
 
+uint64_t* own_slot(uint32_t at) {
+  uintptr_t teb;
+  __asm__("movq %%gs:0x30, %0" : "=r"(teb));
+  return reinterpret_cast<uint64_t*>(teb + at);
+}
+
+void set_phase(uint64_t phase) {
+  if (!g_state_at) return;
+  uint64_t* state = own_slot(g_state_at);
+  put(state, ((*state & ~kPhase) + kSeq) | phase);
+}
+
 int bucket_of(int64_t ns) {
   const uint64_t units = static_cast<uint64_t>(ns > 0 ? ns : 0) >> 12;
   if (units < 32) return static_cast<int>(units);
@@ -87,17 +103,19 @@ double bucket_ms(int bucket) {
   return (32 + bucket % 32 + 0.5) * static_cast<double>(uint64_t{1} << (bucket / 32 - 1)) * 4096 / 1e6;
 }
 
-void note_frame(int64_t now, int64_t frame) {
+void note_frame(int64_t now, int64_t frame, int64_t present) {
   put(&g_log.frames, g_log.frames + 1);
   put(&g_log.frame_ns, g_log.frame_ns + static_cast<uint64_t>(frame));
+  put(&g_log.present_ns, g_log.present_ns + static_cast<uint64_t>(present));
   uint32_t* slot = &g_log.histogram[bucket_of(frame)];
   put(slot, *slot + 1);
   if (frame > get(&g_longest_ns)) put(&g_longest_ns, frame);
+  if (present > get(&g_longest_present_ns)) put(&g_longest_present_ns, present);
   const int64_t average = g_average_ns;
   put(&g_average_ns, average ? average + (frame - average) / 16 : frame);
   if (frame <= kHitchFloorNs || frame <= 2 * average) return;
   put(&g_log.hitches, g_log.hitches + 1);
-  g_ring[g_ring_head % kRing] = Hitch{now, frame, -1, -1, 0, 0};
+  g_ring[g_ring_head % kRing] = Hitch{now, frame, present, -1, -1, 0, 0};
   __atomic_store_n(&g_ring_head, g_ring_head + 1, __ATOMIC_RELEASE);
 }
 
@@ -185,6 +203,13 @@ struct OsVersion {
   WCHAR service[128];
 };
 
+struct ThreadBasics {
+  int32_t exit_status;
+  uintptr_t teb, process, thread, affinity;
+  int32_t priority, base_priority;
+};
+static_assert(sizeof(ThreadBasics) == 48);
+
 struct CpuPower {
   uint32_t number, max_mhz, current_mhz, limit_mhz, max_idle, current_idle;
 };
@@ -203,8 +228,8 @@ struct Group {
 
 struct Totals {
   int64_t begin_ns, end_ns;
-  uint64_t frames, frame_ns, hitches;
-  int64_t longest_ns;
+  uint64_t frames, frame_ns, present_ns, hitches, blocked;
+  int64_t longest_ns, longest_present_ns;
   uint32_t histogram[kBuckets];
   int64_t kind_ns[kKinds], sampled_ns, running_ns, busy_ns;
   uint64_t process_cycles, process_ticks, system_busy, system_all;
@@ -236,12 +261,13 @@ Totals g_interval, g_session;
 FrameLog g_taken;
 uint32_t g_ring_tail;
 int64_t g_hitch_kind_ns[kKinds], g_hitch_from_ns, g_last_sample_ns, g_start_ns, g_gone_beat;
-bool g_sampler_on = true, g_said_off;
+bool g_sampler_on = true, g_said_off, g_said_blocked;
 int g_failures, g_logical_cpus;
 uint64_t g_samples, g_sample_ns, g_sampled_cycles, g_sampled_tsc, g_ram_mb, g_rng = 0x9e3779b97f4a7c15ull;
 double g_cap;
 DWORD g_sampled_tid;
 HANDLE g_sampled;
+uintptr_t g_sampled_teb;
 uint64_t g_last_process_cycles, g_last_process_tsc, g_last_idle, g_last_all, g_last_faults, g_last_reads;
 char g_render_name[24] = "?";
 
@@ -508,7 +534,8 @@ bool in_kernel(uintptr_t rip, const Module* m) {
   return (p[0] == 0x0f && p[1] == 0x05) || (p[0] == 0xcd && p[1] == 0x2e);
 }
 
-int classify(uintptr_t rip, size_t words, const Module* m) {
+int classify(uintptr_t rip, uint64_t state, size_t words, const Module* m) {
+  if ((state & kPhase) == kPresent) return bPresent;
   if (!m) return bWindows;
   if (m->kind == kLibc || m->kind == kStock) {
     const Module* by = first_caller(0, words, m->kind == kStock ? kSkipRuntime : kSkipStock);
@@ -543,6 +570,13 @@ bool open_sampled(int64_t beat) {
   g_sampled_tid = tid;
   g_gone_beat = beat;
   g_last_sample_ns = 0;
+  ThreadBasics basics{};
+  if (g_sampled && g_state_at && g_api.thread_info &&
+      g_api.thread_info(g_sampled, 0, &basics, sizeof basics, nullptr) >= 0) {
+    g_sampled_teb = basics.teb;
+  } else {
+    g_sampled_teb = 0;
+  }
   if (!g_sampled) {
     if (tid && ++g_failures == kTries) sampler_off("the render thread cannot be opened");
     return false;
@@ -552,13 +586,20 @@ bool open_sampled(int64_t beat) {
   return g_sampler_on;
 }
 
+uint64_t sampled_slot(uint32_t at) {
+  uint64_t value = 0;
+  return g_sampled_teb && peek(g_sampled_teb + at, &value, sizeof value) ? value : 0;
+}
+
 void sample(int64_t now, bool late) {
   const int64_t beat = __atomic_load_n(&g_last_ns, __ATOMIC_ACQUIRE);
   if (!open_sampled(beat)) return;
   const int64_t begin = w32_monotonic_ns();
   auto* context = reinterpret_cast<WinContext*>(g_context);
   context->context_flags = kContextControl;
+  const uint64_t before = sampled_slot(g_state_at);
   const bool captured = w32.GetThreadContext(g_sampled, context);
+  const uint64_t state = sampled_slot(g_state_at);
   uint64_t cycles = 0;
   const uint64_t tsc = __rdtsc();
   if (!captured || !w32.QueryThreadCycleTime(g_sampled, &cycles)) {
@@ -572,6 +613,7 @@ void sample(int64_t now, bool late) {
     return;
   }
   g_failures = 0;
+  if (state != before) return;
   const int64_t since = g_last_sample_ns ? now - g_last_sample_ns : 0;
   const uint64_t ran = cycles - g_sampled_cycles, ticks = tsc - g_sampled_tsc;
   const bool counted = since > 0 && cycles >= g_sampled_cycles && tsc > g_sampled_tsc;
@@ -590,7 +632,7 @@ void sample(int64_t now, bool late) {
     words = bytes / sizeof(uintptr_t);
   }
   Module* where = module_at(context->rip);
-  const int kind = classify(context->rip, words, where);
+  const int kind = classify(context->rip, state, words, where);
   const bool running = !in_kernel(context->rip, where);
   const int64_t weight = since < kLongestWeightNs ? since : kLongestWeightNs;
   const double busy = ran < ticks ? static_cast<double>(ran) / static_cast<double>(ticks) : 1.0;
@@ -624,7 +666,7 @@ void name_cause(Hitch* h) {
   for (int pick = 0; pick < 2 && total; pick++) {
     int best = -1;
     for (int k = 0; k < kKinds; k++) {
-      if (k == h->cause || !g_hitch_kind_ns[k]) continue;
+      if (k == h->cause || k == bPresent || !g_hitch_kind_ns[k]) continue;
       if (best < 0 || g_hitch_kind_ns[k] > g_hitch_kind_ns[best]) best = k;
     }
     const auto pct = static_cast<uint8_t>(best < 0 ? 0 : 100 * g_hitch_kind_ns[best] / total);
@@ -810,15 +852,21 @@ void take_frames(int64_t now) {
   FrameLog current;
   current.frames = get(&g_log.frames);
   current.frame_ns = get(&g_log.frame_ns);
+  current.present_ns = get(&g_log.present_ns);
   current.hitches = get(&g_log.hitches);
+  current.blocked = get(&g_log.blocked);
   for (int b = 0; b < kBuckets; b++) current.histogram[b] = get(&g_log.histogram[b]);
   const int64_t longest = __atomic_exchange_n(&g_longest_ns, 0, __ATOMIC_RELAXED);
+  const int64_t longest_present = __atomic_exchange_n(&g_longest_present_ns, 0, __ATOMIC_RELAXED);
   both([&](Totals& t) {
     t.frames += current.frames - g_taken.frames;
     t.frame_ns += current.frame_ns - g_taken.frame_ns;
+    t.present_ns += current.present_ns - g_taken.present_ns;
     t.hitches += current.hitches - g_taken.hitches;
+    t.blocked += current.blocked - g_taken.blocked;
     for (int b = 0; b < kBuckets; b++) t.histogram[b] += current.histogram[b] - g_taken.histogram[b];
     if (longest > t.longest_ns) t.longest_ns = longest;
+    if (longest_present > t.longest_present_ns) t.longest_present_ns = longest_present;
     t.end_ns = now;
   });
   g_taken = current;
@@ -894,12 +942,12 @@ void report_frames(const Totals& t, const char* label) {
 }
 
 void report_render(const Totals& t) {
-  char split[400] = "";
+  char split[400] = "", blocked[40] = "";
   if (t.sampled_ns > 0) {
     int used = snprintf(split, sizeof split, " busy %.0f%% stalled %.0f%%:", busy_of(t), stalled_of(t));
     for (int k = 0; k < kKinds && used < static_cast<int>(sizeof split) - 64; k++) {
       const double part = sampled(t, k);
-      if (part < 0.5 && k != bRoblox && k != bOurs) continue;
+      if (k == bPresent || (part < 0.5 && k != bRoblox && k != bOurs)) continue;
       const char* module = k == bDriver || k == bOther ? top_module(static_cast<uint8_t>(k)) : nullptr;
       used += snprintf(split + used, sizeof split - static_cast<size_t>(used), " %s %.0f%%%s%s%s", kKindNames[k], part,
                        module ? " (" : "", module ? module : "", module ? ")" : "");
@@ -907,7 +955,9 @@ void report_render(const Totals& t) {
   } else if (!g_sampler_on) {
     snprintf(split, sizeof split, " sampler off");
   }
-  emit("[perf] render thread '%s'%s", g_render_name, split);
+  if (t.blocked) snprintf(blocked, sizeof blocked, ", %llu over 250 ms", static_cast<unsigned long long>(t.blocked));
+  emit("[perf] render thread '%s'%s, present %.0f%% (longest %.1f ms%s)", g_render_name, split,
+       share(t.present_ns, t.frame_ns), static_cast<double>(t.longest_present_ns) / 1e6, blocked);
 }
 
 void report_cpu(const Totals& t) {
@@ -974,6 +1024,10 @@ void report_worst(const Totals& t) {
     clock_text(h.end_ns - g_start_ns, true, at, sizeof at);
     used += snprintf(line + used, sizeof line - static_cast<size_t>(used), "%s %s %.0f ms", pick ? "," : "", at,
                      static_cast<double>(h.frame_ns) / 1e6);
+    if (h.present_ns * 4 >= h.frame_ns) {
+      used += snprintf(line + used, sizeof line - static_cast<size_t>(used), " present %.0f ms",
+                       static_cast<double>(h.present_ns) / 1e6);
+    }
     for (int i = 0; i < 2; i++) {
       const int cause = i ? h.second : h.cause;
       if (cause < 0) continue;
@@ -1002,7 +1056,7 @@ void verdict(const Totals& t) {
     used += snprintf(text + used, sizeof text - static_cast<size_t>(used), format, value);
   };
   const double fps = 1e9 * static_cast<double>(t.frames) / static_cast<double>(t.frame_ns);
-  const double p50 = percentile(t, 0.5), display = sampled(t, bGpu);
+  const double p50 = percentile(t, 0.5), display = share(t.present_ns, t.frame_ns) + sampled(t, bGpu);
   const bool capped = g_cap > 0 && fps >= 0.95 * g_cap;
   const bool pinned = !capped && fps >= 20 && percentile(t, 0.9) <= 1.1 * p50 && display >= 40;
   if (capped) add("held at the %.0f fps limit", g_cap);
@@ -1134,6 +1188,7 @@ void report_system() {
        static_cast<unsigned long long>(g_ram_mb), static_cast<unsigned long long>(page_file >> 20), power,
        timer ? current / 10000.0 : 0.0, static_cast<double>(qpc) / 1e6, static_cast<long long>(clock_ns), fs,
        renderer, cap, vsync ? vsync : "auto");
+  if (!g_state_at) emit("[perf] no thread slot for the render thread's state");
 }
 
 uint64_t next_random() {
@@ -1173,6 +1228,12 @@ DWORD WINAPI reporter(void*) {
       break;
     }
     now = w32_monotonic_ns();
+    if (const int64_t blocked = __atomic_exchange_n(&g_blocked_ns, 0, __ATOMIC_RELAXED)) {
+      if (!g_said_blocked) {
+        emit("[perf] one present call held the render thread %.0f ms", static_cast<double>(blocked) / 1e6);
+      }
+      g_said_blocked = true;
+    }
     load_modules();
     const int64_t current = __atomic_load_n(&g_last_ns, __ATOMIC_ACQUIRE);
     take_hitches();
@@ -1188,6 +1249,7 @@ DWORD WINAPI reporter(void*) {
     report(g_interval, "");
     g_interval = Totals{};
     g_interval.begin_ns = now;
+    g_said_blocked = false;
     if (!g_dll_cookie) __atomic_store_n(&g_dlls_changed, true, __ATOMIC_RELEASE);
     next_report = now + kReportNs;
   }
@@ -1210,12 +1272,29 @@ DWORD WINAPI reporter(void*) {
 
 }  // namespace
 
+void w32_perf_start() {
+  const DWORD slot = w32.TlsAlloc();
+  if (slot < 64) g_state_at = W32BOOT_TEB_TLS_SLOTS + slot * sizeof(void*);
+}
+
 void w32_perf_frame() {
   const int64_t now = w32_monotonic_ns();
+  const int64_t present = g_present_begin_ns ? now - g_present_begin_ns : 0;
   const int64_t last = g_last_ns;
-  if (last) note_frame(now, now - last);
+  g_present_begin_ns = 0;
+  set_phase(kRun);
+  if (present > kBlockedNs) {
+    put(&g_log.blocked, g_log.blocked + 1);
+    if (present > get(&g_blocked_ns)) put(&g_blocked_ns, present);
+  }
+  if (last) note_frame(now, now - last, present);
   __atomic_store_n(&g_last_ns, now, __ATOMIC_RELEASE);
   if (!get(&g_started) && !__atomic_exchange_n(&g_started, true, __ATOMIC_ACQ_REL)) start_reporter();
+}
+
+extern "C" __attribute__((visibility("default"))) void __w32_present_begin() {
+  g_present_begin_ns = w32_monotonic_ns();
+  set_phase(kPresent);
 }
 
 extern "C" __attribute__((visibility("default"))) void __w32_perf_finish() {

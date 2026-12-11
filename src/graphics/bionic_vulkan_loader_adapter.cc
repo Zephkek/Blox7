@@ -1446,6 +1446,8 @@ VkResult WaitForSemaphoresObserved(const char* call_name,
   return result;
 }
 
+extern "C" void __w32_present_begin();
+
 VkResult VKAPI_CALL
 ObservedHostQueuePresent(VkQueue queue, const VkPresentInfoKHR* present_info) {
   AdapterState& state = State();
@@ -1459,6 +1461,7 @@ ObservedHostQueuePresent(VkQueue queue, const VkPresentInfoKHR* present_info) {
   if (note_begin != nullptr) {
     note_begin();
   }
+  __w32_present_begin();
   const VkResult result = host_present(queue, present_info);
   const NoteHostPresentEndFn note_end =
       state.note_host_present_end.load(std::memory_order_acquire);
