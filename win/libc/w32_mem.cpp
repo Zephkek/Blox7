@@ -45,12 +45,14 @@ int prot_of(DWORD protect) {
 
 uintptr_t page_up(uintptr_t v) { return (v + kPage - 1) & ~(kPage - 1); }
 
+bool region_at(uintptr_t a, W32_MEMORY_BASIC_INFORMATION* m);
+
 template <typename Fn>
 bool for_regions(uintptr_t start, uintptr_t end, Fn fn) {
   uintptr_t a = start;
   while (a < end) {
     W32_MEMORY_BASIC_INFORMATION mbi;
-    if (!w32.VirtualQuery(reinterpret_cast<void*>(a), &mbi, sizeof(mbi))) return false;
+    if (!region_at(a, &mbi)) return false;
     uintptr_t rend = reinterpret_cast<uintptr_t>(mbi.base) + mbi.region_size;
     uintptr_t e = rend < end ? rend : end;
     if (!fn(a, e, mbi)) return false;
@@ -134,6 +136,16 @@ bool known_reservation(uintptr_t start, uintptr_t end, uintptr_t* allocation) {
   return r != nullptr;
 }
 
+bool region_at(uintptr_t a, W32_MEMORY_BASIC_INFORMATION* m) {
+  w32.AcquireSRWLockShared(&g_runs_lock);
+  const Run* r = find_run_locked(a, a + 1);
+  if (r)
+    *m = W32_MEMORY_BASIC_INFORMATION{reinterpret_cast<void*>(a), reinterpret_cast<void*>(r->allocation), 0, 0, r->end - a,
+                                      r->state, r->protect, MEM_PRIVATE, 0};
+  w32.ReleaseSRWLockShared(&g_runs_lock);
+  return r || w32.VirtualQuery(reinterpret_cast<void*>(a), m, sizeof *m);
+}
+
 uint64_t run_generation() { return __atomic_load_n(&g_run_generation, __ATOMIC_ACQUIRE); }
 
 bool same_kind(const Run& a, const Run& b) {
@@ -201,10 +213,12 @@ void forget_runs_locked(uintptr_t start, uintptr_t end) {
 }
 
 void remember_run(uintptr_t start, uintptr_t end, uintptr_t allocation, DWORD protect, uint64_t seen) {
+  const Run run{start, end, allocation, protect, MEM_COMMIT};
   w32.AcquireSRWLockExclusive(&g_runs_lock);
-  if (!forgotten_since_locked(start, end, seen)) {
+  const Run* known = find_run_locked(start, end);
+  if (!(known && same_kind(*known, run)) && !forgotten_since_locked(start, end, seen)) {
     forget_runs_locked(start, end);
-    insert_run_locked(Run{start, end, allocation, protect, MEM_COMMIT});
+    insert_run_locked(run);
   }
   w32.ReleaseSRWLockExclusive(&g_runs_lock);
 }
