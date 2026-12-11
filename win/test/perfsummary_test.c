@@ -2,6 +2,7 @@
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -298,15 +299,24 @@ static void check_unload(void) {
   expect(number_after(render, " ours ") > 50, "memset called from the test's own code counts as ours");
 }
 
+static double g_exit_busy;
+
+static double thread_cpu_ms(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+  return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
+}
+
 static void* present_then_exit(void* unused) {
   (void)unused;
-  const double start = now_ms();
+  const double start = now_ms(), cpu = thread_cpu_ms();
   while (now_ms() - start < 2000) {
     __w32_present_begin();
     sleep_ms(2);
     __w32_frame_beat();
     spin(10);
   }
+  g_exit_busy = 100 * (thread_cpu_ms() - cpu) / (now_ms() - start);
   return NULL;
 }
 
@@ -322,8 +332,8 @@ static void check_exit(void) {
   const char* render = session ? strstr(session, "[perf] render thread ") : NULL;
   expect(render != NULL, "the session block after the render thread exited");
   expect(!line_with("[perf] sampler off"), "an exited render thread does not turn the sampler off");
-  expect(number_after(render, " stalled ") >= 0 && number_after(render, " stalled ") < 20,
-         "the time after the render thread exited is not counted as stalled");
+  const double busy = number_after(render, " busy ");
+  expect(busy > g_exit_busy - 15 && busy < g_exit_busy + 15, "the busy share covers the render thread's life, not after");
 }
 
 static void run_waits(const struct Fake* fake) {
@@ -348,8 +358,187 @@ static void check_waits(int roblox) {
            "frames held by roblox's own waits are blamed on roblox");
   } else {
     expect(waiting < 2, "the same waits in another library are not waiting on roblox");
-    expect(number_after(render, " ours ") > 90, "the same waits in another library are ours");
+    const double cpu = number_after(render, " waiting for a cpu ");
+    expect(number_after(render, " ours ") + (cpu > 0 ? cpu : 0) > 90, "the same waits in another library are ours");
   }
+}
+
+typedef void* Handle;
+static Handle (__attribute__((ms_abi)) * g_current_thread)(void);
+static uintptr_t (__attribute__((ms_abi)) * g_pin)(Handle, uintptr_t);
+static int (__attribute__((ms_abi)) * g_priority)(Handle, int);
+static int (__attribute__((ms_abi)) * g_thread_info)(Handle, unsigned, void*, unsigned, unsigned*);
+static int (__attribute__((ms_abi)) * g_process_mask)(Handle, uintptr_t*, uintptr_t*);
+static volatile int g_stop;
+
+static int windows_api(void) {
+  void* kernel32 = __w32_pe_open("kernel32.dll");
+  void* ntdll = __w32_pe_open("ntdll.dll");
+  g_current_thread = (Handle (__attribute__((ms_abi)) *)(void))__w32_pe_symbol(kernel32, "GetCurrentThread");
+  g_pin = (uintptr_t (__attribute__((ms_abi)) *)(Handle, uintptr_t))__w32_pe_symbol(kernel32, "SetThreadAffinityMask");
+  g_priority = (int (__attribute__((ms_abi)) *)(Handle, int))__w32_pe_symbol(kernel32, "SetThreadPriority");
+  g_thread_info = (int (__attribute__((ms_abi)) *)(Handle, unsigned, void*, unsigned, unsigned*))__w32_pe_symbol(
+      ntdll, "NtQueryInformationThread");
+  g_process_mask =
+      (int (__attribute__((ms_abi)) *)(Handle, uintptr_t*, uintptr_t*))__w32_pe_symbol(kernel32, "GetProcessAffinityMask");
+  return g_current_thread && g_pin && g_priority && g_thread_info && g_process_mask;
+}
+
+static uintptr_t one_cpu(void) {
+  uintptr_t process = 0, system = 0;
+  g_process_mask((Handle)(intptr_t)-1, &process, &system);
+  return process & (0 - process);
+}
+
+static int usable_cpus(void) {
+  cpu_set_t set;
+  return sched_getaffinity(0, sizeof set, &set) == 0 ? CPU_COUNT(&set) : 0;
+}
+
+static double g_spun, g_slept;
+
+static void run_tick(void) {
+  double spun = 0, slept = 0;
+  const double start = now_ms();
+  while (now_ms() - start < 20000) {
+    __w32_present_begin();
+    __w32_frame_beat();
+    const double a = now_ms();
+    g_roblox.spin(0.3);
+    const double b = now_ms();
+    g_roblox.sleep(1);
+    spun += b - a;
+    slept += now_ms() - b;
+  }
+  g_spun = 100 * spun / (now_ms() - start);
+  g_slept = 100 * slept / (now_ms() - start);
+}
+
+static void check_tick(void) {
+  const char* render = line_with("[perf] render thread ");
+  const double roblox = number_after(render, " roblox "), waiting = number_after(render, " waiting on roblox ");
+  printf("roblox %.0f%% waiting %.0f%%, measured %.0f%% and %.0f%%\n", roblox, waiting, g_spun, g_slept);
+  if (usable_cpus() < 3) {
+    printf("checks skipped on %d cpus: below 3 cpus the sampler does not move its samples off the timer tick\n",
+           usable_cpus());
+    return;
+  }
+  expect(roblox > g_spun - 12 && roblox < g_spun + 12, "roblox's share fits the time in its code");
+  expect(waiting > g_slept - 12 && waiting < g_slept + 12, "waiting on roblox fits the time in its 1 ms sleeps");
+  expect(number_after(render, " waiting for a cpu ") < 5, "an idle pc gives the render thread a cpu at once");
+}
+
+static void run_short_hitches(void) {
+  const double start = now_ms();
+  double next = start + 500;
+  while (now_ms() - start < 6000) {
+    __w32_present_begin();
+    sleep_ms(1);
+    __w32_frame_beat();
+    g_roblox.spin(5);
+    if (now_ms() >= next) {
+      spin(30);
+      next += 500;
+    }
+  }
+}
+
+static void check_short_hitches(void) {
+  const char* line = line_with("[perf] longest frames:");
+  int named = 0;
+  for (const char* at = line ? strstr(line, " ms ours ") : NULL; at && at < strchr(line, '\n'); at = strstr(at + 1, " ms ours ")) {
+    named++;
+  }
+  expect(longest_has(32, 45, ""), "the 36 ms frames are among the longest");
+  expect(named >= 3, "the 36 ms frames name the test's own loop as their cause");
+  const char* end = line ? strchr(line, '\n') : NULL;
+  for (const char* at = line ? strchr(line, '%') : NULL; at && (!end || at < end); at = strchr(at + 1, '%')) {
+    const char* digits = at;
+    while (digits > line && digits[-1] >= '0' && digits[-1] <= '9') digits--;
+    expect(digits < at && atoi(digits) >= 10 && atoi(digits) <= 100, "a named cause takes 10 to 100% of its frame");
+  }
+}
+
+static void* hog(void* unused) {
+  (void)unused;
+  g_pin(g_current_thread(), one_cpu());
+  g_priority(g_current_thread(), 2);
+  while (!g_stop) {
+    spin(6);
+    sleep_ms(6);
+  }
+  return NULL;
+}
+
+static void* peer_hog(void* unused) {
+  (void)unused;
+  g_pin(g_current_thread(), one_cpu());
+  g_priority(g_current_thread(), 1);
+  while (!g_stop) g_sink++;
+  return NULL;
+}
+
+static void run_shared_cpu(void) {
+  expect(windows_api(), "the windows functions for pinning threads");
+  if (g_failed) return;
+  g_pin(g_current_thread(), one_cpu());
+  g_priority(g_current_thread(), 1);
+  pthread_t thread;
+  pthread_create(&thread, NULL, peer_hog, NULL);
+  double spun = 0, slept = 0;
+  const double start = now_ms();
+  while (now_ms() - start < 8000) {
+    __w32_present_begin();
+    __w32_frame_beat();
+    const double a = now_ms();
+    g_roblox.spin(8);
+    const double b = now_ms();
+    g_roblox.sleep(4);
+    spun += b - a;
+    slept += now_ms() - b;
+  }
+  g_spun = 100 * spun / (now_ms() - start);
+  g_slept = 100 * slept / (now_ms() - start);
+  g_stop = 1;
+  pthread_join(thread, NULL);
+}
+
+static void check_shared_cpu(void) {
+  const char* render = line_with("[perf] render thread ");
+  const double roblox = number_after(render, " roblox "), waiting = number_after(render, " waiting on roblox ");
+  const double cpu = number_after(render, " waiting for a cpu ") > 0 ? number_after(render, " waiting for a cpu ") : 0;
+  printf("roblox %.0f%% waiting %.0f%% cpu %.0f%%, measured %.0f%% in roblox's loop and %.0f%% in its sleep\n", roblox,
+         waiting, cpu, g_spun, g_slept);
+  expect(roblox < g_spun + 12, "a cpu shared with an equal thread does not inflate roblox's share");
+  expect(waiting + cpu > g_slept - 15, "nor hide the time inside roblox's sleeps");
+}
+
+static void run_contended(void) {
+  expect(windows_api(), "the windows functions for pinning threads");
+  if (g_failed) return;
+  g_pin(g_current_thread(), one_cpu());
+  pthread_t thread;
+  pthread_create(&thread, NULL, hog, NULL);
+  const double start = now_ms();
+  while (now_ms() - start < 6000) {
+    __w32_present_begin();
+    __w32_frame_beat();
+    spin(10);
+  }
+  g_stop = 1;
+  pthread_join(thread, NULL);
+}
+
+static void check_contended(void) {
+  unsigned char info[0x50];
+  const char* render = line_with("[perf] render thread ");
+  if (g_thread_info(g_current_thread(), 40, info, sizeof info, NULL) < 0) {
+    printf("this windows cannot say whether a thread waits for a cpu, check skipped\n");
+    return;
+  }
+  const double waited = number_after(render, " waiting for a cpu ");
+  expect(waited > 20 && waited < 75, "a render thread that shares its cpu with a busier thread waits for it");
+  expect(in_line(line_with("[perf] verdict: "), "the render thread waited for a cpu"), "the verdict says so");
 }
 
 static void run_blocked(void) {
@@ -410,6 +599,10 @@ int main(int argc, char** argv) {
   else if (strcmp(mode, "exit") == 0) run_exit();
   else if (strcmp(mode, "blocked") == 0) run_blocked();
   else if (strcmp(mode, "cap") == 0) run_cap();
+  else if (strcmp(mode, "tick") == 0) run_tick();
+  else if (strcmp(mode, "short-hitches") == 0) run_short_hitches();
+  else if (strcmp(mode, "contended") == 0) run_contended();
+  else if (strcmp(mode, "shared-cpu") == 0) run_shared_cpu();
   else run_steady(argc > 2 ? atof(argv[2]) : 8);
   __w32_perf_finish();
 
@@ -425,6 +618,10 @@ int main(int argc, char** argv) {
   else if (strcmp(mode, "exit") == 0) check_exit();
   else if (strcmp(mode, "blocked") == 0) check_blocked();
   else if (strcmp(mode, "cap") == 0) check_cap();
+  else if (strcmp(mode, "tick") == 0) check_tick();
+  else if (strcmp(mode, "short-hitches") == 0) check_short_hitches();
+  else if (strcmp(mode, "contended") == 0) check_contended();
+  else if (strcmp(mode, "shared-cpu") == 0) check_shared_cpu();
   else check_steady();
   printf(g_failed ? "FAILED\n" : "ok\n");
   return g_failed;
