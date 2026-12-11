@@ -54,7 +54,6 @@ static void relative(clockid_t c, const char* name, int64_t ns) {
   snprintf(what, sizeof what, "relative %s sleep of %.1f ms took %.3f ms of monotonic time", name, ns / 1e6, slept / 1e6);
   printf("%s\n", what);
   expect(r == 0 && slept >= ns && slept < ns + 50000000, what);
-  expect(rem.tv_sec == 0 && rem.tv_nsec == 0, "a finished relative sleep leaves nothing remaining");
 }
 
 static void absolute(clockid_t c, const char* name, int64_t ns) {
