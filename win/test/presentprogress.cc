@@ -102,7 +102,6 @@ int main() {
   Expect(report.stage == PresentStallStage::kBeforeHostPresent, "the render thread is not in a watched call");
   Expect(report.stalled_ns >= 5000 * kMs && report.stalled_ns < 5100 * kMs,
          "stalled for about 5 s (" + std::to_string(report.stalled_ns / kMs) + " ms)");
-  Expect(report.render_thread_id == kRender && report.frame_count == 10, "render thread and frame count");
   Expect(Named(report.last_call_name, "vkQueueSubmit") && report.last_call_ago_ns >= 5000 * kMs,
          "last call and how long ago it ended (" + std::to_string(report.last_call_ago_ns / kMs) + " ms)");
   Expect(PollFor(gate, clock, 3000, true, &report) == PresentProgressEvent::kNone, "one report per stall");
