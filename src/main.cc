@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <iterator>
 #include <memory>
@@ -939,6 +940,14 @@ int main(int argc, char* argv[]) {
                  "absolute regular file\n";
     return 2;
   }
+  auto http_client = std::make_shared<blox7::services::CurlHttpClient>();
+  blox7::services::AuthService auth_service(*http_client);
+  std::future<blox7::runtime::AuthRuntimeComposition> composing =
+      std::async(std::launch::async, [&] {
+        return blox7::runtime::ComposeAuthRuntime(
+            environment, paths, auth_service, http_client, nullptr,
+            website_session ? &*website_session : nullptr);
+      });
 
   blox7::runtime::RobloxFullscreenRuntimeBridge fullscreen_bridge;
   blox7::audio::RobloxOutputDeviceBridge output_device_bridge;
@@ -973,7 +982,6 @@ int main(int argc, char* argv[]) {
 
   blox7::legacy::RuntimeDependencies dependencies;
   {
-    auto http_client = std::make_shared<blox7::services::CurlHttpClient>();
     blox7::services::BrowserTrackerService browser_tracker(*http_client);
     const blox7::services::BrowserTrackerResult browser_tracker_result =
         browser_tracker.EnsureInitialized(
@@ -993,11 +1001,7 @@ int main(int argc, char* argv[]) {
                         : "loaded")
                 << " before engine startup\n";
     }
-    blox7::services::AuthService auth_service(*http_client);
-    blox7::runtime::AuthRuntimeComposition composition =
-        blox7::runtime::ComposeAuthRuntime(
-            environment, paths, auth_service, http_client, nullptr,
-            website_session ? &*website_session : nullptr);
+    blox7::runtime::AuthRuntimeComposition composition = composing.get();
     if (!external_launch_request.has_value()) {
       PromptFirstLaunchSignIn(environment, paths, auth_service, http_client,
                               &composition);
