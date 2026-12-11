@@ -1,5 +1,7 @@
+#include <cpuid.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <unistd.h>
@@ -143,9 +145,14 @@ struct Api {
   BOOL(WINAPI* process_cycles)(HANDLE, uint64_t*);
   BOOL(WINAPI* system_times)(W32_FILETIME*, W32_FILETIME*, W32_FILETIME*);
   int(WINAPI* system_info)(unsigned, void*, unsigned, unsigned*);
+  int(WINAPI* timer_resolution)(DWORD*, DWORD*, DWORD*);
+  int(WINAPI* os_version)(void*);
+  BOOL(WINAPI* power_status)(uint8_t*);
   int(WINAPI* power_info)(int, void*, unsigned, void*, unsigned);
+  BOOL(WINAPI* processors)(W32_LOGICAL_PROCESSOR_INFORMATION*, DWORD*);
   BOOL(WINAPI* modules)(HANDLE, HANDLE*, DWORD, DWORD*);
   int(WINAPI* watch_dlls)(unsigned, DllNotification, void*, void**);
+  BOOL(WINAPI* display_mode)(const WCHAR*, DWORD, void*);
   int(WINAPI* enum_adapters)(void*);
   int(WINAPI* video_memory)(void*);
   int(WINAPI* close_adapter)(void*);
@@ -172,6 +179,11 @@ struct KmtVideoMemory {
   uint32_t physical;
 };
 static_assert(sizeof(KmtVideoMemory) == 56);
+
+struct OsVersion {
+  DWORD size, major, minor, build, platform;
+  WCHAR service[128];
+};
 
 struct CpuPower {
   uint32_t number, max_mhz, current_mhz, limit_mhz, max_idle, current_idle;
@@ -226,7 +238,8 @@ uint32_t g_ring_tail;
 int64_t g_hitch_kind_ns[kKinds], g_hitch_from_ns, g_last_sample_ns, g_start_ns, g_gone_beat;
 bool g_sampler_on = true, g_said_off;
 int g_failures, g_logical_cpus;
-uint64_t g_samples, g_sample_ns, g_sampled_cycles, g_sampled_tsc, g_rng = 0x9e3779b97f4a7c15ull;
+uint64_t g_samples, g_sample_ns, g_sampled_cycles, g_sampled_tsc, g_ram_mb, g_rng = 0x9e3779b97f4a7c15ull;
+double g_cap;
 DWORD g_sampled_tid;
 HANDLE g_sampled;
 uint64_t g_last_process_cycles, g_last_process_tsc, g_last_idle, g_last_all, g_last_faults, g_last_reads;
@@ -280,11 +293,16 @@ void init_api() {
   resolve(kernel32, "QueryProcessCycleTime", &g_api.process_cycles);
   resolve(kernel32, "GetSystemTimes", &g_api.system_times);
   resolve(ntdll, "NtQuerySystemInformation", &g_api.system_info);
+  resolve(ntdll, "NtQueryTimerResolution", &g_api.timer_resolution);
+  resolve(ntdll, "RtlGetVersion", &g_api.os_version);
+  resolve(kernel32, "GetSystemPowerStatus", &g_api.power_status);
   resolve(load(u"powrprof.dll"), "CallNtPowerInformation", &g_api.power_info);
+  resolve(kernel32, "GetLogicalProcessorInformation", &g_api.processors);
   resolve(kernel32, "ReadProcessMemory", &g_api.read_memory);
   resolve(kernel32, "K32EnumProcessModules", &g_api.modules);
   if (!g_api.modules) resolve(load(u"psapi.dll"), "EnumProcessModules", &g_api.modules);
   resolve(ntdll, "LdrRegisterDllNotification", &g_api.watch_dlls);
+  resolve(module_handle(u"user32.dll"), "EnumDisplaySettingsW", &g_api.display_mode);
   resolve(gdi32, "D3DKMTEnumAdapters2", &g_api.enum_adapters);
   resolve(gdi32, "D3DKMTQueryVideoMemoryInfo", &g_api.video_memory);
   resolve(gdi32, "D3DKMTCloseAdapter", &g_api.close_adapter);
@@ -381,6 +399,25 @@ const uint8_t* pe_header(uintptr_t base) {
   if (at > sizeof g_page - 24 - 240) return nullptr;
   const uint8_t* header = g_page + at;
   return memcmp(header, "PE\0\0", 4) == 0 && header[24] == 0x0b && header[25] == 0x02 ? header : nullptr;
+}
+
+void pe_build_id(uintptr_t base, char* out, size_t cap) {
+  snprintf(out, cap, "?");
+  const uint8_t* header = pe_header(base);
+  if (!header) return;
+  const uint64_t image = pe_u32(header + 24 + 56);
+  const uint64_t debug = pe_u32(header + 24 + 112 + 6 * 8), size = pe_u32(header + 24 + 112 + 6 * 8 + 4);
+  for (uint64_t at = 0; debug && at + 28 <= size && debug + at + 28 <= image; at += 28) {
+    uint8_t entry[28], record[8];
+    if (!peek(base + debug + at, entry, sizeof entry)) return;
+    const uint64_t data = pe_u32(entry + 20);
+    if (pe_u32(entry + 12) != 2 || !data || data + 24 > image || !peek(base + data, record, sizeof record) ||
+        memcmp(record, "RSDS", 4) != 0) {
+      continue;
+    }
+    snprintf(out, cap, "%02x%02x%02x%02x", record[4], record[5], record[6], record[7]);
+    return;
+  }
 }
 
 Module* add_image(uintptr_t base) {
@@ -954,6 +991,115 @@ void report(const Totals& t, const char* label) {
   report_worst(t);
 }
 
+double display_hz() {
+  uint8_t mode[220] = {};
+  const uint16_t size = sizeof mode;
+  memcpy(mode + 68, &size, sizeof size);
+  DWORD hz = 0;
+  if (g_api.display_mode && g_api.display_mode(nullptr, 0xffffffff, mode)) memcpy(&hz, mode + 184, sizeof hz);
+  return hz > 1 ? hz : 0;
+}
+
+void frame_cap(char* out, size_t cap) {
+  const char* limit = getenv("BLOX7_FRAME_RATE_LIMIT");
+  const char* saved = getenv("BLOX7_ROBLOX_FRAMERATE_CAP");
+  const bool display = limit && strcmp(limit, "display") == 0;
+  g_cap = display ? display_hz() : limit ? atof(limit) : 0;
+  const double roblox = saved ? atof(saved) : 0;
+  if (roblox > 0 && roblox < 9999 && (g_cap <= 0 || roblox < g_cap)) g_cap = roblox;
+  if (g_cap < 0) g_cap = 0;
+  const bool unlimited = limit && strcmp(limit, "unlimited") == 0;
+  if (g_cap > 0) snprintf(out, cap, "%.0f", g_cap);
+  else snprintf(out, cap, "%s", unlimited ? "none" : display ? "display" : "roblox default");
+}
+
+void hypervisor(char* out, size_t cap) {
+  unsigned a = 0, b = 0, c = 0, d = 0, vendor[4] = {};
+  out[0] = 0;
+  __cpuid(1, a, b, c, d);
+  if (!(c >> 31 & 1)) return;
+  __cpuid(0x40000000, a, vendor[0], vendor[1], vendor[2]);
+  if (memcmp(vendor, "Microsoft Hv", 12) == 0 && a >= 0x40000003) {
+    __cpuid(0x40000003, a, b, c, d);
+    if (b & 1) return;
+  }
+  snprintf(out, cap, ", vm %.12s", reinterpret_cast<const char*>(vendor));
+}
+
+void report_system() {
+  W32_MEMORYSTATUSEX status{};
+  status.length = sizeof status;
+  w32.GlobalMemoryStatusEx(&status);
+  g_ram_mb = status.total_phys >> 20;
+  const uint64_t page_file = status.total_page > status.total_phys ? status.total_page - status.total_phys : 0;
+  char os[96] = "Windows ?";
+  OsVersion version{};
+  version.size = sizeof version;
+  if (g_api.os_version && g_api.os_version(&version) >= 0) {
+    char service[64] = "";
+    if (w32_utf16_to_utf8(version.service, service, sizeof service) < 0) service[0] = 0;
+    snprintf(os, sizeof os, "Windows %lu.%lu.%lu%s%s", static_cast<unsigned long>(version.major),
+             static_cast<unsigned long>(version.minor), static_cast<unsigned long>(version.build), *service ? " " : "",
+             service);
+  }
+  unsigned brand[13] = {}, top = 0, unused;
+  __cpuid(0x80000000, top, unused, unused, unused);
+  for (unsigned i = 0; top >= 0x80000004 && i < 3; i++) {
+    __cpuid(0x80000002 + i, brand[i * 4], brand[i * 4 + 1], brand[i * 4 + 2], brand[i * 4 + 3]);
+  }
+  const char* cpu = reinterpret_cast<const char*>(brand);
+  while (*cpu == ' ') cpu++;
+  char vm[32];
+  hypervisor(vm, sizeof vm);
+  int cores = 0, threads = 0;
+  W32_LOGICAL_PROCESSOR_INFORMATION list[256];
+  DWORD bytes = sizeof list;
+  if (g_api.processors && g_api.processors(list, &bytes)) {
+    for (DWORD i = 0; i < bytes / sizeof list[0]; i++) {
+      if (list[i].relationship != W32_RELATION_PROCESSOR_CORE) continue;
+      cores++;
+      threads += __builtin_popcountll(list[i].mask);
+    }
+  }
+  char power[48] = "";
+  uint8_t battery[12] = {};
+  if (g_api.power_status && g_api.power_status(battery) && battery[1] != 128 && battery[1] != 255) {
+    if (battery[0] == 1) snprintf(power, sizeof power, ", on mains");
+    else snprintf(power, sizeof power, ", on battery %u%%%s", battery[2], battery[3] & 1 ? " saver on" : "");
+  }
+  DWORD coarse = 0, fine = 0, current = 0;
+  const bool timer = g_api.timer_resolution && g_api.timer_resolution(&coarse, &fine, &current) >= 0;
+  int64_t qpc = 0;
+  w32.QueryPerformanceFrequency(&qpc);
+  const int64_t clock_begin = w32_monotonic_ns();
+  for (int i = 0; i < 1000; i++) w32_monotonic_ns();
+  const int64_t clock_ns = (w32_monotonic_ns() - clock_begin) / 1001;
+  const bool has_mode = w32_boot->size >= sizeof(struct w32boot);
+  const volatile uint32_t* nt = reinterpret_cast<const volatile uint32_t*>(uintptr_t{W32BOOT_NT_VERSION});
+  const char* fs = "trap";
+  if (g_w32_fs_modern) fs = "wrfsbase";
+  else if (has_mode && w32_boot->fs_mode == W32BOOT_FS_GS) fs = "gs";
+  else if (!(has_mode && w32_boot->fs_mode == W32BOOT_FS_TRAP) && W32BOOT_BEFORE_WINDOWS_8(nt)) fs = "region";
+  const char* backend = getenv("BLOX7_GRAPHICS_BACKEND");
+  char renderer[96];
+  snprintf(renderer, sizeof renderer, "%s", backend ? backend : "?");
+  if (const void* angle = module_handle(u"libGLESv2.dll")) {
+    char id[16];
+    pe_build_id(reinterpret_cast<uintptr_t>(angle), id, sizeof id);
+    const char* mode = getenv("BLOX7_ANGLE");
+    snprintf(renderer, sizeof renderer, "angle%s, libGLESv2 %s", mode && strcmp(mode, "warp") == 0 ? " warp" : "", id);
+  }
+  char cap[24];
+  frame_cap(cap, sizeof cap);
+  const char* vsync = getenv("BLOX7_VSYNC");
+  emit("[perf] system: %s, %s%s, %d cores %d threads, RAM %llu MB, page file %llu MB%s, timer %.1f ms, qpc %.3g MHz, "
+       "clock %lld ns, fs %s | renderer %s, frame cap %s, vsync %s",
+       os, *cpu ? cpu : "cpu ?", vm, cores, threads ? threads : g_logical_cpus,
+       static_cast<unsigned long long>(g_ram_mb), static_cast<unsigned long long>(page_file >> 20), power,
+       timer ? current / 10000.0 : 0.0, static_cast<double>(qpc) / 1e6, static_cast<long long>(clock_ns), fs,
+       renderer, cap, vsync ? vsync : "auto");
+}
+
 uint64_t next_random() {
   g_rng ^= g_rng << 13;
   g_rng ^= g_rng >> 7;
@@ -964,6 +1110,7 @@ uint64_t next_random() {
 DWORD WINAPI reporter(void*) {
   __w32_attach_thread();
   init_api();
+  report_system();
   open_adapters();
   load_modules();
   probe();
