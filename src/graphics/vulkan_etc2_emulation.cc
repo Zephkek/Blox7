@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -443,6 +444,30 @@ void LogFailure(const char* message) {
   if (ShouldLog(&g_failure_logs, 8)) {
     std::fprintf(stderr, "  [vulkan] ETC2 emulation: %s\n", message);
   }
+}
+
+std::atomic<std::uint64_t> g_cpu_encoded_uploads{0};
+std::atomic<std::uint64_t> g_cpu_encoded_blocks{0};
+std::atomic<std::uint64_t> g_cpu_encode_ns{0};
+
+void NoteCpuEncodes(std::uint64_t uploads, std::uint64_t blocks,
+                    std::uint64_t nanoseconds) {
+  const std::uint64_t all_uploads =
+      g_cpu_encoded_uploads.fetch_add(uploads, std::memory_order_relaxed) +
+      uploads;
+  const std::uint64_t all_blocks =
+      g_cpu_encoded_blocks.fetch_add(blocks, std::memory_order_relaxed) +
+      blocks;
+  const std::uint64_t milliseconds = AddEtc2Time(&g_cpu_encode_ns, nanoseconds);
+  if (milliseconds == 0) {
+    return;
+  }
+  std::fprintf(stderr,
+               "  [vulkan] ETC2 uploads encoded to BC on the CPU so far: %llu "
+               "uploads, %llu blocks, %llu ms inside Roblox's queue submits\n",
+               static_cast<unsigned long long>(all_uploads),
+               static_cast<unsigned long long>(all_blocks),
+               static_cast<unsigned long long>(milliseconds));
 }
 
 bool CreateStaging(const HostDevice& dev, VkDeviceSize size,
@@ -2182,9 +2207,16 @@ void VulkanEtc2Emulation::PrepareSubmit(VkQueue queue,
   std::vector<EtcDecodeJob> jobs;
   VkDeviceSize compressed_offset = 0;
   VkDeviceSize decoded_offset = 0;
+  std::uint64_t encoded_uploads = 0;
+  std::uint64_t encoded_blocks = 0;
   for (std::size_t index = 0; index < copies.size(); ++index) {
     const Copy& copy = copies[index];
     const PendingUpload& upload = *copied_uploads[index];
+    if (upload.bc) {
+      ++encoded_uploads;
+      encoded_blocks += std::uint64_t{(upload.width + 3) / 4} *
+                        ((upload.height + 3) / 4) * upload.layers;
+    }
     std::uint8_t* source = scratch_source.data() + compressed_offset;
     std::uint8_t* decoded = copy.decoded == 0
                                 ? upload.target
@@ -2234,7 +2266,14 @@ void VulkanEtc2Emulation::PrepareSubmit(VkQueue queue,
     }
   }
   memory_lock.unlock();
+  const auto started = std::chrono::steady_clock::now();
   DecodeEtcJobs(jobs.data(), jobs.size(), DecodeWorkerCount());
+  if (encoded_uploads != 0) {
+    NoteCpuEncodes(encoded_uploads, encoded_blocks,
+                   std::chrono::duration_cast<std::chrono::nanoseconds>(
+                       std::chrono::steady_clock::now() - started)
+                       .count());
+  }
   for (const EtcDecodeJob& job : jobs) {
     if (!job.ok) {
       LogFailure("could not decode an upload layer");

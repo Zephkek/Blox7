@@ -21,6 +21,19 @@ bool Etc2GpuDecodable(EtcFormat format, std::uint32_t width) {
   return width != 0 && (EtcDecodedTexelBytes(format) == 4 || width % 2 == 0);
 }
 
+std::uint64_t AddEtc2Time(std::atomic<std::uint64_t>* total,
+                          std::uint64_t nanoseconds) {
+  constexpr std::uint64_t kStepNs = 128000000;
+  const std::uint64_t before =
+      total->fetch_add(nanoseconds, std::memory_order_relaxed);
+  const std::uint64_t was = before / kStepNs;
+  const std::uint64_t now = (before + nanoseconds) / kStepNs;
+  if (now == 0 || (was != 0 && __builtin_clzll(was) == __builtin_clzll(now))) {
+    return 0;
+  }
+  return (before + nanoseconds) / 1000000;
+}
+
 namespace {
 
 #define BLOX7_ETC2_GPU_FUNCTIONS(X) \

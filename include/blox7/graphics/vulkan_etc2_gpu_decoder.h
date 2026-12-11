@@ -3,6 +3,7 @@
 
 #include <vulkan/vulkan.h>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -16,6 +17,9 @@ namespace blox7::graphics {
 inline constexpr VkDeviceSize kEtc2GpuTargetAlignment = 16;
 
 bool Etc2GpuDecodable(EtcFormat format, std::uint32_t width);
+
+std::uint64_t AddEtc2Time(std::atomic<std::uint64_t>* total,
+                          std::uint64_t nanoseconds);
 
 struct Etc2GpuUpload {
   EtcFormat format = EtcFormat::kEtc2Rgb8;
