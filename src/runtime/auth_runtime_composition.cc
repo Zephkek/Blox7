@@ -61,9 +61,11 @@ void ClearSensitiveString(std::string* value);
 
 struct CookiePersistenceContext {
   CookiePersistenceContext(std::filesystem::path path,
-                           std::shared_ptr<RobloxSecretStore> secrets)
+                           std::shared_ptr<RobloxSecretStore> secrets,
+                           std::string_view saved)
       : path(std::move(path)),
         secrets(std::move(secrets)),
+        last_saved(saved),
         worker([this] { Run(); }) {}
 
   ~CookiePersistenceContext() {
@@ -396,10 +398,10 @@ bool PersistRobloxCredential(void* opaque, const char* data, size_t size) {
 std::shared_ptr<CookiePersistenceContext> InstallCredentialPersistence(
     const std::shared_ptr<jnivm::VM>& vm, const RuntimePaths& paths,
     std::shared_ptr<services::HttpClient> live_auth_http_client,
-    std::shared_ptr<RobloxSecretStore> secrets) {
+    std::shared_ptr<RobloxSecretStore> secrets, std::string_view saved = {}) {
   if (vm == nullptr) return nullptr;
   auto context = std::make_shared<CookiePersistenceContext>(
-      paths.cookie_file(), std::move(secrets));
+      paths.cookie_file(), std::move(secrets), saved);
   context->vm = vm;
   context->live_auth_http_client = std::move(live_auth_http_client);
   vm->SetRobloxCredentialSink(
@@ -933,6 +935,9 @@ AuthRuntimeComposition ComposeAuthRuntime(
                                  live_auth_http_client, secrets);
     return composition;
   }
+  const bool sealed_as_is = cookie.source == CookieSource::kSecretStore &&
+                            !credential.empty() &&
+                            credential.view() == cookie.value;
   ClearSensitiveString(&cookie.value);
 
   composition.http_status = session.http_status;
@@ -946,7 +951,8 @@ AuthRuntimeComposition ComposeAuthRuntime(
       identity.display_name = session.identity.display_name;
       jni_vm->SetRobloxAuthIdentity(identity);
       const auto persistence = InstallCredentialPersistence(
-          jni_vm, paths, live_auth_http_client, secrets);
+          jni_vm, paths, live_auth_http_client, secrets,
+          sealed_as_is ? credential.view() : std::string_view());
       if (!credential.empty()) {
         (void)jni_vm->DispatchRobloxCredential(credential.c_str(),
                                                credential.size());
