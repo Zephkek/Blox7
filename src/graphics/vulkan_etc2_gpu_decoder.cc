@@ -2,11 +2,13 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <iterator>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -65,6 +67,7 @@ namespace {
   X(CmdResetQueryPool)              \
   X(CmdWriteTimestamp)              \
   X(QueueSubmit)                    \
+  X(QueueWaitIdle)                  \
   X(CreateFence)                    \
   X(DestroyFence)                   \
   X(GetFenceStatus)                 \
@@ -231,17 +234,19 @@ bool CreateLayouts(const Functions& vk, VkDevice device,
   return true;
 }
 
-VkPipeline CreateShader(const Functions& vk, VkDevice device,
-                        VkPipelineLayout pipeline_layout,
-                        const std::uint32_t* code, std::size_t bytes) {
+VkResult CreateShader(const Functions& vk, VkDevice device,
+                      VkPipelineLayout pipeline_layout,
+                      const std::uint32_t* code, std::size_t bytes,
+                      VkPipeline* pipeline) {
   VkShaderModuleCreateInfo module_info{};
   module_info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
   module_info.codeSize = bytes;
   module_info.pCode = code;
   VkShaderModule module = VK_NULL_HANDLE;
-  if (vk.CreateShaderModule(device, &module_info, nullptr, &module) !=
-      VK_SUCCESS) {
-    return VK_NULL_HANDLE;
+  const VkResult made =
+      vk.CreateShaderModule(device, &module_info, nullptr, &module);
+  if (made != VK_SUCCESS) {
+    return made;
   }
   VkComputePipelineCreateInfo pipeline_info{};
   pipeline_info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
@@ -255,7 +260,8 @@ VkPipeline CreateShader(const Functions& vk, VkDevice device,
   const VkResult result = vk.CreateComputePipelines(
       device, VK_NULL_HANDLE, 1, &pipeline_info, nullptr, &created);
   vk.DestroyShaderModule(device, module, nullptr);
-  return result == VK_SUCCESS ? created : VK_NULL_HANDLE;
+  *pipeline = result == VK_SUCCESS ? created : VK_NULL_HANDLE;
+  return result;
 }
 
 bool IsEac(EtcFormat format) {
@@ -513,7 +519,132 @@ bool LoadFunctions(VkDevice device,
   return loaded;
 }
 
+constexpr std::uint32_t HashWords(const std::uint32_t* words,
+                                  std::size_t count) {
+  std::uint32_t hash = 2166136261u;
+  for (std::size_t index = 0; index < count; ++index) {
+    hash = (hash ^ words[index]) * 16777619u;
+  }
+  return hash;
+}
+
+constexpr std::uint32_t kEncoderIdentity =
+    HashWords(kEtc2BcEncodeShader, std::size(kEtc2BcEncodeShader));
+constexpr int kUnfinishedLimit = 2;
+
 }  // namespace
+
+struct Etc2BcRecord {
+  std::string path;
+  std::string key;
+  std::mutex mutex;
+  bool proven = false;
+};
+
+namespace {
+
+int Append(const Etc2BcRecord& record, const std::string& fact) {
+  std::FILE* file = std::fopen(record.path.c_str(), "a");
+  if (file == nullptr) {
+    return errno;
+  }
+  int error =
+      std::fprintf(file, "%s %s\n", record.key.c_str(), fact.c_str()) > 0
+          ? 0
+          : errno;
+  if (std::fclose(file) != 0 && error == 0) {
+    error = errno;
+  }
+  return error;
+}
+
+void Mark(Etc2BcRecord* record, const char* step) {
+  if (record == nullptr) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(record->mutex);
+  if (record->proven) {
+    return;
+  }
+  record->proven = std::strcmp(step, "checked") == 0;
+  if (const int error = Append(*record, step); error != 0) {
+    std::fprintf(stderr, "  [vulkan] could not write %s: %s\n",
+                 record->path.c_str(), std::strerror(error));
+  }
+}
+
+void Keep(const Etc2BcRecord& record, const std::string& fact,
+          const char* outcome, const std::string& reason) {
+  if (const int error = Append(record, fact); error != 0) {
+    std::fprintf(stderr,
+                 "  [vulkan] Textures on automatic try BC again at the next "
+                 "start, %s could not be written (%s): %s\n",
+                 record.path.c_str(), std::strerror(error), reason.c_str());
+    return;
+  }
+  std::fprintf(stderr, "  [vulkan] Textures on automatic %s: %s\n", outcome,
+               reason.c_str());
+}
+
+void Condemn(Etc2BcRecord* record, const std::string& reason) {
+  if (record == nullptr) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(record->mutex);
+  Keep(*record, "decoded " + reason,
+       "are decoded on this GPU from the next start", reason);
+}
+
+}  // namespace
+
+std::shared_ptr<Etc2BcRecord> ReadEtc2BcRecord(
+    std::string path, const VkPhysicalDeviceProperties& gpu, bool* usable,
+    std::string* reason) {
+  auto record = std::make_shared<Etc2BcRecord>();
+  record->path = std::move(path);
+  char key[40];
+  std::snprintf(key, sizeof(key), "%04x:%04x %08x %08x", gpu.vendorID,
+                gpu.deviceID, gpu.driverVersion, kEncoderIdentity);
+  record->key = key;
+  *usable = true;
+  reason->clear();
+  std::FILE* file = std::fopen(record->path.c_str(), "r");
+  if (file == nullptr) {
+    if (errno != ENOENT) {
+      std::fprintf(stderr, "  [vulkan] could not read %s: %s\n",
+                   record->path.c_str(), std::strerror(errno));
+    }
+    return record;
+  }
+  const std::size_t key_size = record->key.size();
+  int unfinished = 0;
+  char line[256];
+  while (std::fgets(line, sizeof(line), file) != nullptr) {
+    line[std::strcspn(line, "\r\n")] = '\0';
+    if (std::strncmp(line, key, key_size) != 0 || line[key_size] != ' ') {
+      continue;
+    }
+    const char* fact = line + key_size + 1;
+    if (std::strcmp(fact, "build started") == 0 ||
+        std::strcmp(fact, "check started") == 0) {
+      ++unfinished;
+    } else if (std::strcmp(fact, "build ended") == 0) {
+      --unfinished;
+    } else if (std::strcmp(fact, "checked") == 0) {
+      record->proven = true;
+    } else if (*usable && std::strncmp(fact, "decoded ", 8) == 0) {
+      *usable = false;
+      *reason = fact + 8;
+    }
+  }
+  std::fclose(file);
+  if (*usable && !record->proven && unfinished >= kUnfinishedLimit) {
+    *usable = false;
+    *reason = "its BC encoder did not finish building or checking " +
+              std::to_string(unfinished) + " times";
+  }
+  return record;
+}
 
 struct Etc2GpuEncoder::State {
   VkDevice device = VK_NULL_HANDLE;
@@ -523,6 +654,7 @@ struct Etc2GpuEncoder::State {
   std::atomic<VkPipeline> pipeline{VK_NULL_HANDLE};
   std::atomic<int> verdict{0};
   EtcToBcEncoder reference = nullptr;
+  std::shared_ptr<Etc2BcRecord> record;
   std::vector<std::uint8_t> check_blocks;
   std::vector<std::uint8_t> check_expected;
   std::thread builder;
@@ -530,10 +662,11 @@ struct Etc2GpuEncoder::State {
 
 std::shared_ptr<Etc2GpuEncoder> Etc2GpuEncoder::Start(
     VkDevice device, PFN_vkGetDeviceProcAddr get_device_proc_addr,
-    EtcToBcEncoder reference) {
+    EtcToBcEncoder reference, std::shared_ptr<Etc2BcRecord> record) {
   auto state = std::make_unique<State>();
   state->device = device;
   state->reference = reference;
+  state->record = std::move(record);
   if (device == VK_NULL_HANDLE || get_device_proc_addr == nullptr ||
       reference == nullptr ||
       !LoadFunctions(device, get_device_proc_addr, &state->vk)) {
@@ -542,27 +675,37 @@ std::shared_ptr<Etc2GpuEncoder> Etc2GpuEncoder::Start(
   State* shared = state.get();
   std::shared_ptr<Etc2GpuEncoder> encoder(new Etc2GpuEncoder(state.release()));
   shared->builder = std::thread([shared] {
+    Mark(shared->record.get(), "build started");
     const auto start = std::chrono::steady_clock::now();
     VkPipeline built = VK_NULL_HANDLE;
+    VkResult compiled = VK_SUCCESS;
     if (CreateLayouts(shared->vk, shared->device, &shared->set_layout,
                       &shared->pipeline_layout)) {
-      built = CreateShader(shared->vk, shared->device, shared->pipeline_layout,
-                           kEtc2BcEncodeShader, sizeof(kEtc2BcEncodeShader));
+      compiled = CreateShader(shared->vk, shared->device,
+                              shared->pipeline_layout, kEtc2BcEncodeShader,
+                              sizeof(kEtc2BcEncodeShader), &built);
     }
     const double seconds =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - start)
             .count();
-    if (built != VK_NULL_HANDLE) {
-      PrepareCheck(shared->reference, &shared->check_blocks,
-                   &shared->check_expected);
-    }
-    shared->pipeline.store(built, std::memory_order_release);
     std::fprintf(stderr,
                  built != VK_NULL_HANDLE
                      ? "  [vulkan] BC encoder built in %.0f ms\n"
                      : "  [vulkan] BC encoder could not be built (%.0f ms), "
                        "uploads stay on the CPU encoder\n",
                  seconds * 1000);
+    if (compiled == VK_SUCCESS || compiled == VK_ERROR_OUT_OF_HOST_MEMORY ||
+        compiled == VK_ERROR_OUT_OF_DEVICE_MEMORY ||
+        compiled == VK_ERROR_DEVICE_LOST) {
+      Mark(shared->record.get(), "build ended");
+    } else {
+      Condemn(shared->record.get(), "its BC encoder could not be built");
+    }
+    if (built != VK_NULL_HANDLE) {
+      PrepareCheck(shared->reference, &shared->check_blocks,
+                   &shared->check_expected);
+    }
+    shared->pipeline.store(built, std::memory_order_release);
   });
   return encoder;
 }
@@ -615,8 +758,18 @@ bool Etc2GpuEncoder::Checked() const {
   return state_->verdict.load(std::memory_order_acquire) != 0;
 }
 
-void Etc2GpuEncoder::Judge(bool agrees) {
+void Etc2GpuEncoder::Checking() {
+  Mark(state_->record.get(), "check started");
+}
+
+void Etc2GpuEncoder::Judge(bool ran, bool agrees) {
   state_->verdict.store(agrees ? 1 : -1, std::memory_order_release);
+  if (agrees) {
+    Mark(state_->record.get(), "checked");
+  } else if (ran) {
+    Condemn(state_->record.get(),
+            "its BC encoder gave other blocks than the CPU encoder");
+  }
 }
 
 void Etc2GpuEncoder::Wait() {
@@ -648,7 +801,7 @@ struct Etc2GpuDecoder::State {
                      std::size_t count, bool host_reads);
   bool SubmitBands(VkQueue queue, std::uint32_t family,
                    std::vector<Slot*>* submitted, bool host_reads);
-  bool CheckEncoder(VkQueue queue, std::uint32_t family);
+  void CheckEncoder(VkQueue queue, std::uint32_t family);
   bool SubmitCopies(VkQueue queue, Slot* slot, const Piece* first,
                     std::size_t count, bool after_compute);
   void Drain(const std::vector<Slot*>& submitted);
@@ -704,9 +857,8 @@ bool Etc2GpuDecoder::State::CreatePipeline() {
   if (!CreateLayouts(vk, device, &set_layout, &pipeline_layout)) {
     return false;
   }
-  pipeline = CreateShader(vk, device, pipeline_layout, kEtc2DecodeShader,
-                          sizeof(kEtc2DecodeShader));
-  return pipeline != VK_NULL_HANDLE;
+  return CreateShader(vk, device, pipeline_layout, kEtc2DecodeShader,
+                      sizeof(kEtc2DecodeShader), &pipeline) == VK_SUCCESS;
 }
 
 bool Etc2GpuDecoder::State::Plan(const Etc2GpuUpload& upload,
@@ -1286,7 +1438,7 @@ bool Etc2GpuDecoder::State::SubmitBands(VkQueue queue, std::uint32_t family,
   return true;
 }
 
-bool Etc2GpuDecoder::State::CheckEncoder(VkQueue queue, std::uint32_t family) {
+void Etc2GpuDecoder::State::CheckEncoder(VkQueue queue, std::uint32_t family) {
   const std::vector<std::uint8_t>& blocks = encoder->CheckBlocks();
   const std::vector<std::uint8_t>& expected = encoder->CheckExpected();
   const std::size_t source_bytes = blocks.size();
@@ -1332,6 +1484,10 @@ bool Etc2GpuDecoder::State::CheckEncoder(VkQueue queue, std::uint32_t family) {
     upload.target = target;
     ran = ran && Plan(upload, &bands);
   }
+  ran = ran && vk.QueueWaitIdle(queue) == VK_SUCCESS;
+  if (ran) {
+    encoder->Checking();
+  }
   std::vector<Slot*> submitted;
   ran = ran && SubmitBands(queue, family, &submitted, true);
   Drain(submitted);
@@ -1362,7 +1518,7 @@ bool Etc2GpuDecoder::State::CheckEncoder(VkQueue queue, std::uint32_t family) {
                      "stay on the CPU encoder\n",
                stderr);
   }
-  return agrees;
+  encoder->Judge(ran, agrees);
 }
 
 std::unique_ptr<Etc2GpuDecoder> Etc2GpuDecoder::Create(
@@ -1458,7 +1614,7 @@ bool Etc2GpuDecoder::Decode(VkQueue queue, std::uint32_t family,
   if (state.Encoder() != VK_NULL_HANDLE && !state.encoder->Checked() &&
       std::any_of(uploads, uploads + count,
                   [](const Etc2GpuUpload& upload) { return upload.bc; })) {
-    state.encoder->Judge(state.CheckEncoder(queue, family));
+    state.CheckEncoder(queue, family);
   }
   state.bands.clear();
   for (std::size_t index = 0; index < count; ++index) {

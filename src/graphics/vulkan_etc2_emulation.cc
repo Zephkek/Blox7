@@ -15,6 +15,7 @@
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
+#include <string>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
@@ -930,6 +931,15 @@ bool PlanRegions(const ImageRecord& record, VkDevice device, VkBuffer source,
   return true;
 }
 
+std::string BcRecordPath() {
+  const char* shader_cache = std::getenv("BLOX7_VULKAN_SHADER_CACHE_HOST_PATH");
+  const char* folder_end =
+      shader_cache != nullptr ? std::strrchr(shader_cache, '/') : nullptr;
+  return folder_end != nullptr
+             ? std::string(shader_cache, folder_end) + "/bc-encoder.txt"
+             : std::string();
+}
+
 }  // namespace
 
 struct VulkanEtc2Emulation::State {
@@ -940,6 +950,9 @@ struct VulkanEtc2Emulation::State {
   std::unordered_map<VkPhysicalDevice, bool> physical_devices;
   std::unordered_map<VkPhysicalDevice, bool> bc_capable;
   std::unordered_map<VkPhysicalDevice, bool> bc_devices;
+  std::unordered_map<VkPhysicalDevice, std::shared_ptr<Etc2BcRecord>>
+      bc_records;
+  const std::string bc_record_path = BcRecordPath();
   std::unordered_map<VkDevice, std::shared_ptr<Etc2GpuEncoder>> encoders;
   std::vector<std::unique_ptr<HostDevice>> devices;
   std::unordered_map<VkImage, ImageRecord> images;
@@ -1263,6 +1276,8 @@ bool VulkanEtc2Emulation::PhysicalDeviceStoresBc(
   const bool automatic = state_->storage == Etc2Storage::kAutomatic && bc;
   VkPhysicalDeviceProperties device_properties{};
   VkPhysicalDeviceMemoryProperties device_memory{};
+  std::shared_ptr<Etc2BcRecord> record;
+  std::string reason;
   if (automatic) {
     if (properties != nullptr) {
       properties(physical_device, &device_properties);
@@ -1271,12 +1286,23 @@ bool VulkanEtc2Emulation::PhysicalDeviceStoresBc(
       memory(physical_device, &device_memory);
     }
     bc = Etc2AutomaticStoresBc(device_properties, device_memory);
+    if (bc && !state_->bc_record_path.empty()) {
+      bool usable = true;
+      record = ReadEtc2BcRecord(state_->bc_record_path, device_properties,
+                                &usable, &reason);
+      bc = usable;
+    }
   }
   std::lock_guard<std::mutex> lock(state_->mutex);
   const auto [decided, inserted] =
       state_->bc_devices.emplace(physical_device, bc);
+  if (inserted && record != nullptr) {
+    state_->bc_records[physical_device] = record;
+  }
   if (inserted && automatic) {
-    const char* outcome = bc ? "ETC2 is stored as BC" : "ETC2 is decoded";
+    const std::string outcome =
+        std::string(bc ? "ETC2 is stored as BC" : "ETC2 is decoded") +
+        (reason.empty() ? "" : ": with this driver " + reason);
     if (device_properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) {
       std::fprintf(stderr,
                    "  [vulkan] Textures on automatic: %s is a discrete GPU "
@@ -1284,12 +1310,12 @@ bool VulkanEtc2Emulation::PhysicalDeviceStoresBc(
                    device_properties.deviceName,
                    static_cast<unsigned long long>(
                        LargestDeviceLocalHeap(device_memory) >> 20),
-                   outcome);
+                   outcome.c_str());
     } else {
       std::fprintf(stderr,
                    "  [vulkan] Textures on automatic: %s is not a discrete "
                    "GPU, %s\n",
-                   device_properties.deviceName, outcome);
+                   device_properties.deviceName, outcome.c_str());
     }
   }
   return decided->second;
@@ -1302,7 +1328,6 @@ void VulkanEtc2Emulation::RegisterDevice(
     const VkPhysicalDeviceLimits* limits,
     const VkQueueFamilyProperties* queue_families,
     std::uint32_t queue_family_count, bool bc, EtcToBcEncoder bc_reference) {
-  static_cast<void>(physical_device);
   if (device == VK_NULL_HANDLE || get_device_proc_addr == nullptr) {
     return;
   }
@@ -1377,7 +1402,11 @@ void VulkanEtc2Emulation::RegisterDevice(
       std::lock_guard<std::mutex> lock(state_->mutex);
       std::shared_ptr<Etc2GpuEncoder>& kept = state_->encoders[device];
       if (kept == nullptr) {
-        kept = Etc2GpuEncoder::Start(device, get, bc_reference);
+        const auto record = state_->bc_records.find(physical_device);
+        kept = Etc2GpuEncoder::Start(device, get, bc_reference,
+                                     record != state_->bc_records.end()
+                                         ? record->second
+                                         : nullptr);
       }
       encoder = kept;
     }

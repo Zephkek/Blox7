@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "blox7/graphics/etc2_bc_encoder.h"
@@ -42,11 +43,18 @@ struct Etc2GpuCopy {
   VkDeviceSize target_offset = 0;
 };
 
+struct Etc2BcRecord;
+
+std::shared_ptr<Etc2BcRecord> ReadEtc2BcRecord(
+    std::string path, const VkPhysicalDeviceProperties& gpu, bool* usable,
+    std::string* reason);
+
 class Etc2GpuEncoder final {
  public:
   static std::shared_ptr<Etc2GpuEncoder> Start(
       VkDevice device, PFN_vkGetDeviceProcAddr get_device_proc_addr,
-      EtcToBcEncoder reference = EncodeEtcImageToBc);
+      EtcToBcEncoder reference = EncodeEtcImageToBc,
+      std::shared_ptr<Etc2BcRecord> record = nullptr);
   static void KeepUntilExit(std::shared_ptr<Etc2GpuEncoder> encoder);
   ~Etc2GpuEncoder();
   Etc2GpuEncoder(const Etc2GpuEncoder&) = delete;
@@ -56,7 +64,8 @@ class Etc2GpuEncoder final {
   const std::vector<std::uint8_t>& CheckBlocks() const;
   const std::vector<std::uint8_t>& CheckExpected() const;
   bool Checked() const;
-  void Judge(bool agrees);
+  void Checking();
+  void Judge(bool ran, bool agrees);
   void Wait();
 
   struct State;
