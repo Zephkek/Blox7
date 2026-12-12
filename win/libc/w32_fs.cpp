@@ -1744,7 +1744,30 @@ long sys_unlinkat(long dirfd, long path, long flags, long, long, long) {
   return w32.DeleteFileW(win) ? 0 : w32_fail();
 }
 
+static bool same_file(const WCHAR* a, const WCHAR* b) {
+  W32_BY_HANDLE_FILE_INFORMATION info[2];
+  const WCHAR* const paths[2] = {a, b};
+  for (int i = 0; i < 2; i++) {
+    HANDLE h = w32.CreateFileW(paths[i], 0, FILE_SHARE_ALL, nullptr, OPEN_EXISTING,
+                               FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    const bool ok = w32.GetFileInformationByHandle(h, &info[i]);
+    w32.CloseHandle(h);
+    if (!ok) return false;
+  }
+  return info[0].volume_serial == info[1].volume_serial && info[0].index_hi == info[1].index_hi &&
+         info[0].index_lo == info[1].index_lo;
+}
+
+static long clear_the_way(const WCHAR* from, DWORD fa, const WCHAR* to, DWORD ta) {
+  const bool from_dir = (fa & FILE_ATTRIBUTE_DIRECTORY) && !is_link(from, fa);
+  const bool to_dir = (ta & FILE_ATTRIBUTE_DIRECTORY) && !is_link(to, ta);
+  if (from_dir != to_dir) return from_dir ? -ENOTDIR : -EISDIR;
+  return !(ta & FILE_ATTRIBUTE_DIRECTORY) || w32.RemoveDirectoryW(to) ? 0 : w32_fail();
+}
+
 long sys_renameat2(long olddir, long oldpath, long newdir, long newpath, long flags, long) {
+  if (flags & ~static_cast<long>(RENAME_NOREPLACE)) return -EINVAL;
   WCHAR from[W32_PATH_MAX], to[W32_PATH_MAX];
   long r = w32_path(static_cast<int>(olddir), reinterpret_cast<const char*>(oldpath), from, W32_PATH_MAX);
   if (r == 0) r = w32_path(static_cast<int>(newdir), reinterpret_cast<const char*>(newpath), to, W32_PATH_MAX);
@@ -1752,9 +1775,11 @@ long sys_renameat2(long olddir, long oldpath, long newdir, long newpath, long fl
   DWORD fa = w32.GetFileAttributesW(from);
   if (fa == INVALID_FILE_ATTRIBUTES) return w32_fail();
   DWORD ta = w32.GetFileAttributesW(to);
-  if ((flags & RENAME_NOREPLACE) && ta != INVALID_FILE_ATTRIBUTES) return -EEXIST;
-  if (ta != INVALID_FILE_ATTRIBUTES && (fa & FILE_ATTRIBUTE_DIRECTORY) && (ta & FILE_ATTRIBUTE_DIRECTORY) && !w32.RemoveDirectoryW(to))
-    return -ENOTEMPTY;
+  if (ta != INVALID_FILE_ATTRIBUTES && ((flags & RENAME_NOREPLACE) || ((fa | ta) & FILE_ATTRIBUTE_DIRECTORY)) &&
+      !same_file(from, to)) {
+    r = (flags & RENAME_NOREPLACE) ? -EEXIST : clear_the_way(from, fa, to, ta);
+    if (r < 0) return r;
+  }
   // linux happily renames over a read-only file, windows wants the bit off first
   const bool unlock = ta != INVALID_FILE_ATTRIBUTES && (ta & FILE_ATTRIBUTE_READONLY) && !(ta & FILE_ATTRIBUTE_DIRECTORY);
   if (unlock) w32.SetFileAttributesW(to, ta & ~FILE_ATTRIBUTE_READONLY);
