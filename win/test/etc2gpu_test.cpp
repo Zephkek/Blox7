@@ -2422,7 +2422,16 @@ PFN_vkWaitForFences real_wait_for_fences = nullptr;
 VkResult encoder_shader_result = VK_SUCCESS;
 constexpr int kDied = 86;
 
-enum class Fault { kNone, kLoseBeforeCheck, kLoseCheck, kDieInBuild, kDieInCheck };
+enum class Fault {
+  kNone,
+  kLoseBeforeCheck,
+  kLoseCheck,
+  kDieInBuild,
+  kDieInCheck,
+  kHostStaging,
+  kHostBlocks,
+  kNoVideoMemory
+};
 Fault fault = Fault::kNone;
 bool lost = false;
 
@@ -2501,6 +2510,21 @@ VKAPI_ATTR VkResult VKAPI_CALL FaultySubmit(VkQueue queue, std::uint32_t count,
   return real_submit(queue, count, submits, fence);
 }
 
+VKAPI_ATTR VkResult VKAPI_CALL FaultyAllocate(
+    VkDevice owner, const VkMemoryAllocateInfo* info,
+    const VkAllocationCallbacks* allocator, VkDeviceMemory* memory) {
+  const bool local =
+      (memory_properties.memoryTypes[info->memoryTypeIndex].propertyFlags &
+       VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
+  const bool big = info->allocationSize > (VkDeviceSize{1} << 20);
+  if (local && ((fault == Fault::kHostStaging && big) ||
+                (fault == Fault::kHostBlocks && !big) ||
+                fault == Fault::kNoVideoMemory)) {
+    return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+  }
+  return real_allocate(owner, info, allocator, memory);
+}
+
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL RecordDeviceProc(VkDevice owner,
                                                           const char* name) {
   const std::pair<const char*, PFN_vkVoidFunction> kHooks[] = {
@@ -2513,6 +2537,8 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL RecordDeviceProc(VkDevice owner,
       {"vkWaitForFences",
        reinterpret_cast<PFN_vkVoidFunction>(FaultyWaitForFences)},
       {"vkQueueSubmit", reinterpret_cast<PFN_vkVoidFunction>(FaultySubmit)},
+      {"vkAllocateMemory",
+       reinterpret_cast<PFN_vkVoidFunction>(FaultyAllocate)},
   };
   for (const auto& [hooked, hook] : kHooks) {
     if (std::strcmp(name, hooked) == 0) {
@@ -2525,6 +2551,7 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL RecordDeviceProc(VkDevice owner,
 void HookRecord(PFN_vkGetDeviceProcAddr gdpa) {
   real_device_proc = gdpa;
   real_submit = vk.QueueSubmit;
+  real_allocate = vk.AllocateMemory;
   real_query_results = reinterpret_cast<PFN_vkGetQueryPoolResults>(
       gdpa(device, "vkGetQueryPoolResults"));
   real_create_shader_module = reinterpret_cast<PFN_vkCreateShaderModule>(
@@ -2679,6 +2706,14 @@ std::vector<std::string> Facts(const std::string& path, std::uint32_t gpu) {
     std::fclose(file);
   }
   return facts;
+}
+
+unsigned long long Took(const std::string& text) {
+  const std::string kTook = "its BC encoder took ";
+  const std::size_t at = text.rfind(kTook);
+  return at == std::string::npos
+             ? 0
+             : std::strtoull(text.c_str() + at + kTook.size(), nullptr, 10);
 }
 
 std::string Identity(const std::string& path, std::uint32_t gpu) {
@@ -2848,6 +2883,125 @@ void RecordTests(PFN_vkGetDeviceProcAddr gdpa) {
          "a line written for another encoder (" + std::string(other) +
              " instead of " + identity + ") is ignored, one for this encoder "
              "is not");
+
+  if (std::FILE* file = std::fopen(path.c_str(), "a")) {
+    std::fprintf(file,
+                 "10de:f006 00000001 %s took 128 ns per block\n"
+                 "10de:f007 00000001 %s took 127 ns per block\n",
+                 identity.c_str(), identity.c_str());
+    std::fclose(file);
+  }
+  fake_device = 0xf006;
+  const bool over = AutomaticSession(-1, 0, &log);
+  fake_device = 0xf007;
+  const bool under = AutomaticSession(-1, 0, &next);
+  Result(!over && under &&
+             Has(log,
+                 "ETC2 is decoded: with this driver its BC encoder took 128 "
+                 "ns per block, the budget is 127") &&
+             Has(next,
+                 "ETC2 is stored as BC: with this driver its BC encoder took "
+                 "127 ns per block, the budget is 127"),
+         "a kept speed is weighed against the budget when it is read: 128 ns "
+         "per block decodes, 127 stores BC");
+
+  const std::uint32_t bits = families[queues[0].family].timestampValidBits;
+  if (bits == 0) {
+    std::printf("     this queue writes no timestamps: the speed of the BC "
+                "encoder not tested\n");
+  } else {
+    fake_device = 0xf001;
+    fake_driver = 1;
+    const bool slow = AutomaticSession(32, 17, &log);
+    const bool slow_next = AutomaticSession(-1, 0, &next);
+    const unsigned long long slow_took = Took(log);
+    Result(slow && !slow_next && slow_took > 127 &&
+               Has(log,
+                   "Textures on automatic are decoded on this GPU from the "
+                   "next start: its BC encoder took") &&
+               Has(next, ("ETC2 is decoded: with this driver its BC encoder "
+                          "took " +
+                          std::to_string(slow_took) + " ns per block")
+                             .c_str()),
+           "a GPU that needs 17 ms for a full 1 MiB encode pass (" +
+               std::to_string(slow_took) +
+               " ns per block, more than a 60 Hz frame) stores BC, then "
+               "decodes from the next start");
+    fake_driver = 2;
+    const bool fast = AutomaticSession(34, 16, &log);
+    const bool fast_next = AutomaticSession(-1, 0, &next);
+    const unsigned long long fast_took = Took(log);
+    Result(fast && fast_next && fast_took != 0 && fast_took <= 127 &&
+               Has(log, "Textures on automatic stay BC on this GPU: its BC "
+                        "encoder took") &&
+               Has(next, "ETC2 is stored as BC: with this driver its BC "
+                         "encoder took"),
+           "after a driver update the GPU is timed again; at 16 ms a pass (" +
+               std::to_string(fast_took) + " ns per block) it keeps BC");
+    const bool judged = AutomaticSession(32, 17, &log);
+    const bool judged_next = AutomaticSession(-1, 0, &next);
+    const Lines timed = Facts(path, 0xf001);
+    Result(judged && judged_next &&
+               !Has(log, "Textures on automatic stay BC on this GPU") &&
+               !Has(log, "are decoded on this GPU from the next start") &&
+               Has(next, ("ETC2 is stored as BC: with this driver its BC "
+                          "encoder took " +
+                          std::to_string(fast_took) + " ns per block")
+                             .c_str()) &&
+               std::count_if(timed.begin(), timed.end(),
+                             [](const std::string& fact) {
+                               return fact.rfind("took ", 0) == 0;
+                             }) == 2,
+           "a GPU, driver and encoder are timed once: a later slow session "
+           "writes nothing");
+    AutomaticSession(1, 0, &log, OneBitOff);
+    const bool doubted_next = AutomaticSession(-1, 0, &next);
+    Result(!doubted_next &&
+               Has(next, "ETC2 is decoded: with this driver its BC encoder "
+                         "gave other blocks than the CPU encoder"),
+           "a GPU timed within the budget whose encoder then gives other "
+           "blocks than the CPU encoder decodes from the next start");
+
+    const bool system_memory = std::any_of(
+        memory_properties.memoryTypes,
+        memory_properties.memoryTypes + memory_properties.memoryTypeCount,
+        [](const VkMemoryType& type) {
+          return (type.propertyFlags & (VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT |
+                                        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) ==
+                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+        });
+    const struct {
+      std::uint32_t gpu;
+      const char* which;
+      const char* what;
+    } kAway[] = {
+        {0xf002, "host-staging",
+         "into staging in system memory (video memory full)"},
+        {0xf003, "host-blocks", "from blocks in system memory"},
+        {0xf004, "no-video-memory", "with no video memory left"},
+    };
+    for (const auto& away : kAway) {
+      if (!system_memory) {
+        std::printf("     every memory type of this GPU is its own memory: "
+                    "encodes %s not tested\n",
+                    away.what);
+        continue;
+      }
+      fake_device = away.gpu;
+      fake_driver = 1;
+      const int stored = RunSession(away.which);
+      const bool stored_next = AutomaticSession(-1, 0, &next);
+      const Lines facts = Facts(path, away.gpu);
+      Result(stored == 0 && stored_next && Has(next, "ETC2 is stored as BC\n") &&
+                 std::none_of(facts.begin(), facts.end(),
+                              [](const std::string& fact) {
+                                return fact.rfind("took ", 0) == 0;
+                              }),
+             std::string("slow encodes ") + away.what +
+                 " are timed but not held against the encoder (exit code " +
+                 std::to_string(stored) + ")");
+    }
+  }
 
   std::remove(path.c_str());
 #if defined(_WIN32)
@@ -3421,12 +3575,19 @@ int Session(char** argv) {
     return 2;
   }
   HookRecord(vk.GetDeviceProcAddr);
-  fault = which == "die-in-build"   ? Fault::kDieInBuild
-          : which == "die-in-check" ? Fault::kDieInCheck
-                                    : Fault::kNone;
+  fault = which == "die-in-build"      ? Fault::kDieInBuild
+          : which == "die-in-check"    ? Fault::kDieInCheck
+          : which == "host-staging"    ? Fault::kHostStaging
+          : which == "host-blocks"     ? Fault::kHostBlocks
+          : which == "no-video-memory" ? Fault::kNoVideoMemory
+                                       : Fault::kNone;
   std::string log;
   const bool bc = AutomaticSession(32, 17, &log);
-  return bc && !Has(log, "Textures on automatic") ? 0 : 1;
+  return bc && GpuTimeLines(log).size() >= 4 &&
+                 !Has(log, which == "compressed" ? "Textures on automatic"
+                                                 : "its BC encoder took")
+             ? 0
+             : 1;
 }
 
 }  // namespace
