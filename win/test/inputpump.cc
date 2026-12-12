@@ -40,6 +40,7 @@ std::atomic<SDL_Cursor*> g_last_destroyed{nullptr};
 std::atomic<int> g_hidden_reports{0};
 std::atomic<int> g_shown_reports{0};
 bool g_say_shown = false;
+bool g_center_lock = false;
 bool g_drag = false;
 int g_nested_turns = 0;
 uint64_t g_counted_turns = 0;
@@ -137,9 +138,10 @@ void Observe(void*, const blox7::platform::PlatformEvent& event) {
   }
 }
 
-bool FreeMouse(void*, blox7::window::MouseLockState* lock) {
+bool GameLock(void*, blox7::window::MouseLockState* lock) {
   *lock = {};
   lock->in_place_known = true;
+  lock->center = g_center_lock;
   return true;
 }
 
@@ -243,6 +245,45 @@ SDL_Cursor* Show(blox7::window::HardwareCursorPicture picture) {
   blox7::window::PostHardwareCursor(std::move(picture));
   blox7::window::PumpEvents();
   return SDL_GetCursor();
+}
+
+void PushFocus(bool gained) {
+  int count = 0;
+  SDL_Window** windows = SDL_GetWindows(&count);
+  SDL_Event event{};
+  event.type = gained ? SDL_EVENT_WINDOW_FOCUS_GAINED : SDL_EVENT_WINDOW_FOCUS_LOST;
+  event.window.windowID = count > 0 ? SDL_GetWindowID(windows[0]) : 0;
+  SDL_free(windows);
+  SDL_PushEvent(&event);
+  blox7::window::PumpEvents();
+}
+
+uint64_t MovesOverTheGame() {
+  const uint64_t before = g_moves.load();
+  for (int i = 0; i < 5; ++i) {
+    SDL_Event event{};
+    event.type = SDL_EVENT_MOUSE_MOTION;
+    event.motion.x = 100.0f + i;
+    event.motion.xrel = 1.0f;
+    SDL_PushEvent(&event);
+    blox7::window::PumpEvents();
+  }
+  return g_moves.load() - before;
+}
+
+void LockedInTheBackground() {
+  PushFocus(false);
+  Expect(MovesOverTheGame() == 5 && blox7::window::HardwareCursorAllowed(),
+         "in the background with a free mouse roblox sees it and windows draws its cursor");
+  g_center_lock = true;
+  blox7::window::PumpEvents();
+  Expect(MovesOverTheGame() == 0, "in the background with the mouse locked roblox sees no moves");
+  Expect(!blox7::window::HardwareCursorAllowed(), "and roblox keeps drawing its cursor in the middle");
+  g_center_lock = false;
+  blox7::window::PumpEvents();
+  Expect(MovesOverTheGame() == 5 && blox7::window::HardwareCursorAllowed(),
+         "once the game lets go the moves are back, still in the background");
+  PushFocus(true);
 }
 
 void CursorPictures() {
@@ -680,11 +721,12 @@ int main(int argc, char** argv) {
   Expect(SDL_InitSubSystem(SDL_INIT_GAMEPAD), "SDL gamepads start like in a session");
   int context = 0;
   blox7::window::SetPlatformEventObserver(&Observe, &context);
-  blox7::window::SetMouseLockQueryCallback(&FreeMouse, &context);
+  blox7::window::SetMouseLockQueryCallback(&GameLock, &context);
   pthread_t pusher;
   pthread_create(&pusher, nullptr, PushMotion, nullptr);
   GamepadReads();
   FullscreenSave();
+  LockedInTheBackground();
   CursorPictures();
   TurnCounters();
   StepNames();

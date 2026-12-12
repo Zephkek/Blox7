@@ -179,6 +179,43 @@ void FirstPerson() {
   Expect(!s.owner.captured() && s.owner.cursor_visible(), "first person left: free pointer");
 }
 
+void Away() {
+  Session s(true);
+  s.owner.OnFocusLost();
+  Expect(!s.owner.held_away(), "away with a free pointer: nothing is held");
+  s.owner.OnFocusGained(false);
+  s.game.lock.center = true;
+  s.owner.Pump(false);
+  Expect(s.owner.captured() && !s.owner.held_away(), "shift lock in front: captured, not held from away");
+  s.owner.OnFocusLost();
+  Expect(!s.owner.captured() && s.owner.cursor_visible(), "away in shift lock: the pointer is free");
+  Expect(s.owner.held_away(), "away in shift lock: the game still holds its lock");
+  const std::size_t count = s.backend.requests.size();
+  s.owner.Pump(false);
+  Expect(s.owner.held_away() && !s.owner.captured() && s.backend.requests.size() == count,
+         "away in shift lock: later frames keep it that way and send nothing");
+  s.game.lock.center = false;
+  s.owner.Pump(false);
+  Expect(!s.owner.held_away(), "the game lets go while away: not held anymore");
+  s.game.lock.center = true;
+  s.owner.Pump(false);
+  Expect(s.owner.held_away() && !s.owner.captured(), "the game locks while away: held, pointer still free");
+  s.owner.OnFocusGained(false);
+  Expect(s.owner.captured() && s.last().center && !s.owner.held_away(), "back: captured and centred again");
+  s.owner.OnFocusLost();
+  s.game.answers = false;
+  s.owner.Pump(false);
+  Expect(!s.owner.held_away(), "the game stops answering while away: not held");
+  s.game.answers = true;
+  s.game.lock.center = false;
+  s.owner.OnFocusGained(false);
+  s.Press();
+  s.game.lock.in_place = true;
+  s.owner.Pump(false);
+  s.owner.OnFocusLost();
+  Expect(!s.owner.captured() && !s.owner.held_away(), "away in the middle of a right drag: released, not held");
+}
+
 }  // namespace
 
 int main() {
@@ -189,6 +226,7 @@ int main() {
   RefusedPin();
   TextBox();
   FirstPerson();
+  Away();
   std::printf("%s\n", g_failures == 0 ? "all passed" : "FAILED");
   return g_failures == 0 ? 0 : 1;
 }
