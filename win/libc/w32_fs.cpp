@@ -1571,7 +1571,7 @@ Listing* proc_listing(const char* abs) {
   return l;
 }
 
-Listing* list_directory(const WCHAR* dir) {
+Listing* list_directory(const WCHAR* dir, long* error) {
   WCHAR pattern[W32_PATH_MAX];
   size_t n = 0;
   while (dir[n] && n < W32_PATH_MAX - 3) {
@@ -1581,11 +1581,19 @@ Listing* list_directory(const WCHAR* dir) {
   if (n && pattern[n - 1] != '\\') pattern[n++] = '\\';
   pattern[n++] = '*';
   pattern[n] = 0;
-  Listing* l = static_cast<Listing*>(calloc(1, sizeof(Listing)));
-  if (!l) return nullptr;
-  size_t cap = 0;
   W32_WIN32_FIND_DATAW fd;
   HANDLE h = find_first(pattern, &fd);
+  if (h == INVALID_HANDLE_VALUE && w32.GetLastError() != W32_ERROR_FILE_NOT_FOUND) {
+    *error = w32_fail();
+    return nullptr;
+  }
+  *error = -ENOMEM;
+  Listing* l = static_cast<Listing*>(calloc(1, sizeof(Listing)));
+  if (!l) {
+    if (h != INVALID_HANDLE_VALUE) w32.FindClose(h);
+    return nullptr;
+  }
+  size_t cap = 0;
   uint64_t ino = 1;
   if (h != INVALID_HANDLE_VALUE) {
     do {
@@ -1629,8 +1637,9 @@ long sys_getdents64(long fd, long buf_l, long count, long, long, long) {
     if (f->kind != W32Kind::kDirectory) return -ENOTDIR;
     Lock lock(&f->lock);
     if (!f->extra) {
-      f->extra = list_directory(f->path);
-      if (!f->extra) return -ENOMEM;
+      long error = 0;
+      f->extra = list_directory(f->path, &error);
+      if (!f->extra) return error;
       f->destroy = destroy_listing;
     }
     Listing* l = static_cast<Listing*>(f->extra);
