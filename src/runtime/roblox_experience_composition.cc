@@ -3,6 +3,7 @@
 #include <cerrno>
 #include <charconv>
 #include <chrono>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -76,6 +77,16 @@ int32_t JoinRequestTypeFor(const RobloxExperienceLaunchRequest& request) {
     return 8;
   }
   return 0;
+}
+
+void NoteWebFailure(const Status& status) {
+  static std::atomic<int> told{0};
+  if (status.ok() || told.load(std::memory_order_relaxed) >= 20) {
+    return;
+  }
+  told.fetch_add(1, std::memory_order_relaxed);
+  std::fprintf(stderr, "  [webview] event dropped: %s\n",
+               status.message().c_str());
 }
 
 GameSessionUpdateResult AcceptedLuaAppSurface(std::string message) {
@@ -1019,44 +1030,25 @@ Status RobloxExperienceComposition::DrainPlatformEvents() {
     process_generation = web_surface_process_generation_;
     logical_generation = web_surface_logical_generation_;
   }
-  const auto drain_helper =
-      [&](const std::shared_ptr<WebViewHelperProcess>& process,
-          uint64_t process_generation, uint64_t logical_generation) -> Status {
-    if (process == nullptr || !process->running()) {
-      return Status::Ok();
-    }
+  if (web_view_bridge != nullptr) {
+    NoteWebFailure(web_view_bridge->DrainHostWindowEvents());
+  }
+  if (web_surface_process != nullptr && web_surface_process->running()) {
     std::vector<WebViewHelperEvent> events;
-    if (!process->DrainEvents(&events)) {
-      return process->running()
-                 ? Unavailable("could not receive WebView helper events")
-                 : Status::Ok();
+    if (!web_surface_process->DrainEvents(&events) &&
+        web_surface_process->running()) {
+      NoteWebFailure(Unavailable("could not receive WebView helper events"));
     }
     for (WebViewHelperEvent& event : events) {
-      const Status event_status = RouteCurrentWebSurfaceEvent(
-          process, process_generation, logical_generation, event);
+      NoteWebFailure(RouteCurrentWebSurfaceEvent(
+          web_surface_process, process_generation, logical_generation, event));
       SecurelyClearString(&event.payload);
-      if (!event_status.ok()) {
-        for (WebViewHelperEvent& remaining : events) {
-          SecurelyClearString(&remaining.payload);
-        }
-        return event_status;
-      }
     }
-    return Status::Ok();
-  };
-  Status status = web_view_bridge != nullptr
-                      ? web_view_bridge->DrainHostWindowEvents()
-                      : Status::Ok();
-  if (status.ok()) {
-    status = drain_helper(web_surface_process, process_generation,
-                          logical_generation);
   }
-  if (status.ok() && browser_service_bridge != nullptr) {
-    status = browser_service_bridge->DrainOutgoingEvents();
+  if (browser_service_bridge != nullptr) {
+    NoteWebFailure(browser_service_bridge->DrainOutgoingEvents());
   }
-  if (status.ok()) {
-    status = PromoteAuthenticatedSession();
-  }
+  Status status = PromoteAuthenticatedSession();
   if (status.ok()) {
     status = RefreshLateSurface();
   }
