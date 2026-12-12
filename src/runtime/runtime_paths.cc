@@ -184,33 +184,6 @@ bool ResolveManagedPayloadBinding(ManagedPayloadBinding* binding,
     }
     return false;
   }
-
-  const std::filesystem::file_status link_status =
-      std::filesystem::symlink_status(binding->link, filesystem_error);
-  if (filesystem_error == std::errc::no_such_file_or_directory) {
-    filesystem_error.clear();
-    return true;
-  }
-  if (!filesystem_error &&
-      link_status.type() == std::filesystem::file_type::not_found) {
-    return true;
-  }
-  if (filesystem_error) {
-    if (error != nullptr) {
-      *error = "cannot inspect managed payload " +
-               std::string(binding->name) + " path: " +
-               binding->link.string();
-    }
-    return false;
-  }
-  if (!std::filesystem::is_symlink(link_status)) {
-    if (error != nullptr) {
-      *error = "refusing to replace non-symlink managed payload " +
-               std::string(binding->name) + " path: " +
-               binding->link.string();
-    }
-    return false;
-  }
   return true;
 }
 
@@ -222,15 +195,19 @@ bool PublishManagedPayloadBinding(const ManagedPayloadBinding& binding,
   if (!filesystem_error && current_target == binding.target) {
     return true;
   }
-  if (filesystem_error == std::errc::no_such_file_or_directory) {
+  if (filesystem_error &&
+      filesystem_error != std::errc::no_such_file_or_directory) {
     filesystem_error.clear();
-  } else if (filesystem_error) {
-    if (error != nullptr) {
-      *error = "cannot read managed payload " + std::string(binding.name) +
-               " link: " + binding.link.string();
+    std::filesystem::remove_all(binding.link, filesystem_error);
+    if (filesystem_error) {
+      if (error != nullptr) {
+        *error = "cannot replace managed payload " + std::string(binding.name) +
+                 " path: " + binding.link.string();
+      }
+      return false;
     }
-    return false;
   }
+  filesystem_error.clear();
 
   static std::atomic_uint64_t sequence{0};
   const std::filesystem::path temporary_link =
