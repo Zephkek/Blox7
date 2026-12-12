@@ -1,4 +1,6 @@
 #include <arpa/inet.h>
+#include <dirent.h>
+#include <errno.h>
 #include <netdb.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -6,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -70,6 +73,55 @@ struct slow_lookup {
   char name[32];
   double seconds;
 };
+
+static volatile int g_looking;
+
+static void* keep_looking(void* arg) {
+  (void)arg;
+  while (g_looking) {
+    int port = 0;
+    loopback_answer("localhost", "8080", AF_UNSPEC, &port);
+  }
+  return NULL;
+}
+
+static void lookup_fd_is_a_socket(void) {
+  char known[1024] = {0};
+  DIR* d = opendir("/proc/self/fd");
+  for (struct dirent* e; d && (e = readdir(d));) {
+    const int fd = atoi(e->d_name);
+    if (fd >= 0 && fd < 1024) known[fd] = 1;
+  }
+  if (d) closedir(d);
+  g_looking = 1;
+  pthread_t looker;
+  pthread_create(&looker, NULL, keep_looking, NULL);
+  int seen = 0, wrong = 0;
+  for (const int64_t end = now_ns() + 3000000000LL; now_ns() < end && seen < 50;) {
+    d = opendir("/proc/self/fd");
+    for (struct dirent* e; d && (e = readdir(d));) {
+      const int fd = atoi(e->d_name);
+      if (e->d_name[0] == '.' || fd < 0 || fd >= 1024 || known[fd] || fd == dirfd(d)) continue;
+      char path[64], link[128];
+      snprintf(path, sizeof path, "/proc/self/fd/%d", fd);
+      struct stat st;
+      const ssize_t n = readlink(path, link, sizeof link - 1);
+      if (n <= 0 || fstat(fd, &st) != 0) continue;
+      link[n] = 0;
+      const int seekable = lseek(fd, 0, SEEK_CUR) >= 0 || errno != ESPIPE;
+      seen++;
+      if (strncmp(link, "socket:[", 8) != 0 || !S_ISSOCK(st.st_mode) || seekable) {
+        if (!wrong) printf("     fd %d during a lookup: %s, mode %o, lseek %s\n", fd, link, (unsigned)st.st_mode, seekable ? "works" : "ESPIPE");
+        wrong++;
+      }
+    }
+    if (d) closedir(d);
+  }
+  g_looking = 0;
+  pthread_join(looker, NULL);
+  expect(seen > 0, "a lookup's fd was seen while lookups ran");
+  expect(seen > 0 && wrong == 0, "it reads as a socket: socket:[N], S_IFSOCK, lseek ESPIPE");
+}
 
 static void* look_up(void* arg) {
   struct slow_lookup* s = arg;
@@ -181,6 +233,7 @@ int main(void) {
     expect(0, "a pipe for stderr");
   }
 
+  lookup_fd_is_a_socket();
   printf(g_failed ? "FAILED\n" : "ok\n");
   return g_failed;
 }
