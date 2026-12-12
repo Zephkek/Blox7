@@ -1,5 +1,6 @@
 #include <SDL3/SDL.h>
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <sched.h>
 #include <semaphore.h>
@@ -38,6 +39,9 @@ std::atomic<int> g_cursor_builds{0};
 std::atomic<SDL_Cursor*> g_last_destroyed{nullptr};
 std::atomic<int> g_hidden_reports{0};
 std::atomic<int> g_shown_reports{0};
+bool g_say_shown = false;
+bool g_drag = false;
+int g_nested_turns = 0;
 uint64_t g_counted_turns = 0;
 uint64_t g_counted_input = 0;
 uint64_t g_counted_moves = 0;
@@ -477,11 +481,89 @@ void PumpsPerWake() {
   Expect(wakes != 0 && wake_own_reads * 100 <= wakes * 305, "Blox7's own turn reads the clock at most three times");
 }
 
-void HiddenIsNotMinimized() {
+SDL_Window* TestWindow() {
   int count = 0;
   SDL_Window** windows = SDL_GetWindows(&count);
   SDL_Window* window = windows != nullptr && count > 0 ? windows[0] : nullptr;
   SDL_free(windows);
+  return window;
+}
+
+template <typename Run>
+std::string LogOf(Run run) {
+  std::fflush(stderr);
+  const std::string path = (g_state_path.parent_path() / "stderr.txt").string();
+  const int saved = dup(2);
+  const int file = open(path.c_str(), O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+  if (saved < 0 || file < 0) return "no log file";
+  dup2(file, 2);
+  run();
+  std::fflush(stderr);
+  dup2(saved, 2);
+  close(saved);
+  std::string text;
+  char part[4096];
+  lseek(file, 0, SEEK_SET);
+  for (ssize_t n = 0; (n = read(file, part, sizeof part)) > 0;) text.append(part, static_cast<size_t>(n));
+  close(file);
+  return text;
+}
+
+void NestedTurn(void*) {
+  ++g_nested_turns;
+  blox7::window::PumpEvents();
+}
+
+void DragIsNotAStall() {
+  SDL_Window* window = TestWindow();
+  Expect(window != nullptr, "the test window is there for the drag");
+  if (window == nullptr) return;
+  g_say_shown = true;
+  blox7::window::NoteVulkanPresent();
+  blox7::window::PumpEvents();
+  blox7::window::SetLiveResizeTick(&NestedTurn, nullptr);
+  g_nested_turns = 0;
+  const std::string log = LogOf([] {
+    g_drag = true;
+    blox7::window::PumpEvents();
+    g_drag = false;
+    blox7::window::PumpEvents();
+  });
+  blox7::window::SetLiveResizeTick(nullptr, nullptr);
+  g_say_shown = false;
+  Expect(g_nested_turns == 1, "a drag runs a turn inside the turn that pumps it");
+  Expect(log.find("progress watchdog") == std::string::npos,
+         "a drag that ends between two frames is not reported as a stall");
+  if (log.find("progress watchdog") != std::string::npos) std::printf("      %s", log.c_str());
+}
+
+void ResizeWaitsForRoblox() {
+  SDL_Window* window = TestWindow();
+  int width = 0, height = 0;
+  Expect(window != nullptr && SDL_GetWindowSize(window, &width, &height), "the test window has a size");
+  if (window == nullptr) return;
+  for (int i = 0; i < 5; ++i) blox7::window::PumpEvents();
+  const auto resize = [&] {
+    blox7::window::NoteVulkanSurfaceOutOfDate();
+    SDL_SetWindowSize(window, width + 60, height + 20);
+    blox7::window::PumpEvents();
+  };
+  const std::string at_once = LogOf(resize);
+  Expect(at_once.find("queued typed surface") == std::string::npos,
+         "the turn that sees a resize leaves the swapchain to Roblox");
+  const double start = NowS();
+  std::string later;
+  while (later.find("queued typed surface") == std::string::npos && NowS() - start < 3.0) {
+    later = LogOf([] { blox7::window::PumpEvents(); });
+    usleep(2000);
+  }
+  const double waited = NowS() - start;
+  std::printf("      the surface is rebuilt %.2f s after a resize nobody presented for\n", waited);
+  Expect(waited > 0.8 && waited < 2.0, "it is rebuilt after a second without a present");
+}
+
+void HiddenIsNotMinimized() {
+  SDL_Window* window = TestWindow();
   Expect(window != nullptr && (SDL_GetWindowFlags(window) & SDL_WINDOW_HIDDEN) != 0,
          "the test window is still hidden, like before the first frame or after it is destroyed");
   if (window == nullptr) return;
@@ -509,8 +591,24 @@ extern "C" void __w32_perf_pump(int64_t ns, int events, int moves, int step) {
   g_last_ns = ns;
 }
 
+extern "C" SDL_WindowFlags SDL_GetWindowFlags(SDL_Window* window) {
+  static const auto real =
+      reinterpret_cast<SDL_WindowFlags (*)(SDL_Window*)>(dlsym(RTLD_NEXT, "SDL_GetWindowFlags"));
+  const SDL_WindowFlags flags = real != nullptr ? real(window) : 0;
+  return g_say_shown ? flags & ~SDL_WINDOW_HIDDEN : flags;
+}
+
 extern "C" void SDL_PumpEvents(void) {
   g_sdl_pumps.fetch_add(1);
+  if (std::exchange(g_drag, false)) {
+    Spin(0.005);
+    blox7::window::NoteVulkanPresent();
+    SDL_Event event{};
+    event.type = SDL_EVENT_WINDOW_EXPOSED;
+    event.window.windowID = SDL_GetWindowID(TestWindow());
+    event.window.data1 = 1;
+    SDL_PushEvent(&event);
+  }
   if (TakeSlow(1)) Spin(0.03);
   static const auto real = reinterpret_cast<void (*)(void)>(dlsym(RTLD_NEXT, "SDL_PumpEvents"));
   if (real != nullptr) real();
@@ -573,6 +671,7 @@ int main(int argc, char** argv) {
   g_state_path = std::filesystem::path(argv[1]) / "window-state.json";
   std::filesystem::remove(g_state_path);
   setenv("BLOX7_GRAPHICS_BACKEND", "direct-vulkan", 0);
+  setenv("BLOX7_SHOW_WINDOW_ON_FIRST_SWAP", "0", 1);
   if (!blox7::window::ConfigureWindowStatePersistence(g_state_path).ok() ||
       !blox7::window::Init(640, 400, "input pump test")) {
     std::printf("FAIL  the hidden test window opens\n");
@@ -592,6 +691,8 @@ int main(int argc, char** argv) {
   OtherThread();
   PumpsPerWake();
   HiddenIsNotMinimized();
+  DragIsNotAStall();
+  ResizeWaitsForRoblox();
   g_stop.store(true);
   pthread_join(pusher, nullptr);
   blox7::window::ClearMouseLockQueryCallback();
