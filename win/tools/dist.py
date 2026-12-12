@@ -22,8 +22,8 @@ for d in (BIN, LIB, META, CERTS):
     os.makedirs(d, exist_ok=True)
 
 
-def angle_file(name):
-    folder = os.path.join(deps.SRC, 'angle-win')
+def described(folder, name):
+    folder = os.path.join(deps.SRC, folder)
     path = os.path.join(folder, name)
     digest = hashlib.sha256(open(path, 'rb').read()).hexdigest()
     notes = open(os.path.join(folder, 'BUILD.txt'), encoding='utf-8').read()
@@ -51,10 +51,10 @@ put(os.path.join(deps.PREFIX, 'lib', 'libz.so'), BIN, strip=True)
 put(os.path.join(MB, 'blox7'), BIN, 'blox7.so', strip=True)
 for name in ('libSDL3.so', 'libSDL3_ttf.so', 'libGLESv2.so.2'):
     put(os.path.join(OUT, name), BIN, strip=True)
-put(os.path.join(deps.SRC, 'sdl3-win', 'SDL3.dll'), BIN)
+put(described('sdl3-win', 'SDL3.dll'), BIN)
 put(os.path.join(deps.SRC, 'sdl3ttf-win', 'SDL3_ttf.dll'), BIN)
 for name in ('libEGL.dll', 'libGLESv2.dll', 'd3dcompiler_47.dll'):
-    put(angle_file(name), BIN)
+    put(described('angle-win', name), BIN)
 for name in ('libEGL.so', 'libGLESv2.so', 'libOpenMAXAL.so', 'libOpenSLES.so', 'libandroid.so', 'liblog.so',
              'libmediandk.so', 'libblox7_audio_sdl.so', 'libvulkan.so'):
     if os.path.exists(os.path.join(MB, name)):
