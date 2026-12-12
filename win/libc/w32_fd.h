@@ -20,6 +20,7 @@ enum class W32Kind : uint8_t {
 };
 
 struct W32File {
+  uint64_t id;
   volatile int refs;
   W32Kind kind;
   int flags;

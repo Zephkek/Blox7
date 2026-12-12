@@ -477,7 +477,7 @@ namespace {
 
 struct Entry {
   int fd;
-  W32File* file;
+  uint64_t id;
   uint32_t events;
   epoll_data_t data;
   bool disabled;
@@ -550,8 +550,12 @@ long sys_epoll_ctl(long epfd, long op, long fd_l, long event_l, long, long) {
   {
     Lock lock(&e->lock);
     size_t i = 0;
-    while (i < e->count && !(e->entries[i].fd == fd && e->entries[i].file == target)) i++;
-    bool found = i < e->count;
+    while (i < e->count && e->entries[i].fd != fd) i++;
+    if (i < e->count && e->entries[i].id != target->id) {
+      e->entries[i] = e->entries[--e->count];
+      i = e->count;
+    }
+    const bool found = i < e->count;
     switch (op) {
       case EPOLL_CTL_ADD:
         if (found) {
@@ -568,7 +572,7 @@ long sys_epoll_ctl(long epfd, long op, long fd_l, long event_l, long, long) {
           e->entries = p;
           e->cap = cap;
         }
-        e->entries[e->count++] = Entry{fd, target, ev->events, ev->data, false};
+        e->entries[e->count++] = Entry{fd, target->id, ev->events, ev->data, false};
         break;
       case EPOLL_CTL_MOD:
         if (!found) {
@@ -618,7 +622,7 @@ static long epoll_wait_until(long epfd, epoll_event* out, int max, int64_t deadl
       Lock lock(&e->lock);
       for (size_t i = 0; i < e->count;) {
         W32File* now = w32_fd_get(e->entries[i].fd);
-        bool same = now == e->entries[i].file;
+        const bool same = now && now->id == e->entries[i].id;
         w32_file_put(now);
         if (!same) e->entries[i] = e->entries[--e->count];
         else i++;
@@ -669,7 +673,7 @@ static long epoll_wait_until(long epfd, epoll_event* out, int max, int64_t deadl
         count++;
         if (snap[i].events & EPOLLONESHOT) {
           for (size_t k = 0; k < e->count; k++)
-            if (e->entries[k].fd == snap[i].fd && e->entries[k].file == snap[i].file) e->entries[k].disabled = true;
+            if (e->entries[k].fd == snap[i].fd && e->entries[k].id == snap[i].id) e->entries[k].disabled = true;
         }
       }
     }

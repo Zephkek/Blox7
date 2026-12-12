@@ -74,8 +74,10 @@ WCHAR* dup_wstring(const WCHAR* s) {
 }  // namespace
 
 W32File* w32_file_new(W32Kind kind, HANDLE handle, int flags) {
+  static uint64_t last_id;
   W32File* f = static_cast<W32File*>(calloc(1, sizeof(W32File)));
   if (!f) return nullptr;
+  f->id = __atomic_add_fetch(&last_id, 1, __ATOMIC_RELAXED);
   f->refs = 1;
   f->kind = kind;
   f->handle = handle;
