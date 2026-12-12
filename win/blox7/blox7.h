@@ -35,6 +35,7 @@ struct OsInfo {
 struct UpdateState {
   std::wstring phase;
   std::wstring message;
+  uint64_t done = 0, total = 0;
   FILETIME written{};
 };
 

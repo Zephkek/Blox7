@@ -275,6 +275,7 @@ struct App {
   bool window_seen = false;
   bool minimized_by_us = false;
   FILETIME launched{};
+  UpdateState update;
   unsigned runs = 0;
   bool crashed = false;
   std::wstring crash_module;
@@ -1273,6 +1274,26 @@ std::wstring webview2_line() {
   return std::wstring(L"Couldn't set up WebView2: ") + wv2_error_text(s.error) + L".";
 }
 
+float download_fraction() {
+  const UpdateState& u = g.update;
+  if (g.stage != Stage::Launching || u.phase != L"downloading" || u.total == 0) return -1;
+  return static_cast<float>(std::min(u.done, u.total)) / static_cast<float>(u.total);
+}
+
+std::wstring download_line(const UpdateState& u) {
+  wchar_t line[64];
+  if (u.total > 0) {
+    std::swprintf(line, 64, L"Downloading Roblox, %d of %d MB", static_cast<int>(std::min(u.done, u.total) / 1000000),
+                  static_cast<int>(u.total / 1000000));
+    return line;
+  }
+  if (u.done >= 1000000) {
+    std::swprintf(line, 64, L"Downloading Roblox, %d MB so far", static_cast<int>(u.done / 1000000));
+    return line;
+  }
+  return L"Downloading Roblox, about 150 MB the first time...";
+}
+
 std::wstring status_line() {
   wchar_t line[160];
   switch (g.stage) {
@@ -1368,7 +1389,8 @@ void draw_main() {
     y += 20;
   }
   if (busy()) {
-    progress_bar(rect(x, y, tw, 15), static_cast<float>(g.unpacked.load()), g.stage == Stage::Launching);
+    const float done = g.stage == Stage::Launching ? download_fraction() : static_cast<float>(g.unpacked.load());
+    progress_bar(rect(x, y, tw, 15), done, done < 0);
     y += 22;
   } else if (webview2_bar()) {
     const float done = webview2_fraction();
@@ -2577,6 +2599,7 @@ void launch() {
   }
   GetSystemTimeAsFileTime(&g.launched);
   g.window_seen = false;
+  g.update = {};
   g.detail.clear();
   g.error_lines.clear();
   g.details = false;
@@ -2697,9 +2720,10 @@ void watch_child() {
   } else if (g.stage == Stage::Launching) {
     const UpdateState update = update_state(g.paths);
     if (CompareFileTime(&update.written, &g.launched) > 0) {
+      g.update = update;
       if (!update.message.empty()) g.detail = update.message;
       else if (update.phase == L"checking") g.detail = L"Checking for a newer Roblox...";
-      else if (update.phase == L"downloading") g.detail = L"Downloading Roblox, about 150 MB the first time...";
+      else if (update.phase == L"downloading") g.detail = download_line(update);
       else if (update.phase == L"verifying") g.detail = L"Testing the new Roblox before switching to it...";
     }
   }

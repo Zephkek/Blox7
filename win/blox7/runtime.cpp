@@ -134,6 +134,13 @@ std::wstring json_string(const std::string& json, const char* key) {
   return widen(value);
 }
 
+uint64_t json_count(const std::string& json, const char* key) {
+  const std::string needle = std::string("\"") + key + "\"";
+  const size_t at = json.find(needle);
+  const size_t colon = at == std::string::npos ? at : json.find(':', at + needle.size());
+  return colon == std::string::npos ? 0 : std::strtoull(json.c_str() + colon + 1, nullptr, 10);
+}
+
 std::wstring blox7_dir(const Paths& paths, const wchar_t* tail) { return paths.data + L"\\root\\" + tail; }
 
 bool same_size(const std::wstring& a, const std::wstring& b) {
@@ -713,6 +720,8 @@ UpdateState update_state(const Paths& paths) {
   const std::string json = read_file(path, 1 << 20);
   state.phase = json_string(json, "phase");
   state.message = json_string(json, "message");
+  state.done = json_count(json, "download_done");
+  state.total = json_count(json, "download_total");
   return state;
 }
 
