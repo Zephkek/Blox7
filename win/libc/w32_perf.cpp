@@ -223,6 +223,7 @@ struct Other {
   DWORD tid;
   HANDLE handle;
   uintptr_t teb;
+  bool native;
 };
 
 struct Group {
@@ -567,6 +568,11 @@ bool in_wait(uintptr_t rip) {
   return false;
 }
 
+bool in_kernel(uintptr_t rip) {
+  uint8_t p[2];
+  return peek(rip - sizeof p, p, sizeof p) && ((p[0] == 0x0f && p[1] == 0x05) || (p[0] == 0xcd && p[1] == 0x2e));
+}
+
 int waited_on(const Module* by, bool io) {
   if (!by) return bOurs;
   if (by->kind == kRoblox) return io ? bIo : bWait;
@@ -755,6 +761,7 @@ void sample_other(int64_t now, const Other* o) {
   auto* context = reinterpret_cast<WinContext*>(g_context);
   context->context_flags = kContextControl;
   if (since <= 0 || !o || !w32.GetThreadContext(o->handle, context) || in_wait(context->rip)) return;
+  if (!g_thread_states && o->native && in_kernel(context->rip)) return;
   const int kind = classify(*context, module_at(context->rip));
   const int64_t weight = (since < kLongestWeightNs ? since : kLongestWeightNs) * g_other_count;
   both([&](Totals& t) { t.other_ns[kind] += weight; });
@@ -950,7 +957,11 @@ void list_others() {
     ThreadBasics basics{};
     kept = g_other_count < kOthers && tid != self &&
            w32.NtQueryInformationThread(thread, 0, &basics, sizeof basics, nullptr) >= 0;
-    if (kept) g_others[g_other_count++] = Other{tid, thread, basics.teb};
+    if (!kept) continue;
+    uintptr_t start = 0;
+    w32.NtQueryInformationThread(thread, 9, &start, sizeof start, nullptr);
+    const Module* entry = find_module(start);
+    g_others[g_other_count++] = Other{tid, thread, basics.teb, !entry || entry->kind != kLibc};
   }
   if (thread && !kept) w32.CloseHandle(thread);
 }
