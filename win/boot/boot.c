@@ -262,13 +262,16 @@ static void pick_fs_mode(void) {
         g_boot.fs_mode = W32BOOT_FS_TRAP;
         return;
     }
-    if (wcscmp(want, L"gs") && (W32BOOT_BEFORE_WINDOWS_8(nt) || IsProcessorFeaturePresent(PF_RDWRFSGSBASE_AVAILABLE)))
+    if (wcscmp(want, L"gs") &&
+        (W32BOOT_BEFORE_WINDOWS_8(nt) ||
+         (!W32BOOT_BEFORE_WINDOWS_10(nt) && IsProcessorFeaturePresent(PF_RDWRFSGSBASE_AVAILABLE))))
         return;
     thread_slot = teb_slot();
     guard_slot = teb_slot();
     if (thread_slot == TLS_OUT_OF_INDEXES || guard_slot == TLS_OUT_OF_INDEXES) {
         if (thread_slot != TLS_OUT_OF_INDEXES) TlsFree(thread_slot);
         if (guard_slot != TLS_OUT_OF_INDEXES) TlsFree(guard_slot);
+        g_boot.fs_mode = W32BOOT_FS_TRAP;
         return;
     }
     g_boot.fs_mode = W32BOOT_FS_GS;

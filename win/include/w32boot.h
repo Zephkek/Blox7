@@ -20,6 +20,7 @@
 
 #define W32BOOT_NT_VERSION 0x7FFE026Cu
 #define W32BOOT_BEFORE_WINDOWS_8(nt) ((nt)[0] < 6 || ((nt)[0] == 6 && (nt)[1] < 2))
+#define W32BOOT_BEFORE_WINDOWS_10(nt) ((nt)[0] < 10)
 
 #define W32BOOT_TLS_SLOT 63
 

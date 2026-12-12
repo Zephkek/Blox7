@@ -1,4 +1,4 @@
-// win8+ gives 64-bit threads a 0 fs base, so the canary reads fault and get emulated here. cursed
+// win10 leaves a 64-bit thread's fs base at 0 and win8 at half the teb address, so stray canary reads land here. cursed
 
 #include <elf.h>
 #include <errno.h>
