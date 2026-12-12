@@ -134,8 +134,7 @@ void describe(const char* what, uintptr_t addr) {
               info.dli_sname ? info.dli_sname : "?",
               static_cast<unsigned long>(info.dli_saddr ? addr - reinterpret_cast<uintptr_t>(info.dli_saddr) : 0));
   } else if (uintptr_t offset = 0; const char* name = elf_name(addr, &offset)) {
-    w32_debug("  %s %p %s+0x%lx", what, reinterpret_cast<void*>(addr), *name ? name : "?",
-              static_cast<unsigned long>(offset));
+    w32_debug("  %s %p %s+0x%lx", what, reinterpret_cast<void*>(addr), name, static_cast<unsigned long>(offset));
   } else if (HANDLE module = nullptr;
              w32.GetModuleHandleExW(6 /* FROM_ADDRESS | UNCHANGED_REFCOUNT */, reinterpret_cast<void*>(addr), &module)) {
     WCHAR wide[260];
@@ -490,27 +489,45 @@ bool readable(uintptr_t start, size_t bytes) {
   return true;
 }
 
+const Elf64_Ehdr* elf_header(uintptr_t base) {
+  const auto* eh = reinterpret_cast<const Elf64_Ehdr*>(base);
+  if (!readable(base, sizeof *eh) || memcmp(eh->e_ident, ELFMAG, SELFMAG) != 0 || eh->e_phnum > 64 ||
+      !readable(base + eh->e_phoff, eh->e_phnum * sizeof(Elf64_Phdr)))
+    return nullptr;
+  return eh;
+}
+
 const char* elf_name(uintptr_t addr, uintptr_t* offset) {
   W32_MEMORY_BASIC_INFORMATION m;
   if (!w32.VirtualQuery(reinterpret_cast<void*>(addr), &m, sizeof m) || !m.allocation_base) return nullptr;
-  const auto base = reinterpret_cast<uintptr_t>(m.allocation_base);
-  const auto* eh = reinterpret_cast<const Elf64_Ehdr*>(base);
-  if (!readable(base, sizeof *eh) || memcmp(eh->e_ident, ELFMAG, SELFMAG) != 0) return nullptr;
-  *offset = addr - base;
+  auto base = reinterpret_cast<uintptr_t>(m.allocation_base);
+  const Elf64_Ehdr* eh = elf_header(base);
+  if (!eh && w32.VirtualQuery(reinterpret_cast<void*>(base - 1), &m, sizeof m) && m.allocation_base) {
+    base = reinterpret_cast<uintptr_t>(m.allocation_base);
+    eh = elf_header(base);
+  }
+  if (!eh) return nullptr;
   const auto* ph = reinterpret_cast<const Elf64_Phdr*>(base + eh->e_phoff);
-  if (eh->e_phnum > 64 || !readable(reinterpret_cast<uintptr_t>(ph), eh->e_phnum * sizeof *ph)) return "";
+  uintptr_t end = 0;
+  const char* soname = nullptr;
   for (int i = 0; i < eh->e_phnum; i++) {
+    if (ph[i].p_type == PT_LOAD && ph[i].p_vaddr + ph[i].p_memsz > end) end = ph[i].p_vaddr + ph[i].p_memsz;
     if (ph[i].p_type != PT_DYNAMIC) continue;
     const auto* d = reinterpret_cast<const Elf64_Dyn*>(base + ph[i].p_vaddr);
-    uint64_t strtab = 0, soname = 0;
+    uint64_t strtab = 0, name = 0;
     for (int k = 0; k < 256 && readable(reinterpret_cast<uintptr_t>(d + k), sizeof *d) && d[k].d_tag != DT_NULL; k++) {
       if (d[k].d_tag == DT_STRTAB) strtab = d[k].d_un.d_ptr;
-      if (d[k].d_tag == DT_SONAME) soname = d[k].d_un.d_val;
+      if (d[k].d_tag == DT_SONAME) name = d[k].d_un.d_val;
     }
-    const uintptr_t name = (strtab >= base ? strtab : base + strtab) + soname;
-    if (strtab && soname && readable(name, 64)) return reinterpret_cast<const char*>(name);
+    const uintptr_t at = (strtab >= base ? strtab : base + strtab) + name;
+    if (strtab && name && readable(at, 64)) soname = reinterpret_cast<const char*>(at);
   }
-  return "";
+  if (addr - base >= ((end + 4095) & ~uintptr_t{4095})) return nullptr;
+  *offset = addr - base;
+  if (soname) return soname;
+  if (base != w32_program_start) return "?";
+  const char* slash = strrchr(w32_program, '/');
+  return slash ? slash + 1 : w32_program;
 }
 
 void crash_line(const WinExceptionRecord* r, const WinContext* c) {
@@ -524,10 +541,6 @@ void crash_line(const WinExceptionRecord* r, const WinContext* c) {
                   reinterpret_cast<void*>(r->information[1]));
   uintptr_t offset = 0;
   const char* name = elf_name(c->rip, &offset);
-  if (name && !*name) {
-    const char* slash = strrchr(w32_program, '/');
-    name = slash ? slash + 1 : w32_program;
-  }
   if (name) n += snprintf(line + n, sizeof line - n, " at %.64s+0x%lx", name, static_cast<unsigned long>(offset));
   else n += snprintf(line + n, sizeof line - n, " at %p", reinterpret_cast<void*>(c->rip));
   n += snprintf(line + n, sizeof line - n, " on thread %lu\n", static_cast<unsigned long>(w32.GetCurrentThreadId()));

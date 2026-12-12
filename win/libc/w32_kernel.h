@@ -100,6 +100,7 @@ extern W32Api w32;
 
 extern struct w32boot* w32_boot;
 extern char w32_program[];
+extern uintptr_t w32_program_start;
 extern int w32_tls_index;
 
 void w32_init_api();

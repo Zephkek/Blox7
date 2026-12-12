@@ -788,6 +788,7 @@ void* dlsym_in(void* handle, const char* symbol, int ns, uintptr_t caller) {
 }  // namespace
 
 char g_libc_path[W32_PATH_MAX];
+uintptr_t w32_program_start;
 
 uint64_t w32_loader_generation() { return __atomic_load_n(&g_adds, __ATOMIC_RELAXED) + __atomic_load_n(&g_subs, __ATOMIC_RELAXED); }
 
@@ -853,6 +854,7 @@ void* w32_load_program(const char* path, char* error, size_t error_size) {
     snprintf(g_search_path[kHost], sizeof g_search_path[kHost], "%s", sp);
   }
   void* handle = open_library(path, kHost);
+  if (handle) w32_program_start = static_cast<Object*>(handle)->map_start;
   void* main_fn = handle ? dlsym_in(handle, "main", kHost, 0) : nullptr;
   if (!main_fn) snprintf(error, error_size, "%s", g_error_set ? g_error : "no main()");
   return main_fn;
