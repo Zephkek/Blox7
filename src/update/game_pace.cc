@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <string_view>
@@ -29,6 +30,7 @@ using OpenProcessFn = void*(__attribute__((ms_abi)) *)(std::uint32_t, int,
                                                        std::uint32_t);
 using WaitForMultipleObjectsFn = std::uint32_t(__attribute__((ms_abi)) *)(
     std::uint32_t, void* const*, int, std::uint32_t);
+using GetLastErrorFn = std::uint32_t(__attribute__((ms_abi)) *)();
 
 struct GameSignal {
   void* handles[2] = {nullptr, nullptr};
@@ -51,6 +53,8 @@ GameSignal OpenGameSignal() {
       reinterpret_cast<OpenProcessFn>(symbol("OpenProcess"));
   const auto wait = reinterpret_cast<WaitForMultipleObjectsFn>(
       symbol("WaitForMultipleObjects"));
+  const auto last_error =
+      reinterpret_cast<GetLastErrorFn>(symbol("GetLastError"));
   const std::string_view text(name);
   const std::u16string wide(text.begin(), text.end());
   const bool resolved =
@@ -58,7 +62,13 @@ GameSignal OpenGameSignal() {
   void* event = resolved ? open_event(kSynchronize, 0, wide.c_str()) : nullptr;
   void* runtime =
       event != nullptr ? open_process(kSynchronize, 0, pid) : nullptr;
-  if (runtime == nullptr) return signal;
+  if (runtime == nullptr) {
+    std::fprintf(stderr,
+                 "[native-updater] warning: cannot see when Blox7 runs a game "
+                 "(error %u), updates run at full speed during games\n",
+                 last_error != nullptr ? last_error() : 0U);
+    return signal;
+  }
   signal.handles[0] = runtime;
   signal.handles[1] = event;
   signal.wait = wait;
