@@ -155,9 +155,22 @@ class Handler final : public Interface {
   LONG refs_ = 1;
 };
 
+template <typename Interface>
+class HandlerRef final {
+ public:
+  explicit HandlerRef(Interface* handler) : handler_(handler) {}
+  ~HandlerRef() { handler_->Release(); }
+  HandlerRef(const HandlerRef&) = delete;
+  HandlerRef& operator=(const HandlerRef&) = delete;
+  operator Interface*() const { return handler_; }
+
+ private:
+  Interface* const handler_;
+};
+
 template <typename Interface, typename... Args, typename Function>
-Interface* MakeHandler(Function function) {
-  return new Handler<Interface, Args...>(std::function<HRESULT(Args...)>(std::move(function)));
+HandlerRef<Interface> MakeHandler(Function function) {
+  return HandlerRef<Interface>(new Handler<Interface, Args...>(std::function<HRESULT(Args...)>(std::move(function))));
 }
 
 struct ExternalUriArgs : public IUnknown {
