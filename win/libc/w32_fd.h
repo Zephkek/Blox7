@@ -46,6 +46,7 @@ long w32_socket_vector_io(W32File* f, const struct iovec* iov, int count, bool w
 short w32_socket_readable(W32File* f, short events);
 short w32_socket_error(W32File* f);
 short w32_socket_listener_shut(W32File* f, short events);
+void w32_epoll_refresh();
 
 W32File* w32_socket_file(SOCKET s);
 

@@ -729,6 +729,11 @@ long openat_impl(long dirfd, long path_l, long flags_l, long mode) {
   return install_new(f, flags & O_CLOEXEC);
 }
 
+static void let_go(W32File* f) {
+  if (f && f->kind == W32Kind::kSocket && __atomic_load_n(&f->refs, __ATOMIC_ACQUIRE) > 1) w32_epoll_refresh();
+  w32_file_put(f);
+}
+
 long sys_close(long fd_l, long, long, long, long, long) {
   int fd = static_cast<int>(fd_l);
   if (fd < 0 || fd >= kMaxFds) return -EBADF;
@@ -740,7 +745,7 @@ long sys_close(long fd_l, long, long, long, long, long) {
     g_fds[fd].file = nullptr;
     if (fd < g_fd_hint) g_fd_hint = fd;
   }
-  w32_file_put(f);
+  let_go(f);
   return 0;
 }
 
@@ -760,7 +765,7 @@ long sys_dup3(long old_fd, long new_fd, long flags, long, long, long) {
     old = g_fds[new_fd].file;
     g_fds[new_fd] = Slot{f, (flags & O_CLOEXEC) != 0};
   }
-  w32_file_put(old);
+  let_go(old);
   return new_fd;
 }
 

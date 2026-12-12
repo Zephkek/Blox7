@@ -489,11 +489,21 @@ struct Epoll {
   size_t count, cap;
   SOCKET wake_r, wake_w;
   volatile int waiters;
+  Epoll* next;
 };
+
+W32_SRWLOCK g_epolls_lock;
+Epoll* g_epolls;
 
 void destroy_epoll(W32File* f) {
   Epoll* e = static_cast<Epoll*>(f->extra);
   if (!e) return;
+  {
+    Lock lock(&g_epolls_lock);
+    Epoll** at = &g_epolls;
+    while (*at != e) at = &(*at)->next;
+    *at = e->next;
+  }
   free(e->entries);
   w32.closesocket(e->wake_r);
   w32.closesocket(e->wake_w);
@@ -509,6 +519,11 @@ void wake(Epoll* e) {
 
 }  // namespace
 
+void w32_epoll_refresh() {
+  Lock lock(&g_epolls_lock);
+  for (Epoll* e = g_epolls; e; e = e->next) wake(e);
+}
+
 long sys_epoll_create1(long flags, long, long, long, long, long) {
   if (flags & ~EPOLL_CLOEXEC) return -EINVAL;
   W32File* f = w32_file_new(W32Kind::kEpoll, nullptr, O_RDWR);
@@ -520,6 +535,11 @@ long sys_epoll_create1(long flags, long, long, long, long, long) {
   }
   uint32_t nb = 1;
   w32.ioctlsocket(e->wake_r, static_cast<long>(0x8004667e), &nb);
+  {
+    Lock lock(&g_epolls_lock);
+    e->next = g_epolls;
+    g_epolls = e;
+  }
   f->extra = e;
   f->destroy = destroy_epoll;
   int fd = w32_fd_install(f, flags & EPOLL_CLOEXEC);
