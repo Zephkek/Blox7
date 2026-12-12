@@ -304,11 +304,19 @@ void scan_code(const Object* o, uintptr_t start, uintptr_t end) {
       w32_boot->isa_code_saved(o->base, start, end, o->path, reinterpret_cast<const uint16_t*>(saved));
   if (state == W32BOOT_ISA_STALE)
     dprintf(2, "  [isa] %s: the saved code scan was out of date, scanned it all again\n", o->path);
+  if (state == W32BOOT_ISA_DAMAGED)
+    dprintf(2, "  [isa] %s: the saved code scan was damaged, scanned it all again\n", o->path);
+  if (state == W32BOOT_ISA_PARTIAL) dprintf(2, "  [isa] %s: the code scan was incomplete\n", o->path);
   if (state == W32BOOT_ISA_UNSAVED) dprintf(2, "  [isa] %s: cannot save the code scan in %s\n", o->path, name);
-  if (w32_log_wanted() && is_roblox(o->path))
+  if (w32_log_wanted() && is_roblox(o->path)) {
+    const bool written = state == W32BOOT_ISA_SAVED || state == W32BOOT_ISA_STALE || state == W32BOOT_ISA_DAMAGED;
     w32_debug("loader: %s, code scan %s in %lld us", o->path,
-              state == W32BOOT_ISA_REUSED ? "reused" : state == W32BOOT_ISA_SAVED ? "saved" : "scanned",
+              state == W32BOOT_ISA_REUSED    ? "reused"
+              : state == W32BOOT_ISA_PARTIAL ? "incomplete"
+              : written                      ? "saved"
+                                             : "scanned",
               static_cast<long long>((w32_monotonic_ns() - started) / 1000));
+  }
 }
 
 size_t view_size(const char* path, const ElfW(Phdr)* ph, size_t phnum, uintptr_t lo, size_t span) {

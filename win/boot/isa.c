@@ -4151,7 +4151,7 @@ static uint64_t scan_sum(const scankey *k, const uint8_t *p, size_t n) {
     return fold(fold(0xCBF29CE484222325ull, (const uint8_t *)k, offsetof(scankey, sum)), p, n);
 }
 
-static uint8_t *saved_scan(const uint16_t *path, const scankey *k, size_t *count) {
+static uint8_t *saved_scan(const uint16_t *path, const scankey *k, size_t *count, int *damaged) {
     HANDLE f = CreateFileW((const wchar_t *)path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
                            0, NULL);
     LARGE_INTEGER size;
@@ -4159,18 +4159,24 @@ static uint8_t *saved_scan(const uint16_t *path, const scankey *k, size_t *count
     uint8_t *data = NULL;
     DWORD got = 0, more = 0;
     size_t rest;
+    int ok;
     if (f == INVALID_HANDLE_VALUE) return NULL;
-    if (GetFileSizeEx(f, &size) && ReadFile(f, &head, sizeof head, &got, NULL) && got == sizeof head &&
-        !memcmp(&head, k, offsetof(scankey, plans))) {
-        rest = (size_t)size.QuadPart - sizeof head;
-        if (head.plans <= rest / sizeof(plan) && rest == head.plans * sizeof(plan) + ((size_t)head.count + 7) / 8)
-            data = HeapAlloc(GetProcessHeap(), 0, rest);
-        if (data &&
-            (!ReadFile(f, data, (DWORD)rest, &more, NULL) || more != rest || scan_sum(&head, data, rest) != head.sum)) {
-            HeapFree(GetProcessHeap(), 0, data);
-            data = NULL;
+    memset(&head, 0, sizeof head);
+    if (GetFileSizeEx(f, &size) && ReadFile(f, &head, sizeof head, &got, NULL)) {
+        *damaged = got < offsetof(scankey, build) || memcmp(head.magic, k->magic, sizeof head.magic) != 0;
+        if (!*damaged && head.scanner == k->scanner) {
+            rest = (size_t)size.QuadPart - got;
+            *damaged = got != sizeof head || head.plans > rest / sizeof(plan) ||
+                       rest != head.plans * sizeof(plan) + ((size_t)head.count + 7) / 8;
+            data = *damaged ? NULL : HeapAlloc(GetProcessHeap(), 0, rest);
+            ok = data && ReadFile(f, data, (DWORD)rest, &more, NULL);
+            *damaged = *damaged || (ok && (more != rest || scan_sum(&head, data, rest) != head.sum));
+            if (data && (!ok || *damaged || memcmp(&head, k, offsetof(scankey, plans)) != 0)) {
+                HeapFree(GetProcessHeap(), 0, data);
+                data = NULL;
+            }
+            *count = (size_t)head.plans;
         }
-        *count = (size_t)head.plans;
     }
     CloseHandle(f);
     return data;
@@ -4248,13 +4254,13 @@ static int HOSTCALL code_range_saved(uintptr_t base, uintptr_t lo, uintptr_t hi,
     plans ps;
     uint8_t *found = NULL, *last = NULL;
     size_t bytes = 0, n = 0;
-    int state;
+    int damaged = 0, state;
     memset(&ps, 0, sizeof ps);
     ps.base = base;
     if (g_patching && saved && scan_key(base, lo, hi, &k)) {
         bytes = (k.count + 7) / 8;
         found = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, bytes);
-        last = found ? saved_scan(saved, &k, &n) : NULL;
+        last = found ? saved_scan(saved, &k, &n, &damaged) : NULL;
     }
     if (last && plans_fit((const plan *)last, n, last + n * sizeof(plan), base, lo, hi)) {
         ps.p = (plan *)last;
@@ -4263,11 +4269,12 @@ static int HOSTCALL code_range_saved(uintptr_t base, uintptr_t lo, uintptr_t hi,
     }
     ps.found = ps.only ? NULL : found;
     scan_range(base, lo, hi, path, &ps);
-    state = !found                              ? W32BOOT_ISA_SCANNED
+    state = ps.broken                           ? W32BOOT_ISA_PARTIAL
+            : !found                            ? W32BOOT_ISA_SCANNED
             : ps.only                           ? W32BOOT_ISA_REUSED
-            : ps.broken                         ? W32BOOT_ISA_SCANNED
             : !save_scan(saved, &k, &ps, bytes) ? W32BOOT_ISA_UNSAVED
             : last                              ? W32BOOT_ISA_STALE
+            : damaged                           ? W32BOOT_ISA_DAMAGED
                                                 : W32BOOT_ISA_SAVED;
     if (!ps.only && ps.p) HeapFree(GetProcessHeap(), 0, ps.p);
     if (last) HeapFree(GetProcessHeap(), 0, last);
