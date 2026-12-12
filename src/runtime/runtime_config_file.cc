@@ -150,6 +150,7 @@ bool ParsePositiveInt(std::string_view value, int* parsed) {
 }
 
 bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
+                    std::vector<std::string>* unknown_keys,
                     std::string* error) {
   const auto value =
       [&yaml](std::string_view key) -> std::optional<std::string> {
@@ -200,10 +201,7 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
       "integrations.fleasion.ca_certificate",
   };
   for (const auto& [key, ignored] : yaml) {
-    if (supported.find(key) == supported.end()) {
-      *error = "unknown runtime configuration key: " + key;
-      return false;
-    }
+    if (supported.find(key) == supported.end()) unknown_keys->push_back(key);
   }
 
   if (const auto version = value("version");
@@ -637,7 +635,8 @@ RuntimeConfigLoadResult LoadRuntimeConfig(
     return result;
   }
   ValueMap fallback;
-  if (result.file_loaded && !ValidateAndMap(yaml, &fallback, &result.error)) {
+  if (result.file_loaded &&
+      !ValidateAndMap(yaml, &fallback, &result.unknown_keys, &result.error)) {
     return result;
   }
   const LayeredEnvironment layered(environment, std::move(fallback));

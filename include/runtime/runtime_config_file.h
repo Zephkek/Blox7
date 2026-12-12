@@ -3,6 +3,7 @@
 
 #include <filesystem>
 #include <string>
+#include <vector>
 
 #include "runtime/environment.h"
 #include "runtime/runtime_config.h"
@@ -13,6 +14,7 @@ namespace runtime {
 struct RuntimeConfigLoadResult {
   RuntimeConfig config;
   bool file_loaded = false;
+  std::vector<std::string> unknown_keys;
   std::string error;
 
   explicit operator bool() const { return error.empty(); }

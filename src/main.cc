@@ -443,6 +443,7 @@ int main(int argc, char* argv[]) {
               << runtime_config.error << '\n';
     return EXIT_FAILURE;
   }
+  const std::vector<std::string> unknown_keys = runtime_config.unknown_keys;
   if (!blox7::runtime::ApplyGraphicsLaunchPolicy(runtime_config.config,
                                                  &command_line_error)) {
     std::cerr << "[FATAL] " << command_line_error << '\n';
@@ -534,6 +535,10 @@ int main(int argc, char* argv[]) {
       return EXIT_FAILURE;
     }
     external_launch_request = std::move(*link.request);
+  }
+  for (const std::string& key : unknown_keys) {
+    std::cerr << "  [runtime] config.yaml: " << key
+              << " is not a setting of this Blox7, skipped\n";
   }
   if (!config_bootstrap.damaged.empty()) {
     std::cerr << "  [runtime] " << paths.config_file()
