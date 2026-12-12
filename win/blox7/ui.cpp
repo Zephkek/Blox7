@@ -3298,6 +3298,8 @@ int render_ui(const std::wstring& dir) {
                  {L"settings-captures-open", Tab::Captures, kPopupFirst + 1, kCaptureSize},
                  {L"settings-performance", Tab::Performance, kOkButton, -1},
                  {L"settings-performance-win7", Tab::Performance, kAeroOff, -1},
+                 {L"settings-performance-open", Tab::Performance, kPopupFirst + 6, kFrameRate},
+                 {L"settings-performance-custom", Tab::Performance, 0, -1},
                  {L"settings-flags", Tab::Flags, kFlagRowFirst + 1, -1},
                  {L"settings-device", Tab::Device, option_id(kProfile, 1), -1},
                  {L"settings-about", Tab::About, kDataLink, -1}};
@@ -3367,6 +3369,8 @@ int render_ui(const std::wstring& dir) {
         g.pending.backend = L"opengl";
         g.pending.angle = true;
         g.pending.warp = true;
+      } else if (wcscmp(shot.name, L"settings-performance-custom") == 0) {
+        g.pending.frame_rate_limit = L"90";
       }
       g.tab = shot.tab;
       g.dialog.springs.clear();
