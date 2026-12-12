@@ -1060,7 +1060,9 @@ long sys_pwritev2(long fd, long iov, long count, long lo, long, long) { return v
 
 long sys_lseek(long fd, long offset, long whence, long, long, long) {
   return with_file(fd, [&](W32File* f) -> long {
-    if (f->kind == W32Kind::kPipe || f->kind == W32Kind::kSocket || f->kind == W32Kind::kConsole) return -ESPIPE;
+    if (f->kind == W32Kind::kPipe || f->kind == W32Kind::kSocket || f->kind == W32Kind::kDns ||
+        f->kind == W32Kind::kConsole)
+      return -ESPIPE;
     Lock lock(&f->lock);
     int64_t base = 0;
     if (whence == SEEK_CUR) {
@@ -1164,7 +1166,8 @@ void special_stat(W32Kind kind, struct stat* st) {
   st->st_blksize = 4096;
   switch (kind) {
     case W32Kind::kPipe: st->st_mode = S_IFIFO | 0600; break;
-    case W32Kind::kSocket: st->st_mode = S_IFSOCK | 0600; break;
+    case W32Kind::kSocket:
+    case W32Kind::kDns: st->st_mode = S_IFSOCK | 0600; break;
     case W32Kind::kMemory: st->st_mode = S_IFREG | 0444; break;
     default: st->st_mode = S_IFCHR | 0666; break;
   }

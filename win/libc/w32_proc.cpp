@@ -1105,7 +1105,7 @@ bool w32_proc_readlink(const char* abs, char* out, size_t cap) {
     W32File* f = w32_fd_get(fd);
     if (!f) return false;
     if (f->upath) snprintf(out, cap, "%s", f->upath);
-    else snprintf(out, cap, f->kind == W32Kind::kSocket ? "socket:[%d]" : "pipe:[%d]", fd);
+    else snprintf(out, cap, f->kind == W32Kind::kSocket || f->kind == W32Kind::kDns ? "socket:[%d]" : "pipe:[%d]", fd);
     w32_file_put(f);
     return true;
   }
