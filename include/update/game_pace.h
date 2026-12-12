@@ -7,6 +7,8 @@ namespace blox7::update {
 
 bool InGame();
 
+void ExitWithRuntime();
+
 void PaceDownload(std::size_t bytes);
 
 void PaceWork();

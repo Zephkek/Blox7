@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "update/apkpure_provider.h"
+#include "update/game_pace.h"
 #include "update/host_abi_deriver.h"
 #include "update/payload_store.h"
 #include "update/update_coordinator.h"
@@ -236,6 +237,7 @@ int main(int argc, char** argv) {
   }
   if (request.download_only) {
     RunInBackground();
+    blox7::update::ExitWithRuntime();
   }
   const blox7::update::UpdateResult updated =
       blox7::update::RunUpdate(paths, request);

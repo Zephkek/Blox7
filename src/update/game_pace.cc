@@ -4,11 +4,13 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <string_view>
+#include <thread>
 
 extern "C" void* __w32_pe_open(const char* utf8_path);
 extern "C" void* __w32_pe_symbol(void* module, const char* name);
@@ -23,6 +25,7 @@ constexpr std::int64_t kLongestSliceNanoseconds = 100000000;
 constexpr std::int64_t kRestPerWork = 3;
 constexpr std::uint32_t kSynchronize = 0x00100000U;
 constexpr std::uint32_t kWaitObject0 = 0;
+constexpr std::uint32_t kInfinite = 0xFFFFFFFFU;
 
 using OpenEventWFn = void*(__attribute__((ms_abi)) *)(std::uint32_t, int,
                                                       const char16_t*);
@@ -31,10 +34,12 @@ using OpenProcessFn = void*(__attribute__((ms_abi)) *)(std::uint32_t, int,
 using WaitForMultipleObjectsFn = std::uint32_t(__attribute__((ms_abi)) *)(
     std::uint32_t, void* const*, int, std::uint32_t);
 using GetLastErrorFn = std::uint32_t(__attribute__((ms_abi)) *)();
+using TerminateProcessFn = int(__attribute__((ms_abi)) *)(void*, std::uint32_t);
 
 struct GameSignal {
   void* handles[2] = {nullptr, nullptr};
   WaitForMultipleObjectsFn wait = nullptr;
+  TerminateProcessFn terminate = nullptr;
 };
 
 GameSignal OpenGameSignal() {
@@ -55,10 +60,12 @@ GameSignal OpenGameSignal() {
       symbol("WaitForMultipleObjects"));
   const auto last_error =
       reinterpret_cast<GetLastErrorFn>(symbol("GetLastError"));
+  const auto terminate =
+      reinterpret_cast<TerminateProcessFn>(symbol("TerminateProcess"));
   const std::string_view text(name);
   const std::u16string wide(text.begin(), text.end());
-  const bool resolved =
-      open_event != nullptr && open_process != nullptr && wait != nullptr;
+  const bool resolved = open_event != nullptr && open_process != nullptr &&
+                        wait != nullptr && terminate != nullptr;
   void* event = resolved ? open_event(kSynchronize, 0, wide.c_str()) : nullptr;
   void* runtime =
       event != nullptr ? open_process(kSynchronize, 0, pid) : nullptr;
@@ -72,6 +79,7 @@ GameSignal OpenGameSignal() {
   signal.handles[0] = runtime;
   signal.handles[1] = event;
   signal.wait = wait;
+  signal.terminate = terminate;
   return signal;
 }
 
@@ -99,6 +107,17 @@ bool InGame() {
   const GameSignal& signal = Signal();
   return signal.wait != nullptr &&
          signal.wait(2, signal.handles, 0, 0) == kWaitObject0 + 1;
+}
+
+void ExitWithRuntime() {
+  const GameSignal& signal = Signal();
+  if (signal.wait == nullptr) return;
+  std::thread([&signal] {
+    if (signal.wait(1, signal.handles, 0, kInfinite) == kWaitObject0) {
+      signal.terminate(reinterpret_cast<void*>(static_cast<std::intptr_t>(-1)),
+                       128 + SIGTERM);
+    }
+  }).detach();
 }
 
 void PaceDownload(std::size_t bytes) {
