@@ -2750,7 +2750,10 @@ bool PumpEvents() {
         }
       }
     }
-    if (converted && !fullscreen_shortcut) {
+    const bool held_away = event.type == SDL_EVENT_MOUSE_MOTION &&
+                           g_pointer_capture_owner != nullptr &&
+                           g_pointer_capture_owner->held_away();
+    if (converted && !fullscreen_shortcut && !held_away) {
       if (event.type == SDL_EVENT_MOUSE_MOTION) {
         if (!has_pending_motion) {
           pending_motion = platform_event;
@@ -2806,8 +2809,9 @@ bool PumpEvents() {
   }
   flush_motion();
   AllowHardwareCursor(g_pointer_capture_owner == nullptr ||
-                      !g_pointer_capture_owner->captured() ||
-                      g_pointer_capture_owner->pinned());
+                      g_pointer_capture_owner->pinned() ||
+                      (!g_pointer_capture_owner->captured() &&
+                       !g_pointer_capture_owner->held_away()));
   UpdateWindowTextLayer();
   MaybePersistWindowState();
   const uint64_t now_ns =

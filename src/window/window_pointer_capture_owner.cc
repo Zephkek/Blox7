@@ -96,9 +96,6 @@ void WindowPointerCaptureOwner::ClearQuery() {
 }
 
 bool WindowPointerCaptureOwner::Pump(bool text_input_active) {
-  if (!focused_) {
-    return Apply(false, true, false);
-  }
   MouseLockQueryCallback callback = nullptr;
   void* context = nullptr;
   {
@@ -134,6 +131,9 @@ bool WindowPointerCaptureOwner::Pump(bool text_input_active) {
   }
   const bool native_lock_active = query_ok && lock.center;
   native_lock_observed_ = native_lock_active;
+  if (!focused_) {
+    return Apply(false, true, false);
+  }
   if (wait_for_native_unlock_after_right_drag_ && !native_lock_active) {
     wait_for_native_unlock_after_right_drag_ = false;
   }
@@ -179,7 +179,6 @@ bool WindowPointerCaptureOwner::OnFocusLost() {
   focused_ = false;
   right_button_held_ = false;
   right_drag_anchor_.reset();
-  native_lock_observed_ = false;
   native_lock_was_active_before_right_drag_ = false;
   shift_key_pressed_during_right_drag_ = false;
   wait_for_native_unlock_after_right_drag_ = false;

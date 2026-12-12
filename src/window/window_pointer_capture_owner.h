@@ -61,6 +61,7 @@ class WindowPointerCaptureOwner final {
 
   bool captured() const { return captured_; }
   bool pinned() const { return pinned_; }
+  bool held_away() const { return !focused_ && native_lock_observed_; }
   bool cursor_visible() const { return cursor_visible_; }
   std::optional<PointerPosition> TakeWarp();
 
