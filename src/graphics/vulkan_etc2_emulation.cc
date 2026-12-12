@@ -1182,6 +1182,7 @@ struct VulkanEtc2Emulation::State {
       item.height = upload.height;
       item.layers = upload.layers;
       item.bc = upload.bc;
+      item.host_target = upload.target != nullptr;
       if (route.dev->gpu->Accepts(item)) {
         work.push_back(item);
         picked[index] = true;

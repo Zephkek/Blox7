@@ -142,6 +142,8 @@ struct Slot {
   VkQueryPool timer = VK_NULL_HANDLE;
   std::uint64_t tick_mask = 0;
   std::uint64_t timed_blocks = 0;
+  bool blocks_local = false;
+  bool judged = false;
   bool pending = false;
   std::uint64_t serial = 0;
 };
@@ -149,6 +151,8 @@ struct Slot {
 constexpr std::size_t kMaxSlots = 8;
 constexpr VkDeviceSize kPassBytes = VkDeviceSize{16} << 20;
 constexpr VkDeviceSize kEncodePassBytes = VkDeviceSize{1} << 20;
+constexpr std::uint64_t kSixtyHertzFrameNs = 16666667;
+constexpr std::uint64_t kEncodeJudgedAfterNs = 1000000000;
 constexpr VkDeviceSize kMinBufferBytes = VkDeviceSize{64} << 10;
 constexpr VkDeviceSize kMinDescriptorSets = 16;
 constexpr VkDeviceSize kCarryAlignment = 16;
@@ -539,9 +543,21 @@ struct Etc2BcRecord {
   std::string key;
   std::mutex mutex;
   bool proven = false;
+  bool timed = false;
 };
 
 namespace {
+
+std::uint64_t EncodeBudgetNsPerBlock() {
+  return kSixtyHertzFrameNs /
+         (kEncodePassBytes / EtcBlockBytes(EtcFormat::kEtc2Rgb8));
+}
+
+std::string TookReason(std::uint64_t nanoseconds_per_block) {
+  return "its BC encoder took " + std::to_string(nanoseconds_per_block) +
+         " ns per block, the budget is " +
+         std::to_string(EncodeBudgetNsPerBlock());
+}
 
 int Append(const Etc2BcRecord& record, const std::string& fact) {
   std::FILE* file = std::fopen(record.path.c_str(), "a");
@@ -595,6 +611,20 @@ void Condemn(Etc2BcRecord* record, const std::string& reason) {
        "are decoded on this GPU from the next start", reason);
 }
 
+void KeepSpeed(Etc2BcRecord* record, std::uint64_t nanoseconds_per_block) {
+  std::lock_guard<std::mutex> lock(record->mutex);
+  if (record->timed) {
+    return;
+  }
+  record->timed = true;
+  Keep(*record,
+       "took " + std::to_string(nanoseconds_per_block) + " ns per block",
+       nanoseconds_per_block <= EncodeBudgetNsPerBlock()
+           ? "stay BC on this GPU"
+           : "are decoded on this GPU from the next start",
+       TookReason(nanoseconds_per_block));
+}
+
 }  // namespace
 
 std::shared_ptr<Etc2BcRecord> ReadEtc2BcRecord(
@@ -618,6 +648,7 @@ std::shared_ptr<Etc2BcRecord> ReadEtc2BcRecord(
   }
   const std::size_t key_size = record->key.size();
   int unfinished = 0;
+  unsigned long long took = 0;
   char line[256];
   while (std::fgets(line, sizeof(line), file) != nullptr) {
     line[std::strcspn(line, "\r\n")] = '\0';
@@ -635,6 +666,9 @@ std::shared_ptr<Etc2BcRecord> ReadEtc2BcRecord(
     } else if (*usable && std::strncmp(fact, "decoded ", 8) == 0) {
       *usable = false;
       *reason = fact + 8;
+    } else if (!record->timed &&
+               std::sscanf(fact, "took %llu ns per block", &took) == 1) {
+      record->timed = true;
     }
   }
   std::fclose(file);
@@ -642,6 +676,9 @@ std::shared_ptr<Etc2BcRecord> ReadEtc2BcRecord(
     *usable = false;
     *reason = "its BC encoder did not finish building or checking " +
               std::to_string(unfinished) + " times";
+  } else if (*usable && record->timed) {
+    *usable = took <= EncodeBudgetNsPerBlock();
+    *reason = TookReason(took);
   }
   return record;
 }
@@ -655,6 +692,9 @@ struct Etc2GpuEncoder::State {
   std::atomic<int> verdict{0};
   EtcToBcEncoder reference = nullptr;
   std::shared_ptr<Etc2BcRecord> record;
+  std::atomic<std::uint64_t> judged_blocks{0};
+  std::atomic<std::uint64_t> judged_ns{0};
+  std::atomic<bool> timed{false};
   std::vector<std::uint8_t> check_blocks;
   std::vector<std::uint8_t> check_expected;
   std::thread builder;
@@ -772,6 +812,21 @@ void Etc2GpuEncoder::Judge(bool ran, bool agrees) {
   }
 }
 
+void Etc2GpuEncoder::Time(std::uint64_t blocks, std::uint64_t nanoseconds) {
+  if (state_->record == nullptr) {
+    return;
+  }
+  const std::uint64_t all_blocks =
+      state_->judged_blocks.fetch_add(blocks, std::memory_order_relaxed) +
+      blocks;
+  const std::uint64_t all_ns =
+      state_->judged_ns.fetch_add(nanoseconds, std::memory_order_relaxed) +
+      nanoseconds;
+  if (all_ns >= kEncodeJudgedAfterNs && !state_->timed.exchange(true)) {
+    KeepSpeed(state_->record.get(), all_ns / all_blocks);
+  }
+}
+
 void Etc2GpuEncoder::Wait() {
   if (state_->builder.joinable()) {
     state_->builder.join();
@@ -791,7 +846,7 @@ struct Etc2GpuDecoder::State {
   void DestroySlot(Slot* slot);
   bool AllocateBuffer(VkDeviceSize bytes, VkBufferUsageFlags usage, bool host,
                       VkBuffer* buffer, VkDeviceMemory* allocation,
-                      std::uint8_t** mapped);
+                      std::uint8_t** mapped, bool* device_local = nullptr);
   bool ReserveBlocks(Slot* slot, VkDeviceSize bytes, std::size_t set_count);
   bool ReserveCarry(Slot* slot, VkDeviceSize bytes);
   void ReadTimer(Slot* slot);
@@ -1062,7 +1117,8 @@ bool Etc2GpuDecoder::State::AllocateBuffer(VkDeviceSize bytes,
                                            VkBufferUsageFlags usage, bool host,
                                            VkBuffer* buffer,
                                            VkDeviceMemory* allocation,
-                                           std::uint8_t** mapped) {
+                                           std::uint8_t** mapped,
+                                           bool* device_local) {
   VkBufferCreateInfo buffer_info{};
   buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
   buffer_info.size = bytes;
@@ -1081,6 +1137,7 @@ bool Etc2GpuDecoder::State::AllocateBuffer(VkDeviceSize bytes,
       VK_MEMORY_PROPERTY_DEVICE_UNCACHED_BIT_AMD |
       VK_MEMORY_PROPERTY_RDMA_CAPABLE_BIT_NV;
   VkDeviceMemory memory_object = VK_NULL_HANDLE;
+  bool chosen_local = false;
   for (int rank = 0; rank < 3 && memory_object == VK_NULL_HANDLE; ++rank) {
     for (std::uint32_t index = 0;
          index < memory.memoryTypeCount && memory_object == VK_NULL_HANDLE;
@@ -1107,6 +1164,7 @@ bool Etc2GpuDecoder::State::AllocateBuffer(VkDeviceSize bytes,
       if (vk.AllocateMemory(device, &allocate_info, nullptr, &candidate) ==
           VK_SUCCESS) {
         memory_object = candidate;
+        chosen_local = local;
       }
     }
   }
@@ -1126,6 +1184,9 @@ bool Etc2GpuDecoder::State::AllocateBuffer(VkDeviceSize bytes,
   if (mapped != nullptr) {
     *mapped = static_cast<std::uint8_t*>(data);
   }
+  if (device_local != nullptr) {
+    *device_local = chosen_local;
+  }
   return true;
 }
 
@@ -1144,7 +1205,8 @@ bool Etc2GpuDecoder::State::ReserveBlocks(Slot* slot, VkDeviceSize bytes,
     if (!AllocateBuffer(capacity,
                         VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                        false, &slot->blocks, &slot->blocks_memory, nullptr)) {
+                        false, &slot->blocks, &slot->blocks_memory, nullptr,
+                        &slot->blocks_local)) {
       return false;
     }
     slot->blocks_capacity = capacity;
@@ -1216,9 +1278,12 @@ void Etc2GpuDecoder::State::ReadTimer(Slot* slot) {
       vk.GetQueryPoolResults(device, slot->timer, 0, 2, sizeof(ticks), ticks,
                              sizeof(ticks[0]),
                              VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
-    NoteEncodes(slot->timed_blocks,
-                static_cast<std::uint64_t>(
-                    ((ticks[1] - ticks[0]) & slot->tick_mask) * tick_ns));
+    const auto nanoseconds = static_cast<std::uint64_t>(
+        ((ticks[1] - ticks[0]) & slot->tick_mask) * tick_ns);
+    NoteEncodes(slot->timed_blocks, nanoseconds);
+    if (slot->judged) {
+      encoder->Time(slot->timed_blocks, nanoseconds);
+    }
     slot->timed_blocks = 0;
   }
 }
@@ -1258,11 +1323,13 @@ bool Etc2GpuDecoder::State::SubmitDecodes(VkQueue queue, Slot* slot,
   buffers.resize(count * 2);
   writes.resize(count * 2);
   std::uint64_t encoded = 0;
+  bool judged = slot->blocks_local;
   for (std::size_t index = 0; index < count; ++index) {
     const Band& band = first[index];
     if (band.upload->bc) {
       encoded += std::uint64_t{(band.upload->width + 3) / 4} * band.rows *
                  band.layers;
+      judged = judged && !band.upload->host_target;
     }
     const VkDeviceSize window =
         band.target_offset - band.target_offset % alignment;
@@ -1362,6 +1429,7 @@ bool Etc2GpuDecoder::State::SubmitDecodes(VkQueue queue, Slot* slot,
     return false;
   }
   slot->timed_blocks = timed ? encoded : 0;
+  slot->judged = judged;
   return true;
 }
 
@@ -1460,6 +1528,7 @@ void Etc2GpuDecoder::State::CheckEncoder(VkQueue queue, std::uint32_t family) {
     upload.width = kCheckWidth;
     upload.height = kCheckHeight;
     upload.bc = true;
+    upload.host_target = true;
     uploads.push_back(upload);
     source_offset += kCheckBlocks * etc_bytes;
     target_offset += kCheckBlocks * bc_bytes;

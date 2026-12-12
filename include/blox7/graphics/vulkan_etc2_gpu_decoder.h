@@ -34,6 +34,7 @@ struct Etc2GpuUpload {
   std::uint32_t height = 0;
   std::uint32_t layers = 1;
   bool bc = false;
+  bool host_target = false;
 };
 
 struct Etc2GpuCopy {
@@ -66,6 +67,7 @@ class Etc2GpuEncoder final {
   bool Checked() const;
   void Checking();
   void Judge(bool ran, bool agrees);
+  void Time(std::uint64_t blocks, std::uint64_t nanoseconds);
   void Wait();
 
   struct State;
