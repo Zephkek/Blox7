@@ -1087,7 +1087,7 @@ void GentleBlocks(EtcFormat format, std::uint8_t* blocks, std::size_t count) {
 
 const char* g_wanted_kind = "";
 
-void KindBlocks(EtcFormat format, std::uint8_t* blocks, std::size_t count) {
+void KindBlocks(EtcFormat, std::uint8_t* blocks, std::size_t count) {
   for (std::size_t index = 0; index < count; ++index) {
     std::uint8_t* block = blocks + index * 8;
     do {
