@@ -25,28 +25,49 @@ constexpr std::uint32_t kWaitObject0 = 0;
 
 using OpenEventWFn = void*(__attribute__((ms_abi)) *)(std::uint32_t, int,
                                                       const char16_t*);
-using WaitForSingleObjectFn =
-    std::uint32_t(__attribute__((ms_abi)) *)(void*, std::uint32_t);
+using OpenProcessFn = void*(__attribute__((ms_abi)) *)(std::uint32_t, int,
+                                                       std::uint32_t);
+using WaitForMultipleObjectsFn = std::uint32_t(__attribute__((ms_abi)) *)(
+    std::uint32_t, void* const*, int, std::uint32_t);
 
-struct GameEvent {
-  void* handle = nullptr;
-  WaitForSingleObjectFn wait = nullptr;
+struct GameSignal {
+  void* handles[2] = {nullptr, nullptr};
+  WaitForMultipleObjectsFn wait = nullptr;
 };
 
-GameEvent OpenGameEvent() {
-  GameEvent event;
+GameSignal OpenGameSignal() {
+  GameSignal signal;
   const char* name = std::getenv("BLOX7_GAME_EVENT");
+  if (name == nullptr || name[0] == '\0') return signal;
+  const char* runtime_pid = std::getenv("BLOX7_RUNTIME_PID");
+  const auto pid = static_cast<std::uint32_t>(
+      std::strtoul(runtime_pid != nullptr ? runtime_pid : "", nullptr, 10));
   void* kernel32 = __w32_pe_open("kernel32.dll");
-  if (name == nullptr || name[0] == '\0' || kernel32 == nullptr) return event;
-  const auto open =
-      reinterpret_cast<OpenEventWFn>(__w32_pe_symbol(kernel32, "OpenEventW"));
-  event.wait = reinterpret_cast<WaitForSingleObjectFn>(
-      __w32_pe_symbol(kernel32, "WaitForSingleObject"));
-  if (open == nullptr || event.wait == nullptr) return event;
+  const auto symbol = [&](const char* function) {
+    return kernel32 != nullptr ? __w32_pe_symbol(kernel32, function) : nullptr;
+  };
+  const auto open_event = reinterpret_cast<OpenEventWFn>(symbol("OpenEventW"));
+  const auto open_process =
+      reinterpret_cast<OpenProcessFn>(symbol("OpenProcess"));
+  const auto wait = reinterpret_cast<WaitForMultipleObjectsFn>(
+      symbol("WaitForMultipleObjects"));
   const std::string_view text(name);
   const std::u16string wide(text.begin(), text.end());
-  event.handle = open(kSynchronize, 0, wide.c_str());
-  return event;
+  const bool resolved =
+      open_event != nullptr && open_process != nullptr && wait != nullptr;
+  void* event = resolved ? open_event(kSynchronize, 0, wide.c_str()) : nullptr;
+  void* runtime =
+      event != nullptr ? open_process(kSynchronize, 0, pid) : nullptr;
+  if (runtime == nullptr) return signal;
+  signal.handles[0] = runtime;
+  signal.handles[1] = event;
+  signal.wait = wait;
+  return signal;
+}
+
+const GameSignal& Signal() {
+  static const GameSignal signal = OpenGameSignal();
+  return signal;
 }
 
 std::int64_t Now() {
@@ -65,8 +86,9 @@ void SleepFor(std::int64_t nanoseconds) {
 }  // namespace
 
 bool InGame() {
-  static const GameEvent event = OpenGameEvent();
-  return event.handle != nullptr && event.wait(event.handle, 0) == kWaitObject0;
+  const GameSignal& signal = Signal();
+  return signal.wait != nullptr &&
+         signal.wait(2, signal.handles, 0, 0) == kWaitObject0 + 1;
 }
 
 void PaceDownload(std::size_t bytes) {

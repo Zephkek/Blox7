@@ -200,6 +200,7 @@ std::vector<std::string> ChildEnvironment(const RuntimePaths& paths) {
           {"BLOX7_CACHE_ROOT", paths.cache_root()},
           {"BLOX7_STATE_ROOT", paths.state_root()},
           {"BLOX7_GAME_EVENT", GameRunningEventName()},
+          {"BLOX7_RUNTIME_PID", std::to_string(getpid())},
       };
   std::vector<std::string> child_environment;
   for (char** entry = environ; entry != nullptr && *entry != nullptr; ++entry) {
