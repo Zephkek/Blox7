@@ -746,24 +746,33 @@ void sample(int64_t now) {
   g_samples++;
 }
 
-const Other* pick_other() {
+const Other* pick_other(bool* waiting) {
+  *waiting = false;
   if (!g_other_count || !g_state_at) return nullptr;
   const Other& o = g_others[next_random() % static_cast<uint64_t>(g_other_count)];
   uint64_t state = 0;
   const int scheduled = thread_state(o.handle);
   const bool busy = o.tid != w32_present_thread() && peek(o.teb + g_state_at, &state, sizeof state) &&
                     !(state & (kPhase | kDepth)) && (scheduled < 0 || scheduled == 2 || ready(scheduled));
+  *waiting = busy && ready(scheduled);
   return busy ? &o : nullptr;
 }
 
-void sample_other(int64_t now, const Other* o) {
+int asked_by(const WinContext& c) {
+  const Module* by = first_caller(0, copy_stack(c.rsp), kSkipRuntime);
+  if (!by) return bReady;
+  return by->kind <= kOther ? by->kind : bOther;
+}
+
+void sample_other(int64_t now, const Other* o, bool waiting) {
   const int64_t since = g_last_other_ns ? now - g_last_other_ns : 0;
   g_last_other_ns = now;
   auto* context = reinterpret_cast<WinContext*>(g_context);
   context->context_flags = kContextControl;
   if (since <= 0 || !o || !w32.GetThreadContext(o->handle, context) || in_wait(context->rip)) return;
   if (!g_thread_states && o->native && in_kernel(context->rip)) return;
-  const int kind = classify(*context, module_at(context->rip));
+  const int kind =
+      waiting && in_kernel(context->rip) ? asked_by(*context) : classify(*context, module_at(context->rip));
   const int64_t weight = (since < kLongestWeightNs ? since : kLongestWeightNs) * g_other_count;
   both([&](Totals& t) { t.other_ns[kind] += weight; });
 }
@@ -1592,11 +1601,12 @@ DWORD WINAPI reporter(void*) {
     if (now >= next_sample) {
       if (!hidden && !fast) off_tick(period);
       const int64_t at = fast ? now : w32_monotonic_ns();
-      const Other* other = hidden || fast ? nullptr : pick_other();
+      bool waiting = false;
+      const Other* other = hidden || fast ? nullptr : pick_other(&waiting);
       const bool other_first = g_thread_states && g_usable_cpus > 1;
-      if (other_first) sample_other(at, other);
+      if (other_first) sample_other(at, other, waiting);
       if (!hidden) sample(at);
-      if (!other_first) sample_other(at, other);
+      if (!other_first) sample_other(at, other, waiting);
       next_sample += next_tick(fast);
       if (next_sample <= now) next_sample = now + next_tick(fast);
     }
