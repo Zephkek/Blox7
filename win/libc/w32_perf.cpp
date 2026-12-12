@@ -1526,7 +1526,7 @@ DWORD WINAPI reporter(void*) {
   g_interval.begin_ns = g_session.begin_ns = now;
   const uint64_t clock_begin = cpu_clock();
   const HANDLE timer = w32_hires_timer();
-  const int64_t period = g_usable_cpus < 2 ? 0 : kMs;
+  const int64_t period = g_usable_cpus < 3 ? 0 : kMs;
   int64_t next_sample = now + next_tick(false), next_probe = now + kProbeNs, next_report = now + kFirstReportNs;
   int64_t hidden_since = 0, next_list = now + kListNs;
   bool was_fast = false;
