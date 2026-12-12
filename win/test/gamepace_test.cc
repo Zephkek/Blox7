@@ -1,4 +1,5 @@
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <openssl/ec_key.h>
 #include <openssl/evp.h>
@@ -7,7 +8,9 @@
 #include <openssl/ssl.h>
 #include <openssl/x509.h>
 #include <openssl/x509v3.h>
+#include <spawn.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 #include <zlib.h>
@@ -18,6 +21,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <thread>
 #include <vector>
@@ -29,6 +33,7 @@
 
 extern "C" void* __w32_pe_open(const char* utf8_path);
 extern "C" void* __w32_pe_symbol(void* module, const char* name);
+extern char** environ;
 
 namespace {
 
@@ -287,6 +292,35 @@ void write_stored_zip(const fs::path& path, const std::string& name, std::size_t
   out << local << data << central << end;
 }
 
+std::string self() {
+  char path[4096] = {};
+  const ssize_t size = readlink("/proc/self/exe", path, sizeof path - 1);
+  return size > 0 ? std::string(path, static_cast<std::size_t>(size)) : std::string();
+}
+
+std::string updater_output(const fs::path& root, const std::string& event) {
+  setenv("BLOX7_GAME_EVENT", event.c_str(), 1);
+  const fs::path input = root / "updater-input.bin";
+  write_file(input, 4 * kMiB, 'u');
+  const fs::path output = root / "updater-output.txt";
+  const int descriptor = open(output.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+  posix_spawn_file_actions_t actions;
+  posix_spawn_file_actions_init(&actions);
+  posix_spawn_file_actions_adddup2(&actions, descriptor, STDOUT_FILENO);
+  posix_spawn_file_actions_adddup2(&actions, descriptor, STDERR_FILENO);
+  std::string me = self();
+  std::string file = input.string();
+  char role[] = "hash";
+  char* arguments[] = {me.data(), role, file.data(), nullptr};
+  pid_t pid = -1;
+  if (descriptor >= 0 && posix_spawn(&pid, me.c_str(), &actions, nullptr, arguments, environ) == 0)
+    waitpid(pid, nullptr, 0);
+  posix_spawn_file_actions_destroy(&actions);
+  if (descriptor >= 0) close(descriptor);
+  std::ifstream in(output, std::ios::binary);
+  return std::string(std::istreambuf_iterator<char>(in), {});
+}
+
 void report(const char* what, const Run& free, const Run& game) {
   std::printf("     %s: no game %.3f s (cpu %.3f s), game %.3f s (cpu %.3f s)\n", what, free.wall, free.cpu, game.wall,
               game.cpu);
@@ -302,7 +336,11 @@ void check_paced(const char* what, const Run& free, const Run& game, const Run& 
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+  if (argc == 3 && std::strcmp(argv[1], "hash") == 0) {
+    std::printf("%s\n", blox7::update::HashRegularFile(argv[2]).empty() ? "failed" : "hashed");
+    return 0;
+  }
   const fs::path root = "/tmp/gamepace";
   fs::remove_all(root);
   fs::create_directories(root);
@@ -397,6 +435,15 @@ int main() {
   game.stop();
   check(fs::file_size(root / "out/big.bin") == 64 * kMiB, "extraction during a game writes the whole entry");
   check_paced("extracting 64 MiB", zip_free, zip_game, fastest(extract));
+
+  const std::string seen = updater_output(root, "Local\\Blox7GamePaceTest-" + std::to_string(getpid()));
+  check(seen == "hashed\n", "an updater that can see games prints no warning");
+  const std::string missing = updater_output(root, "Local\\Blox7GamePaceMissing-" + std::to_string(getpid()));
+  std::printf("     an updater given a game event that does not exist printed: %s", missing.c_str());
+  check(missing.find("[native-updater] warning: cannot see when Blox7 runs a game (error 2), updates run at full "
+                     "speed during games\n") != std::string::npos &&
+            missing.find("hashed\n") != std::string::npos,
+        "an updater that cannot open the game event says so");
 
   fs::remove_all(root);
   std::printf(g_failed ? "FAILED\n" : "ok\n");
