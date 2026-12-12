@@ -46,6 +46,7 @@ constexpr char kControlMagic[] = "MWVC";
 constexpr char kEventMagic[] = "MWVE";
 constexpr unsigned char kProtocolVersion = 1;
 constexpr std::size_t kHeaderBytes = 12;
+constexpr DWORD kFullLogBytes = 1 << 20;
 
 // the apk's js bridge: one __globalRobloxAndroidBridge__ with executeRoblox(String), sent over postMessage
 constexpr char kAndroidBridge[] = R"JS(
@@ -2998,7 +2999,10 @@ int wmain(int argc, wchar_t** argv) {
     fprintf(stderr, "usage: blox7_webview_helper.exe --port <port> --token <token> --data <dir> [--icon <file>]\n");
     return EXIT_FAILURE;
   }
-  g_log_file = _wfopen((g_app.data_directory + L"\\helper.log").c_str(), L"a");
+  const std::wstring log_path = g_app.data_directory + L"\\helper.log";
+  WIN32_FILE_ATTRIBUTE_DATA log{};
+  const bool full = GetFileAttributesExW(log_path.c_str(), GetFileExInfoStandard, &log) && log.nFileSizeLow > kFullLogBytes;
+  g_log_file = _wfopen(log_path.c_str(), full ? L"w" : L"a");
   TraceStart();
   Log("starting: port %d", port);
   if (!Connect(port, token)) {
