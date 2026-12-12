@@ -159,6 +159,36 @@ void roblox_handoff(double ms) {
   pthread_mutex_unlock(&g_hand_lock);
 }
 
+static pthread_mutex_t g_ping_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_ping_cv = PTHREAD_COND_INITIALIZER;
+static int g_ping_turn;
+static double g_ping_ms;
+
+static void* ping_side(void* side) {
+  const int me = side != NULL;
+  for (;;) {
+    pthread_mutex_lock(&g_ping_lock);
+    while (g_ping_turn != me) pthread_cond_wait(&g_ping_cv, &g_ping_lock);
+    pthread_mutex_unlock(&g_ping_lock);
+    roblox_spin(g_ping_ms);
+    pthread_mutex_lock(&g_ping_lock);
+    g_ping_turn = !me;
+    pthread_cond_broadcast(&g_ping_cv);
+    pthread_mutex_unlock(&g_ping_lock);
+  }
+  return NULL;
+}
+
+void roblox_pingpong(double ms) {
+  static int started;
+  if (started) return;
+  started = 1;
+  g_ping_ms = ms;
+  pthread_t a, b;
+  pthread_create(&a, NULL, ping_side, NULL);
+  pthread_create(&b, NULL, ping_side, &g_ping_ms);
+}
+
 void roblox_join(double ms) {
   pthread_t thread;
   if (pthread_create(&thread, NULL, nap, &ms) == 0) pthread_join(thread, NULL);

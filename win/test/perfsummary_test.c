@@ -56,6 +56,7 @@ struct Fake {
   void (*jit)(double);
   void (*handoff)(double);
   void (*call)(unsigned long (*)(unsigned long), double);
+  void (*pingpong)(double);
 };
 
 static struct Fake g_roblox, g_peer;
@@ -78,8 +79,9 @@ static int load_fake(const char* program, const char* name, struct Fake* fake) {
   fake->jit = (void (*)(double))dlsym(library, "roblox_jit");
   fake->handoff = (void (*)(double))dlsym(library, "roblox_handoff");
   fake->call = (void (*)(unsigned long (*)(unsigned long), double))dlsym(library, "roblox_call");
+  fake->pingpong = (void (*)(double))dlsym(library, "roblox_pingpong");
   return fake->spin && fake->copy && fake->sleep && fake->pace && fake->wait && fake->poll && fake->join && fake->read &&
-         fake->jit && fake->handoff && fake->call;
+         fake->jit && fake->handoff && fake->call && fake->pingpong;
 }
 
 static void expect(int ok, const char* what) {
@@ -845,6 +847,35 @@ static void check_preempted(void) {
   expect(roblox > 25 && roblox < 75 && ours > 25 && ours < 75, "the worker that the sampler preempts still counts");
 }
 
+static void run_wakes(void) {
+  int (__attribute__((ms_abi)) * hold)(void*, uintptr_t) =
+      (int (__attribute__((ms_abi)) *)(void*, uintptr_t))__w32_pe_symbol(__w32_pe_open("kernel32.dll"),
+                                                                       "SetProcessAffinityMask");
+  expect(windows_api() && hold, "the windows functions for pinning the process");
+  if (g_failed) return;
+  uintptr_t process = 0, system = 0;
+  g_process_mask((Handle)(intptr_t)-1, &process, &system);
+  expect(hold((Handle)(intptr_t)-1, process & (0 - process)), "the process is held to one cpu");
+  g_roblox.pingpong(0.02);
+  const double start = now_ms();
+  while (now_ms() - start < 10000) {
+    __w32_present_begin();
+    __w32_frame_beat();
+    g_roblox.spin(1);
+    sleep_ms(5);
+  }
+}
+
+static void check_wakes(void) {
+  const char* session = line_with("[perf] session ");
+  const char* cpu = session ? strstr(session, "[perf] cpu ") : NULL;
+  const char* work = cpu ? strstr(cpu, "work on other threads:") : NULL;
+  const double roblox = work ? number_after(work, " roblox ") : -1, ours = work ? number_after(work, " ours ") : -1;
+  printf("work on other threads: roblox %.0f%% ours %.0f%%, two roblox threads waking each other on one cpu\n", roblox,
+         ours);
+  expect(roblox >= 60 && ours <= 25, "a thread a wake took off the cpu counts for the code that asked for the wake");
+}
+
 static void run_told(void) {
   void* kernel32 = __w32_pe_open("kernel32.dll");
   int (__attribute__((ms_abi)) * pin)(void*, uintptr_t) =
@@ -945,10 +976,45 @@ static void check_children(void) {
   expect(number_after(cpu, "blox7's other processes ") >= 1, "the burning child is counted as blox7's other processes");
 }
 
+static void* burn_one(void* unused) {
+  (void)unused;
+  spin(4500);
+  return NULL;
+}
+
+static void run_busy_children(void) {
+  char self[4096] = {0};
+  const ssize_t length = readlink("/proc/self/exe", self, sizeof self - 1);
+  char* const args[] = {self, "burn-wide", NULL};
+  pid_t child = 0;
+  const int spawned = length > 0 ? posix_spawn(&child, self, NULL, NULL, args, environ) : -1;
+  expect(spawned == 0, "a child process that burns four cpus starts");
+  frames_for(4500);
+  int status = 0;
+  if (spawned == 0) waitpid(child, &status, 0);
+}
+
+static void check_busy_children(void) {
+  const char* session = line_with("[perf] session ");
+  const char* verdict = session ? strstr(session, "[perf] verdict: ") : NULL;
+  const char* render = session ? strstr(session, "[perf] render thread ") : NULL;
+  const double waited = number_after(render, " waiting for a cpu ");
+  printf("the render thread waited for a cpu %.0f%% of the time\n", waited > 0 ? waited : 0);
+  expect(verdict && strstr(verdict, "Blox7's other processes, such as a background update, used "),
+         "the verdict names blox7's busy child even when the render thread did not wait for a cpu");
+}
+
 int main(int argc, char** argv) {
   const char* mode = argc > 1 ? argv[1] : "steady";
   if (strcmp(mode, "burn") == 0) {
     spin(3000);
+    return 0;
+  }
+  if (strcmp(mode, "burn-wide") == 0) {
+    pthread_t burners[3];
+    for (int i = 0; i < 3; i++) pthread_create(&burners[i], NULL, burn_one, NULL);
+    spin(4500);
+    for (int i = 0; i < 3; i++) pthread_join(burners[i], NULL);
     return 0;
   }
   expect(load_fake(argv[0], "libroblox.so", &g_roblox), "the fake libroblox.so loads");
@@ -988,6 +1054,8 @@ int main(int argc, char** argv) {
   else if (strcmp(mode, "logs") == 0) run_logs();
   else if (strcmp(mode, "shared-cpu") == 0) run_shared_cpu();
   else if (strcmp(mode, "children") == 0) run_children();
+  else if (strcmp(mode, "busy-children") == 0) run_busy_children();
+  else if (strcmp(mode, "wakes") == 0) run_wakes();
   else run_steady(argc > 2 ? atof(argv[2]) : 8);
   __w32_perf_finish();
 
@@ -1021,6 +1089,8 @@ int main(int argc, char** argv) {
   else if (strcmp(mode, "logs") == 0) check_logs();
   else if (strcmp(mode, "shared-cpu") == 0) check_shared_cpu();
   else if (strcmp(mode, "children") == 0) check_children();
+  else if (strcmp(mode, "busy-children") == 0) check_busy_children();
+  else if (strcmp(mode, "wakes") == 0) check_wakes();
   else check_steady();
   printf(g_failed ? "FAILED\n" : "ok\n");
   return g_failed;
