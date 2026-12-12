@@ -1355,6 +1355,8 @@ long sys_umask(long mask, long, long, long, long, long) {
   return old;
 }
 
+constexpr DWORD kWriteAttributes = 0x100;
+
 long sys_utimensat(long dirfd, long path_l, long times_l, long flags, long, long) {
   auto times = reinterpret_cast<const timespec*>(times_l);
   HANDLE h;
@@ -1369,7 +1371,7 @@ long sys_utimensat(long dirfd, long path_l, long times_l, long flags, long, long
     WCHAR win[W32_PATH_MAX];
     long r = w32_path(static_cast<int>(dirfd), reinterpret_cast<const char*>(path_l), win, W32_PATH_MAX);
     if (r < 0) return r;
-    h = w32.CreateFileW(win, 0x100 /* FILE_WRITE_ATTRIBUTES */, FILE_SHARE_ALL, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    h = w32.CreateFileW(win, kWriteAttributes, FILE_SHARE_ALL, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
     if (h == INVALID_HANDLE_VALUE) return w32_fail();
   }
   (void)flags;
@@ -1383,6 +1385,16 @@ long sys_utimensat(long dirfd, long path_l, long times_l, long flags, long, long
     set[i] = &ft[i];
   }
   long r = w32.SetFileTime(h, nullptr, set[0], set[1]) ? 0 : w32_fail();
+  if (r == -EACCES && !close) {
+    HANDLE again = f->kind == W32Kind::kDirectory && f->path
+                       ? w32.CreateFileW(f->path, kWriteAttributes, FILE_SHARE_ALL, nullptr, OPEN_EXISTING,
+                                         FILE_FLAG_BACKUP_SEMANTICS, nullptr)
+                       : w32.ReOpenFile(h, kWriteAttributes, FILE_SHARE_ALL, 0);
+    if (again != INVALID_HANDLE_VALUE) {
+      if (w32.SetFileTime(again, nullptr, set[0], set[1])) r = 0;
+      w32.CloseHandle(again);
+    }
+  }
   if (close) w32.CloseHandle(h);
   w32_file_put(f);
   return r;
