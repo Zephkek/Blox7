@@ -319,14 +319,15 @@ bool SavedPositionIntersectsDisplay(const PersistedWindowState& state) {
     SDL_free(displays);
     return false;
   }
-  const SDL_Rect saved = {state.x, state.y, state.width, state.height};
+  const SDL_Rect top_edge = {state.x, state.y, state.width,
+                             std::min(state.height, 64)};
   bool visible = false;
   for (int index = 0; index < display_count && !visible; ++index) {
     SDL_Rect bounds{};
     SDL_Rect intersection{};
     visible = SDL_GetDisplayBounds(displays[index], &bounds) &&
-              SDL_GetRectIntersection(&saved, &bounds, &intersection) &&
-              intersection.w >= 64 && intersection.h >= 64;
+              SDL_GetRectIntersection(&top_edge, &bounds, &intersection) &&
+              intersection.w >= 64 && intersection.h >= 32;
   }
   SDL_free(displays);
   return visible;
