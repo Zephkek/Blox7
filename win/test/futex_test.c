@@ -389,6 +389,82 @@ static void handoff(void) {
   }
 }
 
+enum { kQueue = 6 };
+static atomic_int g_line, g_line_in, g_line_out;
+static int g_line_order[kQueue];
+
+static void* line_waiter(void* arg) {
+  struct timespec patience = {20, 0};
+  const int me = (int)(intptr_t)arg;
+  atomic_fetch_add(&g_line_in, 1);
+  futex(&g_line, FUTEX_WAIT | FUTEX_PRIVATE_FLAG, 0, me % 2 ? &patience : NULL, NULL, 0);
+  g_line_order[atomic_fetch_add(&g_line_out, 1)] = me;
+  return NULL;
+}
+
+static void in_line(void) {
+  pthread_t t[kQueue];
+  atomic_store(&g_line_out, 0);
+  for (int i = 0; i < kQueue; i++) {
+    atomic_store(&g_line_in, 0);
+    pthread_create(&t[i], NULL, line_waiter, (void*)(intptr_t)i);
+    while (!atomic_load(&g_line_in)) usleep(1000);
+    usleep(20000);
+  }
+  int right = 1;
+  for (int i = 0; i < kQueue; i++) {
+    const long woken = futex(&g_line, FUTEX_WAKE | FUTEX_PRIVATE_FLAG, 1, NULL, NULL, 0);
+    for (int k = 0; atomic_load(&g_line_out) <= i && k < 2000; k++) usleep(1000);
+    right &= woken == 1 && atomic_load(&g_line_out) == i + 1 && g_line_order[i] == i;
+  }
+  CHECK(right, "line: waiters came back as %d %d %d %d %d %d, not in the order they came", g_line_order[0], g_line_order[1],
+        g_line_order[2], g_line_order[3], g_line_order[4], g_line_order[5]);
+  if (atomic_load(&g_line_out) == kQueue)
+    for (int i = 0; i < kQueue; i++) pthread_join(t[i], NULL);
+  printf("line: %d waiters, one wake each, %s\n", kQueue, right ? "longest wait first" : "wrong order");
+}
+
+static pthread_mutex_t g_busy = PTHREAD_MUTEX_INITIALIZER;
+static atomic_int g_busy_stop;
+static atomic_llong g_busy_longest;
+
+static void burn(int64_t ns) {
+  const int64_t end = now_ns() + ns;
+  while (now_ns() < end) {
+  }
+}
+
+static void* busy_user(void* arg) {
+  int* turns = arg;
+  while (!atomic_load(&g_busy_stop)) {
+    const int64_t start = now_ns();
+    pthread_mutex_lock(&g_busy);
+    const int64_t waited = now_ns() - start;
+    if (waited > atomic_load(&g_busy_longest)) atomic_store(&g_busy_longest, waited);
+    burn(5000);
+    pthread_mutex_unlock(&g_busy);
+    ++*turns;
+    burn(5000);
+  }
+  return NULL;
+}
+
+static void busy_lock(void) {
+  enum { kUsers = 16 };
+  pthread_t t[kUsers];
+  int turns[kUsers] = {0}, least = 1 << 30, most = 0;
+  for (int i = 0; i < kUsers; i++) pthread_create(&t[i], NULL, busy_user, &turns[i]);
+  usleep(2000000);
+  atomic_store(&g_busy_stop, 1);
+  for (int i = 0; i < kUsers; i++) {
+    pthread_join(t[i], NULL);
+    least = turns[i] < least ? turns[i] : least;
+    most = turns[i] > most ? turns[i] : most;
+  }
+  CHECK(least * 20 > most, "busy lock: one thread got it %d times while another got it %d times", least, most);
+  printf("busy lock: %d threads, %d to %d turns each, longest wait %.1f ms\n", kUsers, least, most, atomic_load(&g_busy_longest) / 1e6);
+}
+
 int main(int argc, char** argv) {
   const double seconds = argc > 1 ? atof(argv[1]) : 3;
   bitsets();
@@ -402,6 +478,8 @@ int main(int argc, char** argv) {
   broadcast();
   crowd(200, 1);
   crowd(1100, 0);
+  in_line();
+  busy_lock();
   printf(g_fail ? "FAILED\n" : "all futex checks passed\n");
   return g_fail;
 }
