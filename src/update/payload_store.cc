@@ -684,11 +684,8 @@ PayloadStoreResult PayloadStore::Promote(
   result.version_code = payload.metadata.version_code;
   result.build_id = payload.metadata.build_id;
   const ManifestIdentity current = ReadManifest(root_ / "current.json", true);
-  if (!current && !current.error.empty()) {
-    result.error = current.error;
-    return result;
-  }
-  if (!current.contents.empty() && current.payload_id != result.payload_id &&
+  if (current && !current.contents.empty() &&
+      current.payload_id != result.payload_id &&
       !WriteAtomic(root_, root_ / "previous_good.json", current.contents,
                    &result.error)) {
     return result;
@@ -748,11 +745,8 @@ PayloadStoreResult PayloadStore::PromoteProbation(
     return result;
   }
   const ManifestIdentity current = ReadManifest(root_ / "current.json", true);
-  if (!current && !current.error.empty()) {
-    result.error = current.error;
-    return result;
-  }
-  if (!current.contents.empty() && current.payload_id != result.payload_id &&
+  if (current && !current.contents.empty() &&
+      current.payload_id != result.payload_id &&
       !WriteAtomic(root_, root_ / "previous_good.json", current.contents,
                    &result.error)) {
     return result;
