@@ -14,6 +14,7 @@ struct DesktopAppPolicyResult {
   bool updated = false;
   std::size_t normalized_policy_count = 0;
   std::string policy_json;
+  std::string dropped;
   std::string error;
 
   explicit operator bool() const { return error.empty(); }

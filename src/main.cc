@@ -1097,10 +1097,20 @@ int main(int argc, char* argv[]) {
           blox7::runtime::ApplyDesktopAppPolicy(
               app_storage_file, default_app_policy, app_policy_user_id,
               runtime_config.config.theme_mode());
-      if (!desktop_policy) {
+      if (desktop_policy.policy_json.empty()) {
         std::cerr << "[FATAL] Desktop Roblox app-policy failed: "
                   << desktop_policy.error << '\n';
         return EXIT_FAILURE;
+      }
+      if (!desktop_policy.dropped.empty()) {
+        std::cerr << "  [runtime] Roblox's " << desktop_policy.dropped
+                  << " can't be read, the desktop app-policy starts without "
+                     "it\n";
+      }
+      if (!desktop_policy) {
+        std::cerr << "  [runtime] the desktop app-policy only lasts for this "
+                     "session: "
+                  << desktop_policy.error << '\n';
       }
       std::string desktop_client_settings;
       if (!blox7::runtime::MergeDesktopAppPolicyClientSettingsOverride(

@@ -221,18 +221,10 @@ DesktopAppPolicyResult ApplyDesktopAppPolicy(
 
   nlohmann::json configurations = nlohmann::json::object();
   const auto encoded_configurations = storage.value.find("AppConfiguration");
-  if (encoded_configurations != storage.value.end()) {
-    if (!encoded_configurations->is_string()) {
-      result.error = "Roblox AppConfiguration is not an encoded object";
-      return result;
-    }
-    configurations = nlohmann::json::parse(
-        encoded_configurations->get_ref<const std::string&>(), nullptr, false,
-        true);
-    if (configurations.is_discarded() || !configurations.is_object()) {
-      result.error = "Roblox AppConfiguration encoding is invalid";
-      return result;
-    }
+  if (encoded_configurations != storage.value.end() &&
+      !DecodePolicy(*encoded_configurations, &configurations)) {
+    result.dropped = "AppConfiguration";
+    configurations = nlohmann::json::object();
   }
 
   nlohmann::json template_policy;
@@ -242,14 +234,16 @@ DesktopAppPolicyResult ApplyDesktopAppPolicy(
       authenticated_user_id >= 0
           ? "GUAC:" + std::to_string(authenticated_user_id) + ":app-policy"
           : std::string();
-  for (auto& entry : configurations.items()) {
+  for (auto entry = configurations.begin(); entry != configurations.end();) {
     if (!HasSuffix(entry.key(), kAppPolicySuffix)) {
+      ++entry;
       continue;
     }
     nlohmann::json policy;
     if (!DecodePolicy(entry.value(), &policy)) {
-      result.error = "cached Roblox app-policy encoding is invalid";
-      return result;
+      result.dropped = entry.key();
+      entry = configurations.erase(entry);
+      continue;
     }
     NormalizeDesktopLayout(&policy);
     policy["ForceTheme"] = forced_theme;
@@ -264,6 +258,7 @@ DesktopAppPolicyResult ApplyDesktopAppPolicy(
       authenticated_policy = policy;
     }
     ++result.normalized_policy_count;
+    ++entry;
   }
 
   if (authenticated_policy.is_object()) {
@@ -276,12 +271,11 @@ DesktopAppPolicyResult ApplyDesktopAppPolicy(
     const JsonReadResult fallback =
         ReadJsonObject(default_policy_file, "Roblox default app-policy");
     if (fallback.status != ReadStatus::kReady) {
-      result.error = fallback.status == ReadStatus::kMissing
-                         ? "Roblox default app-policy is missing"
-                         : fallback.error;
-      return result;
+      result.dropped = default_policy_file.filename().string();
     }
-    template_policy = fallback.value;
+    template_policy = fallback.status == ReadStatus::kReady
+                          ? fallback.value
+                          : nlohmann::json::object();
     NormalizeDesktopLayout(&template_policy);
     template_policy["ForceTheme"] = forced_theme;
   }
@@ -296,7 +290,7 @@ DesktopAppPolicyResult ApplyDesktopAppPolicy(
   const std::string encoded = configurations.dump();
   const bool changed =
       encoded_configurations == storage.value.end() ||
-      encoded_configurations->get_ref<const std::string&>() != encoded;
+      *encoded_configurations != encoded;
   if (!changed) {
     return result;
   }
