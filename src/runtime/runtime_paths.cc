@@ -321,6 +321,10 @@ ActivePayloadPaths RuntimePaths::ResolveActivePayload() const {
   }
 
   std::ifstream input(active_payload_manifest_);
+  if (!input) {
+    result.error = "active payload manifest cannot be read";
+    return result;
+  }
   const nlohmann::json manifest =
       nlohmann::json::parse(input, nullptr, false, true);
   if (manifest.is_discarded() || !manifest.is_object()) {
