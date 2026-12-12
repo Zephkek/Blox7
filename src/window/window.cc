@@ -1052,6 +1052,7 @@ bool Init(int width, int height, const char* title) {
   // sdl eats the activation click and skips clipping until that button comes back up
   SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
   SDL_SetHint(SDL_HINT_AUTO_UPDATE_JOYSTICKS, "0");
+  SDL_SetHint(SDL_HINT_POLL_SENTINEL, "0");
 
   g_state.state_persistence_active =
       !g_window_state_path.empty() && !WindowStatePersistenceSuppressed();
