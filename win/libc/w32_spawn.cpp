@@ -244,6 +244,13 @@ struct Child {
 
 Child g_children[256];
 W32_SRWLOCK g_children_lock;
+uint64_t g_reaped_cpu;
+
+uint64_t cpu_of(HANDLE process) {
+  W32_FILETIME created, exited, kernel, user;
+  if (!w32.GetProcessTimes(process, &created, &exited, &kernel, &user)) return 0;
+  return (static_cast<uint64_t>(kernel.hi) << 32 | kernel.lo) + (static_cast<uint64_t>(user.hi) << 32 | user.lo);
+}
 
 struct Lock {
   W32_SRWLOCK* l;
@@ -663,6 +670,7 @@ long sys_wait4(long pid_l, long status_l, long options, long, long, long) {
     Lock lock(&g_children_lock);
     for (Child& c : g_children) {
       if (c.pid == pids[w]) {
+        g_reaped_cpu += cpu_of(c.process);
         w32.CloseHandle(c.process);
         c = Child{};
       }
@@ -672,6 +680,15 @@ long sys_wait4(long pid_l, long status_l, long options, long, long, long) {
 }
 
 long sys_waitid(long, long, long, long, long, long) { return -ENOSYS; }
+
+uint64_t w32_children_cpu() {
+  Lock lock(&g_children_lock);
+  uint64_t total = g_reaped_cpu;
+  for (const Child& c : g_children) {
+    if (c.pid) total += cpu_of(c.process);
+  }
+  return total;
+}
 
 long w32_kill_child(pid_t pid, int sig) {
   Lock lock(&g_children_lock);

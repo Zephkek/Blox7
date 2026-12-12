@@ -146,6 +146,7 @@ const char* w32_scan_cache();
 extern bool g_w32_stats;
 extern uint64_t g_w32_sleep_spin_ns, g_w32_futex_spin_ns, g_w32_maps_reads, g_w32_maps_ns, g_w32_maps_max_ns;
 extern uint64_t g_w32_runs_peak, g_w32_runs_dropped;
+uint64_t w32_children_cpu();
 extern uint64_t g_w32_log_writes, g_w32_log_ns;
 void w32_stats_start();
 uintptr_t w32_stats_caller();

@@ -239,7 +239,7 @@ struct Totals {
   uint32_t histogram[kBuckets];
   int64_t kind_ns[kKinds], sampled_ns, other_ns[kKinds];
   uint64_t busy_cpu, busy_clock;
-  uint64_t process_cpu, process_clock, system_busy, system_all;
+  uint64_t process_cpu, process_clock, system_busy, system_all, children_cpu;
   uint64_t probes, free_sum, free_min, told_probes, told_sum, told_min;
   uint64_t commit_max, commit_limit, private_max, working_max;
   uint64_t gpu_max, gpu_budget, shared_max, faults, page_reads, speed_probes, speed_sum, speed_min;
@@ -289,7 +289,7 @@ uint64_t g_refresh_ns, g_primary_ns;
 DWORD g_sampled_tid;
 HANDLE g_sampled;
 uintptr_t g_sampled_teb;
-uint64_t g_last_process_cpu, g_last_process_clock, g_last_idle, g_last_all, g_last_faults, g_last_reads;
+uint64_t g_last_process_cpu, g_last_process_clock, g_last_idle, g_last_all, g_last_faults, g_last_reads, g_last_children;
 uint64_t g_last_refaults, g_last_emulated, g_last_syscalls, g_last_isa, g_last_sleep_spin, g_last_futex_spin, g_last_maps_reads,
     g_last_maps_ns, g_last_log_writes, g_last_log_ns, g_last_runs_dropped;
 char g_render_name[24] = "?";
@@ -889,6 +889,9 @@ void probe() {
     g_last_all = all;
     g_last_idle = quiet;
   }
+  const uint64_t children = w32_children_cpu();
+  if (children >= g_last_children) both([&](Totals& t) { t.children_cpu += children - g_last_children; });
+  g_last_children = children;
   probe_speed();
   KmtVideoMemory best{}, best_shared{};
   bool used[kAdapters] = {};
@@ -1117,7 +1120,9 @@ double busy_of(const Totals& t) {
 double cores_of(const Totals& t) { return share(t.process_cpu, t.process_clock) / 100; }
 
 double others_of(const Totals& t) {
-  const double others = g_logical_cpus ? share(t.system_busy, t.system_all) - 100.0 * cores_of(t) / g_logical_cpus : 0;
+  const double others = g_logical_cpus ? share(t.system_busy, t.system_all) - 100.0 * cores_of(t) / g_logical_cpus -
+                                             share(t.children_cpu, t.system_all)
+                                       : 0;
   return others > 0 ? others : 0;
 }
 
@@ -1217,8 +1222,12 @@ void report_cpu(const Totals& t) {
     if (part < 0.5) continue;
     used += snprintf(work + used, sizeof work - static_cast<size_t>(used), " %s %.0f%%", kKindNames[k], part);
   }
-  emit("[perf] cpu %.2f of %d, whole system %.0f%%, other programs %.0f%%%s | threads%s%s", cores_of(t), g_usable_cpus,
-       share(t.system_busy, t.system_all), others_of(t), speed, threads, work);
+  char children[48] = "";
+  if (share(t.children_cpu, t.system_all) >= 0.5) {
+    snprintf(children, sizeof children, ", blox7's other processes %.0f%%", share(t.children_cpu, t.system_all));
+  }
+  emit("[perf] cpu %.2f of %d, whole system %.0f%%, other programs %.0f%%%s%s | threads%s%s", cores_of(t), g_usable_cpus,
+       share(t.system_busy, t.system_all), others_of(t), children, speed, threads, work);
 }
 
 void report_memory(const Totals& t) {
@@ -1377,6 +1386,10 @@ void verdict(const Totals& t) {
     add("the render thread waited for a cpu %.0f%% of the time", sampled(t, bReady));
     if (share(t.system_busy, t.system_all) >= 90 && others_of(t) >= 25) {
       add("other programs used %.0f%% of the cpu", others_of(t));
+    }
+    if (share(t.children_cpu, t.system_all) >= 10) {
+      add("Blox7's other processes, such as a background update, used %.0f%% of the cpu",
+          share(t.children_cpu, t.system_all));
     }
   }
   if (t.speed_probes && t.speed_sum < 90 * t.speed_probes) {
