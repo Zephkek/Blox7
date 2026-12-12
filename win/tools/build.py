@@ -44,6 +44,9 @@ LIBC_REPLACED = {
     'bionic/gwp_asan_wrappers.cpp',
     'bionic/spawn.cpp',
     'bionic/sysinfo.cpp',
+    'bionic/clearenv.cpp',
+    'upstream-openbsd/lib/libc/stdlib/getenv.c',
+    'upstream-openbsd/lib/libc/stdlib/setenv.c',
 }
 LIBC_INCLUDES = [
     norm(os.path.join(WIN, 'libc', 'override')),
