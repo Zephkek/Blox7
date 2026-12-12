@@ -963,15 +963,10 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
     return finish();
   }
   if (!configured.config.automatic &&
-      (request.startup_preflight || request.download_only)) {
+      (request.download_only || (request.startup_preflight && current))) {
     save_phase("disabled");
-    if (current || request.download_only) {
-      result.payload_id = current.payload_id;
-      result.message = "automatic Roblox updates are disabled";
-      return finish();
-    }
-    result.error =
-        "no runnable payload is installed and automatic updates are disabled";
+    result.payload_id = current.payload_id;
+    result.message = "automatic Roblox updates are disabled";
     return finish();
   }
   const ProviderChain provider = BuildProviderChain(configured.config, paths.download_sources_manifest);
