@@ -206,6 +206,13 @@ SOCKET raw_socket(int family, int type, int protocol) {
   return s;
 }
 
+constexpr uint32_t kMaximumPacket = kLinuxWmemDefault - 32;
+
+void room_for_packets(SOCKET s) {
+  const int room = 256 << 10;
+  w32.setsockopt(s, W_SOL_SOCKET, W_SO_RCVBUF, reinterpret_cast<const char*>(&room), sizeof room);
+}
+
 // winsock reports icmp errors on any udp socket, linux only on connected ones
 void udp_report_icmp(SOCKET s, bool connected) {
   uint32_t reset = connected ? 1 : 0, net = 0;
@@ -273,12 +280,14 @@ long loopback_pair(int type, SOCKET out[2]) {
   }
   SOCKET listener = raw_socket(W_AF_INET, SOCK_STREAM, 0);
   if (listener == INVALID_SOCKET) return wsa_fail();
+  if (type == SOCK_SEQPACKET) room_for_packets(listener);
   if (w32.bind(listener, &a, sizeof a) || w32.getsockname(listener, &a, &alen) || w32.listen(listener, 1)) {
     long r = wsa_fail();
     w32.closesocket(listener);
     return r;
   }
   SOCKET x = raw_socket(W_AF_INET, SOCK_STREAM, 0);
+  if (type == SOCK_SEQPACKET && x != INVALID_SOCKET) room_for_packets(x);
   if (x == INVALID_SOCKET || w32.connect(x, &a, alen)) {
     long r = wsa_fail();
     if (x != INVALID_SOCKET) w32.closesocket(x);
@@ -1120,6 +1129,7 @@ long sys_socket(long domain, long type_l, long protocol, long, long, long) {
   if (domain == AF_UNIX) {
     SOCKET s = raw_socket(W_AF_INET, type == SOCK_DGRAM ? SOCK_DGRAM : SOCK_STREAM, 0);
     if (s == INVALID_SOCKET) return wsa_fail();
+    if (type == SOCK_SEQPACKET) room_for_packets(s);
     return install(s, new_info(AF_UNIX, type, 0, true), flags, false);
   }
   if (domain == AF_NETLINK) {
@@ -1140,7 +1150,7 @@ long sys_socketpair(long domain, long type_l, long protocol, long fds_l, long, l
   if (domain != AF_UNIX && domain != AF_INET) return -EAFNOSUPPORT;
   int type = static_cast<int>(type_l) & 0xf, flags = static_cast<int>(type_l) & (SOCK_NONBLOCK | SOCK_CLOEXEC);
   SOCKET pair[2];
-  long r = loopback_pair(type == SOCK_DGRAM ? SOCK_DGRAM : SOCK_STREAM, pair);
+  long r = loopback_pair(type, pair);
   if (r < 0) return r;
   int* fds = reinterpret_cast<int*>(fds_l);
   long a = install_socket(pair[0], AF_UNIX, type, static_cast<int>(protocol), flags);
@@ -1415,8 +1425,6 @@ bool socket_ready(SOCKET s, bool write, int64_t wait_ns) { return wait_one(s, wr
 bool readable_now(SOCKET s) { return socket_ready(s, false, 0); }
 bool writable_now(SOCKET s) { return socket_ready(s, true, 0); }
 
-constexpr uint32_t kMaximumPacket = 64u << 20;
-
 bool is_seqpacket(W32File* f) {
   auto* info = static_cast<SocketInfo*>(f->extra);
   return info != nullptr && info->domain == AF_UNIX && info->type == SOCK_SEQPACKET;
@@ -1450,6 +1458,7 @@ long recv_packet(W32File* f, void* buf, size_t len, int flags) {
   auto* info = static_cast<SocketInfo*>(f->extra);
   const bool nonblocking = (f->flags & O_NONBLOCK) || (flags & MSG_DONTWAIT);
   w32.AcquireSRWLockExclusive(&info->recv_lock);
+  const int64_t give_up = info->rcvtimeo_ns > 0 ? w32_monotonic_ns() + info->rcvtimeo_ns : 0;
   long r = 0;
   uint32_t size = 0;
   for (;;) {
@@ -1466,11 +1475,13 @@ long recv_packet(W32File* f, void* buf, size_t len, int flags) {
       if (w32.recv(s, &probe, 1, W_MSG_PEEK) == 0) break;
     }
     if (available == 0 && reading_shut(info)) break;
-    if (nonblocking) {
+    const int64_t left = give_up ? give_up - w32_monotonic_ns() : -1;
+    if (nonblocking || (give_up && left <= 0)) {
       r = -EAGAIN;
       break;
     }
-    wait_one(s, false, -1, g_wait_breaker);
+    if (available) w32.Sleep(1);
+    else wait_one(s, false, left, g_wait_breaker);
   }
   if (r == 0 && pending_bytes(s) >= 4 + size) {
     const size_t take = size < len ? size : len;
@@ -1504,7 +1515,6 @@ long recv_packet(W32File* f, void* buf, size_t len, int flags) {
 }
 
 long send_packet(W32File* f, const void* buf, size_t len, int flags) {
-  if (len > kMaximumPacket) return -EMSGSIZE;
   SOCKET s = sock(f);
   auto* info = static_cast<SocketInfo*>(f->extra);
   const bool nonblocking = (f->flags & O_NONBLOCK) || (flags & MSG_DONTWAIT);
@@ -1528,7 +1538,9 @@ long send_packet(W32File* f, const void* buf, size_t len, int flags) {
         wait_socket(s, true);
         continue;
       }
-      r = (err == W_WSAECONNABORTED || err == W_WSAECONNRESET || err == W_WSAESHUTDOWN) ? -EPIPE : -w32_errno_from_wsa(err);
+      r = err == W_WSAECONNABORTED || err == W_WSAECONNRESET || err == W_WSAESHUTDOWN || err == W_WSAEINTR
+              ? -EPIPE
+              : -w32_errno_from_wsa(err);
       break;
     }
     sent += static_cast<size_t>(n);
@@ -1999,6 +2011,7 @@ long msg_send(W32File* f, SocketInfo* s, const msghdr* m, int flags) {
   const Blocking sending(f, flags, &s->sending);
   if (__atomic_load_n(&s->shut_wr, __ATOMIC_SEQ_CST)) return -EPIPE;
   if (is_seqpacket(f)) {
+    if (total > kMaximumPacket) return -EMSGSIZE;
     char* buf = gather(m->msg_iov, m->msg_iovlen, total);
     if (!buf) return -ENOMEM;
     long r = send_packet(f, buf, total, flags);
