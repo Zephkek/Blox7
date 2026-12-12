@@ -38,6 +38,7 @@ using blox7::webview::EvaluateNavigationUri;
 
 constexpr UINT kControlMessage = WM_APP + 1;
 constexpr UINT kControlClosed = WM_APP + 2;
+constexpr UINT kBrowserEnded = WM_APP + 3;
 constexpr UINT_PTR kCookieTimer = 1;
 constexpr UINT_PTR kSetupTimer = 2;
 constexpr UINT_PTR kFailureTimer = 3;
@@ -2126,6 +2127,9 @@ void ConfigureWebView(Surface* surface) {
             COREWEBVIEW2_PROCESS_FAILED_KIND kind = COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED;
             args->get_ProcessFailedKind(&kind);
             Log("web process terminated kind=%d", static_cast<int>(kind));
+            if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED) {
+              PostMessageW(g_app.message_window, kBrowserEnded, 0, 0);
+            }
             return S_OK;
           }),
       &token);
@@ -2595,6 +2599,9 @@ LRESULT CALLBACK MessageProc(HWND window, UINT message, WPARAM wparam, LPARAM lp
     }
     case kControlClosed:
       BeginTermination("control channel closed");
+      return 0;
+    case kBrowserEnded:
+      BeginTermination("the browser process ended");
       return 0;
     case WM_TIMER:
       if (wparam == kCookieTimer) {
