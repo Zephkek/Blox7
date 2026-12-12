@@ -48,6 +48,15 @@ int full_speed() {
   return (state.control & 1) != 0 ? 1 : 0;
 }
 
+bool game_event_exists() {
+  using OpenEventWFn = void*(__attribute__((ms_abi)) *)(std::uint32_t, int, const char16_t*);
+  static const auto open =
+      reinterpret_cast<OpenEventWFn>(__w32_pe_symbol(__w32_pe_open("kernel32.dll"), "OpenEventW"));
+  const std::string name = "Local\\Blox7GameRunning-" + std::to_string(getpid());
+  const std::u16string wide(name.begin(), name.end());
+  return open(0x00100000U, 0, wide.c_str()) != nullptr;
+}
+
 std::string self() {
   char path[4096] = {};
   const ssize_t size = readlink("/proc/self/exe", path, sizeof path - 1);
@@ -97,6 +106,7 @@ void updater_sees_games() {
         "a running updater sees the game start");
   check(updater_sees(data, [] {}) == "game,game", "an updater started during a game sees it");
   check(updater_sees(data, [&] { game.reset(); }) == "game,none", "a running updater sees the game end");
+  check(game_event_exists(), "the game event exists once an updater has started");
   fs::remove_all("/tmp/gameactivity");
 }
 
@@ -118,6 +128,10 @@ int main(int argc, char** argv) {
     argument.j = place;
     env->CallVoidMethodA(activity, loaded, &argument);
   };
+  {
+    blox7::runtime::GameRunning game;
+    check(!game_event_exists(), "a game makes no game event while no updater has started");
+  }
   if (full_speed() < 0) {
     std::printf("skipped: this Windows cannot report power throttling (older than Windows 11)\n");
     {
