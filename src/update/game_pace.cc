@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -88,6 +89,9 @@ const GameSignal& Signal() {
   return signal;
 }
 
+std::mutex g_work_mutex;
+std::int64_t g_work_due = 0;
+
 std::int64_t Now() {
   timespec now{};
   clock_gettime(CLOCK_MONOTONIC, &now);
@@ -134,16 +138,22 @@ void PaceDownload(std::size_t bytes) {
 }
 
 void PaceWork() {
-  thread_local std::int64_t since = 0;
+  thread_local std::int64_t last = 0;
   const std::int64_t now = Now();
-  if (since == 0 || !InGame()) {
-    since = now;
+  if (last == 0 || !InGame()) {
+    last = now;
     return;
   }
-  const std::int64_t worked = now - since;
-  if (worked < kWorkSliceNanoseconds) return;
-  SleepFor(std::min(worked, kLongestSliceNanoseconds) * kRestPerWork);
-  since = Now();
+  const std::int64_t worked = std::min(now - last, kLongestSliceNanoseconds);
+  std::int64_t due = 0;
+  {
+    const std::lock_guard<std::mutex> lock(g_work_mutex);
+    g_work_due =
+        std::max(g_work_due, now - worked) + worked * (kRestPerWork + 1);
+    due = g_work_due;
+  }
+  if (due - now > kWorkSliceNanoseconds * kRestPerWork) SleepFor(due - now);
+  last = Now();
 }
 
 }  // namespace blox7::update
