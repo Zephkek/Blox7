@@ -1360,7 +1360,9 @@ void verdict(const Totals& t) {
   if (sampled(t, bAngle) >= 10) add("ANGLE and Direct3D take %.0f%% of the render thread", sampled(t, bAngle));
   if (sampled(t, bReady) >= 10) {
     add("the render thread waited for a cpu %.0f%% of the time", sampled(t, bReady));
-    if (others_of(t) >= 25) add("other programs used %.0f%% of the cpu", others_of(t));
+    if (share(t.system_busy, t.system_all) >= 90 && others_of(t) >= 25) {
+      add("other programs used %.0f%% of the cpu", others_of(t));
+    }
   }
   if (t.speed_probes && t.speed_sum < 90 * t.speed_probes) {
     add("the cpu was held to %.0f%% of its top speed", static_cast<double>(t.speed_sum) / t.speed_probes);
