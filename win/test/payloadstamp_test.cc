@@ -21,6 +21,7 @@
 
 extern "C" void* __w32_pe_open(const char* utf8_path);
 extern "C" void* __w32_pe_symbol(void* module, const char* name);
+extern "C" int __w32_win32_path(const char* path, char* out, std::size_t capacity);
 
 namespace {
 
@@ -44,6 +45,32 @@ std::uint64_t ReadBytes() {
   IoCounters counters{};
   get(reinterpret_cast<void*>(static_cast<std::intptr_t>(-1)), &counters);
   return counters.read_bytes;
+}
+
+void* const kNoHandle = reinterpret_cast<void*>(static_cast<std::intptr_t>(-1));
+
+void* hold_without_sharing_deletes(const fs::path& file) {
+  using WidenFn = std::int32_t(__attribute__((ms_abi)) *)(std::uint32_t, std::uint32_t, const char*, std::int32_t,
+                                                          std::uint16_t*, std::int32_t);
+  using CreateFileFn = void*(__attribute__((ms_abi)) *)(const std::uint16_t*, std::uint32_t, std::uint32_t, void*,
+                                                        std::uint32_t, std::uint32_t, void*);
+  void* kernel32 = __w32_pe_open("kernel32.dll");
+  const auto widen = reinterpret_cast<WidenFn>(__w32_pe_symbol(kernel32, "MultiByteToWideChar"));
+  const auto create = reinterpret_cast<CreateFileFn>(__w32_pe_symbol(kernel32, "CreateFileW"));
+  char path[1024];
+  std::uint16_t wide[1024];
+  if (!widen || !create || __w32_win32_path(file.c_str(), path, sizeof path) != 0 ||
+      widen(65001, 0, path, -1, wide, 1024) <= 0) {
+    return kNoHandle;
+  }
+  return create(wide, 0x80000000U, 0x3, nullptr, 3, 0x80, nullptr);
+}
+
+void let_go(void* handle) {
+  using CloseHandleFn = std::int32_t(__attribute__((ms_abi)) *)(void*);
+  const auto close_handle =
+      reinterpret_cast<CloseHandleFn>(__w32_pe_symbol(__w32_pe_open("kernel32.dll"), "CloseHandle"));
+  if (close_handle && handle != kNoHandle) close_handle(handle);
 }
 
 std::string self() {
@@ -161,8 +188,8 @@ void store_skips_unchanged_library(const fs::path& root) {
 void held_manifest_keeps_roblox(const fs::path& root) {
   make_store(root, std::string(1 << 20, 'r'));
   const fs::path current = root / "store/current.json";
-  const int held = open(current.c_str(), O_RDONLY | O_CLOEXEC);
-  check(held >= 0, "another program holds current.json open");
+  void* held = hold_without_sharing_deletes(current);
+  check(held != kNoHandle, "another program holds current.json open");
   PayloadStore payloads(root / "store", root / "catalog.json");
   const auto verified = payloads.VerifyCurrent();
   if (!verified) std::printf("     %s\n", verified.error.c_str());
@@ -185,7 +212,7 @@ void held_manifest_keeps_roblox(const fs::path& root) {
   check(launched && launched.message.find("remains installed") != std::string::npos,
         "a launch keeps the installed roblox while current.json cannot be replaced");
   check(stamp_in(current).empty(), "the stamp is not written while current.json is held");
-  if (held >= 0) close(held);
+  let_go(held);
   check(payloads.VerifyCurrent() && !stamp_in(current).empty(), "the stamp is written once current.json is free");
 }
 
