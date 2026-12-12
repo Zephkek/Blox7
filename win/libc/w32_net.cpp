@@ -2990,7 +2990,7 @@ void answer_getaddrinfo(char** w, int n, Out& out) {
   }
   W32_ADDRINFOW hints{};
   int flags = parse_int(w[3]), family = parse_int(w[4]), socktype = parse_int(w[5]), protocol = parse_int(w[6]);
-  hints.flags = flags < 0 ? 0 : flags;
+  hints.flags = flags < 0 ? 0 : flags & ~AI_V4MAPPED_CFG;
   hints.family = family < 0 ? 0 : to_winsock_family(family);
   hints.socktype = socktype < 0 ? 0 : socktype;
   hints.protocol = protocol < 0 ? 0 : protocol;
