@@ -207,6 +207,7 @@ struct Item {
   W32File* f;
   short events;
   short revents;
+  bool unwanted;
 };
 
 bool check_other(Item& it) {
@@ -244,6 +245,7 @@ long wait_items(Item* items, size_t n, int64_t deadline, SOCKET extra_wake = INV
   if (!sets.init(n + 1)) return -ENOMEM;
   bool timers = false, shared_timer = false;
   for (size_t i = 0; i < n; i++) {
+    items[i].unwanted = false;
     if (items[i].f && items[i].f->kind == W32Kind::kTimerFd && items[i].events >= 0) {
       shared_timer |= timer_wait_begin(timer_of(items[i].f));
       timers = true;
@@ -269,7 +271,11 @@ long wait_items(Item* items, size_t n, int64_t deadline, SOCKET extra_wake = INV
           const SOCKET s = reinterpret_cast<SOCKET>(it.f->handle);
           if ((it.revents = w32_socket_listener_shut(it.f, it.events)) != 0) break;
           it.revents = w32_socket_error(it.f);
-          if (it.events & (POLLIN | POLLRDNORM | POLLPRI | POLLRDHUP)) rd->fd[rd->count++] = s;
+          if (it.events & (POLLIN | POLLRDNORM | POLLRDHUP)) {
+            if (it.unwanted) repeat = true;
+            else rd->fd[rd->count++] = s;
+            it.unwanted = false;
+          }
           if (it.events & (POLLOUT | POLLWRNORM)) wr->fd[wr->count++] = s;
           ex->fd[ex->count++] = s;
           break;
@@ -322,7 +328,11 @@ long wait_items(Item* items, size_t n, int64_t deadline, SOCKET extra_wake = INV
         switch (it.f->kind) {
           case W32Kind::kSocket: {
             const SOCKET s = reinterpret_cast<SOCKET>(it.f->handle);
-            if (in_set(rd, s)) it.revents |= w32_socket_readable(it.f, it.events);
+            if (in_set(rd, s)) {
+              const short readable = w32_socket_readable(it.f, it.events);
+              it.unwanted = !readable;
+              it.revents |= readable;
+            }
             if (in_set(wr, s)) it.revents |= it.events & (POLLOUT | POLLWRNORM);
             if (in_set(ex, s)) it.revents |= POLLERR | (it.events & (POLLOUT | POLLWRNORM));
             break;
@@ -429,7 +439,7 @@ static long select_ns(long nfds, fd_set* rd, fd_set* wr, fd_set* ex, int64_t dea
       for (size_t i = 0; i < n; i++) w32_file_put(items[i].f);
       return -EBADF;
     }
-    items[n] = Item{f, ev, 0};
+    items[n] = Item{f, ev, 0, false};
     map[n++] = fd;
   }
   long r = wait_items(items, n, deadline);
@@ -666,7 +676,7 @@ static long epoll_wait_until(long epfd, epoll_event* out, int max, int64_t deadl
         if (want & EPOLLOUT) ev |= POLLOUT;
         if (want & EPOLLPRI) ev |= POLLPRI;
         if (want & EPOLLRDHUP) ev |= POLLRDHUP;
-        items[i] = Item{ev ? w32_fd_get(snap[i].fd) : nullptr, ev ? ev : static_cast<short>(-1), 0};
+        items[i] = Item{ev ? w32_fd_get(snap[i].fd) : nullptr, ev ? ev : static_cast<short>(-1), 0, false};
       }
     }
     bool woken = false;
