@@ -229,9 +229,12 @@ ProviderDownloadResult GitHubReleasesProvider::DownloadExact(
     return result;
   }
   result.error.clear();
+  const std::uint64_t total = release->base.size + release->split.size;
+  std::uint64_t done = 0;
   for (const GitHubReleaseAsset* asset : {&release->base, &release->split}) {
     const std::filesystem::path destination = output_directory / asset->name;
     if (HasWholeAsset(destination, *asset)) {
+      done += asset->size;
       result.archives.push_back(destination);
       continue;
     }
@@ -244,6 +247,8 @@ ProviderDownloadResult GitHubReleasesProvider::DownloadExact(
     request.allowed_hosts = kDownloadHosts;
     request.maximum_bytes = kMaximumArchiveBytes;
     request.transfer_timeout_ms = 0;
+    request.progress_offset = done;
+    request.progress_total = total;
     const HttpDownloadResult downloaded =
         DownloadFile(request, destination);
     if (!downloaded || !HasWholeAsset(destination, *asset)) {
@@ -253,6 +258,7 @@ ProviderDownloadResult GitHubReleasesProvider::DownloadExact(
       result.archives.clear();
       return result;
     }
+    done += asset->size;
     result.archives.push_back(destination);
   }
   return result;

@@ -128,6 +128,9 @@ ProviderDownloadResult PinnedApkProvider::DownloadExact(
     result.error = source.error;
     return result;
   }
+  std::size_t total = 0;
+  for (const auto& archive : source.archives) total += archive.size;
+  std::size_t done = 0;
   for (const auto& archive : source.archives) {
     const auto destination = directory / archive.filename;
     if (!MatchesArchive(destination, archive)) {
@@ -142,6 +145,8 @@ ProviderDownloadResult PinnedApkProvider::DownloadExact(
       request.allowed_hosts = kDownloadHosts;
       request.maximum_bytes = archive.size;
       request.transfer_timeout_ms = 0;
+      request.progress_offset = done;
+      request.progress_total = total;
       const auto downloaded = DownloadFile(request, destination);
       if (!downloaded) {
         result.error = downloaded.error;
@@ -154,6 +159,7 @@ ProviderDownloadResult PinnedApkProvider::DownloadExact(
         return result;
       }
     }
+    done += archive.size;
     result.archives.push_back(destination);
   }
   return result;
