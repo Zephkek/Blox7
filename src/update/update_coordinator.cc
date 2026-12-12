@@ -15,6 +15,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -446,7 +447,8 @@ Candidate DownloadCandidate(const ApkProvider* provider, PayloadStore* store,
                             const ExpectedPayloadIdentity& identity,
                             bool exact_supported, const UpdatePaths& paths,
                             const std::filesystem::path& workspace,
-                            bool accept_voiceless) {
+                            bool accept_voiceless,
+                            const std::function<void()>& unpacking = {}) {
   Candidate result;
   result.identity = identity;
   result.exact_supported = exact_supported;
@@ -464,6 +466,7 @@ Candidate DownloadCandidate(const ApkProvider* provider, PayloadStore* store,
       ProviderVersion{identity.version_name, identity.version_code, {}},
       download_directory,
       [&](const ProviderDownloadResult& archives) {
+        if (unpacking) unpacking();
         prepared = PreparePayloadFromArchives(
             archives.archives, identity, paths.signing_trust_manifest,
             workspace / ("prepare-" + std::to_string(++preparation)),
@@ -884,6 +887,7 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
          std::chrono::steady_clock::now() - progress_saved < kProgressInterval))
       return;
     progress_saved = std::chrono::steady_clock::now();
+    state["phase"] = "downloading";
     state["download_done"] = done;
     state["download_total"] = total;
     state["updated_at"] = std::time(nullptr);
@@ -1118,7 +1122,7 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
         candidate = DownloadCandidate(
             &provider, &store, plan.identity, plan.exact_supported, paths,
             workspace / ("candidate-" + std::to_string(attempt)),
-            accept_voiceless);
+            accept_voiceless, [&] { save_phase("unpacking"); });
         SetDownloadProgress(nullptr);
         sources_tried = true;
         if (!candidate && staged_voiceless) candidate.only_voiceless = true;

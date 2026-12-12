@@ -2724,6 +2724,7 @@ void watch_child() {
       if (!update.message.empty()) g.detail = update.message;
       else if (update.phase == L"checking") g.detail = L"Checking for a newer Roblox...";
       else if (update.phase == L"downloading") g.detail = download_line(update);
+      else if (update.phase == L"unpacking") g.detail = L"Unpacking Roblox...";
       else if (update.phase == L"verifying") g.detail = L"Testing the new Roblox before switching to it...";
     }
   }
