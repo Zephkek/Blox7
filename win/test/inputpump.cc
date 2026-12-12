@@ -3,6 +3,7 @@
 #include <pthread.h>
 #include <sched.h>
 #include <semaphore.h>
+#include <strings.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -20,6 +21,7 @@
 #include "window/window_state_store.h"
 
 extern "C" uint64_t __w32_perf_thread_cycles();
+
 extern "C" void* __w32_pe_open(const char* utf8_path);
 extern "C" void* __w32_pe_symbol(void* module, const char* name);
 
@@ -48,6 +50,37 @@ constexpr int kOtherThread = 4;
 bool TakeSlow(int step) {
   int expected = step;
   return g_slow_step.compare_exchange_strong(expected, -1);
+}
+
+std::atomic<uint64_t> g_sdl_pumps{0};
+std::atomic<uint64_t> g_taken_events{0};
+std::atomic<uint64_t> g_message_pumps{0};
+std::atomic<uint64_t> g_clock_reads{0};
+std::atomic<uint64_t> g_own_clock_reads{0};
+std::atomic<uint32_t> g_pump_thread{0};
+int g_last_wait = -1;
+
+using ThreadIdFn = uint32_t(__attribute__((ms_abi)) *)();
+using PeekMessageFn = int(__attribute__((ms_abi)) *)(void*, void*, unsigned, unsigned, unsigned);
+using ReadCounterFn = int(__attribute__((ms_abi)) *)(int64_t*);
+ThreadIdFn g_thread_id = nullptr;
+PeekMessageFn g_peek_message = nullptr;
+ReadCounterFn g_read_counter = nullptr;
+
+__attribute__((ms_abi, no_stack_protector)) int CountingPeekMessage(void* message, void* window, unsigned first,
+                                                                     unsigned last, unsigned flags) {
+  const int got = g_peek_message(message, window, first, last, flags);
+  if (got == 0 && g_thread_id() == g_pump_thread.load(std::memory_order_relaxed)) {
+    g_message_pumps.fetch_add(1, std::memory_order_relaxed);
+  }
+  return got;
+}
+
+__attribute__((ms_abi, no_stack_protector)) int CountingClockRead(int64_t* counter) {
+  if (g_thread_id() == g_pump_thread.load(std::memory_order_relaxed)) {
+    g_clock_reads.fetch_add(1, std::memory_order_relaxed);
+  }
+  return g_read_counter(counter);
 }
 
 void Expect(bool ok, const std::string& what) {
@@ -82,6 +115,7 @@ void* PushMotion(void*) {
     event.motion.xrel = 1.0f;
     SDL_PushEvent(&event);
     while (NowS() < due && !g_stop.load()) {
+      sched_yield();
     }
   }
   return nullptr;
@@ -336,6 +370,110 @@ void OtherThread() {
   set(process(), mask);
 }
 
+template <typename Fn>
+bool HookSdlImport(const char* dll, const char* function, Fn replacement, Fn* original) {
+  using ProtectFn = int(__attribute__((ms_abi)) *)(void*, size_t, uint32_t, uint32_t*);
+  const auto protect = reinterpret_cast<ProtectFn>(__w32_pe_symbol(__w32_pe_open("kernel32.dll"), "VirtualProtect"));
+  auto* base = static_cast<uint8_t*>(__w32_pe_open("SDL3.dll"));
+  if (protect == nullptr || base == nullptr) return false;
+  uint32_t headers = 0;
+  uint32_t imports = 0;
+  std::memcpy(&headers, base + 0x3c, sizeof headers);
+  std::memcpy(&imports, base + headers + 24 + 112 + 8, sizeof imports);
+  for (const uint8_t* entry = base + imports;; entry += 20) {
+    uint32_t names = 0;
+    uint32_t name_of_dll = 0;
+    uint32_t slots = 0;
+    std::memcpy(&names, entry, sizeof names);
+    std::memcpy(&name_of_dll, entry + 12, sizeof name_of_dll);
+    std::memcpy(&slots, entry + 16, sizeof slots);
+    if (name_of_dll == 0) return false;
+    if (strcasecmp(reinterpret_cast<const char*>(base + name_of_dll), dll) != 0) continue;
+    auto* name = reinterpret_cast<const uint64_t*>(base + names);
+    auto* slot = reinterpret_cast<uint64_t*>(base + slots);
+    for (; *name != 0; ++name, ++slot) {
+      if ((*name >> 63) != 0 ||
+          std::strcmp(reinterpret_cast<const char*>(base + (*name & 0x7fffffff) + 2), function) != 0) {
+        continue;
+      }
+      uint32_t old = 0;
+      if (!protect(slot, sizeof *slot, 4, &old)) return false;
+      *original = reinterpret_cast<Fn>(*slot);
+      __atomic_store_n(slot, reinterpret_cast<uint64_t>(replacement), __ATOMIC_RELEASE);
+      protect(slot, sizeof *slot, old, &old);
+      return true;
+    }
+    return false;
+  }
+}
+
+void PumpsPerWake() {
+  g_pump_thread.store(static_cast<uint32_t>(SDL_GetCurrentThreadID()));
+  g_thread_id = reinterpret_cast<ThreadIdFn>(__w32_pe_symbol(__w32_pe_open("kernel32.dll"), "GetCurrentThreadId"));
+  if (g_thread_id == nullptr ||
+      !HookSdlImport("USER32.dll", "PeekMessageW", &CountingPeekMessage, &g_peek_message) ||
+      !HookSdlImport("KERNEL32.dll", "QueryPerformanceCounter", &CountingClockRead, &g_read_counter)) {
+    Expect(false, "SDL3.dll's window message and clock reads can be counted");
+    return;
+  }
+  g_push_rate.store(1000);
+  usleep(20000);
+  uint64_t wakes = 0;
+  uint64_t wake_pumps = 0;
+  uint64_t wake_reads = 0;
+  uint64_t wake_own_reads = 0;
+  uint64_t wakes_pumping_again = 0;
+  uint64_t wakes_taking_nothing = 0;
+  uint64_t others = 0;
+  uint64_t others_skipping = 0;
+  blox7::window::PumpEvents();
+  timespec cpu_at_start{};
+  clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu_at_start);
+  const double start = NowS();
+  while (wakes < 1500 && NowS() - start < 5.0) {
+    g_last_wait = -1;
+    const uint64_t pumps_at_wait = g_message_pumps.load();
+    const uint64_t reads_at_wait = g_clock_reads.load();
+    const uint64_t own_reads_at_wait = g_own_clock_reads.load();
+    blox7::window::PaceInputPump();
+    const bool woke = g_last_wait == 1;
+    const uint64_t sdl_pumps = g_sdl_pumps.load();
+    const uint64_t taken = g_taken_events.load();
+    blox7::window::PumpEvents();
+    const bool pumped = g_sdl_pumps.load() != sdl_pumps;
+    if (woke) {
+      ++wakes;
+      wake_pumps += g_message_pumps.load() - pumps_at_wait;
+      wake_reads += g_clock_reads.load() - reads_at_wait;
+      wake_own_reads += g_own_clock_reads.load() - own_reads_at_wait;
+      if (pumped) ++wakes_pumping_again;
+      if (g_taken_events.load() == taken) ++wakes_taking_nothing;
+    } else {
+      ++others;
+      if (!pumped) ++others_skipping;
+    }
+  }
+  timespec cpu_at_end{};
+  clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu_at_end);
+  const double cpu_us = static_cast<double>(cpu_at_end.tv_sec - cpu_at_start.tv_sec) * 1e6 +
+                        static_cast<double>(cpu_at_end.tv_nsec - cpu_at_start.tv_nsec) / 1e3;
+  g_push_rate.store(0);
+  usleep(20000);
+  for (int i = 0; i < 20; ++i) blox7::window::PumpEvents();
+  const uint64_t sdl_reads = wake_reads - wake_own_reads;
+  std::printf("      1000 mouse reports/s: %llu wakes, %.2f SDL message pumps and %.2f clock reads inside SDL per wake "
+              "(Blox7's turn adds %.2f), %llu other turns, %.1f us of pump thread CPU per wake\n",
+              static_cast<unsigned long long>(wakes), wakes != 0 ? static_cast<double>(wake_pumps) / wakes : 0.0,
+              wakes != 0 ? static_cast<double>(sdl_reads) / wakes : 0.0,
+              wakes != 0 ? static_cast<double>(wake_own_reads) / wakes : 0.0, static_cast<unsigned long long>(others),
+              wakes != 0 ? cpu_us / static_cast<double>(wakes) : 0.0);
+  Expect(wakes >= 500 && wakes_pumping_again == 0, "a turn right after a wait woken by input does not pump SDL again");
+  Expect(wakes_taking_nothing == 0, "it still takes the events that woke the wait");
+  Expect(others_skipping == 0, "every other turn pumps SDL");
+  Expect(wakes != 0 && wake_pumps * 100 <= wakes * 305, "a mouse report costs at most three SDL message pumps");
+  Expect(wakes != 0 && sdl_reads * 100 <= wakes * 205, "and at most two clock reads inside SDL");
+}
+
 }  // namespace
 
 extern "C" void __w32_perf_pump(int64_t ns, int events, int moves, int step) {
@@ -348,6 +486,7 @@ extern "C" void __w32_perf_pump(int64_t ns, int events, int moves, int step) {
 }
 
 extern "C" void SDL_PumpEvents(void) {
+  g_sdl_pumps.fetch_add(1);
   if (TakeSlow(1)) Spin(0.03);
   static const auto real = reinterpret_cast<void (*)(void)>(dlsym(RTLD_NEXT, "SDL_PumpEvents"));
   if (real != nullptr) real();
@@ -381,6 +520,27 @@ extern "C" void SDL_UpdateJoysticks(void) {
   if (real != nullptr) real();
 }
 
+extern "C" Uint64 SDL_GetTicksNS(void) {
+  if (SDL_GetCurrentThreadID() == g_pump_thread.load(std::memory_order_relaxed)) g_own_clock_reads.fetch_add(1);
+  static const auto real = reinterpret_cast<Uint64 (*)(void)>(dlsym(RTLD_NEXT, "SDL_GetTicksNS"));
+  return real != nullptr ? real() : 0;
+}
+
+extern "C" int SDL_PeepEvents(SDL_Event* events, int count, SDL_EventAction action, Uint32 first, Uint32 last) {
+  static const auto real = reinterpret_cast<int (*)(SDL_Event*, int, SDL_EventAction, Uint32, Uint32)>(
+      dlsym(RTLD_NEXT, "SDL_PeepEvents"));
+  const int got = real != nullptr ? real(events, count, action, first, last) : -1;
+  if (got > 0 && action == SDL_GETEVENT) g_taken_events.fetch_add(static_cast<uint64_t>(got));
+  return got;
+}
+
+extern "C" bool SDL_WaitEventTimeout(SDL_Event* event, Sint32 timeout_ms) {
+  static const auto real = reinterpret_cast<bool (*)(SDL_Event*, Sint32)>(dlsym(RTLD_NEXT, "SDL_WaitEventTimeout"));
+  const bool woke = real != nullptr && real(event, timeout_ms);
+  g_last_wait = woke ? 1 : 0;
+  return woke;
+}
+
 int main(int argc, char** argv) {
   if (argc < 2) {
     std::printf("usage: inputpump <empty directory>\n");
@@ -406,6 +566,7 @@ int main(int argc, char** argv) {
   TurnCounters();
   StepNames();
   OtherThread();
+  PumpsPerWake();
   g_stop.store(true);
   pthread_join(pusher, nullptr);
   blox7::window::ClearMouseLockQueryCallback();
