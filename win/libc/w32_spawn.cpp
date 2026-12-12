@@ -641,6 +641,19 @@ long sys_execve(long path, long argv, long envp, long, long, long) {
   _exit(WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status));
 }
 
+static int signal_of(DWORD code) {
+  if (code > 128 && code < 128 + 65) return static_cast<int>(code - 128);
+  switch (code) {
+    case 0xc000001d: case 0xc0000096: return SIGILL;
+    case 0xc0000094: case 0xc0000095: return SIGFPE;
+    case 0xc0000006: return SIGBUS;
+    case 0x80000003: case 0x80000004: return SIGTRAP;
+    case 0xc0000374: case 0xc0000409: case 0xc0000602: return SIGABRT;
+    case 0xc000013a: return SIGINT;
+  }
+  return code >= 0xc0000000 ? SIGSEGV : 0;
+}
+
 long sys_wait4(long pid_l, long status_l, long options, long, long, long) {
   pid_t want = static_cast<pid_t>(pid_l);
   HANDLE handles[64];
@@ -663,8 +676,8 @@ long sys_wait4(long pid_l, long status_l, long options, long, long, long) {
   w32.GetExitCodeProcess(handles[w], &code);
   if (status_l) {
     // exit codes 128+N from the port's default signal action read back as death by signal N
-    int status = code > 128 && code < 128 + 65 ? static_cast<int>(code - 128) : static_cast<int>((code & 0xff) << 8);
-    *reinterpret_cast<int*>(status_l) = status;
+    const int sig = signal_of(code);
+    *reinterpret_cast<int*>(status_l) = sig ? sig : static_cast<int>((code & 0xff) << 8);
   }
   {
     Lock lock(&g_children_lock);
