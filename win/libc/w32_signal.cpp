@@ -34,6 +34,11 @@ struct Action {
 
 Action g_actions[65];
 W32_SRWLOCK g_actions_lock;
+DWORD g_handling_slot = 0xffffffff;
+
+uint64_t handling() { return reinterpret_cast<uint64_t>(w32.TlsGetValue(g_handling_slot)); }
+
+void set_handling(uint64_t signals) { w32.TlsSetValue(g_handling_slot, reinterpret_cast<void*>(signals)); }
 
 bool emulate_fs_read(WinContext* c) {
   const uint8_t* p = reinterpret_cast<const uint8_t*>(c->rip);
@@ -107,19 +112,23 @@ void from_ucontext(const ucontext_t* uc, WinContext* c) {
   memcpy(c->flt_save, &uc->__fpregs_mem, 512);
 }
 
-bool deliver(int sig, siginfo_t* info, ucontext_t* uc) {
+bool deliver(int sig, siginfo_t* info, ucontext_t* uc, bool fault) {
+  const uint64_t bit = 1ull << (sig - 1), outer = handling();
+  if (fault && (outer & bit)) return false;
   Action a;
   w32.AcquireSRWLockExclusive(&g_actions_lock);
   a = g_actions[sig];
   if (a.handler > 1 && (a.flags & SA_RESETHAND)) g_actions[sig] = Action{0, 0, 0};
   w32.ReleaseSRWLockExclusive(&g_actions_lock);
-  if (a.handler == 1) return true;  // SIG_IGN
+  if (a.handler == 1) return !fault;
   if (a.handler == 0) return false;
+  set_handling(outer | a.mask | (a.flags & SA_NODEFER ? 0 : bit));
   if (a.flags & SA_SIGINFO) {
     reinterpret_cast<void (*)(int, siginfo_t*, void*)>(a.handler)(sig, info, uc);
   } else {
     reinterpret_cast<void (*)(int)>(a.handler)(sig);
   }
+  set_handling(outer);
   return true;
 }
 
@@ -662,8 +671,9 @@ long WINAPI on_exception(WinExceptionPointers* ep) {
   uc.uc_mcontext.gregs[REG_TRAPNO] = sig == SIGSEGV ? 14 : sig == SIGILL ? 6 : sig == SIGFPE ? 0 : 3;
   uc.uc_mcontext.gregs[REG_ERR] = sig == SIGSEGV ? static_cast<greg_t>(4 | (r->information[0] == 1 ? 2 : 0)) : 0;
   uc.uc_mcontext.gregs[REG_CR2] = reinterpret_cast<greg_t>(info.si_addr);
-  if (!deliver(sig, &info, &uc)) {
+  if (!deliver(sig, &info, &uc, true)) {
     crash_report(r, c, sig);
+    if (handling()) w32.TerminateProcess(w32.GetCurrentProcess(), r->code);
     return kContinueSearch;
   }
   from_ucontext(&uc, c);
@@ -701,7 +711,7 @@ long send_to_self(int sig, siginfo_t* info) {
   }
   ucontext_t uc;
   memset(&uc, 0, sizeof uc);
-  if (!deliver(sig, info, &uc) && !ignored_by_default(sig)) default_action(sig);
+  if (!deliver(sig, info, &uc, false) && !ignored_by_default(sig)) default_action(sig);
   return 0;
 }
 
@@ -712,6 +722,7 @@ bool is_self(long pid) {
 }  // namespace
 
 void w32_init_signals() {
+  g_handling_slot = w32.TlsAlloc();
   w32.AddVectoredExceptionHandler(1, reinterpret_cast<void*>(on_exception));
   if (const char* after = getenv("BLOX7_W32_STACKDUMP_AFTER")) {
     uintptr_t seconds = static_cast<uintptr_t>(atoi(after));
@@ -762,13 +773,14 @@ void w32_signal_masks(uint64_t* blocked, uint64_t* ignored, uint64_t* caught) {
 long sys_rt_sigprocmask(long how, long set_l, long old_l, long, long, long) {
   if (old_l) *reinterpret_cast<uint64_t*>(old_l) = t_mask;
   if (set_l) {
-    uint64_t set = *reinterpret_cast<const uint64_t*>(set_l);
+    uint64_t set = *reinterpret_cast<const uint64_t*>(set_l), kept = ~0ull;
     switch (how) {
       case SIG_BLOCK: t_mask |= set; break;
-      case SIG_UNBLOCK: t_mask &= ~set; break;
-      case SIG_SETMASK: t_mask = set; break;
+      case SIG_UNBLOCK: t_mask &= ~set; kept = ~set; break;
+      case SIG_SETMASK: t_mask = set; kept = set; break;
       default: return -EINVAL;
     }
+    if (const uint64_t busy = handling(); busy & ~kept) set_handling(busy & kept);
   }
   return 0;
 }
