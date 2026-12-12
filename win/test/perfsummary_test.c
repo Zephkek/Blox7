@@ -3,11 +3,13 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <sched.h>
+#include <spawn.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -923,8 +925,32 @@ static void check_cap(void) {
   expect(number_after(render, " waiting on roblox ") > 40, "roblox's frame limiter sleep is waiting on roblox");
 }
 
+extern char** environ;
+
+static void run_children(void) {
+  char self[4096] = {0};
+  const ssize_t length = readlink("/proc/self/exe", self, sizeof self - 1);
+  char* const args[] = {self, "burn", NULL};
+  pid_t child = 0;
+  const int spawned = length > 0 ? posix_spawn(&child, self, NULL, NULL, args, environ) : -1;
+  expect(spawned == 0, "a child process that burns cpu starts");
+  frames_for(4500);
+  int status = 0;
+  if (spawned == 0) waitpid(child, &status, 0);
+}
+
+static void check_children(void) {
+  const char* session = line_with("[perf] session ");
+  const char* cpu = session ? strstr(session, "[perf] cpu ") : NULL;
+  expect(number_after(cpu, "blox7's other processes ") >= 1, "the burning child is counted as blox7's other processes");
+}
+
 int main(int argc, char** argv) {
   const char* mode = argc > 1 ? argv[1] : "steady";
+  if (strcmp(mode, "burn") == 0) {
+    spin(3000);
+    return 0;
+  }
   expect(load_fake(argv[0], "libroblox.so", &g_roblox), "the fake libroblox.so loads");
   expect(load_fake(argv[0], "libpeer.so", &g_peer), "the same code as libpeer.so loads");
   if (g_failed) return 1;
@@ -961,6 +987,7 @@ int main(int argc, char** argv) {
   else if (strcmp(mode, "told") == 0) run_told();
   else if (strcmp(mode, "logs") == 0) run_logs();
   else if (strcmp(mode, "shared-cpu") == 0) run_shared_cpu();
+  else if (strcmp(mode, "children") == 0) run_children();
   else run_steady(argc > 2 ? atof(argv[2]) : 8);
   __w32_perf_finish();
 
@@ -993,6 +1020,7 @@ int main(int argc, char** argv) {
   else if (strcmp(mode, "told") == 0) check_told();
   else if (strcmp(mode, "logs") == 0) check_logs();
   else if (strcmp(mode, "shared-cpu") == 0) check_shared_cpu();
+  else if (strcmp(mode, "children") == 0) check_children();
   else check_steady();
   printf(g_failed ? "FAILED\n" : "ok\n");
   return g_failed;
