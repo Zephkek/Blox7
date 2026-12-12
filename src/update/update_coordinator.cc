@@ -858,6 +858,7 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
 
   auto state = ReadStateFile(paths.data_root / "update.json");
   if (!state.is_object()) state = nlohmann::json::object();
+  state.erase("message");
   state["schema_version"] = 1;
   state["metadata_status"] = "unchecked";
   std::uint64_t supported_version_code = 0;
