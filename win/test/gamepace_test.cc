@@ -15,6 +15,7 @@
 #include <unistd.h>
 #include <zlib.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -403,6 +404,31 @@ int main(int argc, char** argv) {
   const Run tree_game = hash_tree();
   game.stop();
   check_paced("hashing 32 asset files", tree_free, tree_game, fastest(hash_tree));
+
+  const fs::path linked = root / "linked";
+  fs::create_directories(linked);
+  write_file(linked / "file-0", 32 * kMiB, 'l');
+  std::error_code link_error;
+  for (int index = 1; index < 32 && !link_error; ++index)
+    fs::create_hard_link(linked / "file-0", linked / ("file-" + std::to_string(index)), link_error);
+  check(!link_error, "32 links to one 32 MiB file make a 1 GiB asset tree");
+  const Run linked_free = fastest([&] { return timed([&] { blox7::update::HashAssetTree(linked, nullptr); }); });
+  double start_wall = 0;
+  double start_cpu = 0;
+  std::thread starter([&] {
+    usleep(static_cast<useconds_t>(std::max(5000.0, linked_free.wall * 250000.0)));
+    start_wall = now_seconds(CLOCK_MONOTONIC);
+    start_cpu = now_seconds(CLOCK_PROCESS_CPUTIME_ID);
+    game.start();
+  });
+  blox7::update::HashAssetTree(linked, nullptr);
+  const Run rest{now_seconds(CLOCK_MONOTONIC) - start_wall, now_seconds(CLOCK_PROCESS_CPUTIME_ID) - start_cpu};
+  starter.join();
+  game.stop();
+  std::printf("     a game starts a quarter into hashing 1 GiB (%.3f s without a game): the rest takes %.3f s, cpu %.3f s\n",
+              linked_free.wall, rest.wall, rest.cpu);
+  check(start_wall > 0 && rest.wall > 0, "the game starts while the asset tree is being hashed");
+  check(rest.cpu <= 0.45 * rest.wall, "hashing keeps the cpu at or below 45% once a game starts during it");
 
   bool found = false;
   const auto scan = [&] {
