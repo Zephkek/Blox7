@@ -70,6 +70,15 @@ std::wstring trim(std::wstring text) {
   return text.substr(start);
 }
 
+std::wstring without_elapsed(const std::wstring& line) {
+  const auto digit = [&](size_t at) { return at < line.size() && line[at] >= L'0' && line[at] <= L'9'; };
+  size_t at = 1;
+  while (digit(at)) ++at;
+  const bool stamped = !line.empty() && line[0] == L'+' && at > 1 && at + 5 < line.size() && line[at] == L'.' &&
+                       digit(at + 1) && digit(at + 2) && digit(at + 3) && line[at + 4] == L's' && line[at + 5] == L' ';
+  return stamped ? line.substr(at + 6) : line;
+}
+
 std::string read_file(const std::wstring& path, size_t limit) {
   HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                             nullptr, OPEN_EXISTING, 0, nullptr);
@@ -841,7 +850,7 @@ std::vector<std::wstring> session_log_lines(const Paths& paths, FILETIME* writte
         lower.find(L"cookie") != std::wstring::npos || lower.find(L"roblosecurity") != std::wstring::npos ||
         lower.find(L"ticket") != std::wstring::npos)
       continue;
-    lines.push_back(trim(line));
+    lines.push_back(trim(without_elapsed(line)));
   }
   return lines;
 }
