@@ -45,8 +45,11 @@ struct iovec;
 long w32_socket_vector_io(W32File* f, const struct iovec* iov, int count, bool writing);
 short w32_socket_readable(W32File* f, short events);
 short w32_socket_error(W32File* f);
-short w32_socket_listener_shut(W32File* f, short events);
+bool w32_socket_poll_begin(W32File* f);
+void w32_socket_poll_end(W32File* f);
+short w32_socket_shut(W32File* f, short events, bool* polling);
 void w32_epoll_refresh();
+SOCKET w32_wait_breaker();
 
 W32File* w32_socket_file(SOCKET s);
 

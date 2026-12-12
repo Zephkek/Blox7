@@ -207,7 +207,7 @@ struct Item {
   W32File* f;
   short events;
   short revents;
-  bool unwanted;
+  bool polling, unwanted;
 };
 
 bool check_other(Item& it) {
@@ -240,21 +240,31 @@ bool check_other(Item& it) {
 
 bool wants_read(short events) { return events & (POLLIN | POLLRDNORM); }
 
+constexpr int kInterrupted = 10004;
+
 long wait_items(Item* items, size_t n, int64_t deadline, SOCKET extra_wake = INVALID_SOCKET, bool* woken = nullptr) {
   WaitSets sets;
-  if (!sets.init(n + 1)) return -ENOMEM;
-  bool timers = false, shared_timer = false;
+  if (!sets.init(n + 2)) return -ENOMEM;
+  bool timers = false, shared_timer = false, sockets = false;
+  const bool may_block = deadline < 0 || deadline > w32_monotonic_ns();
   for (size_t i = 0; i < n; i++) {
-    items[i].unwanted = false;
-    if (items[i].f && items[i].f->kind == W32Kind::kTimerFd && items[i].events >= 0) {
-      shared_timer |= timer_wait_begin(timer_of(items[i].f));
+    Item& it = items[i];
+    it.polling = it.unwanted = false;
+    if (!it.f || it.events < 0) continue;
+    if (it.f->kind == W32Kind::kTimerFd) {
+      shared_timer |= timer_wait_begin(timer_of(it.f));
       timers = true;
+    } else if (it.f->kind == W32Kind::kSocket && may_block) {
+      it.polling = w32_socket_poll_begin(it.f);
+      sockets |= it.polling;
     }
   }
+  const SOCKET breaker = sockets ? w32_wait_breaker() : INVALID_SOCKET;
   WinFdSet *rd = sets.rd, *wr = sets.wr, *ex = sets.ex;
   long ready = 0;
   for (;;) {
     rd->count = wr->count = ex->count = 0;
+    if (breaker != INVALID_SOCKET) rd->fd[rd->count++] = breaker;
     bool repeat = false, any = false;
     const int64_t start = w32_monotonic_ns();
     int64_t wake_at = deadline;
@@ -269,7 +279,7 @@ long wait_items(Item* items, size_t n, int64_t deadline, SOCKET extra_wake = INV
       switch (it.f->kind) {
         case W32Kind::kSocket: {
           const SOCKET s = reinterpret_cast<SOCKET>(it.f->handle);
-          if ((it.revents = w32_socket_listener_shut(it.f, it.events)) != 0) break;
+          if ((it.revents = w32_socket_shut(it.f, it.events, &it.polling)) != 0) break;
           it.revents = w32_socket_error(it.f);
           if (it.events & (POLLIN | POLLRDNORM | POLLRDHUP)) {
             if (it.unwanted) repeat = true;
@@ -314,7 +324,13 @@ long wait_items(Item* items, size_t n, int64_t deadline, SOCKET extra_wake = INV
         got = w32.select(0, rd->count ? rd : nullptr, wr->count ? wr : nullptr, ex->count ? ex : nullptr, wait < 0 ? nullptr : &tv);
       }
       if (got < 0) {
-        ready = -w32_errno_from_wsa(w32.WSAGetLastError());
+        const int error = w32.WSAGetLastError();
+        if (error != kInterrupted) {
+          ready = -w32_errno_from_wsa(error);
+          break;
+        }
+        if (!woken) continue;
+        *woken = true;
         break;
       }
     } else if (wait != 0) {
@@ -363,9 +379,10 @@ long wait_items(Item* items, size_t n, int64_t deadline, SOCKET extra_wake = INV
     if (ready || (woken && *woken)) break;
     if (deadline >= 0 && w32_monotonic_ns() >= deadline) break;
   }
-  if (timers) {
-    for (size_t i = 0; i < n; i++)
-      if (items[i].f && items[i].f->kind == W32Kind::kTimerFd && items[i].events >= 0) timer_wait_end(timer_of(items[i].f));
+  for (size_t i = 0; i < n; i++) {
+    Item& it = items[i];
+    if (it.polling) w32_socket_poll_end(it.f);
+    else if (timers && it.f && it.f->kind == W32Kind::kTimerFd && it.events >= 0) timer_wait_end(timer_of(it.f));
   }
   return ready;
 }
@@ -439,7 +456,7 @@ static long select_ns(long nfds, fd_set* rd, fd_set* wr, fd_set* ex, int64_t dea
       for (size_t i = 0; i < n; i++) w32_file_put(items[i].f);
       return -EBADF;
     }
-    items[n] = Item{f, ev, 0, false};
+    items[n] = Item{f, ev, 0, false, false};
     map[n++] = fd;
   }
   long r = wait_items(items, n, deadline);
@@ -676,7 +693,7 @@ static long epoll_wait_until(long epfd, epoll_event* out, int max, int64_t deadl
         if (want & EPOLLOUT) ev |= POLLOUT;
         if (want & EPOLLPRI) ev |= POLLPRI;
         if (want & EPOLLRDHUP) ev |= POLLRDHUP;
-        items[i] = Item{ev ? w32_fd_get(snap[i].fd) : nullptr, ev ? ev : static_cast<short>(-1), 0, false};
+        items[i] = Item{ev ? w32_fd_get(snap[i].fd) : nullptr, ev ? ev : static_cast<short>(-1), 0, false, false};
       }
     }
     bool woken = false;
