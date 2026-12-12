@@ -243,7 +243,7 @@ void failed_derivation_waits_an_hour(const fs::path& root) {
         "an hour later the rejected update is checked again");
 }
 
-void failed_canary_runs_again(const fs::path& root) {
+void failed_canary_waits_an_hour(const fs::path& root) {
   const UpdatePaths paths =
       store(root, nlohmann::json::array({profile_of(100, 'c'), profile_of(300, 'e')}), "");
   make_payload(paths.data_root, 300, 'e', 4 * kMiB, 2 * kMiB, false);
@@ -256,10 +256,31 @@ void failed_canary_runs_again(const fs::path& root) {
         "a failing canary rejects the update");
 
   canary_mode("pass");
+  const UpdateResult soon = launch(paths);
+  check(canaries() == start + 1 && soon &&
+            soon.message.find(name_of(300) + " (300) was rejected: graphics canary exited with status 5") !=
+                std::string::npos,
+        "within the hour the next launch reports the rejection without running the canary");
+  launch(paths, CanaryGraphicsBackend::kDirectVulkan);
+  check(canaries() == start + 2, "a canary on another backend still runs");
+}
+
+void failed_canary_retried_after_an_hour(const fs::path& root) {
+  const UpdatePaths paths =
+      store(root, nlohmann::json::array({profile_of(100, 'c'), profile_of(300, 'e')}), "");
+  make_payload(paths.data_root, 300, 'e', 4 * kMiB, 2 * kMiB, false);
+  canary_mode("fail");
+  const std::size_t start = canaries();
+  const UpdateResult first = launch(paths);
+  check(canaries() == start + 1 && first.message.find("was rejected: graphics canary exited with status 5") !=
+                                       std::string::npos,
+        "a failing canary rejects the update");
+  age(paths.data_root / "rejections", ".txt", 61 * 60);
+  canary_mode("pass");
   const std::uint64_t before = ReadBytes();
-  const UpdateResult second = launch(paths);
-  check(canaries() == start + 2 && second.changed && second.payload_id == id_of(300, 'e'),
-        "the next launch runs the canary again and installs the update");
+  const UpdateResult later = launch(paths);
+  check(canaries() == start + 2 && later.changed && later.payload_id == id_of(300, 'e'),
+        "an hour later the canary runs again and installs the update");
   check(ReadBytes() - before < 12 * kMiB, "the installed update is hashed once");
 }
 
@@ -335,7 +356,8 @@ int main() {
   fs::remove(self() + ".count");
   fs::remove(self() + ".damage");
   failed_derivation_waits_an_hour(root / "derive");
-  failed_canary_runs_again(root / "canary");
+  failed_canary_waits_an_hour(root / "canary");
+  failed_canary_retried_after_an_hour(root / "canary-later");
   fresh_install_recovers(root / "fresh");
   update_changed_after_its_check_is_refused(root / "changed");
   staged_download_is_hashed_once(root / "staged");
