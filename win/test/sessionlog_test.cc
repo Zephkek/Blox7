@@ -1,3 +1,6 @@
+#include <signal.h>
+#include <spawn.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <chrono>
@@ -5,6 +8,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <map>
 #include <optional>
@@ -53,9 +57,72 @@ std::string Find(const std::vector<std::string>& lines, std::string_view text) {
   return {};
 }
 
+std::vector<std::string> Lines(const std::filesystem::path& path) {
+  std::ifstream file(path);
+  std::vector<std::string> lines;
+  for (std::string line; std::getline(file, line);) lines.push_back(line);
+  return lines;
+}
+
+constexpr const char kFatalRoot[] = "/tmp/blox7-sessionlog-fatal";
+
+blox7::runtime::RuntimePaths FatalPaths(MapEnvironment* environment) {
+  environment->values["HOME"] = kFatalRoot;
+  environment->values["BLOX7_STATE_ROOT"] = std::string(kFatalRoot) + "/state";
+  return blox7::runtime::RuntimePaths::FromEnvironment(*environment, kFatalRoot);
+}
+
+int FailWhileSigningIn() {
+  MapEnvironment environment;
+  const blox7::runtime::RuntimePaths paths = FatalPaths(&environment);
+  blox7::runtime::SessionLog log = blox7::runtime::SessionLog::Start(environment, paths);
+  std::future<int> signing_in = std::async(std::launch::async, [] {
+    std::this_thread::sleep_for(std::chrono::seconds(20));
+    return 0;
+  });
+  std::cerr << "[FATAL] the compatibility check failed while the sign-in check runs\n";
+  log.Exit(EXIT_FAILURE);
+}
+
+void FatalExitsAtOnce() {
+  char self[4096] = {};
+  const ssize_t length = readlink("/proc/self/exe", self, sizeof self - 1);
+  self[length > 0 ? length : 0] = '\0';
+  std::error_code ignored;
+  std::filesystem::remove_all(kFatalRoot, ignored);
+  char fatal[] = "fatal";
+  char path[] = "PATH=/usr/bin:/bin";
+  char* argv[] = {self, fatal, nullptr};
+  char* env[] = {path, nullptr};
+  pid_t child = 0;
+  const auto started = std::chrono::steady_clock::now();
+  if (posix_spawn(&child, self, nullptr, nullptr, argv, env) != 0) {
+    check(false, "the failing child starts");
+    return;
+  }
+  int status = 0;
+  pid_t done = 0;
+  while ((done = waitpid(child, &status, WNOHANG)) == 0 &&
+         std::chrono::steady_clock::now() - started < std::chrono::seconds(15)) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+  if (done == 0) {
+    kill(child, SIGKILL);
+    waitpid(child, &status, 0);
+  }
+  MapEnvironment environment;
+  const std::vector<std::string> lines = Lines(FatalPaths(&environment).logs_root() / "latest.log");
+  check(done == child && WIFEXITED(status) && WEXITSTATUS(status) == EXIT_FAILURE && took < 5,
+        "a FATAL while the sign-in check runs ends the process at once with exit 1 (" + std::to_string(took) + " s)");
+  check(!Find(lines, "[FATAL] the compatibility check failed").empty(), "the FATAL line is in the session log");
+  std::filesystem::remove_all(kFatalRoot, ignored);
+}
+
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+  if (argc > 1 && std::string_view(argv[1]) == "fatal") return FailWhileSigningIn();
   std::error_code ignored;
   std::filesystem::remove_all(kRoot, ignored);
   MapEnvironment environment;
@@ -107,6 +174,7 @@ int main() {
         "a line written in pieces gets one time at its start: " + auth);
 
   std::filesystem::remove_all(kRoot, ignored);
+  FatalExitsAtOnce();
   std::printf(g_failed ? "FAILED\n" : "ok\n");
   return g_failed;
 }
