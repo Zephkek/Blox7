@@ -10,6 +10,7 @@
 extern "C" void* __w32_pe_open(const char* utf8_path);
 extern "C" void* __w32_pe_symbol(void* module, const char* name);
 extern "C" void __w32_game_loaded(int on);
+extern "C" void __w32_perf_in_game(int on);
 
 namespace blox7 {
 namespace runtime {
@@ -65,6 +66,7 @@ void CreateEventLocked() {
 
 void PublishLocked() {
   __w32_game_loaded(g_loaded ? 1 : 0);
+  __w32_perf_in_game(g_games > 0 ? 1 : 0);
   PublishEventLocked();
 }
 

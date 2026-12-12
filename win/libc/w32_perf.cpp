@@ -20,6 +20,7 @@ constexpr int64_t kFirstReportNs = 60000 * kMs, kReportNs = 300000 * kMs, kShort
 constexpr int64_t kHitchFloorNs = 25 * kMs, kFastSamplingNs = 2000 * kMs, kBlockedNs = 250 * kMs;
 constexpr int64_t kSleptNs = 500 * kMs, kListNs = 5000 * kMs, kLongestWeightNs = 200 * kMs, kProbeNs = 1000 * kMs;
 constexpr int64_t kTickNs = 100 * kMs, kHitchTickNs = 4 * kMs;
+constexpr int64_t kIdleFrameNs = 950 * kMs, kIdleFrameEndNs = 1100 * kMs;
 constexpr DWORD kFinishWaitMs = 3000;
 constexpr int kBuckets = 640, kRing = 64, kWorst = 4, kStackWords = 512, kModules = 512, kTries = 3;
 constexpr int kThreads = 1024, kGroups = 48, kShownGroups = 6, kWaitStubs = 64, kAdapters = 8, kCpus = 256;
@@ -61,7 +62,7 @@ struct Hitch {
 };
 
 struct FrameLog {
-  uint64_t frames, frame_ns, present_ns, pacing_ns, hitches, blocked;
+  uint64_t frames, frame_ns, present_ns, pacing_ns, hitches, blocked, idle_ns;
   uint32_t histogram[kBuckets];
 };
 
@@ -69,7 +70,7 @@ uint32_t g_state_at, g_frame_at;
 int64_t g_present_begin_ns, g_pacing_begin_ns, g_frame_pacing_ns, g_last_ns, g_average_ns;
 int64_t g_longest_ns, g_longest_present_ns, g_blocked_ns;
 uint32_t g_shown_epoch, g_frame_epoch, g_ring_head;
-bool g_hidden, g_started, g_finish, g_dlls_changed;
+bool g_hidden, g_in_game, g_idle, g_started, g_finish, g_dlls_changed;
 FrameLog g_log;
 Hitch g_ring[kRing];
 HANDLE g_wake, g_done;
@@ -233,7 +234,7 @@ struct Group {
 };
 
 struct Totals {
-  int64_t begin_ns, end_ns, hidden_ns, asleep_ns;
+  int64_t begin_ns, end_ns, hidden_ns, asleep_ns, idle_ns;
   uint64_t frames, frame_ns, present_ns, pacing_ns, hitches, blocked;
   int64_t longest_ns, longest_present_ns;
   uint32_t histogram[kBuckets];
@@ -1026,6 +1027,7 @@ void take_frames(int64_t now) {
   current.pacing_ns = get(&g_log.pacing_ns);
   current.hitches = get(&g_log.hitches);
   current.blocked = get(&g_log.blocked);
+  current.idle_ns = get(&g_log.idle_ns);
   for (int b = 0; b < kBuckets; b++) current.histogram[b] = get(&g_log.histogram[b]);
   const int64_t longest = __atomic_exchange_n(&g_longest_ns, 0, __ATOMIC_RELAXED);
   const int64_t longest_present = __atomic_exchange_n(&g_longest_present_ns, 0, __ATOMIC_RELAXED);
@@ -1049,6 +1051,7 @@ void take_frames(int64_t now) {
     t.pacing_ns += current.pacing_ns - g_taken.pacing_ns;
     t.hitches += current.hitches - g_taken.hitches;
     t.blocked += current.blocked - g_taken.blocked;
+    t.idle_ns += static_cast<int64_t>(current.idle_ns - g_taken.idle_ns);
     for (int b = 0; b < kBuckets; b++) t.histogram[b] += current.histogram[b] - g_taken.histogram[b];
     if (longest > t.longest_ns) t.longest_ns = longest;
     if (longest_present > t.longest_present_ns) t.longest_present_ns = longest_present;
@@ -1145,26 +1148,26 @@ const char* top_module(uint8_t kind) {
 }
 
 void report_frames(const Totals& t, const char* label) {
-  char from[24], to[24], hidden[96] = "", away[24];
+  char from[24], to[24], left_out[128] = "", time[24];
   clock_text(t.begin_ns - g_start_ns, false, from, sizeof from);
   clock_text(t.end_ns - g_start_ns, false, to, sizeof to);
   int used = 0;
-  if (t.hidden_ns >= 1000 * kMs) {
-    clock_text(t.hidden_ns, false, away, sizeof away);
-    used = snprintf(hidden, sizeof hidden, ", minimized %s", away);
-  }
-  if (t.asleep_ns >= 1000 * kMs) {
-    clock_text(t.asleep_ns, false, away, sizeof away);
-    snprintf(hidden + used, sizeof hidden - static_cast<size_t>(used), ", asleep %s", away);
-  }
+  const auto leave_out = [&](const char* what, int64_t ns) {
+    if (ns < 1000 * kMs) return;
+    clock_text(ns, false, time, sizeof time);
+    used += snprintf(left_out + used, sizeof left_out - static_cast<size_t>(used), ", %s %s", what, time);
+  };
+  leave_out("minimized", t.hidden_ns);
+  leave_out("asleep", t.asleep_ns);
+  leave_out("home screen idle", t.idle_ns);
   if (!t.frames) {
-    emit("[perf] %s%s-%s no frames%s", label, from, to, hidden);
+    emit("[perf] %s%s-%s no frames%s", label, from, to, left_out);
     return;
   }
   emit("[perf] %s%s-%s fps %.1f, frame ms p50 %.1f p90 %.1f p99 %.1f p99.9 %.1f max %.1f, %llu hitches%s", label, from,
        to, 1e9 * static_cast<double>(t.frames) / static_cast<double>(t.frame_ns), percentile(t, 0.5),
        percentile(t, 0.9), percentile(t, 0.99), percentile(t, 0.999), static_cast<double>(t.longest_ns) / 1e6,
-       static_cast<unsigned long long>(t.hitches), hidden);
+       static_cast<unsigned long long>(t.hitches), left_out);
 }
 
 void report_render(const Totals& t) {
@@ -1575,14 +1578,16 @@ DWORD WINAPI reporter(void*) {
       if (hidden_since) hidden_since += slept;
     }
     __atomic_store_n(&g_awake_offset, offset, __ATOMIC_RELEASE);
-    const bool hidden = get(&g_hidden);
-    if (hidden) g_busy_clock = 0;
+    const bool hidden = get(&g_hidden), quiet = hidden || get(&g_idle);
+    if (quiet) {
+      g_busy_clock = 0;
+      g_last_sample_ns = 0;
+    }
     if (hidden && !hidden_since) {
       hidden_since = now;
     } else if (!hidden && hidden_since) {
       both([&](Totals& t) { t.hidden_ns += now - hidden_since; });
       hidden_since = 0;
-      g_last_sample_ns = 0;
     }
     if (const int64_t blocked = __atomic_exchange_n(&g_blocked_ns, 0, __ATOMIC_RELAXED)) {
       if (!g_said_blocked) {
@@ -1593,17 +1598,17 @@ DWORD WINAPI reporter(void*) {
     load_modules();
     take_hitches();
     const int64_t current = __atomic_load_n(&g_last_ns, __ATOMIC_ACQUIRE);
-    const bool fast = current && !hidden && now - current >= slow && now - current < slow + kFastSamplingNs;
+    const bool fast = current && !quiet && now - current >= slow && now - current < slow + kFastSamplingNs;
     if (fast && !was_fast) next_sample = now;
     was_fast = fast;
     if (now >= next_sample) {
-      if (!hidden && !fast) off_tick(period);
+      if (!quiet && !fast) off_tick(period);
       const int64_t at = fast ? now : w32_monotonic_ns();
       bool waiting = false;
-      const Other* other = hidden || fast ? nullptr : pick_other(&waiting);
+      const Other* other = quiet || fast ? nullptr : pick_other(&waiting);
       const bool other_first = g_thread_states && g_usable_cpus > 1;
       if (other_first) sample_other(at, other, waiting);
-      if (!hidden) sample(at);
+      if (!quiet) sample(at);
       if (!other_first) sample_other(at, other, waiting);
       next_sample += next_tick(fast);
       if (next_sample <= now) next_sample = now + next_tick(fast);
@@ -1692,7 +1697,13 @@ void w32_perf_frame() {
   const bool slept = last && now - last > kSleptNs &&
                      awake_offset(now) - __atomic_load_n(&g_awake_offset, __ATOMIC_ACQUIRE) > kSleptNs;
   const uint32_t epoch = __atomic_load_n(&g_shown_epoch, __ATOMIC_ACQUIRE);
-  if (last && !slept && epoch == g_frame_epoch && !get(&g_hidden)) note_frame(now, now - last, present, pacing);
+  const int64_t frame = now - last;
+  const bool counts = last && !slept && epoch == g_frame_epoch && !get(&g_hidden);
+  const bool idle = counts && !get(&g_in_game) && present < kHitchFloorNs && frame <= kIdleFrameEndNs &&
+                    (frame >= kIdleFrameNs || (g_idle && frame > kHitchFloorNs));
+  put(&g_idle, idle);
+  if (idle) put(&g_log.idle_ns, g_log.idle_ns + static_cast<uint64_t>(frame));
+  else if (counts) note_frame(now, frame, present, pacing);
   g_frame_epoch = epoch;
   __atomic_store_n(&g_last_ns, now, __ATOMIC_RELEASE);
   if (!get(&g_started) && !__atomic_exchange_n(&g_started, true, __ATOMIC_ACQ_REL)) start_reporter();
@@ -1725,6 +1736,8 @@ extern "C" __attribute__((visibility("default"))) void __w32_perf_shown(int show
   put(&g_hidden, !shown);
   __atomic_add_fetch(&g_shown_epoch, 1, __ATOMIC_RELEASE);
 }
+
+extern "C" __attribute__((visibility("default"))) void __w32_perf_in_game(int on) { put(&g_in_game, on != 0); }
 
 extern "C" __attribute__((visibility("default"))) void __w32_perf_pump(int64_t ns, int events, int moves, int step) {
   put(&g_pump_turns, g_pump_turns + 1);
