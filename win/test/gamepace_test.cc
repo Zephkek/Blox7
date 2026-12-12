@@ -85,6 +85,7 @@ class Game {
     const std::u16string wide(name.begin(), name.end());
     event_ = create(nullptr, 1, 0, wide.c_str());
     setenv("BLOX7_GAME_EVENT", name.c_str(), 1);
+    setenv("BLOX7_RUNTIME_PID", std::to_string(getpid()).c_str(), 1);
   }
   bool ready() const { return event_ != nullptr; }
   void start() { set_(event_); }
