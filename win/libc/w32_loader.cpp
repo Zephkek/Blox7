@@ -96,7 +96,7 @@ struct Object {
   size_t sym_count;
   SymMap* extra;
   int refs;
-  bool initialized;
+  bool loaded;
   Object** needed;
   size_t needed_count;
 };
@@ -721,9 +721,7 @@ void* open_library(const char* name, int ns) {
     }
     if (!ok) {
       for (Object** p = &g_objects; *p;) {
-        bool mine = false;
-        for (size_t i = 0; i < fresh_count; i++) mine |= *p == fresh[i];
-        if (mine || (!(*p)->initialized && *p != g_libc && !(*p)->extra && (*p)->path)) {
+        if (!(*p)->loaded) {
           Object* dead = *p;
           *p = dead->next;
           w32_mem_unkeep(dead->map_start, dead->map_start + dead->map_size);
@@ -737,12 +735,10 @@ void* open_library(const char* name, int ns) {
       free(fresh);
       return nullptr;
     }
+    for (size_t i = 0; i < fresh_count; i++) fresh[i]->loaded = true;
     o->refs++;
   }
-  for (size_t i = 0; i < fresh_count; i++) {
-    fresh[i]->initialized = true;
-    run_constructors(fresh[i], g_argc, g_argv, environ);
-  }
+  for (size_t i = 0; i < fresh_count; i++) run_constructors(fresh[i], g_argc, g_argv, environ);
   free(fresh);
   return o;
 }
@@ -822,7 +818,7 @@ void w32_init_loader() {
   o->phdr = static_cast<const ElfW(Phdr)*>(w32_boot->libc_phdr);
   o->phnum = w32_boot->libc_phnum;
   o->refs = 1;
-  o->initialized = true;
+  o->loaded = true;
   uintptr_t hi = 0;
   for (size_t i = 0; i < o->phnum; i++) {
     if (o->phdr[i].p_type == PT_DYNAMIC) o->dynamic = reinterpret_cast<const ElfW(Dyn)*>(o->base + o->phdr[i].p_vaddr);
@@ -978,7 +974,7 @@ W32_EXPORT void* __w32_ns_synthetic(const char* soname) {
   o->name = strdup(soname);
   o->extra = static_cast<SymMap*>(calloc(1, sizeof(SymMap)));
   o->refs = 1;
-  o->initialized = true;
+  o->loaded = true;
   append(o);
   return o;
 }
