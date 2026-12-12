@@ -17,6 +17,7 @@ struct RuntimeConfigBootstrapResult {
   RuntimeConfigBootstrapStatus status =
       RuntimeConfigBootstrapStatus::kPreservedExisting;
   std::string error;
+  std::filesystem::path damaged;
 
   explicit operator bool() const { return error.empty(); }
   bool created() const {

@@ -344,10 +344,13 @@ bool ReadConfig(const std::filesystem::path& config_file, std::string* text,
   return true;
 }
 
-bool CleanOldSettings(const std::filesystem::path& config_file, bool* changed,
-                       std::string* error) {
-  std::string text;
-  if (!ReadConfig(config_file, &text, error)) return false;
+bool Damaged(std::string_view text) {
+  return text.empty() || text.find('\0') != std::string_view::npos;
+}
+
+bool CleanOldSettings(const std::filesystem::path& config_file,
+                      std::string_view text, bool* changed,
+                      std::string* error) {
   const std::string cleaned = WithoutOldSettings(text);
   if (cleaned == text) return true;
   std::filesystem::path parent = config_file.parent_path();
@@ -402,9 +405,24 @@ RuntimeConfigBootstrapResult EnsureRuntimeConfigFile(
   if (!InspectExistingConfig(config_file, &exists, &result.error)) {
     return result;
   }
+  std::string text;
+  if (exists && !ReadConfig(config_file, &text, &result.error)) {
+    return result;
+  }
+  if (exists && Damaged(text)) {
+    const std::filesystem::path damaged = config_file.string() + ".damaged";
+    if (rename(config_file.c_str(), damaged.c_str()) != 0) {
+      result.error = ErrorMessage("cannot set the damaged configuration aside",
+                                  errno);
+      return result;
+    }
+    result.damaged = damaged;
+    exists = false;
+  }
   if (exists) {
     bool changed = false;
-    if (CleanOldSettings(config_file, &changed, &result.error) && changed) {
+    if (CleanOldSettings(config_file, text, &changed, &result.error) &&
+        changed) {
       result.status = RuntimeConfigBootstrapStatus::kCleanedExisting;
     }
     return result;

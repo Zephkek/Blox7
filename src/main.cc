@@ -535,7 +535,12 @@ int main(int argc, char* argv[]) {
     }
     external_launch_request = std::move(*link.request);
   }
-  if (config_bootstrap.created()) {
+  if (!config_bootstrap.damaged.empty()) {
+    std::cerr << "  [runtime] " << paths.config_file()
+              << " was damaged, Blox7 starts with its default settings. It is "
+                 "kept as "
+              << config_bootstrap.damaged << '\n';
+  } else if (config_bootstrap.created()) {
     std::cout << "  [runtime] created first-run configuration: "
               << paths.config_file() << '\n';
   }
@@ -823,6 +828,10 @@ int main(int argc, char* argv[]) {
       std::cerr << "[FATAL] Cannot load FFlag overrides from " << fflags_path
                 << ": " << fflags.error << '\n';
       return EXIT_FAILURE;
+    }
+    if (fflags.damaged) {
+      std::cerr << "  [runtime] " << fflags_path
+                << " was damaged, starting without FFlag overrides\n";
     }
     if (fflags.loaded) {
       std::cout << "  [runtime] loaded " << fflags.count

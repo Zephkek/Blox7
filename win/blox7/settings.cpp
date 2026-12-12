@@ -38,6 +38,11 @@ std::string read_all(const std::wstring& path) {
   return text;
 }
 
+std::string read_text(const std::wstring& path) {
+  std::string text = read_all(path);
+  return text.find('\0') == std::string::npos ? text : std::string();
+}
+
 void make_parent(const std::wstring& path) {
   for (size_t i = 3; i < path.size(); ++i)
     if (path[i] == L'\\') CreateDirectoryW(path.substr(0, i).c_str(), nullptr);
@@ -601,7 +606,7 @@ std::wstring ledger_path(const Paths& paths) { return paths.data + L"\\root\\.co
 
 std::map<std::string, Owned> read_ledger(const Paths& paths) {
   std::map<std::string, Owned> ledger;
-  for (const std::string& line : split_lines(read_all(ledger_path(paths)))) {
+  for (const std::string& line : split_lines(read_text(ledger_path(paths)))) {
     const size_t a = line.find('\t');
     const size_t b = a == std::string::npos ? a : line.find('\t', a + 1);
     const size_t d = b == std::string::npos ? b : line.find('\t', b + 1);
@@ -623,7 +628,7 @@ bool write_ledger(const Paths& paths, const std::map<std::string, Owned>& ledger
 void own_flags_now(const Paths& paths, const Settings& launch, SIZE client) {
   auto ini = read_ini(ini_path(paths));
   const std::wstring flags_file = fflags_path(paths);
-  auto flags = read_flags(read_all(flags_file));
+  auto flags = read_flags(read_text(flags_file));
   auto ledger = read_ledger(paths);
   const auto old_flags = flags;
   const auto old_ledger = ledger;
@@ -1123,7 +1128,7 @@ std::wstring save_window_icon(const std::wstring& source, const std::wstring& st
 
 std::map<std::string, std::string> read_ini(const std::wstring& path) {
   std::map<std::string, std::string> values;
-  std::string text = read_all(path);
+  std::string text = read_text(path);
   if (text.rfind("\xEF\xBB\xBF", 0) == 0) text.erase(0, 3);
   for (const std::string& line : split_lines(text)) {
     const std::string t = trimmed(line);
@@ -1155,7 +1160,7 @@ void forget_boosters(const Paths& paths) {
 
 Settings load_settings(const Paths& paths) {
   Settings s;
-  const std::string config = read_all(config_path(paths));
+  const std::string config = read_text(config_path(paths));
   const auto pick = [&](const char* section, const char* key, const std::wstring& fallback) {
     const std::string value = yaml_get(config, section, key);
     return value.empty() ? fallback : widen(value);
@@ -1274,7 +1279,7 @@ void effects_preset(Settings* s, const std::wstring& preset) {
 
 std::wstring save_settings(const Paths& paths, const Settings& s) {
   const std::wstring path = config_path(paths);
-  std::string config = read_all(path);
+  std::string config = read_text(path);
   if (config.empty()) config = kDefaultConfig;
   config = yaml_set(config, "graphics", "backend", narrow(s.backend));
   config = yaml_set(config, "graphics", "frame_rate_limit", narrow(s.frame_rate_limit));
@@ -1541,7 +1546,7 @@ std::vector<int> refresh_rates() {
 std::vector<FastFlag> load_fast_flags(const Paths& paths) {
   const auto ledger = read_ledger(paths);
   std::vector<FastFlag> flags;
-  for (const auto& [name, raw] : read_flags(read_all(fflags_path(paths)))) {
+  for (const auto& [name, raw] : read_flags(read_text(fflags_path(paths)))) {
     const auto owned = ledger.find(name);
     const bool managed = owned != ledger.end();
     flags.push_back({widen(name), shown_value(raw), managed, managed ? owner_label(owned->second.owner) : L""});
@@ -1805,7 +1810,7 @@ std::wstring check_fast_flag(const std::wstring& name, std::wstring* value, cons
 
 std::wstring save_fast_flags(const Paths& paths, const std::vector<FastFlag>& flags) {
   const std::wstring file = fflags_path(paths);
-  const auto current = read_flags(read_all(file));
+  const auto current = read_flags(read_text(file));
   std::vector<std::pair<std::string, std::string>> out;
   for (const FastFlag& flag : flags) {
     const std::string name = narrow(flag.name);
@@ -1822,7 +1827,7 @@ std::wstring save_fast_flags(const Paths& paths, const std::vector<FastFlag>& fl
 }
 
 std::wstring import_fast_flags(const std::wstring& file, std::vector<FastFlag>* flags, const Settings& pending, bool* failed) {
-  const auto entries = read_flags(read_all(file));
+  const auto entries = read_flags(read_text(file));
   *failed = entries.empty();
   if (entries.empty()) return L"No flags in that file.";
   int added = 0, changed = 0, skipped = 0;

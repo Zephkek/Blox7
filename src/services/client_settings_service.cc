@@ -197,6 +197,10 @@ FflagsMergeResult LoadAndMergeFflagsFile(const std::filesystem::path& path,
     bytes.append(buffer.data(), count);
   }
 
+  if (bytes.empty() || bytes.find('\0') != std::string::npos) {
+    result.damaged = true;
+    return result;
+  }
   nlohmann::json file_values =
       nlohmann::json::parse(bytes, nullptr, false, true);
   if (file_values.is_discarded() || !file_values.is_object()) {

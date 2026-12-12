@@ -40,6 +40,7 @@ struct ClientSettingsResult {
 struct FflagsMergeResult {
   std::string json;
   bool loaded = false;
+  bool damaged = false;
   std::size_t count = 0;
   std::string error;
 };
