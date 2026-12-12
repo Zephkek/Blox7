@@ -244,7 +244,7 @@ struct Totals {
   uint64_t commit_max, commit_limit, private_max, working_max;
   uint64_t gpu_max, gpu_budget, shared_max, faults, page_reads, speed_probes, speed_sum, speed_min;
   uint64_t fs_refaults, fs_emulated, syscall_traps, isa_traps, sleep_spin_ns, futex_spin_ns, maps_reads, maps_ns, maps_max_ns;
-  uint64_t log_writes, log_ns;
+  uint64_t log_writes, log_ns, runs_peak, runs_dropped;
   uint64_t pump_turns, pump_input, pump_busy_ns, pump_moves;
   int64_t pump_longest, jni_objects, jni_locals;
   Hitch worst[kWorst];
@@ -291,7 +291,7 @@ HANDLE g_sampled;
 uintptr_t g_sampled_teb;
 uint64_t g_last_process_cpu, g_last_process_clock, g_last_idle, g_last_all, g_last_faults, g_last_reads;
 uint64_t g_last_refaults, g_last_emulated, g_last_syscalls, g_last_isa, g_last_sleep_spin, g_last_futex_spin, g_last_maps_reads,
-    g_last_maps_ns, g_last_log_writes, g_last_log_ns;
+    g_last_maps_ns, g_last_log_writes, g_last_log_ns, g_last_runs_dropped;
 char g_render_name[24] = "?";
 uint64_t g_pump_turns, g_pump_input, g_pump_busy_ns, g_pump_moves, g_last_pump_turns, g_last_pump_input, g_last_pump_busy,
     g_last_pump_moves;
@@ -1024,6 +1024,7 @@ void take_frames(int64_t now) {
   const uint64_t maps_reads = get(&g_w32_maps_reads), maps_ns = get(&g_w32_maps_ns);
   const uint64_t maps_max = __atomic_exchange_n(&g_w32_maps_max_ns, 0, __ATOMIC_RELAXED);
   const uint64_t log_writes = get(&g_w32_log_writes), log_ns = get(&g_w32_log_ns);
+  const uint64_t runs_peak = get(&g_w32_runs_peak), runs_dropped = get(&g_w32_runs_dropped);
   const uint64_t turns = get(&g_pump_turns), input = get(&g_pump_input), busy = get(&g_pump_busy_ns);
   const uint64_t moves = get(&g_pump_moves);
   const int64_t longest_turn = __atomic_exchange_n(&g_pump_longest, 0, __ATOMIC_RELAXED);
@@ -1050,6 +1051,8 @@ void take_frames(int64_t now) {
     if (maps_max > t.maps_max_ns) t.maps_max_ns = maps_max;
     t.log_writes += log_writes - g_last_log_writes;
     t.log_ns += log_ns - g_last_log_ns;
+    t.runs_dropped += runs_dropped - g_last_runs_dropped;
+    if (runs_peak > t.runs_peak) t.runs_peak = runs_peak;
     t.pump_turns += turns - g_last_pump_turns;
     t.pump_input += input - g_last_pump_input;
     t.pump_busy_ns += busy - g_last_pump_busy;
@@ -1070,6 +1073,7 @@ void take_frames(int64_t now) {
   g_last_maps_ns = maps_ns;
   g_last_log_writes = log_writes;
   g_last_log_ns = log_ns;
+  g_last_runs_dropped = runs_dropped;
   g_last_pump_turns = turns;
   g_last_pump_input = input;
   g_last_pump_busy = busy;
@@ -1230,7 +1234,7 @@ void report_memory(const Totals& t) {
   emit("[perf] memory free %llu MB (min %llu)%s, commit %llu of %llu MB, private %llu MB, working set %llu MB, faults "
        "%.0f/s, pc page reads %.0f/s, %s | fs refaults %.0f/s, emulated fs reads %.0f/s, syscall traps %llu, isa "
        "traps %llu, yield loops in sleeps %.2f ms/s and futex waits %.2f ms/s, maps reads %llu (%.0f ms, longest "
-       "%.1f ms), log writes %llu (%.0f ms)",
+       "%.1f ms), log writes %llu (%.0f ms), mapping table peak %llu",
        static_cast<unsigned long long>(t.probes ? t.free_sum / t.probes : 0),
        static_cast<unsigned long long>(t.free_min), told, static_cast<unsigned long long>(t.commit_max),
        static_cast<unsigned long long>(t.commit_limit), static_cast<unsigned long long>(t.private_max),
@@ -1239,7 +1243,12 @@ void report_memory(const Totals& t) {
        static_cast<unsigned long long>(t.isa_traps), per_second(t.sleep_spin_ns, t) / 1e6,
        per_second(t.futex_spin_ns, t) / 1e6, static_cast<unsigned long long>(t.maps_reads),
        static_cast<double>(t.maps_ns) / 1e6, static_cast<double>(t.maps_max_ns) / 1e6,
-       static_cast<unsigned long long>(t.log_writes), static_cast<double>(t.log_ns) / 1e6);
+       static_cast<unsigned long long>(t.log_writes), static_cast<double>(t.log_ns) / 1e6,
+       static_cast<unsigned long long>(t.runs_peak));
+  if (t.runs_dropped) {
+    emit("[perf] the mapping table was full: %llu mappings were not kept, memory calls on them take the slow path",
+         static_cast<unsigned long long>(t.runs_dropped));
+  }
 }
 
 void report_input(const Totals& t) {

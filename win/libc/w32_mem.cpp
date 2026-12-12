@@ -160,15 +160,22 @@ void drop_runs_locked(size_t from, size_t to) {
 
 void put_run_locked(size_t at, const Run& r) {
   if (g_run_count == g_run_cap) {
-    if (g_run_cap == kMaxRuns) return;
+    if (g_run_cap == kMaxRuns) {
+      __atomic_add_fetch(&g_w32_runs_dropped, 1, __ATOMIC_RELAXED);
+      return;
+    }
     if (!g_runs) g_runs = static_cast<Run*>(w32.VirtualAlloc(nullptr, kMaxRuns * sizeof(Run), MEM_RESERVE, PAGE_NOACCESS));
     const size_t want = g_run_cap ? g_run_cap * 2 : 1024;
-    if (!g_runs || !w32.VirtualAlloc(g_runs, want * sizeof(Run), MEM_COMMIT, PAGE_READWRITE)) return;
+    if (!g_runs || !w32.VirtualAlloc(g_runs, want * sizeof(Run), MEM_COMMIT, PAGE_READWRITE)) {
+      __atomic_add_fetch(&g_w32_runs_dropped, 1, __ATOMIC_RELAXED);
+      return;
+    }
     g_run_cap = want;
   }
   memmove(g_runs + at + 1, g_runs + at, (g_run_count - at) * sizeof(Run));
   g_runs[at] = r;
   g_run_count++;
+  if (g_run_count > g_w32_runs_peak) __atomic_store_n(&g_w32_runs_peak, g_run_count, __ATOMIC_RELAXED);
 }
 
 void insert_run_locked(const Run& r) {

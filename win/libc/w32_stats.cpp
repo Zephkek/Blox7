@@ -13,6 +13,7 @@ extern "C" void* __w32_attach_thread();
 
 bool g_w32_stats;
 uint64_t g_w32_sleep_spin_ns, g_w32_futex_spin_ns, g_w32_maps_reads, g_w32_maps_ns, g_w32_maps_max_ns;
+uint64_t g_w32_runs_peak, g_w32_runs_dropped;
 uint64_t g_w32_log_writes, g_w32_log_ns;
 
 namespace {
