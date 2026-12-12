@@ -23,6 +23,7 @@ struct W32File {
   volatile int refs;
   W32Kind kind;
   int flags;
+  int locked;
   HANDLE handle;
   int64_t pos;
   W32_SRWLOCK lock;

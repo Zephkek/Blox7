@@ -1938,15 +1938,17 @@ long sys_pipe2(long fds_l, long flags, long, long, long, long) {
 
 long sys_flock(long fd, long op, long, long, long, long) {
   return with_file(fd, [&](W32File* f) -> long {
-    if (f->kind != W32Kind::kFile) return 0;
-    W32_OVERLAPPED ov{};
-    if ((op & ~LOCK_NB) == LOCK_UN) {
-      w32.UnlockFileEx(f->handle, 0, 0xffffffff, 0xffffffff, &ov);
-      return 0;
-    }
-    DWORD flags = ((op & ~LOCK_NB) == LOCK_EX ? 2 /* EXCLUSIVE */ : 0) | ((op & LOCK_NB) ? 1 /* FAIL_IMMEDIATELY */ : 0);
+    const int want = static_cast<int>(op) & ~LOCK_NB;
+    if (want != LOCK_SH && want != LOCK_EX && want != LOCK_UN) return -EINVAL;
+    if (f->kind != W32Kind::kFile || __atomic_load_n(&f->locked, __ATOMIC_ACQUIRE) == want) return 0;
+    W32_OVERLAPPED far_past_the_data{};
+    far_past_the_data.offset_high = 0x40000000;
+    if (__atomic_exchange_n(&f->locked, 0, __ATOMIC_ACQ_REL)) w32.UnlockFileEx(f->handle, 0, 1, 0, &far_past_the_data);
+    if (want == LOCK_UN) return 0;
+    DWORD flags = (want == LOCK_EX ? 2 /* EXCLUSIVE */ : 0) | ((op & LOCK_NB) ? 1 /* FAIL_IMMEDIATELY */ : 0);
     const W32Io io;
-    if (!w32.LockFileEx(f->handle, flags, 0, 0xffffffff, 0xffffffff, &ov)) return (op & LOCK_NB) ? -EWOULDBLOCK : w32_fail();
+    if (!w32.LockFileEx(f->handle, flags, 0, 1, 0, &far_past_the_data)) return (op & LOCK_NB) ? -EWOULDBLOCK : w32_fail();
+    __atomic_store_n(&f->locked, want, __ATOMIC_RELEASE);
     return 0;
   });
 }
