@@ -21,6 +21,7 @@ struct PlatformCacheMigrationResult {
   bool transitioned = false;
   bool app_storage_updated = false;
   std::filesystem::path app_storage_file;
+  std::filesystem::path app_storage_kept;
   std::filesystem::path fingerprint_file;
   std::string previous_revision;
   std::string error;

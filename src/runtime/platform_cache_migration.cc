@@ -58,6 +58,7 @@ struct JsonReadResult {
   ReadStatus status = ReadStatus::kMissing;
   nlohmann::json value;
   std::string error;
+  bool damaged = false;
 };
 
 bool HasPathPrefix(const std::filesystem::path& path,
@@ -116,17 +117,24 @@ JsonReadResult ReadJson(const std::filesystem::path& path) {
     if (errno == ENOENT) {
       return {};
     }
-    return {
-        ReadStatus::kInvalid, {}, "cannot safely open platform cache metadata"};
+    return {ReadStatus::kInvalid,
+            {},
+            "cannot safely open platform cache metadata: " +
+                std::string(std::strerror(errno))};
   }
   const ScopedFileDescriptor file(descriptor);
   struct stat status{};
   if (fstat(file.get(), &status) != 0 || !S_ISREG(status.st_mode) ||
-      status.st_size < 0 ||
-      static_cast<std::uintmax_t>(status.st_size) > kMaximumJsonBytes) {
+      status.st_size < 0) {
     return {ReadStatus::kInvalid,
             {},
-            "platform cache metadata is not a bounded regular file"};
+            "platform cache metadata is not a regular file"};
+  }
+  if (static_cast<std::uintmax_t>(status.st_size) > kMaximumJsonBytes) {
+    return {ReadStatus::kInvalid,
+            {},
+            "platform cache metadata is too large",
+            true};
   }
 
   std::string bytes(static_cast<std::size_t>(status.st_size), '\0');
@@ -138,7 +146,10 @@ JsonReadResult ReadJson(const std::filesystem::path& path) {
       if (errno == EINTR) {
         continue;
       }
-      return {ReadStatus::kInvalid, {}, "cannot read platform cache metadata"};
+      return {ReadStatus::kInvalid,
+              {},
+              "cannot read platform cache metadata: " +
+                  std::string(std::strerror(errno))};
     }
     if (count == 0) {
       return {ReadStatus::kInvalid,
@@ -152,7 +163,8 @@ JsonReadResult ReadJson(const std::filesystem::path& path) {
   if (parsed.is_discarded() || !parsed.is_object()) {
     return {ReadStatus::kInvalid,
             {},
-            "platform cache metadata is not a JSON object"};
+            "platform cache metadata is not a JSON object",
+            true};
   }
   return {ReadStatus::kReady, std::move(parsed), {}};
 }
@@ -287,6 +299,23 @@ PlatformCacheMigrationResult MigratePlatformProfileCaches(
     return result;
   }
 
+  JsonReadResult app_storage = ReadJson(result.app_storage_file);
+  if (app_storage.status == ReadStatus::kInvalid && !app_storage.damaged) {
+    result.error = "Roblox app storage: " + app_storage.error;
+    return result;
+  }
+  if (app_storage.status == ReadStatus::kInvalid) {
+    result.app_storage_kept = result.app_storage_file.string() + ".bad";
+    if (rename(result.app_storage_file.c_str(),
+               result.app_storage_kept.c_str()) != 0) {
+      result.error = "Roblox app storage is unreadable and cannot be moved "
+                     "aside: " +
+                     std::string(std::strerror(errno));
+      return result;
+    }
+    app_storage = {};
+  }
+
   const JsonReadResult fingerprint = ReadJson(result.fingerprint_file);
   if (fingerprint.status == ReadStatus::kInvalid) {
     result.error = fingerprint.error;
@@ -300,11 +329,6 @@ PlatformCacheMigrationResult MigratePlatformProfileCaches(
   }
   result.transitioned = true;
 
-  JsonReadResult app_storage = ReadJson(result.app_storage_file);
-  if (app_storage.status == ReadStatus::kInvalid) {
-    result.error = app_storage.error;
-    return result;
-  }
   if (app_storage.status == ReadStatus::kReady) {
     const std::size_t removed =
         app_storage.value.erase("PlayerHydrationBlob") +

@@ -660,6 +660,12 @@ int main(int argc, char* argv[]) {
     }
     app_storage_file = cache_migration.app_storage_file;
     setenv("BLOX7_APP_STORAGE_FILE_INTERNAL", app_storage_file.c_str(), 1);
+    if (!cache_migration.app_storage_kept.empty()) {
+      std::cerr << "  [runtime] Roblox's app storage was unreadable, it is "
+                   "kept as "
+                << cache_migration.app_storage_kept
+                << " and Roblox starts with fresh app storage\n";
+    }
     if (cache_migration.transitioned) {
       std::cout << "  [runtime] platform cache profile transitioned; "
                 << "refreshable identity and policy caches invalidated="
