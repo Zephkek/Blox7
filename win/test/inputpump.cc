@@ -474,6 +474,7 @@ void PumpsPerWake() {
   Expect(others_skipping == 0, "every other turn pumps SDL");
   Expect(wakes != 0 && wake_pumps * 100 <= wakes * 305, "a mouse report costs at most three SDL message pumps");
   Expect(wakes != 0 && sdl_reads * 100 <= wakes * 205, "and at most two clock reads inside SDL");
+  Expect(wakes != 0 && wake_own_reads * 100 <= wakes * 305, "Blox7's own turn reads the clock at most three times");
 }
 
 void HiddenIsNotMinimized() {
