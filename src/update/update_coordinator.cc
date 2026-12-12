@@ -205,10 +205,7 @@ std::filesystem::path RejectionMarker(const UpdatePaths& paths,
 constexpr std::string_view kDerivationRejection = "derivation";
 constexpr std::time_t kRejectionRetrySeconds = 60 * 60;
 
-std::string EarlierRejection(const UpdatePaths& paths,
-                             const Candidate& candidate) {
-  const std::filesystem::path marker =
-      RejectionMarker(paths, candidate, kDerivationRejection);
+std::string FreshRejection(const std::filesystem::path& marker) {
   const std::time_t now = std::time(nullptr);
   struct stat status = {};
   if (marker.empty() || stat(marker.c_str(), &status) != 0 ||
@@ -220,9 +217,20 @@ std::string EarlierRejection(const UpdatePaths& paths,
   return reason;
 }
 
+std::string EarlierRejection(const UpdatePaths& paths,
+                             const Candidate& candidate,
+                             std::string_view canary) {
+  std::string reason =
+      FreshRejection(RejectionMarker(paths, candidate, kDerivationRejection));
+  if (reason.empty() && !canary.empty())
+    reason = FreshRejection(RejectionMarker(paths, candidate, canary));
+  return reason;
+}
+
 Candidate FindStagedCandidate(const UpdatePaths& paths,
                               const ExpectedPayloadIdentity& identity,
-                              bool exact_supported, bool skip_rejected) {
+                              bool exact_supported, bool skip_rejected,
+                              std::string_view canary = {}) {
   Candidate result;
   const std::filesystem::path payloads = paths.data_root / "payloads";
   std::error_code filesystem_error;
@@ -257,7 +265,7 @@ Candidate FindStagedCandidate(const UpdatePaths& paths,
   }
   if (filesystem_error) return {};
   if (result.staged && skip_rejected)
-    result.rejected = EarlierRejection(paths, result);
+    result.rejected = EarlierRejection(paths, result, canary);
   if (result.staged && result.rejected.empty()) {
     result.verified = VerifyPreparedPayload(result.staged.payload_directory);
     if (!result.verified) return {};
@@ -975,7 +983,9 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
         current && current.version_code == downloaded.version_code &&
         current.version_name == downloaded.version_name;
     if (!already_current)
-      staged_download = FindStagedCandidate(paths, identity, false, true);
+      staged_download = FindStagedCandidate(
+          paths, identity, false, static_cast<bool>(current),
+          CanaryGraphicsBackendName(request.canary_graphics_backend));
     if (already_current || staged_download) latest_version = downloaded;
   }
   if (request.download_only && !latest_version) {
@@ -1057,8 +1067,10 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
         candidate.identity = plan.identity;
         candidate.exact_supported = plan.exact_supported;
       } else {
-        candidate = FindStagedCandidate(paths, plan.identity,
-                                        plan.exact_supported, true);
+        candidate = FindStagedCandidate(
+            paths, plan.identity, plan.exact_supported,
+            static_cast<bool>(current),
+            CanaryGraphicsBackendName(request.canary_graphics_backend));
       }
       waited_on = candidate.staged.payload_id;
       if (!candidate.rejected.empty()) {
