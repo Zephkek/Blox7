@@ -3,6 +3,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -72,6 +73,33 @@ blox7::runtime::RuntimePaths FatalPaths(MapEnvironment* environment) {
   return blox7::runtime::RuntimePaths::FromEnvironment(*environment, kFatalRoot);
 }
 
+int EndWithoutClosingTheLog(std::string_view how) {
+  MapEnvironment environment;
+  const blox7::runtime::RuntimePaths paths = FatalPaths(&environment);
+  blox7::runtime::SessionLog log = blox7::runtime::SessionLog::Start(environment, paths);
+  for (int i = 0; i < 20; ++i) std::cout << "  [engine] line " << i << '\n';
+  if (how == "child") {
+    char self[4096] = {};
+    if (readlink("/proc/self/exe", self, sizeof self - 1) <= 0) return 9;
+    char nap[] = "nap";
+    char* argv[] = {self, nap, nullptr};
+    pid_t child = 0;
+    if (posix_spawn(&child, self, nullptr, nullptr, argv, environ) != 0) return 9;
+    std::cerr << "the last line, with a child on the same pipes\n";
+    log.Exit(3);
+  }
+  if (how == "thread") {
+    std::thread([] {
+      std::fputs("the last line, from another thread\n", stderr);
+      std::_Exit(3);
+    }).join();
+  }
+  std::fprintf(stderr, "the last line before %.*s\n", static_cast<int>(how.size()), how.data());
+  if (how == "abort") std::abort();
+  if (how == "crash") *reinterpret_cast<volatile int*>(std::getenv("BLOX7_NOT_SET")) = 1;
+  std::_Exit(3);
+}
+
 int FailWhileSigningIn() {
   MapEnvironment environment;
   const blox7::runtime::RuntimePaths paths = FatalPaths(&environment);
@@ -84,45 +112,90 @@ int FailWhileSigningIn() {
   log.Exit(EXIT_FAILURE);
 }
 
-void FatalExitsAtOnce() {
+struct Ended {
+  bool started = false;
+  bool in_time = false;
+  int status = 0;
+  double seconds = 0;
+  std::vector<std::string> log;
+};
+
+Ended RunSelf(std::string mode) {
+  Ended ended;
   char self[4096] = {};
   const ssize_t length = readlink("/proc/self/exe", self, sizeof self - 1);
   self[length > 0 ? length : 0] = '\0';
   std::error_code ignored;
   std::filesystem::remove_all(kFatalRoot, ignored);
-  char fatal[] = "fatal";
   char path[] = "PATH=/usr/bin:/bin";
-  char* argv[] = {self, fatal, nullptr};
+  char* argv[] = {self, mode.data(), nullptr};
   char* env[] = {path, nullptr};
   pid_t child = 0;
   const auto started = std::chrono::steady_clock::now();
-  if (posix_spawn(&child, self, nullptr, nullptr, argv, env) != 0) {
-    check(false, "the failing child starts");
-    return;
-  }
-  int status = 0;
+  ended.started = posix_spawn(&child, self, nullptr, nullptr, argv, env) == 0;
+  if (!ended.started) return ended;
   pid_t done = 0;
-  while ((done = waitpid(child, &status, WNOHANG)) == 0 &&
+  while ((done = waitpid(child, &ended.status, WNOHANG)) == 0 &&
          std::chrono::steady_clock::now() - started < std::chrono::seconds(15)) {
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
-  const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+  ended.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+  ended.in_time = done == child;
   if (done == 0) {
     kill(child, SIGKILL);
-    waitpid(child, &status, 0);
+    waitpid(child, &ended.status, 0);
   }
   MapEnvironment environment;
-  const std::vector<std::string> lines = Lines(FatalPaths(&environment).logs_root() / "latest.log");
-  check(done == child && WIFEXITED(status) && WEXITSTATUS(status) == EXIT_FAILURE && took < 5,
-        "a FATAL while the sign-in check runs ends the process at once with exit 1 (" + std::to_string(took) + " s)");
-  check(!Find(lines, "[FATAL] the compatibility check failed").empty(), "the FATAL line is in the session log");
+  ended.log = Lines(FatalPaths(&environment).logs_root() / "latest.log");
   std::filesystem::remove_all(kFatalRoot, ignored);
+  return ended;
+}
+
+void FatalExitsAtOnce() {
+  const Ended ended = RunSelf("fatal");
+  check(ended.started, "the failing child starts");
+  check(ended.in_time && WIFEXITED(ended.status) && WEXITSTATUS(ended.status) == EXIT_FAILURE && ended.seconds < 5,
+        "a FATAL while the sign-in check runs ends the process at once with exit 1 (" +
+            std::to_string(ended.seconds) + " s)");
+  check(!Find(ended.log, "[FATAL] the compatibility check failed").empty(), "the FATAL line is in the session log");
+}
+
+void LastLinesAreKept() {
+  constexpr int kRuns = 20;
+  for (const char* how : {"_Exit", "thread", "abort", "crash"}) {
+    int kept = 0;
+    double slowest = 0;
+    Ended ended;
+    for (int run = 0; run < kRuns; ++run) {
+      ended = RunSelf(how);
+      kept += Find(ended.log, "the last line").empty() ? 0 : 1;
+      slowest = std::max(slowest, ended.seconds);
+    }
+    check(kept == kRuns, std::string("the last line before ") + how + " reaches the session log, " +
+                             std::to_string(kept) + " of " + std::to_string(kRuns));
+    check(slowest < 3, "and the process ends right after it (" + std::to_string(slowest) + " s)");
+    if (how == std::string_view("crash")) {
+      check(!Find(ended.log, "[crash] exception 0xc0000005 writing").empty(), "a crash is named: " + Find(ended.log, "[crash]"));
+    }
+    if (how == std::string_view("abort")) {
+      check(!Find(ended.log, "[crash] signal 6 ").empty(), "an abort is named: " + Find(ended.log, "[crash]"));
+    }
+  }
+  const Ended ended = RunSelf("child");
+  check(ended.in_time && ended.seconds < 2, "a child that still has the log's pipes does not hold up the exit (" +
+                                                std::to_string(ended.seconds) + " s)");
+  check(!Find(ended.log, "the last line, with a child").empty(), "and the last line is kept there too");
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
   if (argc > 1 && std::string_view(argv[1]) == "fatal") return FailWhileSigningIn();
+  if (argc > 1 && std::string_view(argv[1]) == "nap") {
+    std::this_thread::sleep_for(std::chrono::seconds(4));
+    return 0;
+  }
+  if (argc > 1) return EndWithoutClosingTheLog(argv[1]);
   std::error_code ignored;
   std::filesystem::remove_all(kRoot, ignored);
   MapEnvironment environment;
@@ -175,6 +248,7 @@ int main(int argc, char** argv) {
 
   std::filesystem::remove_all(kRoot, ignored);
   FatalExitsAtOnce();
+  LastLinesAreKept();
   std::printf(g_failed ? "FAILED\n" : "ok\n");
   return g_failed;
 }
