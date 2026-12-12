@@ -1645,8 +1645,17 @@ namespace {
 
 constexpr DWORD kDelete = 0x10000, kInvalidFunction = 1, kNotSupported = 50;
 constexpr DWORD kDispositionDelete = 0x1, kDispositionPosix = 0x2;
-constexpr int kFileDispositionInfoEx = 21;
+constexpr DWORD kRenameReplace = 0x1, kRenamePosix = 0x2;
+constexpr int kFileDispositionInfoEx = 21, kFileRenameInfoEx = 22;
 bool g_posix_delete = true;
+bool g_posix_rename = true;
+
+struct RenameInfo {
+  DWORD flags;
+  HANDLE root;
+  DWORD length;
+  WCHAR name[W32_PATH_MAX];
+};
 
 bool delete_now(const WCHAR* win) {
   if (!__atomic_load_n(&g_posix_delete, __ATOMIC_RELAXED)) return false;
@@ -1658,6 +1667,50 @@ bool delete_now(const WCHAR* win) {
   w32.CloseHandle(h);
   if (error == W32_ERROR_INVALID_PARAMETER || error == kNotSupported || error == kInvalidFunction)
     __atomic_store_n(&g_posix_delete, false, __ATOMIC_RELAXED);
+  return done;
+}
+
+bool park(const WCHAR* win, WCHAR* trash_w) {
+  char trash[64];
+  snprintf(trash, sizeof trash, "/.deleted/%lu-%d", static_cast<unsigned long>(w32.GetCurrentProcessId()),
+           __atomic_add_fetch(&g_deleted_counter, 1, __ATOMIC_RELAXED));
+  return to_win32(trash, trash_w, W32_PATH_MAX) == 0 && w32.MoveFileExW(win, trash_w, MOVEFILE_REPLACE_EXISTING);
+}
+
+void drop_parked(const WCHAR* trash_w) {
+  if (!w32.DeleteFileW(trash_w)) __atomic_store_n(&g_w32_trashed, true, __ATOMIC_RELEASE);
+}
+
+__attribute__((noinline, cold)) bool replace_now(const WCHAR* from, const WCHAR* to) {
+  if (!__atomic_load_n(&g_posix_rename, __ATOMIC_RELAXED)) return false;
+  RenameInfo info;
+  info.flags = kRenameReplace | kRenamePosix;
+  info.root = nullptr;
+  size_t n = 0;
+  for (; to[n] && n < W32_PATH_MAX - 1; n++) info.name[n] = to[n];
+  info.name[n] = 0;
+  info.length = static_cast<DWORD>(n * sizeof(WCHAR));
+  HANDLE h = w32.CreateFileW(from, kDelete, FILE_SHARE_ALL, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+  if (h == INVALID_HANDLE_VALUE) return false;
+  const DWORD size = static_cast<DWORD>(offsetof(RenameInfo, name) + (n + 1) * sizeof(WCHAR));
+  const bool done = w32.SetFileInformationByHandle(h, kFileRenameInfoEx, &info, size);
+  const DWORD error = done ? 0 : w32.GetLastError();
+  w32.CloseHandle(h);
+  if (error == W32_ERROR_INVALID_PARAMETER || error == kNotSupported || error == kInvalidFunction)
+    __atomic_store_n(&g_posix_rename, false, __ATOMIC_RELAXED);
+  return done;
+}
+
+__attribute__((noinline, cold)) bool replace_parked(const WCHAR* from, const WCHAR* to) {
+  HANDLE movable = w32.CreateFileW(from, kDelete, FILE_SHARE_ALL, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+  if (movable == INVALID_HANDLE_VALUE) return false;
+  WCHAR trash_w[W32_PATH_MAX];
+  bool done = false;
+  if (park(to, trash_w)) {
+    done = w32.MoveFileExW(from, to, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED);
+    if (done || !w32.MoveFileExW(trash_w, to, 0)) drop_parked(trash_w);
+  }
+  w32.CloseHandle(movable);
   return done;
 }
 
@@ -1682,12 +1735,9 @@ long sys_unlinkat(long dirfd, long path, long flags, long, long, long) {
   if (attrs & FILE_ATTRIBUTE_READONLY) w32.SetFileAttributesW(win, attrs & ~FILE_ATTRIBUTE_READONLY);
   if (delete_now(win)) return 0;
   // move it out of the way first: an open file is only deleted when its last handle closes
-  char trash[64];
-  snprintf(trash, sizeof trash, "/.deleted/%lu-%d", static_cast<unsigned long>(w32.GetCurrentProcessId()),
-           __atomic_add_fetch(&g_deleted_counter, 1, __ATOMIC_RELAXED));
   WCHAR trash_w[W32_PATH_MAX];
-  if (to_win32(trash, trash_w, W32_PATH_MAX) == 0 && w32.MoveFileExW(win, trash_w, MOVEFILE_REPLACE_EXISTING)) {
-    if (!w32.DeleteFileW(trash_w)) __atomic_store_n(&g_w32_trashed, true, __ATOMIC_RELEASE);
+  if (park(win, trash_w)) {
+    drop_parked(trash_w);
     return 0;
   }
   return w32.DeleteFileW(win) ? 0 : w32_fail();
@@ -1709,8 +1759,12 @@ long sys_renameat2(long olddir, long oldpath, long newdir, long newpath, long fl
   if (unlock) w32.SetFileAttributesW(to, ta & ~FILE_ATTRIBUTE_READONLY);
   if (!w32.MoveFileExW(from, to, (flags & RENAME_NOREPLACE) ? MOVEFILE_COPY_ALLOWED : (MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED))) {
     const long err = w32_fail();
-    if (unlock) w32.SetFileAttributesW(to, ta);
-    return err;
+    const bool held = (err == -EACCES || err == -EBUSY) && !(flags & RENAME_NOREPLACE) && ta != INVALID_FILE_ATTRIBUTES &&
+                      !((fa | ta) & FILE_ATTRIBUTE_DIRECTORY);
+    if (!held || !(replace_now(from, to) || replace_parked(from, to))) {
+      if (unlock) w32.SetFileAttributesW(to, ta);
+      return err;
+    }
   }
   g_sys_on_disk = 0;
   return 0;
