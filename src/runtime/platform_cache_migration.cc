@@ -239,7 +239,7 @@ std::string BuildPlatformProfileRevision(std::string_view device_profile,
 
 PlatformCacheMigrationResult MigratePlatformProfileCaches(
     const Environment& environment, const RuntimePaths& paths,
-    std::string_view desired_revision) {
+    std::string_view desired_revision, bool keyboard_and_mouse) {
   PlatformCacheMigrationResult result;
   if (desired_revision.empty() || desired_revision.size() > 64) {
     result.error = "platform profile revision is invalid";
@@ -324,23 +324,43 @@ PlatformCacheMigrationResult MigratePlatformProfileCaches(
   if (fingerprint.status == ReadStatus::kReady) {
     result.previous_revision = FingerprintRevision(fingerprint.value);
   }
-  if (result.previous_revision == desired_revision) {
-    return result;
-  }
-  result.transitioned = true;
+  result.transitioned = result.previous_revision != desired_revision;
 
-  if (app_storage.status == ReadStatus::kReady) {
+  bool cleared = false;
+  if (result.transitioned && app_storage.status == ReadStatus::kReady) {
     const std::size_t removed =
         app_storage.value.erase("PlayerHydrationBlob") +
         app_storage.value.erase("PlayerHydrationSignature") +
         app_storage.value.erase("AppConfiguration");
-    if (removed != 0) {
-      if (!AtomicWriteJson(result.app_storage_file, app_storage.value,
-                           &result.error)) {
-        return result;
-      }
-      result.app_storage_updated = true;
+    cleared = removed != 0;
+  }
+  bool seeded = false;
+  if (keyboard_and_mouse) {
+    constexpr char kSession[] = "SessionWithKeyboardAndMouse";
+    if (app_storage.status != ReadStatus::kReady) {
+      app_storage.value = nlohmann::json::object();
     }
+    const auto session = app_storage.value.find(kSession);
+    seeded = session == app_storage.value.end() || !session->is_string() ||
+             session->get_ref<const std::string&>() != "True";
+    if (seeded) {
+      app_storage.value[kSession] = "True";
+    }
+  }
+  if (cleared || seeded) {
+    std::string error;
+    if (AtomicWriteJson(result.app_storage_file, app_storage.value, &error)) {
+      result.app_storage_updated = cleared;
+      result.keyboard_and_mouse_remembered = seeded;
+    } else if (cleared) {
+      result.error = std::move(error);
+      return result;
+    } else {
+      result.input_error = std::move(error);
+    }
+  }
+  if (!result.transitioned) {
+    return result;
   }
 
   nlohmann::json updated_fingerprint = {
@@ -504,38 +524,6 @@ bool ForgetOtherRobloxAccount(const std::filesystem::path& app_storage_file,
     storage.value.erase(std::string(key));
   }
   return AtomicWriteJson(app_storage_file, storage.value, error);
-}
-
-bool RememberKeyboardAndMouse(const std::filesystem::path& app_storage_file,
-                              bool* written, std::string* error) {
-  if (error == nullptr || written == nullptr ||
-      !app_storage_file.is_absolute()) {
-    if (error != nullptr) {
-      *error = "Roblox app storage path is invalid";
-    }
-    return false;
-  }
-  *written = false;
-  JsonReadResult storage = ReadJson(app_storage_file);
-  if (storage.status == ReadStatus::kInvalid) {
-    *error = storage.error;
-    return false;
-  }
-  if (storage.status == ReadStatus::kMissing) {
-    storage.value = nlohmann::json::object();
-  }
-  constexpr char kSession[] = "SessionWithKeyboardAndMouse";
-  const auto session = storage.value.find(kSession);
-  if (session != storage.value.end() && session->is_string() &&
-      session->get_ref<const std::string&>() == "True") {
-    return true;
-  }
-  storage.value[kSession] = "True";
-  if (!AtomicWriteJson(app_storage_file, storage.value, error)) {
-    return false;
-  }
-  *written = true;
-  return true;
 }
 
 }  // namespace runtime

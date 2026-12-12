@@ -20,10 +20,12 @@ std::string BuildPlatformProfileRevision(std::string_view device_profile,
 struct PlatformCacheMigrationResult {
   bool transitioned = false;
   bool app_storage_updated = false;
+  bool keyboard_and_mouse_remembered = false;
   std::filesystem::path app_storage_file;
   std::filesystem::path app_storage_kept;
   std::filesystem::path fingerprint_file;
   std::string previous_revision;
+  std::string input_error;
   std::string error;
 
   explicit operator bool() const { return error.empty(); }
@@ -31,7 +33,7 @@ struct PlatformCacheMigrationResult {
 
 PlatformCacheMigrationResult MigratePlatformProfileCaches(
     const Environment& environment, const RuntimePaths& paths,
-    std::string_view desired_revision);
+    std::string_view desired_revision, bool keyboard_and_mouse);
 
 struct RobloxThemeCacheResult {
   std::optional<bool> dark_theme;
@@ -50,9 +52,6 @@ bool ApplyRobloxThemeCacheOverride(
 
 bool ForgetOtherRobloxAccount(const std::filesystem::path& app_storage_file,
                               std::int64_t user_id, std::string* error);
-
-bool RememberKeyboardAndMouse(const std::filesystem::path& app_storage_file,
-                              bool* written, std::string* error);
 
 }  // namespace runtime
 }  // namespace blox7

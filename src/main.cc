@@ -651,8 +651,10 @@ int main(int argc, char* argv[]) {
             runtime_config.config.device_profile().cache_key,
             input.touch_enabled, input.mouse_enabled, input.keyboard_enabled);
     const blox7::runtime::PlatformCacheMigrationResult cache_migration =
-        blox7::runtime::MigratePlatformProfileCaches(environment, paths,
-                                                        platform_profile);
+        blox7::runtime::MigratePlatformProfileCaches(
+            environment, paths, platform_profile,
+            input.keyboard_enabled && input.mouse_enabled &&
+                !input.touch_enabled);
     if (!cache_migration) {
       std::cerr << "[FATAL] Platform cache migration failed: "
                 << cache_migration.error << '\n';
@@ -671,17 +673,11 @@ int main(int argc, char* argv[]) {
                 << "refreshable identity and policy caches invalidated="
                 << (cache_migration.app_storage_updated ? 1 : 0) << '\n';
     }
-    if (input.keyboard_enabled && input.mouse_enabled && !input.touch_enabled) {
-      bool remembered = false;
-      std::string input_error;
-      if (!blox7::runtime::RememberKeyboardAndMouse(app_storage_file,
-                                                     &remembered,
-                                                     &input_error)) {
-        std::cerr << "  [input] Roblox's saved input mode unchanged: "
-                  << input_error << '\n';
-      } else if (remembered) {
-        std::cout << "  [input] Roblox starts on keyboard and mouse\n";
-      }
+    if (!cache_migration.input_error.empty()) {
+      std::cerr << "  [input] Roblox's saved input mode unchanged: "
+                << cache_migration.input_error << '\n';
+    } else if (cache_migration.keyboard_and_mouse_remembered) {
+      std::cout << "  [input] Roblox starts on keyboard and mouse\n";
     }
   }
   const bool needs_active_library =
