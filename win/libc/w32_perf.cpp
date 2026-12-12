@@ -285,7 +285,7 @@ uint64_t g_samples, g_busy_cpu, g_busy_clock, g_ram_mb, g_rng = 0x9e3779b97f4a7c
 DWORD g_busy_tid;
 double g_limit, g_saved;
 bool g_limit_display;
-uint64_t g_refresh_ns;
+uint64_t g_refresh_ns, g_primary_ns;
 DWORD g_sampled_tid;
 HANDLE g_sampled;
 uintptr_t g_sampled_teb;
@@ -1306,11 +1306,17 @@ double frame_cap() {
   return cap > 0 ? cap : 0;
 }
 
-int refresh_multiple(double p50_ms) {
-  const uint64_t period = get(&g_refresh_ns);
+bool at_multiple(double p50_ms, uint64_t period) {
   const double ratio = period ? p50_ms * 1e6 / static_cast<double>(period) : 0;
   const int k = static_cast<int>(ratio + 0.5);
-  return k >= 1 && k <= 4 && ratio > 0.96 * k && ratio < 1.04 * k ? k : period ? 0 : -1;
+  return k >= 1 && k <= 4 && ratio > 0.96 * k && ratio < 1.04 * k;
+}
+
+int refresh_multiple(double p50_ms) {
+  const uint64_t window = get(&g_refresh_ns), primary = get(&g_primary_ns);
+  if (at_multiple(p50_ms, window) || at_multiple(p50_ms, primary)) return 1;
+  const bool one_rate = !primary || (primary > window - window / 100 && primary < window + window / 100);
+  return window && one_rate ? 0 : -1;
 }
 
 void verdict(const Totals& t) {
@@ -1679,8 +1685,9 @@ extern "C" __attribute__((visibility("default"))) void __w32_present_pacing(int 
   set_phase(kRun);
 }
 
-extern "C" __attribute__((visibility("default"))) void __w32_perf_refresh(uint64_t period_ns) {
+extern "C" __attribute__((visibility("default"))) void __w32_perf_refresh(uint64_t period_ns, uint64_t primary_ns) {
   put(&g_refresh_ns, period_ns);
+  put(&g_primary_ns, primary_ns);
 }
 
 extern "C" __attribute__((visibility("default"))) void __w32_perf_shown(int shown) {
