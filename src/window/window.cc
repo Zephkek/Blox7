@@ -5,6 +5,7 @@
 #include <SDL3/SDL_vulkan.h>
 #include <dlfcn.h>
 #include <unistd.h>
+#include <x86intrin.h>
 
 #include <algorithm>
 #include <atomic>
@@ -53,7 +54,8 @@ extern "C" void __w32_present_priority_hold(int reason, int on);
 extern "C" void __w32_present_pacing(int on);
 extern "C" void __w32_perf_shown(int shown);
 extern "C" void __w32_minimized(int on);
-extern "C" void __w32_perf_pump(int64_t ns, int events, int moves);
+extern "C" void __w32_perf_pump(int64_t ns, int events, int moves, int step);
+extern "C" uint64_t __w32_perf_thread_cycles();
 extern "C" int blox7_angle_blob_cache(const char* dir);
 extern "C" int blox7_angle_build(SDL_Window* window, char* out, size_t capacity);
 extern "C" int blox7_angle_report(char* out, size_t capacity);
@@ -160,12 +162,14 @@ struct BuiltCursor {
   SDL_Cursor* cursor = nullptr;
 };
 static constexpr int kLargestKeptCursor = 128;
+static constexpr int64_t kNamedPumpTurnNs = 1000000;
 static BuiltCursor g_built_cursors[4];
 static SDL_Cursor* g_large_cursor = nullptr;
 static uint64_t g_hardware_cursor_seen = 0;
 static HardwareCursorPicture g_hardware_picture;
 static float g_hardware_cursor_scale = 0.0f;
 static uint64_t g_gamepads_due_ns = 0;
+static int64_t g_turn_delivery_tsc = 0;
 static bool g_auto_angle_retry_attempted = false;
 static bool g_angle_failed_first = false;
 static std::string g_remembered_angle;
@@ -2440,6 +2444,12 @@ void MaybeReportPresentStall() {
                renderer, ms(report.stalled_ns), where, other, load, memory);
 }
 
+static void DeliverInput(const platform::PlatformEvent& event) {
+  const uint64_t before = __rdtsc();
+  g_platform_event_observer.Notify(event);
+  g_turn_delivery_tsc += static_cast<int64_t>(__rdtsc() - before);
+}
+
 static void NotifyPointerWarp() {
   if (g_pointer_capture_owner == nullptr) return;
   const std::optional<PointerPosition> warp = g_pointer_capture_owner->TakeWarp();
@@ -2447,7 +2457,7 @@ static void NotifyPointerWarp() {
   platform::PlatformEvent event;
   event.timestamp_ns = SDL_GetTicksNS();
   event.payload = platform::MouseMotionEvent{warp->x, warp->y, 0.0f, 0.0f, SDL_GetMouseState(nullptr, nullptr), false};
-  g_platform_event_observer.Notify(event);
+  DeliverInput(event);
 }
 
 static SDL_Cursor* BuildHardwareCursor(const HardwareCursorPicture& source, float scale) {
@@ -2508,8 +2518,27 @@ static void ApplyHardwareCursor() {
   g_pointer_capture_owner->ShowHardwareCursor(cursor != nullptr);
 }
 
+static int PumpTurnStep(const int64_t (&spent)[4], uint64_t turn_cycles) {
+  const uint64_t cycles = turn_cycles != 0 ? __w32_perf_thread_cycles() : 0;
+  if (cycles <= turn_cycles) return -1;
+  int64_t ticks = 0;
+  int longest = 0;
+  for (int step = 0; step < 4; ++step) {
+    if (spent[step] < 0) return -1;
+    ticks += spent[step];
+    if (spent[step] > spent[longest]) longest = step;
+  }
+  const int64_t lost =
+      std::max<int64_t>(0, ticks - static_cast<int64_t>(cycles - turn_cycles));
+  return 2 * (spent[longest] - lost) >= ticks ? longest : -1;
+}
+
 bool PumpEvents() {
   const uint64_t turn_ns = SDL_GetTicksNS();
+  const uint64_t turn_cycles = __w32_perf_thread_cycles();
+  const uint64_t turn_tsc = __rdtsc();
+  int64_t spent[4] = {};
+  g_turn_delivery_tsc = 0;
   const uint64_t live_resize_ticks = g_live_resize_ticks;
   g_pump_thread_id.store(SDL_GetCurrentThreadID(), std::memory_order_release);
   if (g_show_requested.exchange(false, std::memory_order_acq_rel)) {
@@ -2539,7 +2568,7 @@ bool PumpEvents() {
 
   auto flush_motion = [&]() {
     if (has_pending_motion) {
-      g_platform_event_observer.Notify(pending_motion);
+      DeliverInput(pending_motion);
       ++moves;
       has_pending_motion = false;
       pending_motion = {};
@@ -2548,12 +2577,16 @@ bool PumpEvents() {
 
   SDL_Event event;
   if (!g_in_live_resize_tick) {
+    const uint64_t before = __rdtsc();
     SDL_PumpEvents();
+    spent[1] = static_cast<int64_t>(__rdtsc() - before);
   }
   NoteDesktopComposition();
   if (turn_ns >= g_gamepads_due_ns) {
     g_gamepads_due_ns = turn_ns + kProductionInputPumpIntervalNs / 2;
+    const uint64_t before = __rdtsc();
     SDL_UpdateJoysticks();
+    spent[2] = static_cast<int64_t>(__rdtsc() - before);
   }
   while (SDL_PeepEvents(&event, 1, SDL_GETEVENT, SDL_EVENT_FIRST,
                         SDL_EVENT_LAST) > 0) {
@@ -2732,7 +2765,7 @@ bool PumpEvents() {
           }
         }
       } else {
-        g_platform_event_observer.Notify(platform_event);
+        DeliverInput(platform_event);
         ++delivered;
       }
     }
@@ -2789,8 +2822,13 @@ bool PumpEvents() {
   }
   PublishPresentWindow();
   if (g_live_resize_ticks == live_resize_ticks) {
-    __w32_perf_pump(static_cast<int64_t>(SDL_GetTicksNS() - turn_ns),
-                    delivered + moves, moves);
+    spent[3] = g_turn_delivery_tsc;
+    spent[0] = static_cast<int64_t>(__rdtsc() - turn_tsc) - spent[1] -
+               spent[2] - spent[3];
+    const int64_t ns = static_cast<int64_t>(SDL_GetTicksNS() - turn_ns);
+    __w32_perf_pump(ns, delivered + moves, moves,
+                    ns >= kNamedPumpTurnNs ? PumpTurnStep(spent, turn_cycles)
+                                           : -1);
   }
   return !g_state.quit_requested;
 }

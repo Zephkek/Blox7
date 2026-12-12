@@ -20,6 +20,7 @@
 int64_t g_w32_tail_ns = 200000;
 uint64_t g_w32_start_tsc;
 int64_t g_w32_start_ns;
+bool g_w32_invariant_tsc;
 bool w32_hires_timers();
 bool w32_hires_sleep(int64_t ns);
 
@@ -76,10 +77,7 @@ int64_t tsc_ns() {
 
 uint64_t tsc_hz() {
   unsigned a, b, c, d;
-  __cpuid(0x80000000, a, b, c, d);
-  if (a < 0x80000007) return 0;
-  __cpuid(0x80000007, a, b, c, d);
-  if (!((d >> 8) & 1)) return 0;
+  if (!g_w32_invariant_tsc) return 0;
   __cpuid(0, a, b, c, d);
   if (a >= 0x15) {
     __cpuid(0x15, a, b, c, d);
@@ -348,6 +346,12 @@ void w32_init_time() {
 }
 
 void w32_init_clock_source() {
+  unsigned a, b, c, d;
+  __cpuid(0x80000000, a, b, c, d);
+  if (a >= 0x80000007) {
+    __cpuid(0x80000007, a, b, c, d);
+    g_w32_invariant_tsc = (d >> 8) & 1;
+  }
   init_tsc_clock();
   if (const char* tail = getenv("BLOX7_W32_SLEEP_TAIL_US")) g_w32_tail_ns = static_cast<int64_t>(atoi(tail)) * 1000;
   void* kernel32 = w32_boot->GetModuleHandleW(reinterpret_cast<const uint16_t*>(u"kernel32.dll"));

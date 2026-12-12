@@ -215,6 +215,7 @@ inline long w32_fail() {
 
 int64_t w32_monotonic_ns();
 extern uint64_t g_w32_start_tsc;
+extern bool g_w32_invariant_tsc;
 extern int64_t g_w32_start_ns;
 int64_t w32_realtime_ns();
 

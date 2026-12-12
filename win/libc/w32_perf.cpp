@@ -239,7 +239,7 @@ struct Totals {
   uint64_t gpu_max, gpu_budget, shared_max, faults, page_reads, speed_probes, speed_sum, speed_min;
   uint64_t fs_refaults, fs_emulated, syscall_traps, isa_traps, sleep_spin_ns, futex_spin_ns, maps_reads, maps_ns, maps_max_ns;
   uint64_t pump_turns, pump_input, pump_busy_ns, pump_moves;
-  int64_t pump_longest_ns, jni_objects, jni_locals;
+  int64_t pump_longest, jni_objects, jni_locals;
   Hitch worst[kWorst];
   int worst_count;
   Group groups[kGroups];
@@ -282,7 +282,7 @@ uint64_t g_last_refaults, g_last_emulated, g_last_syscalls, g_last_isa, g_last_s
 char g_render_name[24] = "?";
 uint64_t g_pump_turns, g_pump_input, g_pump_busy_ns, g_pump_moves, g_last_pump_turns, g_last_pump_input, g_last_pump_busy,
     g_last_pump_moves;
-int64_t g_pump_longest_ns;
+int64_t g_pump_longest;
 const int64_t *g_jni_objects, *g_jni_locals;
 
 template <typename Fn>
@@ -916,7 +916,7 @@ void take_frames(int64_t now) {
   const uint64_t maps_max = __atomic_exchange_n(&g_w32_maps_max_ns, 0, __ATOMIC_RELAXED);
   const uint64_t turns = get(&g_pump_turns), input = get(&g_pump_input), busy = get(&g_pump_busy_ns);
   const uint64_t moves = get(&g_pump_moves);
-  const int64_t longest_turn = __atomic_exchange_n(&g_pump_longest_ns, 0, __ATOMIC_RELAXED);
+  const int64_t longest_turn = __atomic_exchange_n(&g_pump_longest, 0, __ATOMIC_RELAXED);
   const int64_t* objects = __atomic_load_n(&g_jni_objects, __ATOMIC_ACQUIRE);
   const int64_t* locals = __atomic_load_n(&g_jni_locals, __ATOMIC_ACQUIRE);
   both([&](Totals& t) {
@@ -942,7 +942,7 @@ void take_frames(int64_t now) {
     t.pump_input += input - g_last_pump_input;
     t.pump_busy_ns += busy - g_last_pump_busy;
     t.pump_moves += moves - g_last_pump_moves;
-    if (longest_turn > t.pump_longest_ns) t.pump_longest_ns = longest_turn;
+    if (longest_turn > t.pump_longest) t.pump_longest = longest_turn;
     if (objects) t.jni_objects = get(objects);
     if (locals) t.jni_locals = get(locals);
     t.end_ns = now;
@@ -1111,14 +1111,16 @@ void report_memory(const Totals& t) {
 
 void report_input(const Totals& t) {
   if (!t.pump_turns && !t.jni_objects) return;
+  static const char* const kSteps[] = {"", " (window work)", " (Windows messages)", " (gamepad reads)",
+                                       " (input delivery)"};
   char jni[96] = "";
   if (t.jni_objects) {
     snprintf(jni, sizeof jni, " | jni objects %lld, largest local frame %lld",
              static_cast<long long>(t.jni_objects), static_cast<long long>(t.jni_locals));
   }
-  emit("[perf] input pump %.0f turns/s, %.0f/s with input, taking %.2f ms/s, longest %.1f ms, mouse moves %.0f/s%s",
+  emit("[perf] input pump %.0f turns/s, %.0f/s with input, taking %.2f ms/s, longest %.1f ms%s, mouse moves %.0f/s%s",
        per_second(t.pump_turns, t), per_second(t.pump_input, t), per_second(t.pump_busy_ns, t) / 1e6,
-       static_cast<double>(t.pump_longest_ns) / 1e6, per_second(t.pump_moves, t), jni);
+       static_cast<double>(t.pump_longest >> 3) / 1e6, kSteps[t.pump_longest & 7], per_second(t.pump_moves, t), jni);
 }
 
 void report_worst(const Totals& t) {
@@ -1458,12 +1460,18 @@ extern "C" __attribute__((visibility("default"))) void __w32_perf_shown(int show
   __atomic_add_fetch(&g_shown_epoch, 1, __ATOMIC_RELEASE);
 }
 
-extern "C" __attribute__((visibility("default"))) void __w32_perf_pump(int64_t ns, int events, int moves) {
+extern "C" __attribute__((visibility("default"))) void __w32_perf_pump(int64_t ns, int events, int moves, int step) {
   put(&g_pump_turns, g_pump_turns + 1);
   if (events) put(&g_pump_input, g_pump_input + 1);
   put(&g_pump_busy_ns, g_pump_busy_ns + static_cast<uint64_t>(ns));
   put(&g_pump_moves, g_pump_moves + static_cast<uint64_t>(moves));
-  if (ns > get(&g_pump_longest_ns)) put(&g_pump_longest_ns, ns);
+  const int64_t longest = ns << 3 | (step >= 0 && step < 4 ? step + 1 : 0);
+  if (longest > get(&g_pump_longest)) put(&g_pump_longest, longest);
+}
+
+extern "C" __attribute__((visibility("default"))) uint64_t __w32_perf_thread_cycles() {
+  uint64_t cycles = 0;
+  return g_w32_invariant_tsc && w32.QueryThreadCycleTime(w32.GetCurrentThread(), &cycles) ? cycles : 0;
 }
 
 extern "C" __attribute__((visibility("default"))) void __w32_perf_jni(const int64_t* objects, const int64_t* locals) {
