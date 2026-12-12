@@ -123,14 +123,19 @@ bool deliver(int sig, siginfo_t* info, ucontext_t* uc) {
   return true;
 }
 
+const char* elf_name(uintptr_t addr, uintptr_t* offset);
+
 void describe(const char* what, uintptr_t addr) {
   Dl_info info{};
-  if (dladdr(reinterpret_cast<void*>(addr), &info) && info.dli_fname) {
+  if (w32_try_dladdr(reinterpret_cast<void*>(addr), &info) && info.dli_fname) {
     const char* base = strrchr(info.dli_fname, '/');
     w32_debug("  %s %p %s+0x%lx %s+0x%lx", what, reinterpret_cast<void*>(addr), base ? base + 1 : info.dli_fname,
               static_cast<unsigned long>(addr - reinterpret_cast<uintptr_t>(info.dli_fbase)),
               info.dli_sname ? info.dli_sname : "?",
               static_cast<unsigned long>(info.dli_saddr ? addr - reinterpret_cast<uintptr_t>(info.dli_saddr) : 0));
+  } else if (uintptr_t offset = 0; const char* name = elf_name(addr, &offset)) {
+    w32_debug("  %s %p %s+0x%lx", what, reinterpret_cast<void*>(addr), *name ? name : "?",
+              static_cast<unsigned long>(offset));
   } else if (HANDLE module = nullptr;
              w32.GetModuleHandleExW(6 /* FROM_ADDRESS | UNCHANGED_REFCOUNT */, reinterpret_cast<void*>(addr), &module)) {
     WCHAR wide[260];

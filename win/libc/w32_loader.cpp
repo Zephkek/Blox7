@@ -104,6 +104,7 @@ struct Object {
 Object* g_objects;
 Object* g_libc;
 W32_SRWLOCK g_lock;
+unsigned char(WINAPI* g_try_lock)(W32_SRWLOCK*);
 char g_error[512];
 bool g_error_set;
 char g_search_path[2][W32_PATH_MAX];
@@ -836,6 +837,8 @@ void w32_init_loader() {
   }
   snprintf(g_search_path[kHost], sizeof g_search_path[kHost], "%s%s%s", lp && *lp ? lp : "",
            lp && *lp && runtime_dir[0] ? ":" : "", runtime_dir);
+  void* kernel32 = w32_boot->GetModuleHandleW(reinterpret_cast<const uint16_t*>(u"kernel32.dll"));
+  g_try_lock = reinterpret_cast<decltype(g_try_lock)>(w32_boot->GetProcAddress(kernel32, "TryAcquireSRWLockExclusive"));
 }
 
 void* w32_load_program(const char* path, char* error, size_t error_size) {
@@ -889,9 +892,7 @@ char* dlerror() {
   return g_error;
 }
 
-int dladdr(const void* addr, Dl_info* info) {
-  uintptr_t a = reinterpret_cast<uintptr_t>(addr);
-  Lock lock;
+static int find_address(uintptr_t a, Dl_info* info) {
   for (const Object* o = g_objects; o; o = o->next) {
     if (!o->map_size || a < o->map_start || a >= o->map_start + o->map_size) continue;
     info->dli_fname = o->path ? o->path : "/system/lib64/libc.so";
@@ -912,6 +913,11 @@ int dladdr(const void* addr, Dl_info* info) {
     return 1;
   }
   return 0;
+}
+
+int dladdr(const void* addr, Dl_info* info) {
+  Lock lock;
+  return find_address(reinterpret_cast<uintptr_t>(addr), info);
 }
 
 int dl_iterate_phdr(int (*cb)(dl_phdr_info*, size_t, void*), void* data) {
@@ -983,3 +989,12 @@ W32_EXPORT void __w32_ns_set_constructor_hooks(void (*before)(const char*, uintp
 }
 
 }  // extern "C"
+
+int w32_try_dladdr(const void* addr, Dl_info* info) {
+  if (g_try_lock ? !g_try_lock(&g_lock)
+                 : __atomic_fetch_or(reinterpret_cast<uintptr_t*>(&g_lock.ptr), 1, __ATOMIC_ACQUIRE) & 1)
+    return 0;
+  const int found = find_address(reinterpret_cast<uintptr_t>(addr), info);
+  w32.ReleaseSRWLockExclusive(&g_lock);
+  return found;
+}

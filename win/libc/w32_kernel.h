@@ -1,6 +1,7 @@
 // built against bionic's headers, so no windows sdk here: the few win32 bits we need are declared below
 #pragma once
 
+#include <dlfcn.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <sys/cdefs.h>
@@ -137,6 +138,7 @@ void w32_loader_segments(void (*fn)(void* ctx, uintptr_t start, uintptr_t file_e
                                     const char* path),
                          void* ctx);
 uint64_t w32_loader_generation();
+int w32_try_dladdr(const void* addr, Dl_info* info);
 
 extern bool g_w32_stats;
 extern uint64_t g_w32_sleep_spin_ns, g_w32_futex_spin_ns, g_w32_maps_reads, g_w32_maps_ns, g_w32_maps_max_ns;
