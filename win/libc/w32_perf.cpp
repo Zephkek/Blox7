@@ -741,7 +741,8 @@ void sample(int64_t now) {
     memset(g_frame_kind_ns, 0, sizeof g_frame_kind_ns);
     g_frame_from = beat;
   }
-  g_frame_kind_ns[kind] += weight < now - beat ? weight : now - beat;
+  const int64_t into = now > beat ? now - beat : 0;
+  g_frame_kind_ns[kind] += weight < into ? weight : into;
   g_samples++;
 }
 
