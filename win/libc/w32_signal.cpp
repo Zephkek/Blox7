@@ -541,7 +541,12 @@ void crash_line(const WinExceptionRecord* r, const WinContext* c) {
                   reinterpret_cast<void*>(r->information[1]));
   uintptr_t offset = 0;
   const char* name = elf_name(c->rip, &offset);
-  if (name) n += snprintf(line + n, sizeof line - n, " at %.64s+0x%lx", name, static_cast<unsigned long>(offset));
+  const char* how = "at";
+  if (!name && r->code == kAccessViolation && r->information[1] == c->rip && readable(c->rsp, sizeof offset)) {
+    name = elf_name(*reinterpret_cast<const uintptr_t*>(c->rsp), &offset);
+    how = "called from";
+  }
+  if (name) n += snprintf(line + n, sizeof line - n, " %s %.64s+0x%lx", how, name, static_cast<unsigned long>(offset));
   else n += snprintf(line + n, sizeof line - n, " at %p", reinterpret_cast<void*>(c->rip));
   n += snprintf(line + n, sizeof line - n, " on thread %lu\n", static_cast<unsigned long>(w32.GetCurrentThreadId()));
   if (write(2, line, static_cast<size_t>(n)) > 0) w32_before_exit(500);
@@ -616,10 +621,12 @@ long WINAPI on_exception(WinExceptionPointers* ep) {
   void* addr = r->address;
   switch (r->code) {
     case kAccessViolation:
-      if (r->information[1] < 0x10000 && w32_fs_redirect(c)) return kContinueExecution;
-      if (r->information[0] == 0 && r->information[1] != c->rip && emulate_fs_read(c)) {
-        __atomic_add_fetch(&g_w32_fs_emulated, 1, __ATOMIC_RELAXED);
-        return kContinueExecution;
+      if (r->information[1] != c->rip) {
+        if (r->information[1] < 0x10000 && w32_fs_redirect(c)) return kContinueExecution;
+        if (r->information[0] == 0 && emulate_fs_read(c)) {
+          __atomic_add_fetch(&g_w32_fs_emulated, 1, __ATOMIC_RELAXED);
+          return kContinueExecution;
+        }
       }
       sig = SIGSEGV;
       code = SEGV_ACCERR;
