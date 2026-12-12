@@ -29,7 +29,7 @@ constexpr DWORD FILE_SHARE_ALL = 7;
 constexpr DWORD CREATE_NEW = 1, CREATE_ALWAYS = 2, OPEN_EXISTING = 3, OPEN_ALWAYS = 4, TRUNCATE_EXISTING = 5;
 constexpr DWORD FILE_ATTRIBUTE_READONLY = 0x1, FILE_ATTRIBUTE_DIRECTORY = 0x10, FILE_ATTRIBUTE_NORMAL = 0x80;
 constexpr DWORD FILE_ATTRIBUTE_REPARSE_POINT = 0x400;
-constexpr DWORD FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
+constexpr DWORD FILE_FLAG_BACKUP_SEMANTICS = 0x02000000, FILE_FLAG_WRITE_THROUGH = 0x80000000;
 constexpr DWORD INVALID_FILE_ATTRIBUTES = 0xffffffff;
 constexpr DWORD FILE_TYPE_PIPE = 3;
 constexpr DWORD MOVEFILE_REPLACE_EXISTING = 1, MOVEFILE_COPY_ALLOWED = 2;
@@ -660,6 +660,19 @@ void proc_stat(W32ProcNode node, const char* abs, struct stat* st) {
 
 }  // namespace
 
+using NtFlushFn = int32_t(WINAPI*)(HANDLE, DWORD, void*, DWORD, void*);
+
+static NtFlushFn nt_flush() {
+  static NtFlushFn found;
+  static bool looked;
+  if (!__atomic_load_n(&looked, __ATOMIC_ACQUIRE)) {
+    void* ntdll = w32_boot->GetModuleHandleW(reinterpret_cast<const uint16_t*>(u"ntdll.dll"));
+    __atomic_store_n(&found, reinterpret_cast<NtFlushFn>(w32_boot->GetProcAddress(ntdll, "NtFlushBuffersFileEx")), __ATOMIC_RELAXED);
+    __atomic_store_n(&looked, true, __ATOMIC_RELEASE);
+  }
+  return __atomic_load_n(&found, __ATOMIC_RELAXED);
+}
+
 static bool wait_for_holder() {
   constexpr int kPauseMs = 15;
   static int patience_ms = 3000;
@@ -724,6 +737,7 @@ long openat_impl(long dirfd, long path_l, long flags_l, long mode) {
     disposition = (flags & O_TRUNC) ? TRUNCATE_EXISTING : OPEN_EXISTING;
   }
   DWORD attributes = (flags & O_CREAT) && !(mode & 0222) ? FILE_ATTRIBUTE_READONLY : FILE_ATTRIBUTE_NORMAL;
+  if ((flags & O_DSYNC) && !nt_flush()) attributes |= FILE_FLAG_WRITE_THROUGH;
   HANDLE h;
   do h = w32.CreateFileW(win, access, FILE_SHARE_ALL, nullptr, disposition, attributes, nullptr);
   while (h == INVALID_HANDLE_VALUE && wait_for_holder());
@@ -873,6 +887,11 @@ long file_write(W32File* f, const void* buf, size_t len, int64_t offset) {
   }
   DWORD done = 0;
   if (!w32.WriteFile(f->handle, buf, static_cast<DWORD>(len), &done, &ov)) return w32_fail();
+  if (__builtin_expect((f->flags & O_DSYNC) != 0, 0) && nt_flush()) {
+    constexpr DWORD kNoSync = 2;
+    uint64_t status[2];
+    nt_flush()(f->handle, kNoSync, nullptr, 0, status);
+  }
   return static_cast<long>(done);
 }
 
