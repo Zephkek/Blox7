@@ -349,25 +349,20 @@ bool Damaged(std::string_view text) {
 }
 
 bool CleanOldSettings(const std::filesystem::path& config_file,
-                      std::string_view text, bool* changed,
-                      std::string* error) {
+                      std::string_view text) {
   const std::string cleaned = WithoutOldSettings(text);
-  if (cleaned == text) return true;
+  if (cleaned == text) return false;
   std::filesystem::path parent = config_file.parent_path();
   if (parent.empty()) parent = ".";
   std::vector<char> temporary_path;
+  std::string ignored;
   if (!WriteTemporaryConfig(parent, config_file, cleaned, &temporary_path,
-                            error)) {
+                            &ignored)) {
     return false;
   }
-  if (rename(temporary_path.data(), config_file.c_str()) != 0) {
-    const int rename_error = errno;
-    (void)unlink(temporary_path.data());
-    *error = ErrorMessage("cannot replace runtime configuration", rename_error);
-    return false;
-  }
-  *changed = true;
-  return true;
+  if (rename(temporary_path.data(), config_file.c_str()) == 0) return true;
+  (void)unlink(temporary_path.data());
+  return false;
 }
 
 bool InspectExistingConfig(const std::filesystem::path& config_file,
@@ -420,9 +415,7 @@ RuntimeConfigBootstrapResult EnsureRuntimeConfigFile(
     exists = false;
   }
   if (exists) {
-    bool changed = false;
-    if (CleanOldSettings(config_file, text, &changed, &result.error) &&
-        changed) {
+    if (CleanOldSettings(config_file, text)) {
       result.status = RuntimeConfigBootstrapStatus::kCleanedExisting;
     }
     return result;
