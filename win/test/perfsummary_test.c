@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -683,6 +684,153 @@ static void check_peer_work(void) {
   expect(in_line(verdict, "by Roblox's frame cap or by waits on other threads"), "the verdict names the waits on that worker");
 }
 
+static int (__attribute__((ms_abi)) * g_get_message)(void*, void*, unsigned, unsigned);
+static int (__attribute__((ms_abi)) * g_read_file)(Handle, void*, uint32_t, uint32_t*, void*);
+
+static unsigned long __attribute__((ms_abi)) idle_in_get_message(void* unused) {
+  (void)unused;
+  unsigned char message[48];
+  g_get_message(message, NULL, 0, 0);
+  return 0;
+}
+
+static unsigned long __attribute__((ms_abi)) idle_in_read(void* pipe) {
+  char byte;
+  uint32_t got = 0;
+  g_read_file(pipe, &byte, 1, &got, NULL);
+  return 0;
+}
+
+static double g_roblox_ms, g_blox7_ms;
+
+static void* roblox_busy(void* unused) {
+  (void)unused;
+  while (!g_stop) g_roblox.spin(5);
+  return NULL;
+}
+
+static void* roblox_part_time(void* unused) {
+  (void)unused;
+  while (!g_stop) {
+    g_roblox.spin(2);
+    g_roblox.sleep(6);
+  }
+  g_roblox_ms = thread_cpu_ms();
+  return NULL;
+}
+
+static void* blox7_kernel_work(void* unused) {
+  (void)unused;
+  while (!g_stop) {
+    void* p = mmap(NULL, 1 << 16, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p != MAP_FAILED) munmap(p, 1 << 16);
+  }
+  g_blox7_ms = thread_cpu_ms();
+  return NULL;
+}
+
+static void run_other_threads(int idle) {
+  void* kernel32 = __w32_pe_open("kernel32.dll");
+  void* user32 = __w32_pe_open("user32.dll");
+  Handle (__attribute__((ms_abi)) * create)(void*, size_t, void*, void*, uint32_t, uint32_t*) =
+      (Handle (__attribute__((ms_abi)) *)(void*, size_t, void*, void*, uint32_t, uint32_t*))__w32_pe_symbol(
+          kernel32, "CreateThread");
+  int (__attribute__((ms_abi)) * create_pipe)(Handle*, Handle*, void*, uint32_t) =
+      (int (__attribute__((ms_abi)) *)(Handle*, Handle*, void*, uint32_t))__w32_pe_symbol(kernel32, "CreatePipe");
+  g_get_message = (int (__attribute__((ms_abi)) *)(void*, void*, unsigned, unsigned))__w32_pe_symbol(user32, "GetMessageW");
+  g_read_file =
+      (int (__attribute__((ms_abi)) *)(Handle, void*, uint32_t, uint32_t*, void*))__w32_pe_symbol(kernel32, "ReadFile");
+  Handle pipe[2] = {NULL, NULL};
+  expect(create && create_pipe && g_get_message && g_read_file && create_pipe(&pipe[0], &pipe[1], NULL, 0),
+         "the windows functions for threads that wait in the kernel");
+  if (g_failed) return;
+  pthread_t roblox, blox7;
+  pthread_create(&roblox, NULL, idle ? roblox_busy : roblox_part_time, NULL);
+  if (idle) {
+    create(NULL, 0, (void*)idle_in_get_message, NULL, 0, NULL);
+    create(NULL, 0, (void*)idle_in_read, pipe[0], 0, NULL);
+  } else {
+    pthread_create(&blox7, NULL, blox7_kernel_work, NULL);
+  }
+  const double start = now_ms();
+  while (now_ms() - start < (idle ? 10000 : 16000)) {
+    __w32_present_begin();
+    sleep_ms(2);
+    __w32_frame_beat();
+    g_roblox.spin(4);
+    sleep_ms(4);
+  }
+  g_stop = 1;
+  pthread_join(roblox, NULL);
+  if (!idle) pthread_join(blox7, NULL);
+}
+
+static void check_other_threads(int idle) {
+  const char* cpu = line_with("[perf] cpu ");
+  const char* work = cpu ? strstr(cpu, "work on other threads:") : NULL;
+  const double ours = work ? number_after(work, " ours ") : -2;
+  if (idle) {
+    expect(work && number_after(work, " roblox ") > 80, "the busy roblox worker is the work on the other threads");
+    expect(work && ours < 10, "threads blocked in GetMessage and ReadFile are not blox7's work");
+    const double said = number_before(line_with("[perf] verdict: "), "% of the work on the other threads");
+    expect(said >= 0 && said < 10, "and the verdict does not count them");
+  } else {
+    const double both = g_roblox_ms + g_blox7_ms, measured = both > 0 ? 100 * g_blox7_ms / both : -100;
+    printf("ours %.0f%% of the work on other threads, measured %.0f%%\n", ours, measured);
+    expect(ours > measured - 25 && ours < measured + 25, "blox7's mmap work in the kernel counts for the time it takes");
+  }
+}
+
+static uintptr_t g_cpu_a, g_cpu_b;
+
+static void* roblox_on_a(void* unused) {
+  (void)unused;
+  g_pin(g_current_thread(), g_cpu_a);
+  while (!g_stop) g_roblox.spin(5);
+  return NULL;
+}
+
+static void* ours_on_b(void* unused) {
+  (void)unused;
+  g_pin(g_current_thread(), g_cpu_b);
+  while (!g_stop) spin(5);
+  return NULL;
+}
+
+static void run_preempted(void) {
+  int (__attribute__((ms_abi)) * hold)(void*, uintptr_t) =
+      (int (__attribute__((ms_abi)) *)(void*, uintptr_t))__w32_pe_symbol(__w32_pe_open("kernel32.dll"),
+                                                                       "SetProcessAffinityMask");
+  expect(windows_api() && hold, "the windows functions for pinning threads");
+  if (g_failed) return;
+  uintptr_t process = 0, system = 0;
+  g_process_mask((Handle)(intptr_t)-1, &process, &system);
+  g_cpu_a = process & (0 - process);
+  g_cpu_b = process & ~g_cpu_a ? (process & ~g_cpu_a) & (0 - (process & ~g_cpu_a)) : g_cpu_a;
+  expect(hold((Handle)(intptr_t)-1, g_cpu_a | g_cpu_b), "the process is held to two cpus");
+  pthread_t roblox, ours;
+  pthread_create(&roblox, NULL, roblox_on_a, NULL);
+  pthread_create(&ours, NULL, ours_on_b, NULL);
+  const double start = now_ms();
+  while (now_ms() - start < 12000) {
+    __w32_present_begin();
+    __w32_frame_beat();
+    g_roblox.spin(1);
+    sleep_ms(5);
+  }
+  g_stop = 1;
+  pthread_join(roblox, NULL);
+  pthread_join(ours, NULL);
+}
+
+static void check_preempted(void) {
+  const char* cpu = line_with("[perf] cpu ");
+  const char* work = cpu ? strstr(cpu, "work on other threads:") : NULL;
+  const double roblox = work ? number_after(work, " roblox ") : -1, ours = work ? number_after(work, " ours ") : -1;
+  printf("work on other threads: roblox %.0f%% ours %.0f%%, one busy worker on each cpu\n", roblox, ours);
+  expect(roblox > 25 && roblox < 75 && ours > 25 && ours < 75, "the worker that the sampler preempts still counts");
+}
+
 static void run_told(void) {
   void* kernel32 = __w32_pe_open("kernel32.dll");
   int (__attribute__((ms_abi)) * pin)(void*, uintptr_t) =
@@ -793,6 +941,9 @@ int main(int argc, char** argv) {
   else if (strcmp(mode, "display-cap") == 0) run_display_cap();
   else if (strcmp(mode, "foreign") == 0) run_foreign();
   else if (strcmp(mode, "peer-work") == 0) run_peer_work();
+  else if (strcmp(mode, "idle-threads") == 0) run_other_threads(1);
+  else if (strcmp(mode, "kernel-work") == 0) run_other_threads(0);
+  else if (strcmp(mode, "preempted") == 0) run_preempted();
   else if (strcmp(mode, "told") == 0) run_told();
   else if (strcmp(mode, "logs") == 0) run_logs();
   else if (strcmp(mode, "shared-cpu") == 0) run_shared_cpu();
@@ -820,6 +971,9 @@ int main(int argc, char** argv) {
   else if (strcmp(mode, "display-cap") == 0) check_display_cap();
   else if (strcmp(mode, "foreign") == 0) check_foreign();
   else if (strcmp(mode, "peer-work") == 0) check_peer_work();
+  else if (strcmp(mode, "idle-threads") == 0) check_other_threads(1);
+  else if (strcmp(mode, "kernel-work") == 0) check_other_threads(0);
+  else if (strcmp(mode, "preempted") == 0) check_preempted();
   else if (strcmp(mode, "told") == 0) check_told();
   else if (strcmp(mode, "logs") == 0) check_logs();
   else if (strcmp(mode, "shared-cpu") == 0) check_shared_cpu();
