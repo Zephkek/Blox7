@@ -47,6 +47,7 @@ constexpr float kMargin = 11, kMainWidth = 460, kCommandHeight = 45;
 constexpr float kDialogWidth = 490, kDialogHeight = 380, kTabHeight = 21;
 constexpr float kButtonWidth = 75, kButtonHeight = 23, kGap = 7;
 constexpr float kAdvancedWidth = 520, kAdvancedHeight = 288;
+constexpr int kSlowestRate = 10, kFastestRate = 1000;
 
 constexpr uint32_t kWhite = 0xFFFFFF, kBlack = 0x000000, kFace = 0xF0F0F0, kSeparator = 0xDFDFDF;
 constexpr uint32_t kInstruction = 0x003399, kText = 0x000000, kSecondary = 0x5D5D5D, kDisabled = 0x838383;
@@ -115,6 +116,7 @@ enum : int {
   kAdvancedCancel,
   kAdvancedReset,
   kDiscordLink,
+  kRateField,
   kTabFirst = 100,
   kFlagRowFirst = 200,
   kBackdrop = 899,
@@ -259,8 +261,8 @@ struct App {
 
   Tab tab = Tab::Graphics;
   bool dirty = false;
-  std::wstring name_text, value_text, find_text, flag_message;
-  bool flag_error = false;
+  std::wstring name_text, value_text, find_text, rate_text, rate_kept, flag_message;
+  bool flag_error = false, custom_rate = false;
   int focus = 0;
   size_t caret = 0;
   bool caret_on = true;
@@ -1615,29 +1617,50 @@ std::wstring frame_label(const std::wstring& value) {
   return value + L" FPS";
 }
 
+void take_rate() {
+  const int fps = _wtoi(g.rate_text.c_str());
+  g.pending.frame_rate_limit = fps > 0 ? std::to_wstring(std::clamp(fps, kSlowestRate, kFastestRate)) : g.rate_kept;
+  mark_dirty();
+}
+
+void pick_own_rate() {
+  if (_wtoi(g.pending.frame_rate_limit.c_str()) <= 0) g.pending.frame_rate_limit = std::to_wstring(g.monitor_hz);
+  g.custom_rate = true;
+  g.rate_text = g.rate_kept = g.pending.frame_rate_limit;
+  g.focus = kRateField;
+  g.caret = g.rate_text.size();
+  mark_dirty();
+}
+
 void page_performance(const D2D1_RECT_F& page) {
   const float x = page.left + kMargin, w = page.right - page.left - kMargin * 2, ix = x + 9, iw = w - 18;
   float y = page.top + kMargin;
   std::vector<std::wstring> values = {L"-1", L"60", L"120", L"144", L"240", L"unlimited"};
-  const auto add_number = [&values](int fps) {
-    const std::wstring value = std::to_wstring(fps);
-    if (fps <= 0 || std::find(values.begin(), values.end(), value) != values.end()) return;
+  const std::wstring own = std::to_wstring(g.monitor_hz);
+  if (std::find(values.begin(), values.end(), own) == values.end()) {
     auto at = values.begin() + 1;
-    while (at != values.end() - 1 && _wtoi(at->c_str()) < fps) ++at;
-    values.insert(at, value);
-  };
-  add_number(g.monitor_hz);
-  add_number(_wtoi(g.pending.frame_rate_limit.c_str()));
+    while (at != values.end() - 1 && _wtoi(at->c_str()) < g.monitor_hz) ++at;
+    values.insert(at, own);
+  }
   if (g.pending.frame_rate_limit == L"display") values.insert(values.begin() + 1, L"display");
   std::vector<std::wstring> labels;
   for (const std::wstring& value : values) labels.push_back(frame_label(value));
+  labels.push_back(L"Custom");
+  const bool custom = g.custom_rate || index_of(values, g.pending.frame_rate_limit) == values.size();
 
   group(rect(x, y, w, 80), L"Frame rate");
-  combo_row(L"Limit:", ix, y + 16, 64, 160, kFrameRate, labels, index_of(values, g.pending.frame_rate_limit), true,
-            [values](size_t i) {
+  combo_row(L"Limit:", ix, y + 16, 64, 160, kFrameRate, labels,
+            custom ? values.size() : index_of(values, g.pending.frame_rate_limit), true, [values](size_t i) {
+              if (i == values.size()) return pick_own_rate();
+              g.custom_rate = false;
               g.pending.frame_rate_limit = values[i];
               mark_dirty();
             });
+  if (custom) {
+    if (g.focus != kRateField) g.rate_text = g.rate_kept = g.pending.frame_rate_limit;
+    text_field(kRateField, rect(ix + 64 + 160 + kGap, y + 16, 44, kButtonHeight), g.rate_text);
+    text(L"FPS", g.fonts.body, rect(ix + 64 + 160 + kGap + 50, y + 20, 40, 15), kText);
+  }
   static const std::vector<std::wstring> syncs = {L"auto", L"on", L"off"};
   combo_row(L"VSync:", ix, y + 46, 64, 160, kVsync, {L"Automatic", L"On", L"Off"}, index_of(syncs, g.pending.vsync), true,
             [](size_t i) {
@@ -2783,6 +2806,7 @@ void mouse_moved(LPARAM lp) {
 
 std::wstring* focused_text() {
   if (c == &g.dialog && g.tab == Tab::Mods && g.focus == kTitleField) return &g.pending.window_title;
+  if (c == &g.dialog && g.tab == Tab::Performance && g.focus == kRateField) return &g.rate_text;
   if (c != &g.dialog || g.tab != Tab::Flags) return nullptr;
   if (g.focus == kNameField) return &g.name_text;
   if (g.focus == kValueField) return &g.value_text;
@@ -2793,6 +2817,16 @@ std::wstring* focused_text() {
 void restart_caret() {
   g.caret_on = true;
   if (g.dialog.hwnd) SetTimer(g.dialog.hwnd, kCaretTimer, GetCaretBlinkTime(), nullptr);
+}
+
+bool takes(const std::wstring& field, wchar_t ch) {
+  if (&field == &g.rate_text) return ch >= L'0' && ch <= L'9' && field.size() < 4;
+  return ch >= 0x20 && ch < 0x7F && field.size() < 200;
+}
+
+void field_changed(const std::wstring* field) {
+  if (field == &g.pending.window_title) mark_dirty();
+  if (field == &g.rate_text) take_rate();
 }
 
 bool edit_key(WPARAM key) {
@@ -2811,11 +2845,8 @@ bool edit_key(WPARAM key) {
       if (!control || !OpenClipboard(c->hwnd)) return control;
       if (HANDLE data = GetClipboardData(CF_UNICODETEXT)) {
         if (const wchar_t* pasted = static_cast<const wchar_t*>(GlobalLock(data))) {
-          std::wstring clean;
-          for (const wchar_t* p = pasted; *p && clean.size() < 200; ++p)
-            if (*p >= 0x20 && *p < 0x7F) clean += *p;
-          field->insert(g.caret, clean);
-          g.caret += clean.size();
+          for (const wchar_t* p = pasted; *p; ++p)
+            if (takes(*field, *p)) field->insert(g.caret++, 1, *p);
           GlobalUnlock(data);
         }
       }
@@ -2823,7 +2854,7 @@ bool edit_key(WPARAM key) {
       break;
     default: return false;
   }
-  if (field == &g.pending.window_title && field->size() != before) mark_dirty();
+  if (field->size() != before) field_changed(field);
   restart_caret();
   return true;
 }
@@ -2835,7 +2866,7 @@ bool edit_char(wchar_t ch) {
   g.caret = std::min(g.caret, field->size());
   if (ch == L'\b') {
     if (g.caret > 0) field->erase(--g.caret, 1);
-  } else if ((ch == L'\t' || ch == L'\r') && g.focus == kTitleField) {
+  } else if ((ch == L'\t' || ch == L'\r') && (g.focus == kTitleField || g.focus == kRateField)) {
     g.focus = 0;
   } else if (ch == L'\t') {
     g.focus = g.focus == kFindField ? kNameField : g.focus == kNameField ? kValueField : kFindField;
@@ -2844,12 +2875,12 @@ bool edit_char(wchar_t ch) {
     if (g.focus != kFindField && !g.name_text.empty()) add_flag();
   } else if (ch == 27) {
     g.focus = 0;
-  } else if (ch >= 0x20 && ch < 0x7F && field->size() < 200) {
+  } else if (takes(*field, ch)) {
     field->insert(g.caret++, 1, ch);
   } else {
-    return ch < 0x20;
+    return ch < 0x20 || field == &g.rate_text;
   }
-  if (field == &g.pending.window_title && field->size() != before) mark_dirty();
+  if (field->size() != before) field_changed(field);
   restart_caret();
   return true;
 }
@@ -2925,7 +2956,7 @@ LRESULT handle(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
       c->drag = hit ? hit->drag : nullptr;
       if (c->drag) c->drag(c->mouse_x);
       if (c == &g.dialog && (!hit || (hit->id != kNameField && hit->id != kValueField && hit->id != kFindField &&
-                                      hit->id != kAddFlag && hit->id != kTitleField)))
+                                      hit->id != kAddFlag && hit->id != kTitleField && hit->id != kRateField)))
         g.focus = 0;
       if (c->pressed) SetCapture(hwnd);
       InvalidateRect(hwnd, nullptr, FALSE);
@@ -3128,6 +3159,7 @@ void open_settings(Tab tab) {
   for (std::wstring& error : g.mod_error) error.clear();
   g.name_text.clear();
   g.value_text.clear();
+  g.custom_rate = false;
   g.dialog.draw = draw_dialog;
   HWND hwnd = create_window(g.dialog, kDialogClass, L"Blox7 Settings", WS_POPUP | WS_CAPTION | WS_SYSMENU, WS_EX_DLGMODALFRAME,
                             kDialogWidth, kDialogHeight, g.main.hwnd);
