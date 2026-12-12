@@ -144,7 +144,7 @@ bool build_id(uintptr_t base, const ElfW(Phdr)* phdr, size_t phnum, char* out) {
   return false;
 }
 
-bool cached(Walk& w, uintptr_t base, const char* path, const char* id) {
+bool cached(Walk& w, uintptr_t base, const char* path, const char* key) {
   char text[2048];
   const int fd = open(path, O_RDONLY | O_CLOEXEC);
   if (fd < 0) return false;
@@ -152,9 +152,9 @@ bool cached(Walk& w, uintptr_t base, const char* path, const char* id) {
   close(fd);
   if (got <= 0) return false;
   text[got] = 0;
-  const size_t length = strlen(id);
-  if (strncmp(text, "1 ", 2) != 0 || strncmp(text + 2, id, length) != 0) return false;
-  char* at = text + 2 + length;
+  const size_t length = strlen(key);
+  if (strncmp(text, key, length) != 0) return false;
+  char* at = text + length;
   int listed = 0;
   uint64_t previous = 0;
   while (*at == ' ' && listed < kMaxSites) {
@@ -167,9 +167,9 @@ bool cached(Walk& w, uintptr_t base, const char* path, const char* id) {
   return *at == '\n';
 }
 
-void remember(uintptr_t base, int sites, const char* path, const char* id) {
+void remember(uintptr_t base, int sites, const char* path, const char* key) {
   char text[2048], temp[W32_PATH_MAX];
-  int used = snprintf(text, sizeof text, "1 %s", id);
+  int used = snprintf(text, sizeof text, "%s", key);
   for (int i = 0; i < sites; i++)
     used += snprintf(text + used, sizeof text - used, " %lx", static_cast<unsigned long>(g_vex_site_addr[i] - base));
   used += snprintf(text + used, sizeof text - used, "\n");
@@ -244,14 +244,15 @@ void w32_vex_trap(uintptr_t base, const ElfW(Phdr)* phdr, size_t phnum) {
   }
   const int64_t started = w32_log_wanted() ? w32_monotonic_ns() : 0;
   const char* cache = getenv("BLOX7_SYSCALL_CACHE_HOST_PATH");
-  char id[129];
+  char id[129], key[160];
   const bool keyed = cache && *cache && build_id(base, phdr, phnum, id);
+  if (keyed) snprintf(key, sizeof key, "%016llx %s", static_cast<unsigned long long>(BLOX7_SYSCALL_SCANNER), id);
   const Walk fresh = w;
-  const bool hit = keyed && cached(w, base, cache, id);
+  const bool hit = keyed && cached(w, base, cache, key);
   if (!hit) {
     w = fresh;
     scan(w, lo, hi);
-    if (keyed && !w.odd) remember(base, w.sites, cache, id);
+    if (keyed && !w.odd) remember(base, w.sites, cache, key);
   }
   __atomic_store_n(&g_vex_site_count, w.sites, __ATOMIC_RELEASE);
   int trapped = 0;

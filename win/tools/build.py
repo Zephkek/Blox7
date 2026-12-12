@@ -158,6 +158,8 @@ def win_flags(src, libc):
                                                '-Wframe-larger-than=66000', '-Wno-non-c-typedef-for-linkage',
                                                '-I', f'{BIONIC}/libc/bionic', '-I', os.path.join(WIN, 'libc'),
                                                '-I', os.path.join(WIN, 'libc', 'gen')]
+    if src.endswith('w32_vex.cpp'):
+        flags.append(isa_scanner('BLOX7_SYSCALL_SCANNER', (('libc', 'w32_vex.cpp'),)))
     return flags
 
 
@@ -273,12 +275,12 @@ def build_libc():
     print('built', os.path.join(OUT, 'libc.so'))
 
 
-def isa_scanner():
+def isa_scanner(name='BLOX7_ISA_SCANNER', extra=()):
     digest = hashlib.sha256()
-    for part in (('boot', 'isa.c'), ('boot', 'isa.h'), ('include', 'w32boot.h')):
+    for part in (('boot', 'isa.c'), ('boot', 'isa.h'), ('include', 'w32boot.h')) + extra:
         with open(os.path.join(WIN, *part), 'rb') as f:
             digest.update(f.read().replace(b'\r\n', b'\n'))
-    return f'-DBLOX7_ISA_SCANNER=0x{digest.hexdigest()[:16]}ull'
+    return f'-D{name}=0x{digest.hexdigest()[:16]}ull'
 
 
 def build_boot():
