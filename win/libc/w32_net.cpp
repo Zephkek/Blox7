@@ -1706,6 +1706,7 @@ long recv_buffers(W32File* f, const SocketInfo* s, Buffers& b, int flags, void* 
   SOCKET sk = sock(f);
   const bool emulate_dontwait = (flags & MSG_DONTWAIT) && !(f->flags & O_NONBLOCK);
   const int from_size = fromlen ? *fromlen : 0;
+  if (impatient(f, flags) || s->type != SOCK_STREAM || (flags & MSG_PEEK)) flags &= ~MSG_WAITALL;
   if (!ready_in_time(f, s, s->rcvtimeo_ns, flags, false)) return -EAGAIN;
   for (int tries = 0;; tries++) {
     if (reading_shut(s) && !readable_now(sk)) return 0;
@@ -1917,6 +1918,7 @@ long recv_with_control(W32File* f, const SocketInfo* s, WsaRecvMsgFn fn, Buffers
   const W32Io io;
   SOCKET sk = sock(f);
   const bool emulate_dontwait = (flags & MSG_DONTWAIT) && !(f->flags & O_NONBLOCK);
+  flags &= ~MSG_WAITALL;
   if (!ready_in_time(f, s, s->rcvtimeo_ns, flags, false)) return -EAGAIN;
   for (int tries = 0;; tries++) {
     if (reading_shut(s) && !readable_now(sk)) return 0;
