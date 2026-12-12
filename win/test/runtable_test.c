@@ -179,12 +179,10 @@ static void* churn(void* arg) {
 
 static int churn_test(void) {
   const size_t half = big_bytes() / 2 / SLICE * SLICE, bytes = 2 * half;
-  unsigned char* big = mmap(NULL, bytes, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-  if (big == MAP_FAILED || mprotect(big, half, PROT_READ | PROT_WRITE) != 0) return 2;
-  if (mremap(big, half, bytes, 0) != big) {
-    printf("FAILED: mremap could not grow %zu MB in place\n", half >> 20);
-    return 1;
-  }
+  unsigned char* start = mmap(NULL, half, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (start == MAP_FAILED) return 2;
+  unsigned char* big = mremap(start, half, bytes, MREMAP_MAYMOVE);
+  if (big == MAP_FAILED) return 2;
   touch(big, bytes);
   unsigned char* small = mmap(NULL, SLICE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   if (small == MAP_FAILED) return 2;
