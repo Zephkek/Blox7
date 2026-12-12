@@ -71,7 +71,7 @@ uintptr_t allocation_end(void* allocation_base) {
 }
 
 bool all_free(uintptr_t start, uintptr_t end) {
-  return for_regions(start, end, [](uintptr_t, uintptr_t, const W32_MEMORY_BASIC_INFORMATION& m) { return m.state == MEM_FREE; });
+  return for_regions(start, end, [](uintptr_t, uintptr_t, const W32_MEMORY_BASIC_INFORMATION& m) { return !m.allocation_base; });
 }
 
 bool none_free_in(uintptr_t start, uintptr_t end, uintptr_t* allocation) {
@@ -80,7 +80,7 @@ bool none_free_in(uintptr_t start, uintptr_t end, uintptr_t* allocation) {
   const bool ok = for_regions(start, end, [&](uintptr_t, uintptr_t, const W32_MEMORY_BASIC_INFORMATION& m) {
     const uintptr_t b = reinterpret_cast<uintptr_t>(m.allocation_base);
     if (base == 0) base = b; else if (b != base) one = false;
-    return m.state != MEM_FREE;
+    return b != 0;
   });
   *allocation = ok && one ? base : 0;
   return ok;
@@ -128,10 +128,13 @@ bool cached_run(uintptr_t start, uintptr_t end, DWORD* protect) {
   return committed;
 }
 
-bool known_reservation(uintptr_t start, uintptr_t end, uintptr_t* allocation) {
+bool known_reservation(uintptr_t start, uintptr_t end, uintptr_t* allocation, bool* unmapped) {
   w32.AcquireSRWLockShared(&g_runs_lock);
   const Run* r = find_run_locked(start, end);
-  if (r) *allocation = r->allocation;
+  if (r) {
+    *allocation = r->allocation;
+    *unmapped = r->state == MEM_FREE;
+  }
   w32.ReleaseSRWLockShared(&g_runs_lock);
   return r != nullptr;
 }
@@ -233,8 +236,18 @@ void remember_run(uintptr_t start, uintptr_t end, uintptr_t allocation, DWORD pr
 void set_run(uintptr_t start, uintptr_t end, uintptr_t allocation, DWORD protect, DWORD state) {
   w32.AcquireSRWLockExclusive(&g_runs_lock);
   forget_runs_locked(start, end);
-  if (allocation != 0 && (state == MEM_RESERVE || protect != 0))
-    insert_run_locked(Run{start, end, allocation, state == MEM_RESERVE ? 0 : protect, state});
+  if (allocation != 0 && (state != MEM_COMMIT || protect != 0))
+    insert_run_locked(Run{start, end, allocation, state == MEM_COMMIT ? protect : 0, state});
+  w32.ReleaseSRWLockExclusive(&g_runs_lock);
+}
+
+void release_if_unmapped(uintptr_t allocation, uintptr_t end) {
+  w32.AcquireSRWLockExclusive(&g_runs_lock);
+  const Run* r = find_run_locked(allocation, end);
+  if (r && r->state == MEM_FREE && r->allocation == allocation) {
+    forget_runs_locked(allocation, end);
+    w32.VirtualFree(reinterpret_cast<void*>(allocation), 0, MEM_RELEASE);
+  }
   w32.ReleaseSRWLockExclusive(&g_runs_lock);
 }
 
@@ -264,6 +277,30 @@ bool replace_pages(uintptr_t start, uintptr_t end, int prot) {
   w32.VirtualFree(reinterpret_cast<void*>(start), len, MEM_DECOMMIT);
   if (prot == PROT_NONE) return true;
   return w32.VirtualAlloc(reinterpret_cast<void*>(start), len, MEM_COMMIT, protection(prot)) != nullptr;
+}
+
+long map_fixed(uintptr_t addr, size_t len, int prot, bool replace, uintptr_t* allocation) {
+  const uintptr_t end = addr + len, base = addr & ~(kGranularity - 1);
+  bool unmapped = false, taken = known_reservation(addr, end, allocation, &unmapped);
+  if (!taken && !all_free(addr, end)) {
+    if (!none_free_in(addr, end, allocation)) return -ENOMEM;
+    taken = true;
+  }
+  if (taken) {
+    if (!replace && !unmapped) return -EEXIST;
+    if (replace_pages(addr, end, prot)) return 0;
+    const long failed = w32_fail();
+    if (!all_free(addr, end)) return failed;
+  }
+  void* at = reinterpret_cast<void*>(addr);
+  if (!w32.VirtualAlloc(reinterpret_cast<void*>(base), end - base, MEM_RESERVE, PAGE_NOACCESS)) return -ENOMEM;
+  if (prot != PROT_NONE && !w32.VirtualAlloc(at, len, MEM_COMMIT, protection(prot))) {
+    w32.VirtualFree(reinterpret_cast<void*>(base), 0, MEM_RELEASE);
+    return -ENOMEM;
+  }
+  if (base < addr) set_run(base, addr, base, 0, MEM_FREE);
+  *allocation = base;
+  return 0;
 }
 
 constexpr DWORD kNotEnoughMemory = 8, kOutOfMemory = 14, kCommitmentLimit = 1455;
@@ -1545,19 +1582,9 @@ long sys_mmap(long addr_l, long length, long prot_l, long flags_l, long fd_l, lo
   if (fixed) {
     forget.start = addr;
     forget.end = addr + len;
-    if (known_reservation(addr, addr + len, &allocation)) {
-      if (flags & MAP_FIXED_NOREPLACE) return -EEXIST;
-      if (!replace_pages(addr, addr + len, initial_prot)) return w32_fail();
-    } else if (all_free(addr, addr + len)) {
-      if (addr & (kGranularity - 1)) return -ENOMEM;
-      DWORD type = initial_prot == PROT_NONE ? MEM_RESERVE : (MEM_RESERVE | MEM_COMMIT);
-      if (!w32.VirtualAlloc(reinterpret_cast<void*>(addr), len, type, protection(initial_prot))) return -ENOMEM;
-      allocation = addr;
-    } else if (none_free_in(addr, addr + len, &allocation)) {
-      if (flags & MAP_FIXED_NOREPLACE) return -EEXIST;
-      if (!replace_pages(addr, addr + len, initial_prot)) return w32_fail();
-    } else {
-      return -ENOMEM;
+    if (const long r = map_fixed(addr, len, initial_prot, !(flags & MAP_FIXED_NOREPLACE), &allocation)) {
+      if (r == -EEXIST) forget.end = forget.start;
+      return r;
     }
     result = addr;
   } else {
@@ -1608,9 +1635,9 @@ long sys_munmap(long addr_l, long length, long, long, long, long) {
   release_views(addr, end, true, later, &later_count, 64);
   forget_names(addr, end);
   struct Part {
-    uintptr_t start, end, allocation;
-  } reserved[16];
-  int reserved_count = 0;
+    uintptr_t start, end, allocation, allocation_end;
+  } parts[16];
+  int part_count = 0;
   uintptr_t a = addr;
   while (a < end) {
     W32_MEMORY_BASIC_INFORMATION mbi;
@@ -1628,12 +1655,15 @@ long sys_munmap(long addr_l, long length, long, long, long, long) {
     } else {
       uintptr_t e = alloc_end < end ? alloc_end : end;
       w32.VirtualFree(reinterpret_cast<void*>(a), e - a, MEM_DECOMMIT);
-      if (reserved_count < 16) reserved[reserved_count++] = Part{a, e, alloc};
+      if (part_count < 16) parts[part_count++] = Part{a, e, alloc, alloc_end};
       a = e;
     }
   }
   w32_mem_forget_runs(addr, end);
-  for (int i = 0; i < reserved_count; i++) set_run(reserved[i].start, reserved[i].end, reserved[i].allocation, 0, MEM_RESERVE);
+  for (int i = 0; i < part_count; i++) {
+    set_run(parts[i].start, parts[i].end, parts[i].allocation, 0, MEM_FREE);
+    release_if_unmapped(parts[i].allocation, parts[i].allocation_end);
+  }
   // views last: once one's unmapped another thread can grab the hole
   for (int i = 0; i < later_count; i++) unmap_view(later[i]);
   forget.start = forget.end = 0;
@@ -1646,7 +1676,7 @@ long sys_mprotect(long addr_l, long length, long prot_l, long, long, long) {
   if (addr & (kPage - 1)) return -EINVAL;
   if (length == 0) return 0;
   uintptr_t end = addr + page_up(static_cast<size_t>(length));
-  ForgetRuns forget{addr, end};
+  ForgetRuns forget{0, 0};
   long result = 0;
   for_regions(addr, end, [&](uintptr_t s, uintptr_t e, const W32_MEMORY_BASIC_INFORMATION& m) {
     DWORD old;
@@ -1654,6 +1684,8 @@ long sys_mprotect(long addr_l, long length, long prot_l, long, long, long) {
       result = -ENOMEM;
       return false;
     }
+    forget.start = s;
+    forget.end = e;
     const bool committed = m.state == MEM_COMMIT || prot != PROT_NONE;
     if (m.state == MEM_RESERVE) {
       if (prot != PROT_NONE && !w32.VirtualAlloc(reinterpret_cast<void*>(s), e - s, MEM_COMMIT, protection(prot))) {
@@ -1671,10 +1703,10 @@ long sys_mprotect(long addr_l, long length, long prot_l, long, long, long) {
     }
     if (m.type != MEM_MAPPED)
       set_run(s, e, reinterpret_cast<uintptr_t>(m.allocation_base), committed ? protection(prot) : 0, committed ? MEM_COMMIT : MEM_RESERVE);
+    forget.end = forget.start;
     return true;
   });
   if (result == 0 && (prot & PROT_EXEC)) w32.FlushInstructionCache(w32.GetCurrentProcess(), reinterpret_cast<void*>(addr), end - addr);
-  if (result == 0) forget.start = forget.end = 0;
   return result;
 }
 
@@ -1711,7 +1743,6 @@ long sys_mremap(long old_l, long old_size, long new_size, long flags, long new_a
   size_t old_len = page_up(static_cast<size_t>(old_size)), new_len = page_up(static_cast<size_t>(new_size));
   if ((old_addr & (kPage - 1)) || new_len == 0) return -EINVAL;
   if (flags & MREMAP_FIXED) return -EINVAL;
-  ForgetRuns forget{old_addr, old_addr + (new_len > old_len ? new_len : old_len)};
   if (__atomic_load_n(&g_view_count, __ATOMIC_RELAXED)) {
     const long r = remap_shared(old_addr, old_len, new_len, flags);
     if (r != kNotShared) return r;
@@ -1722,11 +1753,12 @@ long sys_mremap(long old_l, long old_size, long new_size, long flags, long new_a
   }
   W32_MEMORY_BASIC_INFORMATION mbi;
   if (!w32.VirtualQuery(reinterpret_cast<void*>(old_addr), &mbi, sizeof(mbi))) return -EFAULT;
-  W32_MEMORY_BASIC_INFORMATION next;
-  if (w32.VirtualQuery(reinterpret_cast<void*>(old_addr + old_len), &next, sizeof(next)) && next.state == MEM_RESERVE &&
-      next.allocation_base == mbi.allocation_base &&
-      reinterpret_cast<uintptr_t>(next.base) + next.region_size >= old_addr + new_len &&
+  uintptr_t allocation = 0;
+  bool unmapped = false;
+  if (known_reservation(old_addr + old_len, old_addr + new_len, &allocation, &unmapped) && unmapped &&
+      allocation == reinterpret_cast<uintptr_t>(mbi.allocation_base) &&
       w32.VirtualAlloc(reinterpret_cast<void*>(old_addr + old_len), new_len - old_len, MEM_COMMIT, mbi.protect)) {
+    set_run(old_addr + old_len, old_addr + new_len, allocation, mbi.protect, MEM_COMMIT);
     w32.AcquireSRWLockExclusive(&g_names_lock);
     for (size_t i = 0; i < g_name_count; i++)
       if (g_names[i].end == old_addr + old_len && g_names[i].start >= old_addr) g_names[i].end = old_addr + new_len;
