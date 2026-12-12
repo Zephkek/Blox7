@@ -31,7 +31,7 @@ too.
 Both are on the [latest release](https://github.com/Zephkek/Blox7/releases/latest) page, one exe each. You only need
 to download them once, they update themselves.
 
-Run `Blox7.exe` and press Play. The first start downloads Roblox (about 150 MB), then you sign in inside the Roblox
+Run `Blox7.exe` and press Play. The first start downloads Roblox (about 160 MB), then you sign in inside the Roblox
 window. It needs 64-bit Windows Vista SP2 or newer and a Vulkan or OpenGL driver. On Vista the first start offers
 to install Microsoft's Platform Update, and you don't need an extended kernel or VxKex.
 

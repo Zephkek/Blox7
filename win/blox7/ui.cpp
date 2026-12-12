@@ -1291,7 +1291,7 @@ std::wstring download_line(const UpdateState& u) {
     std::swprintf(line, 64, L"Downloading Roblox, %d MB so far", static_cast<int>(u.done / 1000000));
     return line;
   }
-  return L"Downloading Roblox, about 150 MB the first time...";
+  return L"Downloading Roblox, about 160 MB the first time...";
 }
 
 std::wstring status_line() {
