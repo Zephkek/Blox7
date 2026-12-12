@@ -679,6 +679,7 @@ long openat_impl(long dirfd, long path_l, long flags_l, long mode) {
     if (r < 0) return r;
     exists = attrs != INVALID_FILE_ATTRIBUTES;
   }
+  if ((flags & O_NOFOLLOW) && is_link(win, attrs)) return (flags & O_DIRECTORY) ? -ENOTDIR : -ELOOP;
   if (exists && (attrs & FILE_ATTRIBUTE_DIRECTORY)) {
     if ((flags & O_ACCMODE) != O_RDONLY || (flags & O_CREAT)) return -EISDIR;
     HANDLE h = w32.CreateFileW(win, 0, FILE_SHARE_ALL, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
