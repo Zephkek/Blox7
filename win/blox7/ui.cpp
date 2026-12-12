@@ -3265,6 +3265,7 @@ int render_ui(const std::wstring& dir) {
                {L"main-old-gpu", Stage::Failed, false, 0},
                {L"main-no-space", Stage::Failed, false, 0},
                {L"main-antivirus", Stage::Failed, false, 0},
+               {L"main-roblox-downloading", Stage::Launching, false, 0},
                {L"main-webview2-downloading", Stage::Ready, false, 0},
                {L"main-webview2-unpacking", Stage::Ready, false, 0},
                {L"main-webview2-ready", Stage::Ready, false, 0},
@@ -3331,7 +3332,10 @@ int render_ui(const std::wstring& dir) {
       g.webview2 = {};
       for (const auto& [name, status] : setups)
         if (wcscmp(shot.name, name) == 0) g.webview2 = status;
+      g.update = {};
+      if (wcscmp(shot.name, L"main-roblox-downloading") == 0) g.update = {L"downloading", L"", 61200000, 159240833, {}};
       g.detail = shot.stage == Stage::Launching ? L"Checking for a newer Roblox..." : L"";
+      if (!g.update.phase.empty()) g.detail = download_line(g.update);
       g.main.springs.clear();
       g.main.hot = shot.hot;
       g.main.active = true;
