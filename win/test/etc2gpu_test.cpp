@@ -14,10 +14,14 @@
 
 #if defined(_WIN32)
 #include <io.h>
+#include <process.h>
 #include <windows.h>
 #else
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
+#include <spawn.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #endif
 
@@ -25,6 +29,7 @@
 #include "blox7/graphics/etc2_decoder.h"
 #include "blox7/graphics/vulkan_etc2_emulation.h"
 #include "blox7/graphics/vulkan_etc2_gpu_decoder.h"
+#include "gen/etc2_bc_encode_shader.h"
 
 namespace {
 
@@ -48,6 +53,7 @@ using blox7::graphics::EtcBlockBytes;
 using blox7::graphics::EtcDecodedTexelBytes;
 using blox7::graphics::EtcDecodeJob;
 using blox7::graphics::EtcFormat;
+using blox7::graphics::EtcToBcEncoder;
 using blox7::graphics::LargestDeviceLocalHeap;
 using blox7::graphics::LookupEmulatedEtc2Format;
 using blox7::graphics::PadCompressedCopyRows;
@@ -2405,6 +2411,452 @@ void WatchedTests(PFN_vkGetDeviceProcAddr gdpa) {
   emulation.ForgetDevice(device);
 }
 
+VkPhysicalDeviceType fake_type = VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+std::uint32_t fake_vendor = 0x10de;
+std::uint32_t fake_device = 0;
+std::uint32_t fake_driver = 1;
+std::uint64_t fake_heap_mib = 1024;
+PFN_vkCreateShaderModule real_create_shader_module = nullptr;
+PFN_vkQueueWaitIdle real_queue_wait_idle = nullptr;
+PFN_vkWaitForFences real_wait_for_fences = nullptr;
+VkResult encoder_shader_result = VK_SUCCESS;
+constexpr int kDied = 86;
+
+enum class Fault { kNone, kLoseBeforeCheck, kLoseCheck, kDieInBuild, kDieInCheck };
+Fault fault = Fault::kNone;
+bool lost = false;
+
+void SetEnv(const char* name, const char* value) {
+#if defined(_WIN32)
+  _putenv_s(name, value);
+#else
+  setenv(name, value, 1);
+#endif
+}
+
+VKAPI_ATTR void VKAPI_CALL FakeFeatures(VkPhysicalDevice,
+                                        VkPhysicalDeviceFeatures* features) {
+  *features = VkPhysicalDeviceFeatures{};
+  features->textureCompressionBC = VK_TRUE;
+}
+
+VKAPI_ATTR void VKAPI_CALL FakeProperties(VkPhysicalDevice,
+                                          VkPhysicalDeviceProperties* out) {
+  *out = properties;
+  out->deviceType = fake_type;
+  out->vendorID = fake_vendor;
+  out->deviceID = fake_device;
+  out->driverVersion = fake_driver;
+}
+
+VKAPI_ATTR void VKAPI_CALL FakeMemory(VkPhysicalDevice,
+                                      VkPhysicalDeviceMemoryProperties* out) {
+  *out = VkPhysicalDeviceMemoryProperties{};
+  out->memoryHeapCount = 2;
+  out->memoryHeaps[0] = {VkDeviceSize{fake_heap_mib} << 20,
+                         VK_MEMORY_HEAP_DEVICE_LOCAL_BIT};
+  out->memoryHeaps[1] = {VkDeviceSize{16384} << 20, 0};
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL FaultyShaderModule(
+    VkDevice owner, const VkShaderModuleCreateInfo* info,
+    const VkAllocationCallbacks* allocator, VkShaderModule* module) {
+  if (info->codeSize == sizeof(kEtc2BcEncodeShader)) {
+    if (fault == Fault::kDieInBuild) {
+      std::_Exit(kDied);
+    }
+    if (encoder_shader_result != VK_SUCCESS) {
+      return encoder_shader_result;
+    }
+  }
+  return real_create_shader_module(owner, info, allocator, module);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL FaultyQueueWaitIdle(VkQueue queue) {
+  const VkResult result = real_queue_wait_idle(queue);
+  return fault == Fault::kLoseBeforeCheck ? VK_ERROR_DEVICE_LOST : result;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL FaultyWaitForFences(VkDevice owner,
+                                                   std::uint32_t count,
+                                                   const VkFence* fences,
+                                                   VkBool32 all,
+                                                   std::uint64_t timeout) {
+  const VkResult result =
+      real_wait_for_fences(owner, count, fences, all, timeout);
+  if ((fault == Fault::kLoseBeforeCheck || fault == Fault::kLoseCheck) &&
+      !lost) {
+    lost = true;
+    return VK_ERROR_DEVICE_LOST;
+  }
+  return result;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL FaultySubmit(VkQueue queue, std::uint32_t count,
+                                            const VkSubmitInfo* submits,
+                                            VkFence fence) {
+  if (fault == Fault::kDieInCheck) {
+    std::_Exit(kDied);
+  }
+  return real_submit(queue, count, submits, fence);
+}
+
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL RecordDeviceProc(VkDevice owner,
+                                                          const char* name) {
+  const std::pair<const char*, PFN_vkVoidFunction> kHooks[] = {
+      {"vkGetQueryPoolResults",
+       reinterpret_cast<PFN_vkVoidFunction>(FakedQueryResults)},
+      {"vkCreateShaderModule",
+       reinterpret_cast<PFN_vkVoidFunction>(FaultyShaderModule)},
+      {"vkQueueWaitIdle",
+       reinterpret_cast<PFN_vkVoidFunction>(FaultyQueueWaitIdle)},
+      {"vkWaitForFences",
+       reinterpret_cast<PFN_vkVoidFunction>(FaultyWaitForFences)},
+      {"vkQueueSubmit", reinterpret_cast<PFN_vkVoidFunction>(FaultySubmit)},
+  };
+  for (const auto& [hooked, hook] : kHooks) {
+    if (std::strcmp(name, hooked) == 0) {
+      return hook;
+    }
+  }
+  return real_device_proc(owner, name);
+}
+
+void HookRecord(PFN_vkGetDeviceProcAddr gdpa) {
+  real_device_proc = gdpa;
+  real_submit = vk.QueueSubmit;
+  real_query_results = reinterpret_cast<PFN_vkGetQueryPoolResults>(
+      gdpa(device, "vkGetQueryPoolResults"));
+  real_create_shader_module = reinterpret_cast<PFN_vkCreateShaderModule>(
+      gdpa(device, "vkCreateShaderModule"));
+  real_queue_wait_idle =
+      reinterpret_cast<PFN_vkQueueWaitIdle>(gdpa(device, "vkQueueWaitIdle"));
+  real_wait_for_fences =
+      reinterpret_cast<PFN_vkWaitForFences>(gdpa(device, "vkWaitForFences"));
+  const std::uint32_t bits = families[queues[0].family].timestampValidBits;
+  faked_mask = bits >= 64 ? ~std::uint64_t{0} : (std::uint64_t{1} << bits) - 1;
+}
+
+void UploadBlank(VulkanEtc2Emulation& emulation, Queue& queue, int count) {
+  VkImageCreateInfo image_info{};
+  image_info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+  image_info.imageType = VK_IMAGE_TYPE_2D;
+  image_info.format = VK_FORMAT_ETC2_R8G8B8_UNORM_BLOCK;
+  image_info.extent = {2048, 2048, 1};
+  image_info.mipLevels = 1;
+  image_info.arrayLayers = 1;
+  image_info.samples = VK_SAMPLE_COUNT_1_BIT;
+  image_info.tiling = VK_IMAGE_TILING_OPTIMAL;
+  image_info.usage =
+      VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+  image_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+  image_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+  VkImage image = VK_NULL_HANDLE;
+  emulation.CreateImage(device, &image_info, nullptr, &image);
+  VkMemoryRequirements requirements{};
+  vk.GetImageMemoryRequirements(device, image, &requirements);
+  VkMemoryAllocateInfo allocate{};
+  allocate.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+  allocate.allocationSize = requirements.size;
+  allocate.memoryTypeIndex = MemoryType(requirements.memoryTypeBits,
+                                        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+  VkDeviceMemory image_memory = VK_NULL_HANDLE;
+  vk.AllocateMemory(device, &allocate, nullptr, &image_memory);
+  vk.BindImageMemory(device, image, image_memory, 0);
+  Buffer source = MakeBuffer(VkDeviceSize{2} << 20,
+                             VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &emulation);
+  std::memset(source.data, 0, source.size);
+  VkBufferImageCopy region{};
+  region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  region.imageExtent = {2048, 2048, 1};
+  VkImageMemoryBarrier barrier{};
+  barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+  barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+  barrier.image = image;
+  barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+  barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+  barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+  barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+  for (int upload = 0; upload < count; ++upload) {
+    Begin(queue);
+    vk.CmdPipelineBarrier(queue.command, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                          VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
+                          nullptr, 1, &barrier);
+    emulation.CmdCopyBufferToImage(device, queue.command, source.buffer, image,
+                                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
+                                   &region);
+    vk.EndCommandBuffer(queue.command);
+    emulation.PrepareSubmit(queue.queue, &queue.command, 1);
+    SubmitAndWait(queue);
+    emulation.ReleaseCommandBuffer(queue.command);
+  }
+  FreeBuffer(&source, &emulation);
+  emulation.DestroyImage(device, image, nullptr);
+  vk.FreeMemory(device, image_memory, nullptr);
+}
+
+bool AutomaticSession(int uploads, double pass_ms, std::string* log,
+                      EtcToBcEncoder reference = EncodeEtcImageToBc) {
+  const char* kCapture = "etc2gpu_test_record_stderr.txt";
+  int saved = -1;
+  std::FILE* capture = CaptureStderr(kCapture, &saved);
+  bool bc = false;
+  lost = false;
+  {
+    VulkanEtc2Emulation emulation;
+    bc = emulation.PhysicalDeviceStoresBc(physical, FakeFeatures,
+                                          FakeProperties, FakeMemory);
+    if (bc && uploads >= 0) {
+      faked_ticks = pass_ms > 0 ? static_cast<std::uint64_t>(
+                                      pass_ms * 1e6 /
+                                      properties.limits.timestampPeriod)
+                                : 0;
+      emulation.RegisterDevice(
+          device, physical, true, memory_properties, RecordDeviceProc,
+          &properties.limits, families.data(),
+          static_cast<std::uint32_t>(families.size()), true, reference);
+      for (const Queue& queue : queues) {
+        emulation.RegisterQueue(device, queue.queue, queue.family);
+      }
+      emulation.WaitForEncoder(device);
+      UploadBlank(emulation, queues[0], uploads);
+      emulation.DestroyDevice(device);
+      emulation.ForgetDevice(device);
+      faked_ticks = 0;
+    }
+  }
+  *log = Captured(capture, saved, kCapture);
+  return bc;
+}
+
+bool Has(const std::string& text, const char* part) {
+  return text.find(part) != std::string::npos;
+}
+
+int RunSession(const char* which) {
+  char gpu[2][16];
+  std::snprintf(gpu[0], sizeof(gpu[0]), "%x", fake_device);
+  std::snprintf(gpu[1], sizeof(gpu[1]), "%x", fake_driver);
+  std::fflush(stdout);
+  std::fflush(stderr);
+#if defined(_WIN32)
+  char self[MAX_PATH] = {};
+  GetModuleFileNameA(nullptr, self, MAX_PATH);
+  const std::string quoted = std::string("\"") + self + "\"";
+  return static_cast<int>(_spawnl(_P_WAIT, self, quoted.c_str(), "session",
+                                  which, gpu[0], gpu[1], nullptr));
+#else
+  char self[4096] = {};
+  char* arguments[] = {self, const_cast<char*>("session"),
+                       const_cast<char*>(which), gpu[0], gpu[1], nullptr};
+  pid_t child = -1;
+  int status = 0;
+  if (readlink("/proc/self/exe", self, sizeof(self) - 1) <= 0 ||
+      posix_spawn(&child, self, nullptr, nullptr, arguments, environ) != 0 ||
+      waitpid(child, &status, 0) != child) {
+    return -1;
+  }
+  return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+#endif
+}
+
+std::vector<std::string> Facts(const std::string& path, std::uint32_t gpu) {
+  char prefix[16];
+  std::snprintf(prefix, sizeof(prefix), "%04x:%04x ", fake_vendor, gpu);
+  std::vector<std::string> facts;
+  if (std::FILE* file = std::fopen(path.c_str(), "r")) {
+    char line[256];
+    while (std::fgets(line, sizeof(line), file) != nullptr) {
+      const std::string text(line, std::strcspn(line, "\r\n"));
+      const std::size_t driver = text.find(' ');
+      const std::size_t identity = text.find(' ', driver + 1);
+      const std::size_t fact = text.find(' ', identity + 1);
+      if (text.rfind(prefix, 0) == 0 && fact != std::string::npos) {
+        facts.push_back(text.substr(fact + 1));
+      }
+    }
+    std::fclose(file);
+  }
+  return facts;
+}
+
+std::string Identity(const std::string& path, std::uint32_t gpu) {
+  char prefix[16];
+  std::snprintf(prefix, sizeof(prefix), "%04x:%04x ", fake_vendor, gpu);
+  std::string identity;
+  if (std::FILE* file = std::fopen(path.c_str(), "r")) {
+    char line[256];
+    while (identity.empty() && std::fgets(line, sizeof(line), file) != nullptr) {
+      const std::string text(line);
+      if (text.rfind(prefix, 0) == 0) {
+        const std::size_t start = text.find(' ', text.find(' ') + 1) + 1;
+        identity = text.substr(start, text.find(' ', start) - start);
+      }
+    }
+    std::fclose(file);
+  }
+  return identity;
+}
+
+void RecordTests(PFN_vkGetDeviceProcAddr gdpa) {
+  const char* kFolder = "etc2gpu_test_cache";
+  const std::string path = std::string(kFolder) + "/bc-encoder.txt";
+#if defined(_WIN32)
+  CreateDirectoryA(kFolder, nullptr);
+#else
+  mkdir(kFolder, 0755);
+#endif
+  SetEnv("BLOX7_VULKAN_SHADER_CACHE_HOST_PATH",
+         "etc2gpu_test_cache/shadercachevk.bin");
+  std::remove(path.c_str());
+  HookRecord(gdpa);
+  std::string log;
+  std::string next;
+  using Lines = std::vector<std::string>;
+
+  fake_device = 0xa001;
+  const bool good = AutomaticSession(1, 0, &log);
+  const bool good_next = AutomaticSession(-1, 0, &next);
+  const bool good_again = AutomaticSession(1, 0, &log);
+  Result(good && good_next && good_again &&
+             Has(next, "ETC2 is stored as BC\n") &&
+             Facts(path, 0xa001) == Lines{"build started", "build ended",
+                                          "check started", "checked"},
+         "an encoder that builds and passes its check is written down once "
+         "per GPU, driver and encoder, then nothing more");
+
+  const bool doubted = AutomaticSession(1, 0, &log, OneBitOff);
+  const bool doubted_next = AutomaticSession(-1, 0, &next);
+  Result(doubted && !doubted_next &&
+             Has(log,
+                 "Textures on automatic are decoded on this GPU from the "
+                 "next start: its BC encoder gave other blocks than the CPU "
+                 "encoder") &&
+             Has(next,
+                 "ETC2 is decoded: with this driver its BC encoder gave "
+                 "other blocks than the CPU encoder") &&
+             Facts(path, 0xa001).size() == 5,
+         "an encoder that passed its check before and now gives other blocks "
+         "than the CPU encoder decodes from the next start");
+
+  fake_device = 0xb001;
+  encoder_shader_result = VK_ERROR_UNKNOWN;
+  const bool unbuilt = AutomaticSession(0, 0, &log);
+  encoder_shader_result = VK_SUCCESS;
+  const bool unbuilt_next = AutomaticSession(-1, 0, &next);
+  Result(unbuilt && !unbuilt_next &&
+             Has(next,
+                 "ETC2 is decoded: with this driver its BC encoder could not "
+                 "be built") &&
+             Facts(path, 0xb001) ==
+                 Lines{"build started",
+                       "decoded its BC encoder could not be built"},
+         "a driver that refuses to build the encoder decodes from the next "
+         "start");
+
+  fake_device = 0xb002;
+  encoder_shader_result = VK_ERROR_OUT_OF_HOST_MEMORY;
+  const bool starved = AutomaticSession(0, 0, &log);
+  encoder_shader_result = VK_SUCCESS;
+  const bool starved_next = AutomaticSession(-1, 0, &next);
+  Result(starved && starved_next && Has(log, "BC encoder could not be built") &&
+             Facts(path, 0xb002) == Lines{"build started", "build ended"},
+         "an encoder build that runs out of memory is not held against the "
+         "GPU: BC is tried again at the next start");
+
+  fake_device = 0xc001;
+  fault = Fault::kLoseCheck;
+  const bool lost_once = AutomaticSession(1, 0, &log);
+  fault = Fault::kNone;
+  const bool lost_once_next = AutomaticSession(-1, 0, &next);
+  const bool unchecked = Has(log, "BC encoder could not be checked");
+  fault = Fault::kLoseCheck;
+  AutomaticSession(1, 0, &log);
+  fault = Fault::kNone;
+  const bool lost_twice_next = AutomaticSession(-1, 0, &next);
+  Result(lost_once && lost_once_next && unchecked && !lost_twice_next &&
+             Has(next,
+                 "ETC2 is decoded: with this driver its BC encoder did not "
+                 "finish building or checking 2 times"),
+         "a GPU lost during the encoder's check in two sessions decodes from "
+         "the next start, after one it still stores BC");
+
+  fake_device = 0xc002;
+  fault = Fault::kLoseBeforeCheck;
+  AutomaticSession(1, 0, &log);
+  AutomaticSession(1, 0, &log);
+  fault = Fault::kNone;
+  const bool lost_before_next = AutomaticSession(-1, 0, &next);
+  Result(lost_before_next &&
+             Facts(path, 0xc002) == Lines{"build started", "build ended",
+                                          "build started", "build ended"},
+         "a GPU lost before the encoder's check starts is not held against "
+         "the encoder");
+
+  const struct {
+    std::uint32_t gpu;
+    const char* which;
+    Lines facts;
+  } kDeaths[] = {
+      {0xd001, "die-in-build", {"build started", "build started"}},
+      {0xd002, "die-in-check",
+       {"build started", "build ended", "check started", "build started",
+        "build ended", "check started"}},
+  };
+  for (const auto& death : kDeaths) {
+    fake_device = death.gpu;
+    const int first = RunSession(death.which);
+    const bool first_next = AutomaticSession(-1, 0, &next);
+    const int second = RunSession(death.which);
+    const bool second_next = AutomaticSession(-1, 0, &next);
+    Result(first == kDied && second == kDied && first_next && !second_next &&
+               Has(next, "did not finish building or checking 2 times") &&
+               Facts(path, death.gpu) == death.facts,
+           std::string("a process that ends inside the encoder's ") +
+               (death.gpu == 0xd001 ? "build" : "check") +
+               " in two sessions decodes from the next start (exit codes " +
+               std::to_string(first) + ", " + std::to_string(second) + ")");
+  }
+
+  fake_device = 0xd003;
+  const int compressed = RunSession("compressed");
+  Result(compressed == 0 && Facts(path, 0xd003).empty(),
+         "textures on compressed write nothing down and say nothing about "
+         "automatic (exit code " +
+             std::to_string(compressed) + ")");
+
+  const std::string identity = Identity(path, 0xa001);
+  char other[16];
+  std::snprintf(other, sizeof(other), "%08lx",
+                std::strtoul(identity.c_str(), nullptr, 16) ^ 1);
+  if (std::FILE* file = std::fopen(path.c_str(), "a")) {
+    std::fprintf(file,
+                 "10de:e001 00000001 %s decoded its BC encoder gave other "
+                 "blocks than the CPU encoder\n"
+                 "10de:e002 00000001 %s decoded its BC encoder gave other "
+                 "blocks than the CPU encoder\n",
+                 identity.c_str(), other);
+    std::fclose(file);
+  }
+  fake_device = 0xe001;
+  const bool same_encoder = AutomaticSession(-1, 0, &log);
+  fake_device = 0xe002;
+  const bool other_encoder = AutomaticSession(-1, 0, &next);
+  Result(identity.size() == 8 && !same_encoder && other_encoder &&
+             Has(next, "ETC2 is stored as BC\n"),
+         "a line written for another encoder (" + std::string(other) +
+             " instead of " + identity + ") is ignored, one for this encoder "
+             "is not");
+
+  std::remove(path.c_str());
+#if defined(_WIN32)
+  RemoveDirectoryA(kFolder);
+#else
+  rmdir(kFolder);
+#endif
+}
+
 struct StorageCase {
   const char* what;
   VkPhysicalDeviceType type;
@@ -2960,9 +3412,30 @@ bool Setup() {
   return true;
 }
 
+int Session(char** argv) {
+  const std::string which = argv[2];
+  fake_device = static_cast<std::uint32_t>(std::strtoul(argv[3], nullptr, 16));
+  fake_driver = static_cast<std::uint32_t>(std::strtoul(argv[4], nullptr, 16));
+  SetEnv("BLOX7_ETC2_STORAGE", which == "compressed" ? "bc" : "auto");
+  if (!Setup()) {
+    return 2;
+  }
+  HookRecord(vk.GetDeviceProcAddr);
+  fault = which == "die-in-build"   ? Fault::kDieInBuild
+          : which == "die-in-check" ? Fault::kDieInCheck
+                                    : Fault::kNone;
+  std::string log;
+  const bool bc = AutomaticSession(32, 17, &log);
+  return bc && !Has(log, "Textures on automatic") ? 0 : 1;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
+  if (argc > 4 && std::strcmp(argv[1], "session") == 0) {
+    return Session(argv);
+  }
+  SetEnv("BLOX7_ETC2_STORAGE", "auto");
   const std::uint64_t random_blocks =
       argc > 1 ? std::strtoull(argv[1], nullptr, 10) : (1ULL << 20);
   const bool benchmarks = argc <= 2 || std::strcmp(argv[2], "nobench") != 0;
@@ -3042,6 +3515,7 @@ int main(int argc, char** argv) {
     DoubtedEncoderTests(gdpa);
     PaddedUploadTests(gdpa);
     WatchedTests(gdpa);
+    RecordTests(gdpa);
   } else {
     std::printf("     no BC formats on this device: stored images not "
                 "tested\n");
