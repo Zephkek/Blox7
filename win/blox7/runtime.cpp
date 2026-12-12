@@ -173,6 +173,7 @@ struct Stream {
   size_t pos = 0;
   HANDLE file = INVALID_HANDLE_VALUE;
   std::wstring name;
+  std::vector<uint8_t> pending;
 };
 
 struct Extraction {
@@ -212,16 +213,35 @@ FNREAD(fdi_read) {
   return static_cast<UINT>(n);
 }
 
-FNWRITE(fdi_write) {
-  auto* stream = reinterpret_cast<Stream*>(hf);
+using NtFlush = LONG(NTAPI*)(HANDLE, ULONG, void*, ULONG, void*);
+
+NtFlush nt_flush() {
+  static const auto flush =
+      reinterpret_cast<NtFlush>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtFlushBuffersFileEx"));
+  return flush;
+}
+
+bool write_pending(Stream* stream) {
   Extraction& x = *g_extraction;
+  const DWORD size = static_cast<DWORD>(stream->pending.size());
   DWORD done = 0;
-  const BOOL wrote = stream->file != INVALID_HANDLE_VALUE && WriteFile(stream->file, pv, cb, &done, nullptr);
-  if (!wrote || done != cb) {
+  const bool wrote = !size || WriteFile(stream->file, stream->pending.data(), size, &done, nullptr);
+  if (!wrote || done != size) {
     x.failed = stream->name;
     x.error = wrote ? ERROR_HANDLE_DISK_FULL : GetLastError();
-    return static_cast<UINT>(-1);
   }
+  stream->pending.clear();
+  return wrote && done == size;
+}
+
+FNWRITE(fdi_write) {
+  constexpr size_t kPendingMax = 1 << 20;
+  auto* stream = reinterpret_cast<Stream*>(hf);
+  Extraction& x = *g_extraction;
+  if (stream->file == INVALID_HANDLE_VALUE) return static_cast<UINT>(-1);
+  const auto* bytes = static_cast<const uint8_t*>(pv);
+  stream->pending.insert(stream->pending.end(), bytes, bytes + cb);
+  if (stream->pending.size() >= kPendingMax && !write_pending(stream)) return static_cast<UINT>(-1);
   x.written += cb;
   if (x.progress && *x.progress && x.total && x.written - x.reported >= (1u << 20)) {
     x.reported = x.written;
@@ -232,9 +252,15 @@ FNWRITE(fdi_write) {
 
 FNCLOSE(fdi_close) {
   auto* stream = reinterpret_cast<Stream*>(hf);
-  if (stream->file != INVALID_HANDLE_VALUE) CloseHandle(stream->file);
+  const bool written = stream->file == INVALID_HANDLE_VALUE || write_pending(stream);
+  if (stream->file != INVALID_HANDLE_VALUE) {
+    constexpr ULONG kNoSync = 2;
+    void* status[2];
+    if (nt_flush()) nt_flush()(stream->file, kNoSync, nullptr, 0, status);
+    CloseHandle(stream->file);
+  }
   delete stream;
-  return 0;
+  return written ? 0 : -1;
 }
 
 FNSEEK(fdi_seek) {
@@ -248,6 +274,7 @@ FNSEEK(fdi_seek) {
     stream->pos = static_cast<size_t>(to);
     return to;
   }
+  if (!write_pending(stream)) return -1;
   LARGE_INTEGER move, now;
   move.QuadPart = dist;
   const DWORD how = seektype == SEEK_SET ? FILE_BEGIN : seektype == SEEK_CUR ? FILE_CURRENT : FILE_END;
@@ -260,7 +287,8 @@ FNFDINOTIFY(fdi_notify) {
   if (fdint == fdintCOPY_FILE) {
     const std::wstring name = widen(pfdin->psz1), path = x.dir + L"\\" + name;
     make_dirs(parent_of(path));
-    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                              FILE_ATTRIBUTE_NORMAL | (nt_flush() ? 0 : FILE_FLAG_WRITE_THROUGH), nullptr);
     if (file == INVALID_HANDLE_VALUE) {
       x.failed = name;
       x.error = GetLastError();
@@ -271,10 +299,7 @@ FNFDINOTIFY(fdi_notify) {
     stream->name = name;
     return reinterpret_cast<INT_PTR>(stream);
   }
-  if (fdint == fdintCLOSE_FILE_INFO) {
-    fdi_close(pfdin->hf);
-    return TRUE;
-  }
+  if (fdint == fdintCLOSE_FILE_INFO) return fdi_close(pfdin->hf) == 0 ? TRUE : -1;
   return 0;
 }
 
@@ -335,8 +360,9 @@ std::wstring repair_runtime(const std::wstring& fresh, const std::wstring& dir) 
   if (!has_files(dir, false)) return kRemoved;
   HANDLE marker = CreateFileW((dir + L"\\" + kComplete).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL,
                               nullptr);
-  if (marker != INVALID_HANDLE_VALUE) CloseHandle(marker);
-  else if (GetLastError() != ERROR_FILE_EXISTS) return L"cannot finish the runtime folder";
+  if (marker == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_FILE_EXISTS ? std::wstring() : L"cannot finish the runtime folder";
+  FlushFileBuffers(marker);
+  CloseHandle(marker);
   return {};
 }
 
@@ -432,7 +458,8 @@ bool write_all(const std::wstring& path, const std::string& text) {
   HANDLE file = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
   if (file == INVALID_HANDLE_VALUE) return false;
   DWORD done = 0;
-  const bool ok = WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &done, nullptr) && done == text.size();
+  const bool ok = WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &done, nullptr) && done == text.size() &&
+                  FlushFileBuffers(file);
   CloseHandle(file);
   return ok && MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
 }
@@ -532,7 +559,8 @@ std::wstring install_runtime(const Paths& paths, const Progress& progress) {
     HANDLE marker = CreateFileW((partial + L"\\" + kComplete).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
                                 FILE_ATTRIBUTE_NORMAL, nullptr);
     if (marker == INVALID_HANDLE_VALUE) problem = L"cannot finish the runtime folder";
-    else CloseHandle(marker);
+    else FlushFileBuffers(marker);
+    if (marker != INVALID_HANDLE_VALUE) CloseHandle(marker);
     const DWORD error = problem.empty() ? move_in(partial, paths.runtime) : ERROR_SUCCESS;
     if (error != ERROR_SUCCESS && !runtime_ready(paths))
       problem = refused(error)                      ? kBlocked
