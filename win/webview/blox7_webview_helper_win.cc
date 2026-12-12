@@ -2199,9 +2199,9 @@ void ConfigureWebView(Surface* surface) {
 
 void AttachWebView(Surface* surface, std::function<void(Surface*)> ready) {
   HWND window = surface->window;
-  g_app.environment->CreateCoreWebView2Controller(
+  const HRESULT asked = g_app.environment->CreateCoreWebView2Controller(
       window, MakeHandler<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler, HRESULT, ICoreWebView2Controller*>(
-                  [window, ready = std::move(ready)](HRESULT result, ICoreWebView2Controller* controller) -> HRESULT {
+                  [window, ready](HRESULT result, ICoreWebView2Controller* controller) -> HRESULT {
                     auto* surface = reinterpret_cast<Surface*>(GetWindowLongPtrW(window, GWLP_USERDATA));
                     if (surface == nullptr || FAILED(result) || controller == nullptr) {
                       Log("cannot create a WebView2 surface: 0x%08lx", static_cast<unsigned long>(result));
@@ -2219,6 +2219,10 @@ void AttachWebView(Surface* surface, std::function<void(Surface*)> ready) {
                     ready(surface);
                     return S_OK;
                   }));
+  if (SUCCEEDED(asked)) return;
+  Log("cannot ask for a WebView2 surface: 0x%08lx", static_cast<unsigned long>(asked));
+  g_app.surface_result = asked;
+  ready(nullptr);
 }
 
 // app pages get the apk's own web view ua, the website's sign-in keeps webview2's. the first page picks
@@ -2432,7 +2436,7 @@ void ReadBrowserUserAgent(std::function<void(std::string)> done) {
               return S_OK;
             }
             environment->AddRef();
-            environment->CreateCoreWebView2Controller(
+            const HRESULT asked = environment->CreateCoreWebView2Controller(
                 g_app.primary->window,
                 MakeHandler<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler, HRESULT,
                             ICoreWebView2Controller*>(
@@ -2444,6 +2448,10 @@ void ReadBrowserUserAgent(std::function<void(std::string)> done) {
                       done(agent);
                       return S_OK;
                     }));
+            if (FAILED(asked)) {
+              environment->Release();
+              done({});
+            }
             return S_OK;
           }));
   if (FAILED(started)) done({});
