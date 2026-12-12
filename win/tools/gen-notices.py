@@ -54,14 +54,16 @@ PARTS = [
     ('OpenH264', 'https://www.openh264.org', 'H.264 encoding for video captures, inside libmediandk.so. OpenH264 '
      '2.7.0, unmodified, built from source (not Cisco\'s binary), under the BSD 2-clause license below.',
      [f'{SRC}/openh264/LICENSE']),
-    ('SDL3', 'https://libsdl.org', 'Windows, input, audio and graphics setup (SDL3.dll).',
-     [f'{SRC}/sdl3-win/LICENSE.txt']),
+    ('SDL3', 'https://libsdl.org', 'Windows, input, audio and graphics setup (SDL3.dll). SDL 3.4.20 built from its '
+     'source release with one change taken from SDL 3.4.22, so a wait for events no longer misses a wake-up from '
+     'another thread.', [f'{SRC}/sdl3-win/LICENSE.txt']),
     ('SDL3_ttf', 'https://github.com/libsdl-org/SDL_ttf', 'Text rendering (SDL3_ttf.dll).',
      [f'{SRC}/sdl3ttf-win/LICENSE.txt']),
     ('ANGLE', 'https://chromium.googlesource.com/angle/angle', 'OpenGL ES on Direct3D 11 (libEGL.dll and '
      'libGLESv2.dll), used when the graphics driver can\'t give OpenGL ES 3.0 itself. Built from the Chromium 109 '
-     'branch with only the Direct3D 11 backend, plus changes to how it maps and updates buffers. libGLESv2.dll '
-     'also contains LLVM libc++ (license above) and the parts listed after this one.', [f'{SRC}/angle-win/LICENSE']),
+     'branch with only the Direct3D 11 backend, plus changes to how it maps and updates buffers, keeps compiled '
+     'shaders and shows frames. libGLESv2.dll also contains LLVM libc++ (license above) and the parts listed after '
+     'this one.', [f'{SRC}/angle-win/LICENSE']),
     ('Chromium base and zlib', 'https://chromium.googlesource.com/chromium/src',
      'Chromium\'s SHA-1 code and its zlib changes, inside libGLESv2.dll.', [f'{SRC}/angle-win/LICENSE.chromium']),
     ('zlib (in ANGLE)', 'https://chromium.googlesource.com/chromium/src/third_party/zlib',
