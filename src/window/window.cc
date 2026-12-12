@@ -1712,7 +1712,7 @@ bool WindowHidden(void* hwnd) {
          (client[2] <= client[0] || client[3] <= client[1]);
 }
 
-void PublishPresentWindow() {
+void PublishPresentWindow(uint64_t now_ns) {
   void* hwnd =
       g_state.sdl_window != nullptr
           ? SDL_GetPointerProperty(SDL_GetWindowProperties(g_state.sdl_window),
@@ -1721,7 +1721,7 @@ void PublishPresentWindow() {
   g_present_window.store(hwnd, std::memory_order_release);
   g_present_window_closing.store(g_state.quit_requested,
                                  std::memory_order_release);
-  g_present_window_ticks_ns.store(SDL_GetTicksNS(), std::memory_order_release);
+  g_present_window_ticks_ns.store(now_ns, std::memory_order_release);
   g_present_window_hidden.store(WindowHidden(hwnd), std::memory_order_relaxed);
 }
 
@@ -2211,8 +2211,8 @@ void MaybeApplyAndroidFullscreenRequest() {
   }
 }
 
-void MaybeApplyRobloxFullscreenMenuRequest() {
-  if (!g_fullscreen_menu_request_gate.Take(SDL_GetTicksNS())) {
+void MaybeApplyRobloxFullscreenMenuRequest(uint64_t now_ns) {
+  if (!g_fullscreen_menu_request_gate.Take(now_ns)) {
     return;
   }
   if (!RequestFullscreenToggle("Roblox menu")) {
@@ -2264,13 +2264,12 @@ void MaybeRequestFullscreenReadiness() {
   }
 }
 
-void MaybeRecoverVulkanSurface() {
+void MaybeRecoverVulkanSurface(uint64_t now_ns) {
   if (!g_state.direct_vulkan || !g_window_surface_lifecycle.active()) {
     return;
   }
   VulkanSurfaceRecoveryRequest request;
-  if (!g_vulkan_surface_recovery_gate.TakeRebindRequest(SDL_GetTicksNS(),
-                                                        &request)) {
+  if (!g_vulkan_surface_recovery_gate.TakeRebindRequest(now_ns, &request)) {
     return;
   }
   const Status recreate_status = g_window_surface_lifecycle.Recreate();
@@ -2368,12 +2367,11 @@ void PrintMemory(char* out, std::size_t size) {
                 static_cast<unsigned long long>(status.total_page_file / kMb));
 }
 
-void MaybeReportPresentStall() {
+void MaybeReportPresentStall(uint64_t now_ns) {
   if (g_state.sdl_window == nullptr) {
     return;
   }
   static StallCounters before;
-  const uint64_t now_ns = SDL_GetTicksNS();
   const SDL_WindowFlags flags = SDL_GetWindowFlags(g_state.sdl_window);
   const bool window_can_present =
       (flags & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED)) == 0;
@@ -2555,7 +2553,7 @@ bool PumpEvents() {
     ShowIfHidden();
   }
   MaybeSynchronizeRestoredFullscreenState();
-  MaybeApplyRobloxFullscreenMenuRequest();
+  MaybeApplyRobloxFullscreenMenuRequest(turn_ns);
   MaybeApplyAndroidFullscreenRequest();
   MaybeRequestFullscreenReadiness();
   if (!g_pre_text_input_pump_gate.Invoke()) {
@@ -2575,6 +2573,7 @@ bool PumpEvents() {
   bool has_pending_motion = false;
   int delivered = 0;
   int moves = 0;
+  bool window_event = false;
 
   auto flush_motion = [&]() {
     if (has_pending_motion) {
@@ -2609,6 +2608,7 @@ bool PumpEvents() {
         event.window.windowID != SDL_GetWindowID(g_state.sdl_window)) {
       continue;
     }
+    window_event |= is_window_event;
     if (event.type == SDL_EVENT_WINDOW_SHOWN ||
         event.type == SDL_EVENT_WINDOW_HIDDEN ||
         event.type == SDL_EVENT_WINDOW_MINIMIZED ||
@@ -2809,8 +2809,12 @@ bool PumpEvents() {
                       g_pointer_capture_owner->pinned());
   UpdateWindowTextLayer();
   MaybePersistWindowState();
-  MaybeRecoverVulkanSurface();
-  MaybeReportPresentStall();
+  const uint64_t now_ns =
+      window_event || g_live_resize_ticks != live_resize_ticks
+          ? SDL_GetTicksNS()
+          : turn_ns;
+  MaybeRecoverVulkanSurface(now_ns);
+  MaybeReportPresentStall(now_ns);
   static const char* auto_exit_value =
       GetEnvNonEmpty("BLOX7_AUTO_EXIT_AFTER_PRESENT_MS");
   if (!g_state.quit_requested && auto_exit_value != nullptr) {
@@ -2829,7 +2833,7 @@ bool PumpEvents() {
       }
     }
   }
-  PublishPresentWindow();
+  PublishPresentWindow(now_ns);
   if (g_live_resize_ticks == live_resize_ticks) {
     spent[3] = g_turn_delivery_tsc;
     spent[0] = static_cast<int64_t>(__rdtsc() - turn_tsc) - spent[1] -
