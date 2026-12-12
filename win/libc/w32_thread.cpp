@@ -260,23 +260,36 @@ int level_nice(int level) {
   return level >= 2 ? -11 : level == 1 ? -1 : 0;
 }
 
-struct NiceEntry {
-  DWORD tid;
+struct ThreadNote {
+  DWORD id;
   int nice, level;
+  char comm[16];
 };
-NiceEntry g_nice[1024];
-volatile int g_nice_lock;
+constexpr size_t kNotes = 1024;
+constexpr DWORD kFreed = ~DWORD{0};
+ThreadNote g_notes[kNotes];
+W32_SRWLOCK g_notes_lock;
 
-NiceEntry* nice_entry(DWORD tid, bool add) {
-  for (size_t i = (tid * 2654435761u) % 1024, probes = 0; probes < 1024; i = (i + 1) % 1024, probes++) {
-    if (g_nice[i].tid == tid) return &g_nice[i];
-    if (g_nice[i].tid == 0) {
-      if (!add) return nullptr;
-      g_nice[i].tid = tid;
-      return &g_nice[i];
-    }
+ThreadNote* note_of(DWORD id, bool add) {
+  ThreadNote* spare = nullptr;
+  for (size_t i = id / 4 % kNotes, probes = 0; probes < kNotes; i = (i + 1) % kNotes, probes++) {
+    ThreadNote& note = g_notes[i];
+    const DWORD seen = __atomic_load_n(&note.id, __ATOMIC_ACQUIRE);
+    if (seen == id) return &note;
+    if (!spare && (seen == 0 || seen == kFreed)) spare = &note;
+    if (seen == 0) break;
   }
-  return nullptr;
+  if (!add || !spare) return nullptr;
+  spare->nice = spare->level = 0;
+  spare->comm[0] = 0;
+  __atomic_store_n(&spare->id, id, __ATOMIC_RELEASE);
+  return spare;
+}
+
+void forget_thread() {
+  w32.AcquireSRWLockExclusive(&g_notes_lock);
+  if (ThreadNote* note = note_of(w32.GetCurrentThreadId(), false)) __atomic_store_n(&note->id, kFreed, __ATOMIC_RELEASE);
+  w32.ReleaseSRWLockExclusive(&g_notes_lock);
 }
 
 DWORD windows_thread_id(long who) {
@@ -304,13 +317,12 @@ long sys_setpriority(long which, long who, long prio, long, long, long) {
   const BOOL ok = w32.SetThreadPriority(h, nice_level(nice));
   if (own) w32.CloseHandle(h);
   if (!ok) return -ESRCH;
-  while (__atomic_exchange_n(&g_nice_lock, 1, __ATOMIC_ACQUIRE)) {
+  w32.AcquireSRWLockExclusive(&g_notes_lock);
+  if (ThreadNote* note = note_of(tid, true)) {
+    note->nice = nice;
+    note->level = nice_level(nice);
   }
-  if (NiceEntry* e = nice_entry(tid, true)) {
-    e->nice = nice;
-    e->level = nice_level(nice);
-  }
-  __atomic_store_n(&g_nice_lock, 0, __ATOMIC_RELEASE);
+  w32.ReleaseSRWLockExclusive(&g_notes_lock);
   w32_debug("sched: thread %lu '%s' nice %d, level %d", static_cast<unsigned long>(tid),
             tid == w32.GetCurrentThreadId() ? w32_thread_comm() : "?", nice, nice_level(nice));
   return 0;
@@ -326,10 +338,9 @@ long sys_getpriority(long which, long who, long, long, long, long) {
   if (own) w32.CloseHandle(h);
   if (level == 0x7fffffff /* THREAD_PRIORITY_ERROR_RETURN */) return -ESRCH;
   int nice = level_nice(level);
-  while (__atomic_exchange_n(&g_nice_lock, 1, __ATOMIC_ACQUIRE)) {
-  }
-  if (NiceEntry* e = nice_entry(tid, false); e && e->level == level) nice = e->nice;
-  __atomic_store_n(&g_nice_lock, 0, __ATOMIC_RELEASE);
+  w32.AcquireSRWLockExclusive(&g_notes_lock);
+  if (const ThreadNote* note = note_of(tid, false); note && note->level == level) nice = note->nice;
+  w32.ReleaseSRWLockExclusive(&g_notes_lock);
   return 20 - nice;
 }
 
@@ -391,30 +402,18 @@ __attribute__((no_stack_protector)) static DWORD WINAPI thread_entry(void* param
   return 0;
 }
 
-struct NamedThread {
-  DWORD id;
-  char comm[16];
-};
-NamedThread g_named[1024];
-
 void w32_note_thread_name(const char* comm) {
-  const DWORD id = w32.GetCurrentThreadId();
-  for (size_t i = id % 1024, probes = 0; probes < 1024; i = (i + 1) % 1024, probes++) {
-    DWORD seen = __atomic_load_n(&g_named[i].id, __ATOMIC_ACQUIRE);
-    if (seen == 0) __atomic_compare_exchange_n(&g_named[i].id, &seen, id, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
-    if (seen != 0 && seen != id) continue;
-    memcpy(g_named[i].comm, comm, 15);
-    g_named[i].comm[15] = 0;
-    return;
+  w32.AcquireSRWLockExclusive(&g_notes_lock);
+  if (ThreadNote* note = note_of(w32.GetCurrentThreadId(), true)) {
+    memcpy(note->comm, comm, 15);
+    note->comm[15] = 0;
   }
+  w32.ReleaseSRWLockExclusive(&g_notes_lock);
 }
 
 const char* w32_thread_name_of(DWORD id) {
-  for (size_t i = id % 1024, probes = 0; probes < 1024; i = (i + 1) % 1024, probes++) {
-    const DWORD seen = __atomic_load_n(&g_named[i].id, __ATOMIC_ACQUIRE);
-    if (seen == id) return g_named[i].comm;
-    if (seen == 0) break;
-  }
+  const ThreadNote* note = note_of(id, false);
+  if (note && note->comm[0]) return note->comm;
   return id == g_main_thread_id ? g_main_comm : "";
 }
 
@@ -457,6 +456,7 @@ extern "C" __LIBC_HIDDEN__ pid_t __bionic_clone(uint32_t flags, void* child_stac
 
 static void finish_thread(void* self_ptr, void* unmap_base, size_t unmap_size) {
   W32Thread* self = static_cast<W32Thread*>(self_ptr);
+  forget_thread();
   __set_tls(nullptr);
   if (g_w32_fs_modern) {
     void** t = teb();
