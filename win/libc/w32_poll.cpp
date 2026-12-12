@@ -105,14 +105,16 @@ struct Counter {
   SOCKET r, w;
 };
 
-void counter_add(Counter* c, uint64_t v) {
+bool counter_add(Counter* c, uint64_t v) {
   Lock lock(&c->lock);
+  if (v > ~0ull - 1 - c->count) return false;
   c->count += v;
   if (c->count && !c->byte_queued) {
     char b = 1;
     w32.send(c->w, &b, 1, 0);
     c->byte_queued = true;
   }
+  return true;
 }
 
 uint64_t counter_take(Counter* c) {
@@ -771,7 +773,10 @@ long w32_special_write(W32File* f, const void* buf, size_t len) {
   uint64_t v;
   memcpy(&v, buf, 8);
   if (v == ~0ull) return -EINVAL;
-  counter_add(static_cast<Counter*>(f->extra), v);
+  while (!counter_add(static_cast<Counter*>(f->extra), v)) {
+    if (f->flags & O_NONBLOCK) return -EAGAIN;
+    w32.Sleep(1);
+  }
   return 8;
 }
 
