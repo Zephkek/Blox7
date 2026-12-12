@@ -5,6 +5,7 @@
 #include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <string.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -38,21 +39,10 @@ static void windows_path(const char* linux_path, char* out, size_t cap) {
     if (*p == '/') *p = '\\';
 }
 
-int main(int argc, char** argv) {
-  char self[4096], lib[4096 + 32], err[4096 + 32], log[4096 + 32], log_env[4096 + 64], said[8192], logged[65536];
-  const ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
-  self[n > 0 ? n : 0] = 0;
-  snprintf(lib, sizeof lib, "%s", self);
-  snprintf(strrchr(lib, '/') + 1, 32, "libcrashlock.so");
-  if (argc > 1 && strcmp(argv[1], "child") == 0) {
-    void* handle = dlopen(lib, RTLD_NOW);
-    fprintf(stderr, "still alive, dlopen returned %p\n", handle);
-    return 0;
-  }
-  if (strncmp(self, "/mnt/", 5) != 0 || self[6] != '/') {
-    printf("run it from a /mnt/<drive>/ folder\nFAILED\n");
-    return 2;
-  }
+static char self[4096], said[8192], logged[65536];
+
+static void crash_child(const char* mode) {
+  char err[4096 + 32], log[4096 + 32], log_env[4096 + 64];
   snprintf(err, sizeof err, "%s.stderr", self);
   snprintf(log, sizeof log, "%s.w32log", self);
   unlink(err);
@@ -71,11 +61,11 @@ int main(int argc, char** argv) {
   posix_spawn_file_actions_t actions;
   posix_spawn_file_actions_init(&actions);
   posix_spawn_file_actions_addopen(&actions, 2, err, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-  char* child_argv[] = {self, "child", NULL};
+  char* child_argv[] = {self, (char*)mode, NULL};
   pid_t pid = 0;
   if (posix_spawn(&pid, self, &actions, NULL, child_argv, env) != 0) {
-    printf("cannot start the child\nFAILED\n");
-    return 1;
+    check(0, "the child starts");
+    return;
   }
   const double start = now_s();
   int status = 0;
@@ -88,20 +78,61 @@ int main(int argc, char** argv) {
   }
   slurp(err, said, sizeof said);
   slurp(log, logged, sizeof logged);
-  printf("child stderr: %s", said[0] ? said : "nothing\n");
-  const char* report = strstr(logged, "crash: signal 11");
+  printf("%s stderr: %s", mode, said[0] ? said : "nothing\n");
   char what[160];
-  check(strstr(said, "[crash] exception 0xc0000005 ") != NULL,
-        "a fault in an ifunc resolver while the loader is busy is reported");
   snprintf(what, sizeof what, "the process ends instead of hanging in the report (%s after %.1f s)",
            done == pid ? "exited" : "still running", took);
   check(done == pid, what);
+  check(strstr(said, "still alive") == NULL, "the child does not go on after the fault");
+  unlink(err);
+  unlink(log);
+}
+
+int main(int argc, char** argv) {
+  char lib[4096 + 32], name[64];
+  const ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
+  self[n > 0 ? n : 0] = 0;
+  if (argc > 1 && strcmp(argv[1], "program") == 0) {
+    *(volatile int*)(uintptr_t)argc = 1;
+    fprintf(stderr, "still alive after the write\n");
+    return 0;
+  }
+  if (argc > 1) {
+    snprintf(lib, sizeof lib, "%s", self);
+    snprintf(strrchr(lib, '/') + 1, 32, "%s",
+             strcmp(argv[1], "view") == 0       ? "view/libroblox.so"
+             : strcmp(argv[1], "nosoname") == 0 ? "nosoname/libcrashlock.so"
+                                                : "libcrashlock.so");
+    void* handle = dlopen(lib, RTLD_NOW);
+    fprintf(stderr, "still alive, dlopen returned %p\n", handle);
+    return 0;
+  }
+  if (strncmp(self, "/mnt/", 5) != 0 || self[6] != '/') {
+    printf("run it from a /mnt/<drive>/ folder\nFAILED\n");
+    return 2;
+  }
+  const char* slash = strrchr(self, '/');
+  snprintf(name, sizeof name, " at %.40s+0x", slash ? slash + 1 : self);
+  crash_child("child");
+  const char* report = strstr(logged, "crash: signal 11");
+  check(strstr(said, "[crash] exception 0xc0000005 ") != NULL,
+        "a fault in an ifunc resolver while the loader is busy is reported");
   check(report && strstr(report, "  at ") && strstr(report, "libcrashlock.so+0x"),
         "the report names the faulting library without the loader");
   check(report && strstr(report, "called from"), "the report walks the stack");
-  check(strstr(said, "still alive") == NULL, "dlopen does not return after the fault");
-  unlink(err);
-  unlink(log);
+  crash_child("nosoname");
+  check(strstr(said, " at ?+0x") && !strstr(said, name),
+        "a library without a soname is not named after the program");
+  crash_child("program");
+  check(strstr(said, name) != NULL, "a fault in the program itself is named after the program");
+  crash_child("view");
+  report = strstr(logged, "crash: signal 11");
+  check(strstr(logged, "libroblox.so, file view of 65536 bytes") != NULL,
+        "libroblox.so is loaded with a 64 KB file view and the rest of its code after it");
+  check(strstr(said, "[crash] exception 0xc0000005 running ") && strstr(said, " at libroblox.so+0x1"),
+        "a fault past libroblox's file view is named in the crash line");
+  check(report && strstr(report, "  at ") && strstr(report, "libroblox.so+0x1"),
+        "and in the report");
   printf(g_failed ? "FAILED\n" : "ok\n");
   return g_failed;
 }
