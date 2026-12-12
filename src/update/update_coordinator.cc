@@ -31,6 +31,7 @@
 #include "update/github_releases_provider.h"
 #include "update/compatibility_catalog.h"
 #include "update/host_abi_deriver.h"
+#include "update/http_download.h"
 #include "update/local_apk_provider.h"
 #include "update/payload_integrity.h"
 #include "update/payload_store.h"
@@ -848,6 +849,9 @@ std::vector<UpdateCandidatePlan> PlanUpdateCandidates(
   return plans;
 }
 
+constexpr std::size_t kMegabyte = 1000 * 1000;
+constexpr auto kProgressInterval = std::chrono::milliseconds(250);
+
 }  // namespace
 
 UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
@@ -864,6 +868,24 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
   std::uint64_t supported_version_code = 0;
   const auto save_phase = [&](std::string_view phase) {
     state["phase"] = phase;
+    state["updated_at"] = std::time(nullptr);
+    state.erase("download_done");
+    state.erase("download_total");
+    (void)WriteStateFile(paths.data_root / "update.json", state);
+  };
+  std::chrono::steady_clock::time_point progress_saved;
+  const DownloadProgress save_progress = [&](std::size_t done,
+                                             std::size_t total) {
+    const auto shown = state.find("download_done");
+    const bool whole = total != 0 && done >= total;
+    if (shown != state.end() && !(whole && *shown != done) &&
+        ((shown->get<std::size_t>() / kMegabyte == done / kMegabyte &&
+          state["download_total"] == total) ||
+         std::chrono::steady_clock::now() - progress_saved < kProgressInterval))
+      return;
+    progress_saved = std::chrono::steady_clock::now();
+    state["download_done"] = done;
+    state["download_total"] = total;
     state["updated_at"] = std::time(nullptr);
     (void)WriteStateFile(paths.data_root / "update.json", state);
   };
@@ -1092,10 +1114,12 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
           !(candidate.only_voiceless && request.startup_preflight)) {
         const bool staged_voiceless = candidate.only_voiceless;
         save_phase("downloading");
+        SetDownloadProgress(&save_progress);
         candidate = DownloadCandidate(
             &provider, &store, plan.identity, plan.exact_supported, paths,
             workspace / ("candidate-" + std::to_string(attempt)),
             accept_voiceless);
+        SetDownloadProgress(nullptr);
         sources_tried = true;
         if (!candidate && staged_voiceless) candidate.only_voiceless = true;
       }
