@@ -243,10 +243,13 @@ void w32_vex_trap(uintptr_t base, const ElfW(Phdr)* phdr, size_t phnum) {
     return;
   }
   const int64_t started = w32_log_wanted() ? w32_monotonic_ns() : 0;
-  const char* cache = getenv("BLOX7_SYSCALL_CACHE_HOST_PATH");
-  char id[129], key[160];
-  const bool keyed = cache && *cache && build_id(base, phdr, phnum, id);
-  if (keyed) snprintf(key, sizeof key, "%016llx %s", static_cast<unsigned long long>(BLOX7_SYSCALL_SCANNER), id);
+  const char* dir = w32_scan_cache();
+  char id[129], key[160], cache[W32_PATH_MAX];
+  const bool keyed = dir && build_id(base, phdr, phnum, id);
+  if (keyed) {
+    snprintf(key, sizeof key, "%016llx %s", static_cast<unsigned long long>(BLOX7_SYSCALL_SCANNER), id);
+    snprintf(cache, sizeof cache, "%s/libroblox.so.syscalls", dir);
+  }
   const Walk fresh = w;
   const bool hit = keyed && cached(w, base, cache, key);
   if (!hit) {

@@ -285,18 +285,13 @@ bool is_roblox(const char* path) {
 
 bool patched() { return w32_boot->size >= sizeof(struct w32boot) && w32_boot->isa_code; }
 
-int g_saved_scans;
-
 void scan_code(const Object* o, uintptr_t start, uintptr_t end) {
   const char* slash = strrchr(o->path, '/');
+  const char* dir = w32_boot->isa_code_saved ? w32_scan_cache() : nullptr;
   char name[W32_PATH_MAX];
   WCHAR saved[W32_PATH_MAX];
-  snprintf(name, sizeof name, "/.isa/%s", slash ? slash + 1 : o->path);
-  if (!g_saved_scans) {
-    g_saved_scans = mkdir("/.isa", 0755) == 0 || errno == EEXIST ? 1 : -1;
-    if (g_saved_scans < 0) dprintf(2, "  [isa] cannot keep code scans in /.isa: %s\n", strerror(errno));
-  }
-  if (g_saved_scans < 0 || !w32_boot->isa_code_saved || w32_path(AT_FDCWD, name, saved, W32_PATH_MAX) < 0) {
+  snprintf(name, sizeof name, "%s/%s.isa", dir ? dir : "", slash ? slash + 1 : o->path);
+  if (!dir || w32_path(AT_FDCWD, name, saved, W32_PATH_MAX) < 0) {
     w32_boot->isa_code(o->base, start, end, o->path);
     return;
   }
@@ -789,6 +784,18 @@ void* dlsym_in(void* handle, const char* symbol, int ns, uintptr_t caller) {
 
 char g_libc_path[W32_PATH_MAX];
 uintptr_t w32_program_start;
+
+const char* w32_scan_cache() {
+  static bool made;
+  if (!__atomic_load_n(&made, __ATOMIC_ACQUIRE)) {
+    if (mkdir("/.scans", 0755) != 0 && errno != EEXIST) {
+      dprintf(2, "  [scans] cannot keep code scans in /.scans: %s\n", strerror(errno));
+      return nullptr;
+    }
+    __atomic_store_n(&made, true, __ATOMIC_RELEASE);
+  }
+  return "/.scans";
+}
 
 uint64_t w32_loader_generation() { return __atomic_load_n(&g_adds, __ATOMIC_RELAXED) + __atomic_load_n(&g_subs, __ATOMIC_RELAXED); }
 

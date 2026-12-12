@@ -140,6 +140,7 @@ void w32_loader_segments(void (*fn)(void* ctx, uintptr_t start, uintptr_t file_e
                          void* ctx);
 uint64_t w32_loader_generation();
 int w32_try_dladdr(const void* addr, Dl_info* info);
+const char* w32_scan_cache();
 
 extern bool g_w32_stats;
 extern uint64_t g_w32_sleep_spin_ns, g_w32_futex_spin_ns, g_w32_maps_reads, g_w32_maps_ns, g_w32_maps_max_ns;
