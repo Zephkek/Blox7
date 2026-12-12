@@ -539,9 +539,15 @@ const char* elf_name(uintptr_t addr, uintptr_t* offset) {
   return slash ? slash + 1 : w32_program;
 }
 
-void crash_line(const WinExceptionRecord* r, const WinContext* c) {
+bool crash_line(const WinExceptionRecord* r, const WinContext* c) {
+  static DWORD teller;
   static int told;
-  if (__atomic_exchange_n(&told, 1, __ATOMIC_ACQ_REL)) return;
+  DWORD first = 0;
+  const DWORD self = w32.GetCurrentThreadId();
+  if (!__atomic_compare_exchange_n(&teller, &first, self, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+    for (int i = 0; first != self && i < 100 && !__atomic_load_n(&told, __ATOMIC_ACQUIRE); i++) w32.Sleep(10);
+    return first != self;
+  }
   char line[320];
   int n = snprintf(line, sizeof line, "[crash] exception 0x%08x", r->code);
   if (r->code == kAccessViolation || r->code == kInPageError)
@@ -557,12 +563,14 @@ void crash_line(const WinExceptionRecord* r, const WinContext* c) {
   }
   if (name) n += snprintf(line + n, sizeof line - n, " %s %.64s+0x%lx", how, name, static_cast<unsigned long>(offset));
   else n += snprintf(line + n, sizeof line - n, " at %p", reinterpret_cast<void*>(c->rip));
-  n += snprintf(line + n, sizeof line - n, " on thread %lu\n", static_cast<unsigned long>(w32.GetCurrentThreadId()));
+  n += snprintf(line + n, sizeof line - n, " on thread %lu\n", static_cast<unsigned long>(self));
   if (write(2, line, static_cast<size_t>(n)) > 0) w32_before_exit(500);
+  __atomic_store_n(&told, 1, __ATOMIC_RELEASE);
+  return true;
 }
 
 void crash_report(const WinExceptionRecord* r, const WinContext* c, int sig) {
-  crash_line(r, c);
+  if (!crash_line(r, c)) return;
   w32_debug("crash: signal %d (exception 0x%08x), fault address %p, thread %lu", sig, r->code,
             reinterpret_cast<void*>(r->information[1]), static_cast<unsigned long>(w32.GetCurrentThreadId()));
   describe("at", c->rip);
