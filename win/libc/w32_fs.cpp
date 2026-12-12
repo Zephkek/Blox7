@@ -1978,8 +1978,11 @@ long sys_ioctl(long fd, long request, long arg, long, long, long) {
         return 0;
       }
       case FIOCLEX:
-      case FIONCLEX:
+      case FIONCLEX: {
+        Lock lock(&g_fd_lock);
+        g_fds[fd].cloexec = static_cast<unsigned long>(request) == FIOCLEX;
         return 0;
+      }
       default:
         return -ENOTTY;
     }
