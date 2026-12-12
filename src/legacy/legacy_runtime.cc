@@ -147,10 +147,8 @@ using NativeInitStorageManagerFn = void (*)(JNIEnv*, jobject, jobject, jstring,
 using NativeNoArgFn = void (*)(JNIEnv*, jclass);
 using NativeDirectNoArgFn = void (*)();
 
-NativeNoArgFn g_native_call_messages_from_main_thread = nullptr;
 jclass g_native_gl_class_for_main_thread = nullptr;
 jnivm::VM* g_vm_for_main_thread_pump = nullptr;
-std::atomic<int> g_main_thread_message_pump_ready{0};
 NativeSetTaskSchedulerBackgroundModeFn
     g_pending_main_thread_task_scheduler_background_mode = nullptr;
 jclass g_pending_main_thread_task_scheduler_class = nullptr;
@@ -423,10 +421,6 @@ JNIEnv* AttachMainThreadJniEnv() {
     jint attach_result = java_vm->AttachCurrentThread(&raw_env, nullptr);
     if (attach_result == JNI_OK && raw_env != nullptr) {
       env = static_cast<JNIEnv*>(raw_env);
-    } else if (IsEnabled("BLOX7_TRACE_MAIN_THREAD_PUMP")) {
-      std::cerr << "  [main] AttachCurrentThread failed in pump: "
-                << attach_result << '\n'
-                << std::flush;
     }
   }
   if (env == nullptr) {
@@ -539,74 +533,8 @@ bool RunTaskSchedulerForegroundOnMainThread(
   }
 }
 
-void PumpRobloxMainThreadMessagesOnce() {
-  static const bool pump_disabled =
-      !IsEnabled("BLOX7_MAIN_THREAD_MESSAGE_PUMP");
-  static const bool trace_pump =
-      IsEnabled("BLOX7_TRACE_MAIN_THREAD_PUMP");
-  if (g_main_thread_message_pump_ready.load() == 0) {
-    static bool logged_not_ready = false;
-    if (!logged_not_ready && trace_pump) {
-      logged_not_ready = true;
-      std::cerr << "  [main] nativeCallMessagesFromMainThread pump not ready\n"
-                << std::flush;
-    }
-    return;
-  }
-
-  if (g_native_call_messages_from_main_thread == nullptr ||
-      g_vm_for_main_thread_pump == nullptr ||
-      g_native_gl_class_for_main_thread == nullptr || pump_disabled) {
-    static bool logged_unavailable = false;
-    if (!logged_unavailable && trace_pump) {
-      logged_unavailable = true;
-      std::cerr << "  [main] nativeCallMessagesFromMainThread pump unavailable"
-                << " fn="
-                << reinterpret_cast<const void*>(
-                       g_native_call_messages_from_main_thread)
-                << " vm=" << static_cast<void*>(g_vm_for_main_thread_pump)
-                << " class="
-                << reinterpret_cast<const void*>(
-                       g_native_gl_class_for_main_thread)
-                << " disabled=" << pump_disabled << '\n'
-                << std::flush;
-    }
-    return;
-  }
-
-  JNIEnv* env = AttachMainThreadJniEnv();
-  if (env == nullptr) {
-    static bool logged_missing_env = false;
-    if (!logged_missing_env && trace_pump) {
-      logged_missing_env = true;
-      std::cerr << "  [main] nativeCallMessagesFromMainThread pump has no JNIEnv\n"
-                << std::flush;
-    }
-    return;
-  }
-  static int pump_count = 0;
-  ++pump_count;
-  if (__builtin_expect(trace_pump, 0)) {
-    if (pump_count <= 10 || pump_count % 100 == 0) {
-      std::cerr << "  [main] nativeCallMessagesFromMainThread pump #"
-                << pump_count << " env=" << static_cast<void*>(env) << '\n'
-                << std::flush;
-    }
-  }
-  g_native_call_messages_from_main_thread(
-      env, g_native_gl_class_for_main_thread);
-  if (__builtin_expect(trace_pump, 0)) {
-    if (pump_count <= 10 || pump_count % 100 == 0) {
-      std::cerr << "  [main] nativeCallMessagesFromMainThread returned #"
-                << pump_count << '\n'
-                << std::flush;
-    }
-  }
-}
-
 void PumpStartupOwnerThread(void* gamepads) {
   const bool handed_over = RunPendingMainThreadTaskSchedulerForeground();
-  PumpRobloxMainThreadMessagesOnce();
   if (handed_over) {
     static_cast<blox7::platform::SdlGamepadWarmup*>(gamepads)->Start();
   }
@@ -2101,11 +2029,6 @@ void* EngineStartupThread(void* arg) {
             << std::flush;
   g_native_gl_class_for_main_thread =
       static_cast<jclass>(env->NewGlobalRef(native_gl_class));
-  g_main_thread_message_pump_ready.store(1);
-  if (IsEnabled("BLOX7_TRACE_MAIN_THREAD_PUMP")) {
-    std::cerr << "  [engine] nativeCallMessagesFromMainThread pump ready\n"
-              << std::flush;
-  }
 
   if (context->native_on_fragment_start) {
     env = ensure_env();
@@ -3498,8 +3421,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
           roblox_handle,
           "Java_com_roblox_client_startup_MainGameActivity_"
           "nativeSetAssetPath"));
-  g_native_call_messages_from_main_thread =
-      native_call_messages_from_main_thread;
   std::cout << "  [engine] Stage6 symbol resolve done" << std::endl;
   std::cout << "    native_init_with_params="
             << reinterpret_cast<const void*>(native_init_with_params) << '\n'
@@ -3890,11 +3811,7 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
     (void)blox7::window::PumpEvents();
     if (!drain_game_surface_events()) return false;
     rebind_guest_lua_app_surface();
-    if (!experience_composition->DrainPlatformEvents().ok()) {
-      return false;
-    }
-    PumpRobloxMainThreadMessagesOnce();
-    return true;
+    return experience_composition->DrainPlatformEvents().ok();
   };
   blox7::window::SetLiveResizeTick(
       [](void* context) {
@@ -3943,7 +3860,6 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
       game_surface_events_completed = false;
       break;
     }
-    PumpRobloxMainThreadMessagesOnce();
     if (experience_composition->subscribed()) {
       const blox7::Status launch_status =
           experience_composition->DrainLaunchRequests();
