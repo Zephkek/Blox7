@@ -1391,15 +1391,13 @@ void verdict(const Totals& t) {
   }
   if (sampled(t, bDriver) >= 25) add("graphics driver code takes %.0f%% of the render thread", sampled(t, bDriver));
   if (sampled(t, bAngle) >= 10) add("ANGLE and Direct3D take %.0f%% of the render thread", sampled(t, bAngle));
-  if (sampled(t, bReady) >= 10) {
-    add("the render thread waited for a cpu %.0f%% of the time", sampled(t, bReady));
-    if (share(t.system_busy, t.system_all) >= 90 && others_of(t) >= 25) {
-      add("other programs used %.0f%% of the cpu", others_of(t));
-    }
-    if (share(t.children_cpu, t.system_all) >= 10) {
-      add("Blox7's other processes, such as a background update, used %.0f%% of the cpu",
-          share(t.children_cpu, t.system_all));
-    }
+  if (sampled(t, bReady) >= 10) add("the render thread waited for a cpu %.0f%% of the time", sampled(t, bReady));
+  if (share(t.system_busy, t.system_all) >= 90 && others_of(t) >= 25) {
+    add("other programs used %.0f%% of the cpu", others_of(t));
+  }
+  if (share(t.children_cpu, t.system_all) >= 10) {
+    add("Blox7's other processes, such as a background update, used %.0f%% of the cpu",
+        share(t.children_cpu, t.system_all));
   }
   if (t.speed_probes && t.speed_sum < 90 * t.speed_probes) {
     add("the cpu was held to %.0f%% of its top speed", static_cast<double>(t.speed_sum) / t.speed_probes);
