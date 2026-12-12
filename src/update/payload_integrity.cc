@@ -235,8 +235,8 @@ std::string HashAssetTree(const std::filesystem::path& root,
   std::atomic<std::size_t> next_index{0};
   std::mutex error_mutex;
   std::string first_error;
-  const auto hash_range = [&]() {
-    while (true) {
+  const auto hash_range = [&](bool pooled) {
+    while (!pooled || !InGame()) {
       const std::size_t index = next_index.fetch_add(1);
       if (index >= relative_files.size()) return;
       {
@@ -254,7 +254,7 @@ std::string HashAssetTree(const std::filesystem::path& root,
       digests[index] = std::move(digest);
     }
   };
-  unsigned int workers = InGame() ? 1U : std::thread::hardware_concurrency();
+  unsigned int workers = std::thread::hardware_concurrency();
   if (workers == 0U) workers = 1U;
   workers = std::min<unsigned int>(workers, 8U);
   workers = std::min<unsigned int>(
@@ -262,9 +262,9 @@ std::string HashAssetTree(const std::filesystem::path& root,
   std::vector<std::thread> pool;
   pool.reserve(workers > 0U ? workers - 1U : 0U);
   for (unsigned int index = 1; index < workers; ++index) {
-    pool.emplace_back(hash_range);
+    pool.emplace_back(hash_range, true);
   }
-  if (workers > 0U) hash_range();
+  if (workers > 0U) hash_range(false);
   for (std::thread& worker : pool) worker.join();
   if (!first_error.empty()) {
     *error = first_error;
