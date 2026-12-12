@@ -5,6 +5,7 @@
 #include <sys/file.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <charconv>
@@ -25,6 +26,7 @@ namespace {
 
 std::once_flag g_curl_once;
 CURLcode g_curl_status = CURLE_FAILED_INIT;
+thread_local const DownloadProgress* g_download_progress = nullptr;
 
 void InitialiseCurl() { g_curl_status = curl_global_init(CURL_GLOBAL_DEFAULT); }
 
@@ -248,7 +250,22 @@ struct FileWriter {
   bool exceeded = false;
   bool write_failed = false;
   const DownloadHeaders* headers = nullptr;
+  const HttpTransferRequest* request = nullptr;
+  std::size_t* shown = nullptr;
 };
+
+void ReportProgress(const FileWriter& writer) {
+  if (g_download_progress == nullptr) return;
+  std::size_t total = writer.request->progress_total;
+  if (total == 0) {
+    total = writer.headers->status == 206 ? writer.headers->total
+                                          : writer.headers->length;
+  }
+  *writer.shown =
+      std::max(*writer.shown, writer.request->progress_offset + writer.written);
+  (*g_download_progress)(
+      total == 0 ? *writer.shown : std::min(*writer.shown, total), total);
+}
 
 std::size_t WriteFileBytes(char* data, std::size_t size, std::size_t count,
                            void* opaque) {
@@ -277,6 +294,7 @@ std::size_t WriteFileBytes(char* data, std::size_t size, std::size_t count,
     offset += static_cast<std::size_t>(result);
   }
   writer->written += bytes;
+  ReportProgress(*writer);
   PaceDownload(bytes);
   return bytes;
 }
@@ -425,7 +443,7 @@ std::string_view WithoutQuery(std::string_view url) {
 
 HttpDownloadResult DownloadFileAttempt(const HttpTransferRequest& request,
                                        const std::filesystem::path& temporary,
-                                       bool* retryable) {
+                                       std::size_t* shown, bool* retryable) {
   HttpDownloadResult result;
   std::error_code filesystem_error;
   const std::filesystem::path state_path = temporary.string() + ".json";
@@ -499,7 +517,9 @@ HttpDownloadResult DownloadFileAttempt(const HttpTransferRequest& request,
                       static_cast<std::size_t>(existing),
                       false,
                       false,
-                      &response};
+                      &response,
+                      &request,
+                      shown};
     curl_easy_setopt(handle.get(), CURLOPT_ACCEPT_ENCODING, "identity");
     curl_easy_setopt(handle.get(), CURLOPT_SUPPRESS_CONNECT_HEADERS, 1L);
     curl_easy_setopt(handle.get(), CURLOPT_HEADERFUNCTION, ReadDownloadHeaders);
@@ -675,9 +695,10 @@ HttpDownloadResult DownloadFile(const HttpTransferRequest& request,
   }
   const int attempts =
       request.maximum_attempts > 0 ? request.maximum_attempts : 1;
+  std::size_t shown = 0;
   for (int attempt = 1;; ++attempt) {
     bool retryable = false;
-    result = DownloadFileAttempt(request, temporary, &retryable);
+    result = DownloadFileAttempt(request, temporary, &shown, &retryable);
     if (result) break;
     if (!retryable || attempt >= attempts) return result;
     Sleep(request.retry_delay_ms * attempt);
@@ -689,6 +710,10 @@ HttpDownloadResult DownloadFile(const HttpTransferRequest& request,
     std::filesystem::remove(state_path, filesystem_error);
   }
   return result;
+}
+
+void SetDownloadProgress(const DownloadProgress* progress) {
+  g_download_progress = progress;
 }
 
 }  // namespace blox7::update
