@@ -1464,12 +1464,6 @@ int64_t next_tick(bool fast) {
   return tick * 3 / 4 + static_cast<int64_t>(next_random() % static_cast<uint64_t>(tick / 2));
 }
 
-int64_t timer_period(bool hires) {
-  DWORD coarse = 0, fine = 0, current = 0;
-  if (__builtin_popcountll(w32_usable_cpus()) < 2 || w32.NtQueryTimerResolution(&coarse, &fine, &current) < 0) return 0;
-  return 100 * static_cast<int64_t>(hires ? fine : current);
-}
-
 void off_tick(int64_t period) {
   if (period <= 0) return;
   const int64_t until = w32_monotonic_ns() + static_cast<int64_t>(next_random() % static_cast<uint64_t>(period));
@@ -1508,7 +1502,7 @@ DWORD WINAPI reporter(void*) {
   g_interval.begin_ns = g_session.begin_ns = now;
   const uint64_t clock_begin = cpu_clock();
   const HANDLE timer = w32_hires_timer();
-  const int64_t period = timer_period(timer != nullptr);
+  const int64_t period = g_usable_cpus < 2 ? 0 : kMs;
   int64_t next_sample = now + next_tick(false), next_probe = now + kProbeNs, next_report = now + kFirstReportNs;
   int64_t hidden_since = 0, next_list = now + kListNs;
   bool was_fast = false;
