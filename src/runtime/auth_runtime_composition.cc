@@ -377,7 +377,8 @@ std::string CredentialDigest(std::string_view credential) {
   return hex;
 }
 
-void RememberIdentity(const std::filesystem::path& cookie_file,
+void RememberIdentity(RobloxSecretStore& secrets,
+                      const std::filesystem::path& cookie_file,
                       std::string_view credential,
                       const services::AuthIdentity& identity) {
   const std::string digest = CredentialDigest(credential);
@@ -388,17 +389,29 @@ void RememberIdentity(const std::filesystem::path& cookie_file,
       {"username", identity.username},
       {"display_name", identity.display_name},
   }.dump();
-  if (ReadRobloxCookieFile(IdentityFile(cookie_file)).value != record) {
-    (void)WritePrivateFileAtomically(IdentityFile(cookie_file), record);
+  const std::filesystem::path file = IdentityFile(cookie_file);
+  StoredCookie stored = LoadManagedRobloxCookie(file, secrets);
+  const bool same =
+      stored.status == StoredCookieStatus::kFound && stored.value == record;
+  const bool sealed = same && stored.from_secret_store;
+  ClearSensitiveString(&stored.value);
+  if (sealed) return;
+  if (secrets.Store(file, record)) {
+    (void)unlink(file.c_str());
+  } else if (!same) {
+    (void)WritePrivateFileAtomically(file, record);
   }
 }
 
 std::optional<services::AuthIdentity> RecallIdentity(
-    const std::filesystem::path& cookie_file, std::string_view credential) {
-  const StoredCookie stored = ReadRobloxCookieFile(IdentityFile(cookie_file));
+    RobloxSecretStore& secrets, const std::filesystem::path& cookie_file,
+    std::string_view credential) {
+  StoredCookie stored =
+      LoadManagedRobloxCookie(IdentityFile(cookie_file), secrets);
   if (stored.status != StoredCookieStatus::kFound) return std::nullopt;
   const nlohmann::json record =
       nlohmann::json::parse(stored.value, nullptr, false);
+  ClearSensitiveString(&stored.value);
   if (!record.is_object()) return std::nullopt;
   const auto digest = record.find("cookie");
   const auto user_id = record.find("user_id");
@@ -448,7 +461,8 @@ bool PersistRobloxCredential(void* opaque, const char* data, size_t size) {
       const services::AuthSession session =
           auth_service.ResolveSession(credential, false);
       if (session.status == services::AuthSessionStatus::kAuthenticated) {
-        RememberIdentity(context->path, credential, session.identity);
+        RememberIdentity(*context->secrets, context->path, credential,
+                         session.identity);
         jnivm::RobloxAuthIdentity identity;
         identity.user_id = session.identity.user_id;
         identity.username = session.identity.username;
@@ -974,8 +988,8 @@ AuthRuntimeComposition ComposeAuthRuntime(
   bool recalled = false;
   if (session.status == services::AuthSessionStatus::kUnavailable &&
       !credential.empty()) {
-    if (std::optional<services::AuthIdentity> identity =
-            RecallIdentity(paths.cookie_file(), credential.view())) {
+    if (std::optional<services::AuthIdentity> identity = RecallIdentity(
+            *secrets, paths.cookie_file(), credential.view())) {
       std::fprintf(stderr,
                    "  [auth] the sign-in check failed (%s), starting with the "
                    "saved sign-in\n",
@@ -989,6 +1003,7 @@ AuthRuntimeComposition ComposeAuthRuntime(
   if (session.status == services::AuthSessionStatus::kInvalid &&
       (session.http_status == 401 || session.http_status == 403) &&
       IsAutomaticallyRecoverableSource(cookie.source)) {
+    (void)secrets->Clear(IdentityFile(paths.cookie_file()));
     (void)unlink(IdentityFile(paths.cookie_file()).c_str());
     std::string reset_error;
     bool retired = true;
@@ -1045,7 +1060,7 @@ AuthRuntimeComposition ComposeAuthRuntime(
       identity.display_name = session.identity.display_name;
       jni_vm->SetRobloxAuthIdentity(identity);
       if (!recalled && !credential.empty()) {
-        RememberIdentity(paths.cookie_file(), credential.view(),
+        RememberIdentity(*secrets, paths.cookie_file(), credential.view(),
                          session.identity);
       }
       const auto persistence = InstallCredentialPersistence(
