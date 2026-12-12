@@ -956,6 +956,51 @@ static void check_cap(void) {
   expect(number_after(render, " waiting on roblox ") > 40, "roblox's frame limiter sleep is waiting on roblox");
 }
 
+static void in_game(int on) {
+  void (*tell)(int) = (void (*)(int))dlsym(RTLD_DEFAULT, "__w32_perf_in_game");
+  expect(tell != NULL, "libc has __w32_perf_in_game");
+  if (tell) tell(on);
+}
+
+static void idle_frame(double ms) {
+  __w32_present_begin();
+  __w32_frame_beat();
+  g_roblox.sleep(ms);
+}
+
+static void run_home(void) {
+  frames_for(2000);
+  for (int i = 0; i < 5; i++) idle_frame(1000);
+  idle_frame(400);
+  frames_for(1000);
+  in_game(1);
+  frames_for(1000);
+  idle_frame(1000);
+  frames_for(1000);
+  in_game(0);
+}
+
+static void check_home(void) {
+  const char* session = line_with("[perf] session ");
+  expect(in_line(session, "home screen idle 0:05"), "the idle seconds on the home screen are named");
+  expect(number_before(session, " hitches") >= 1 && number_before(session, " hitches") <= 3,
+         "only the second-long frame inside a game is a hitch");
+  expect(number_after(session, " max ") > 990 && number_after(session, " max ") < 1200,
+         "the longest frame is the one inside the game");
+  expect(longest_has(990, 1200, "waiting on roblox"), "the longest frame inside the game names roblox");
+  const char* longest = line_with("[perf] longest frames:");
+  const char* end = longest ? strchr(longest, '\n') : NULL;
+  int long_ones = 0;
+  for (const char* at = longest ? strstr(longest, " ms") : NULL; at && at < end; at = strstr(at + 1, " ms")) {
+    const char* number = at;
+    while (number[-1] != ' ') number--;
+    long_ones += atof(number) > 900;
+  }
+  expect(long_ones == 1, "the idle frames of the home screen are not among the longest");
+  const char* render = line_with("[perf] render thread ");
+  expect(number_after(render, " waiting on roblox ") < 45, "the idle seconds are not in the render thread's split");
+}
+
 extern char** environ;
 
 static void run_children(void) {
@@ -1056,6 +1101,7 @@ int main(int argc, char** argv) {
   else if (strcmp(mode, "children") == 0) run_children();
   else if (strcmp(mode, "busy-children") == 0) run_busy_children();
   else if (strcmp(mode, "wakes") == 0) run_wakes();
+  else if (strcmp(mode, "home") == 0) run_home();
   else run_steady(argc > 2 ? atof(argv[2]) : 8);
   __w32_perf_finish();
 
@@ -1091,6 +1137,7 @@ int main(int argc, char** argv) {
   else if (strcmp(mode, "children") == 0) check_children();
   else if (strcmp(mode, "busy-children") == 0) check_busy_children();
   else if (strcmp(mode, "wakes") == 0) check_wakes();
+  else if (strcmp(mode, "home") == 0) check_home();
   else check_steady();
   printf(g_failed ? "FAILED\n" : "ok\n");
   return g_failed;
