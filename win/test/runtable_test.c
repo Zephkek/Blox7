@@ -186,16 +186,21 @@ static int churn_test(void) {
     return 1;
   }
   touch(big, bytes);
-  const int64_t known = known_madvise_ns();
+  unsigned char* small = mmap(NULL, SLICE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (small == MAP_FAILED) return 2;
   pthread_t thread;
   if (pthread_create(&thread, NULL, churn, NULL) != 0) return 2;
   while (__atomic_load_n(&g_pairs, __ATOMIC_RELAXED) < 100) usleep(1000);
   const size_t slices = bytes / SLICE;
   uint64_t seed = 0x9e3779b97f4a7c15ull;
-  int64_t t[CALLS];
+  int64_t t[CALLS], known[CALLS];
   const long pairs = __atomic_load_n(&g_pairs, __ATOMIC_RELAXED);
   const int64_t started = now_ns();
   for (int i = 0; i < CALLS; i++) {
+    touch(small, SLICE);
+    const int64_t k0 = now_ns();
+    madvise(small, SLICE, MADV_DONTNEED);
+    known[i] = now_ns() - k0;
     unsigned char* p = big + (i ? next_random(&seed) % slices : 0) * SLICE;
     const int64_t t0 = now_ns();
     madvise(p, SLICE, MADV_DONTNEED);
@@ -209,7 +214,8 @@ static int churn_test(void) {
   char what[128];
   snprintf(what, sizeof what, "churn: MADV_DONTNEED in %zu resident MB with %.0f mmap+munmap pairs/s elsewhere", bytes >> 20,
            (__atomic_load_n(&g_pairs, __ATOMIC_RELAXED) - pairs) / seconds);
-  judge(what, t + 1, CALLS - 1, known);
+  judge(what, t + 1, CALLS - 1, median(known + 1, CALLS - 1));
+  munmap(small, SLICE);
   munmap(big, bytes);
   return g_failed;
 }
