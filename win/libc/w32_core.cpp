@@ -119,6 +119,16 @@ static bool dialogs_allowed() {
   return dialogs;
 }
 
+static void (*g_before_exit)(int limit_ms);
+
+extern "C" __attribute__((visibility("default"))) void __w32_before_exit(void (*hook)(int limit_ms)) {
+  __atomic_store_n(&g_before_exit, hook, __ATOMIC_RELEASE);
+}
+
+void w32_before_exit(int limit_ms) {
+  if (void (*hook)(int) = __atomic_load_n(&g_before_exit, __ATOMIC_ACQUIRE)) hook(limit_ms);
+}
+
 void w32_fatal(const char* message) {
   log_write("fatal: ", 7);
   log_write(message, strlen(message));
@@ -129,7 +139,7 @@ void w32_fatal(const char* message) {
   memcpy(line + 7, message, len);
   line[7 + len] = '\n';
   if (sys_write(2, reinterpret_cast<long>(line), static_cast<long>(len + 8), 0, 0, 0) > 0) {
-    w32.Sleep(50);
+    w32_before_exit(500);
   } else {
     HANDLE err = w32.GetStdHandle(0xfffffff4);
     DWORD done;

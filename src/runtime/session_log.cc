@@ -3,6 +3,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <sys/eventfd.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
@@ -10,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <cerrno>
 #include <cstdint>
@@ -50,9 +52,45 @@
 #define BLOX7_BUILD_TARGET_PROCESSOR "unknown"
 #endif
 
+extern "C" void __w32_before_exit(void (*hook)(int limit_ms));
+
 namespace blox7 {
 namespace runtime {
 namespace {
+
+std::atomic<bool> g_logger_running{false};
+std::atomic<bool> g_logger_stopping{false};
+std::atomic<pid_t> g_logger_thread{0};
+std::atomic<std::uint32_t> g_drains_asked{0};
+std::atomic<std::uint32_t> g_drains_done{0};
+
+int LoggerWake() {
+  static const int descriptor = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+  return descriptor;
+}
+
+bool WakeLogger() {
+  const std::uint64_t one = 1;
+  return write(LoggerWake(), &one, sizeof one) == sizeof one;
+}
+
+void DrainSessionStreams(int limit_ms) {
+  if (!g_logger_running.load(std::memory_order_acquire) ||
+      g_logger_thread.load(std::memory_order_relaxed) == gettid()) {
+    return;
+  }
+  const std::uint32_t ticket =
+      g_drains_asked.fetch_add(1, std::memory_order_acq_rel) + 1;
+  if (!WakeLogger()) return;
+  for (int waited = 0; waited < limit_ms; ++waited) {
+    const std::uint32_t done = g_drains_done.load(std::memory_order_acquire);
+    if (static_cast<std::int32_t>(done - ticket) >= 0 ||
+        !g_logger_running.load(std::memory_order_acquire)) {
+      return;
+    }
+    usleep(1000);
+  }
+}
 
 bool Enabled(const Environment& environment, std::string_view name) {
   const auto value = environment.Get(name);
@@ -225,6 +263,9 @@ void CopySessionStreams(int stdout_reader, int stderr_reader,
     std::chrono::steady_clock::time_point held_since;
     bool line_start;
   };
+  g_logger_thread.store(gettid(), std::memory_order_relaxed);
+  bool draining = false;
+  std::uint32_t drain = 0;
   constexpr std::size_t kLongestHeldLine = 64 * 1024;
   constexpr std::chrono::milliseconds kLongestHold(200);
   std::array<Source, 2> sources = {
@@ -275,8 +316,10 @@ void CopySessionStreams(int stdout_reader, int stderr_reader,
         wait_ms = static_cast<int>(left.count());
       }
     }
-    std::array<pollfd, 2> descriptors = {
-        {{sources[0].reader, POLLIN, 0}, {sources[1].reader, POLLIN, 0}}};
+    if (draining) wait_ms = 0;
+    std::array<pollfd, 3> descriptors = {{{sources[0].reader, POLLIN, 0},
+                                          {sources[1].reader, POLLIN, 0},
+                                          {LoggerWake(), POLLIN, 0}}};
     if (!sources[0].active) descriptors[0].fd = -1;
     if (!sources[1].active) descriptors[1].fd = -1;
     const int poll_result =
@@ -284,6 +327,17 @@ void CopySessionStreams(int stdout_reader, int stderr_reader,
     if (poll_result < 0) {
       if (errno == EINTR) continue;
       break;
+    }
+    if ((descriptors[2].revents & POLLIN) != 0) {
+      std::uint64_t wakes = 0;
+      (void)!read(LoggerWake(), &wakes, sizeof wakes);
+      drain = g_drains_asked.load(std::memory_order_acquire);
+      draining = true;
+    } else if (draining && poll_result == 0) {
+      for (Source& source : sources) write_held(source);
+      g_drains_done.store(drain, std::memory_order_release);
+      draining = false;
+      if (g_logger_stopping.load(std::memory_order_acquire)) break;
     }
     for (std::size_t index = 0; index < sources.size(); ++index) {
       Source& source = sources[index];
@@ -323,7 +377,11 @@ void CopySessionStreams(int stdout_reader, int stderr_reader,
       }
     }
   }
-  for (Source& source : sources) write_held(source);
+  for (Source& source : sources) {
+    write_held(source);
+    if (source.active) close(source.reader);
+  }
+  g_logger_running.store(false, std::memory_order_release);
   if (log_active) (void)fsync(log_descriptor);
   close(log_descriptor);
   close(original_stdout);
@@ -507,6 +565,9 @@ SessionLog SessionLog::Start(const Environment& environment,
   const int tee_stderr = fcntl(result.original_stderr_, F_DUPFD_CLOEXEC, 3);
   const bool tee_started = tee_stdout >= 0 && tee_stderr >= 0;
   if (tee_started) {
+    g_logger_stopping.store(false, std::memory_order_relaxed);
+    g_logger_running.store(true, std::memory_order_release);
+    __w32_before_exit(&DrainSessionStreams);
     result.logger_thread_ =
         std::thread(CopySessionStreams, stdout_pipe[0], stderr_pipe[0],
                     log_descriptor, tee_stdout, tee_stderr,
@@ -615,6 +676,8 @@ void SessionLog::Stop() {
   close(original_stderr_);
   original_stdout_ = -1;
   original_stderr_ = -1;
+  g_logger_stopping.store(true, std::memory_order_release);
+  (void)WakeLogger();
   if (logger_thread_.joinable()) logger_thread_.join();
   if (latest_descriptor_ >= 0) close(latest_descriptor_);
   latest_descriptor_ = -1;

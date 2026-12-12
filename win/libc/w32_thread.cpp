@@ -494,6 +494,7 @@ extern "C" __LIBC_HIDDEN__ __noreturn void _exit_with_stack_teardown(void* base,
 long sys_exit(long, long, long, long, long, long) { end_thread(nullptr, 0); }
 
 long sys_exit_group(long status, long, long, long, long, long) {
+  w32_before_exit(1000);
   w32.ExitProcess(static_cast<DWORD>(status));
   __builtin_unreachable();
 }

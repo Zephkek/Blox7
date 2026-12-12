@@ -544,7 +544,7 @@ void crash_line(const WinExceptionRecord* r, const WinContext* c) {
   if (name) n += snprintf(line + n, sizeof line - n, " at %.64s+0x%lx", name, static_cast<unsigned long>(offset));
   else n += snprintf(line + n, sizeof line - n, " at %p", reinterpret_cast<void*>(c->rip));
   n += snprintf(line + n, sizeof line - n, " on thread %lu\n", static_cast<unsigned long>(w32.GetCurrentThreadId()));
-  if (write(2, line, static_cast<size_t>(n)) > 0) w32.Sleep(50);
+  if (write(2, line, static_cast<size_t>(n)) > 0) w32_before_exit(500);
 }
 
 void crash_report(const WinExceptionRecord* r, const WinContext* c, int sig) {
@@ -667,9 +667,14 @@ long WINAPI on_exception(WinExceptionPointers* ep) {
   switch (sig) {
     case SIGCHLD: case SIGURG: case SIGWINCH: case SIGCONT:
       __builtin_unreachable();
-    default:
+    default: {
+      char line[64];
+      const int n = snprintf(line, sizeof line, "[crash] signal %d raised by thread %lu\n", sig,
+                             static_cast<unsigned long>(w32.GetCurrentThreadId()));
+      if (write(2, line, static_cast<size_t>(n)) > 0) w32_before_exit(500);
       w32_debug("terminated by signal %d", sig);
       w32.ExitProcess(128 + static_cast<DWORD>(sig));
+    }
       __builtin_unreachable();
   }
 }
