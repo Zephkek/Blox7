@@ -660,6 +660,16 @@ void proc_stat(W32ProcNode node, const char* abs, struct stat* st) {
 
 }  // namespace
 
+static bool wait_for_holder() {
+  constexpr int kPauseMs = 15;
+  static int patience_ms = 3000;
+  if (w32.GetLastError() != W32_ERROR_SHARING_VIOLATION || __atomic_load_n(&patience_ms, __ATOMIC_RELAXED) <= 0) return false;
+  __atomic_sub_fetch(&patience_ms, kPauseMs, __ATOMIC_RELAXED);
+  const W32Io io;
+  w32.Sleep(kPauseMs);
+  return true;
+}
+
 long openat_impl(long dirfd, long path_l, long flags_l, long mode) {
   const char* path = reinterpret_cast<const char*>(path_l);
   int flags = static_cast<int>(flags_l);
@@ -714,7 +724,9 @@ long openat_impl(long dirfd, long path_l, long flags_l, long mode) {
     disposition = (flags & O_TRUNC) ? TRUNCATE_EXISTING : OPEN_EXISTING;
   }
   DWORD attributes = (flags & O_CREAT) && !(mode & 0222) ? FILE_ATTRIBUTE_READONLY : FILE_ATTRIBUTE_NORMAL;
-  HANDLE h = w32.CreateFileW(win, access, FILE_SHARE_ALL, nullptr, disposition, attributes, nullptr);
+  HANDLE h;
+  do h = w32.CreateFileW(win, access, FILE_SHARE_ALL, nullptr, disposition, attributes, nullptr);
+  while (h == INVALID_HANDLE_VALUE && wait_for_holder());
   if (h == INVALID_HANDLE_VALUE) return w32_fail();
   W32Kind kind = W32Kind::kFile;
   DWORD type = w32.GetFileType(h);
@@ -1769,14 +1781,24 @@ long sys_unlinkat(long dirfd, long path, long flags, long, long, long) {
   }
   if (attrs & FILE_ATTRIBUTE_DIRECTORY) return -EISDIR;
   if (attrs & FILE_ATTRIBUTE_READONLY) w32.SetFileAttributesW(win, attrs & ~FILE_ATTRIBUTE_READONLY);
-  if (delete_now(win)) return 0;
-  // move it out of the way first: an open file is only deleted when its last handle closes
-  WCHAR trash_w[W32_PATH_MAX];
-  if (park(win, trash_w)) {
-    drop_parked(trash_w);
-    return 0;
-  }
-  return w32.DeleteFileW(win) ? 0 : w32_fail();
+  do {
+    if (delete_now(win)) return 0;
+    // move it out of the way first: an open file is only deleted when its last handle closes
+    WCHAR trash_w[W32_PATH_MAX];
+    if (park(win, trash_w)) {
+      drop_parked(trash_w);
+      return 0;
+    }
+    if (w32.DeleteFileW(win)) return 0;
+  } while (wait_for_holder());
+  return w32_fail();
+}
+
+static bool held_shut(const WCHAR* path) {
+  HANDLE h = w32.CreateFileW(path, kDelete, FILE_SHARE_ALL, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+  if (h == INVALID_HANDLE_VALUE) return w32.GetLastError() == W32_ERROR_SHARING_VIOLATION;
+  w32.CloseHandle(h);
+  return false;
 }
 
 static bool same_file(const WCHAR* a, const WCHAR* b) {
@@ -1818,14 +1840,15 @@ long sys_renameat2(long olddir, long oldpath, long newdir, long newpath, long fl
   // linux happily renames over a read-only file, windows wants the bit off first
   const bool unlock = ta != INVALID_FILE_ATTRIBUTES && (ta & FILE_ATTRIBUTE_READONLY) && !(ta & FILE_ATTRIBUTE_DIRECTORY);
   if (unlock) w32.SetFileAttributesW(to, ta & ~FILE_ATTRIBUTE_READONLY);
-  if (!w32.MoveFileExW(from, to, (flags & RENAME_NOREPLACE) ? MOVEFILE_COPY_ALLOWED : (MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED))) {
+  while (!w32.MoveFileExW(from, to, (flags & RENAME_NOREPLACE) ? MOVEFILE_COPY_ALLOWED : (MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED))) {
     const long err = w32_fail();
-    const bool held = (err == -EACCES || err == -EBUSY) && !(flags & RENAME_NOREPLACE) && ta != INVALID_FILE_ATTRIBUTES &&
-                      !((fa | ta) & FILE_ATTRIBUTE_DIRECTORY);
-    if (!held || !(replace_now(from, to) || replace_parked(from, to))) {
-      if (unlock) w32.SetFileAttributesW(to, ta);
-      return err;
-    }
+    const bool over = ta != INVALID_FILE_ATTRIBUTES;
+    const bool held = (err == -EACCES || err == -EBUSY) && !((over ? fa | ta : fa) & FILE_ATTRIBUTE_DIRECTORY);
+    const bool replacing = held && over && !(flags & RENAME_NOREPLACE);
+    if (replacing && (replace_now(from, to) || replace_parked(from, to))) break;
+    if (held && (held_shut(from) || (replacing && held_shut(to))) && wait_for_holder()) continue;
+    if (unlock) w32.SetFileAttributesW(to, ta);
+    return err;
   }
   g_sys_on_disk = 0;
   return 0;
