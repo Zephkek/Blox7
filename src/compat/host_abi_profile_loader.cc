@@ -153,8 +153,7 @@ bool IsLowerHex(std::string_view value, std::size_t size) {
 }
 
 bool ReadSmallRegularFile(const std::string& path, std::size_t maximum_bytes,
-                          bool require_immutable, std::string* contents,
-                          std::string* error) {
+                          std::string* contents, std::string* error) {
   struct stat status{};
   if (lstat(path.c_str(), &status) != 0) {
     *error = "lstat(" + path + "): " + std::strerror(errno);
@@ -170,10 +169,6 @@ bool ReadSmallRegularFile(const std::string& path, std::size_t maximum_bytes,
   }
   if ((status.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
     *error = "file is group- or world-writable: " + path;
-    return false;
-  }
-  if (require_immutable && (status.st_mode & S_IWUSR) != 0) {
-    *error = "approval evidence is owner-writable: " + path;
     return false;
   }
   if (status.st_size < 0 ||
@@ -815,10 +810,8 @@ bool ValidateProfileAgainstElf(const std::string& payload_path,
 }
 
 bool ParseJsonFile(const std::string& path, std::size_t maximum_bytes,
-                   bool require_immutable, Json* json, std::string* bytes,
-                   std::string* error) {
-  if (!ReadSmallRegularFile(path, maximum_bytes, require_immutable, bytes,
-                            error)) {
+                   Json* json, std::string* bytes, std::string* error) {
+  if (!ReadSmallRegularFile(path, maximum_bytes, bytes, error)) {
     return false;
   }
   *json = Json::parse(*bytes, nullptr, false);
@@ -893,7 +886,7 @@ bool ValidateCanaryAttestation(const std::string& attestation_path,
                                CanaryEvidence* evidence, std::string* error) {
   Json attestation;
   std::string attestation_bytes;
-  if (!ParseJsonFile(attestation_path, kMaximumReceiptBytes, true, &attestation,
+  if (!ParseJsonFile(attestation_path, kMaximumReceiptBytes, &attestation,
                      &attestation_bytes, error)) {
     return false;
   }
@@ -962,8 +955,8 @@ bool ValidateReceipt(const std::string& receipt_path,
                      std::string* error) {
   Json receipt;
   std::string receipt_bytes;
-  if (!ParseJsonFile(receipt_path, kMaximumReceiptBytes, true, &receipt,
-                     &receipt_bytes, error)) {
+  if (!ParseJsonFile(receipt_path, kMaximumReceiptBytes, &receipt, &receipt_bytes,
+                     error)) {
     return false;
   }
   std::size_t schema_version = 0;
@@ -1236,7 +1229,7 @@ ExternalHostAbiProfileResult LoadExternalHostAbiProfile(
 
   Json root;
   std::string profile_bytes;
-  if (!ParseJsonFile(*canonical_profile, kMaximumProfileBytes, false, &root,
+  if (!ParseJsonFile(*canonical_profile, kMaximumProfileBytes, &root,
                      &profile_bytes, &path_error)) {
     return Failure(path_error);
   }

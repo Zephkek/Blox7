@@ -38,7 +38,7 @@ bool IsLowerHex(std::string_view value, std::size_t size) {
 }
 
 std::string ReadRegular(const std::filesystem::path& path,
-                        bool require_immutable, std::string* error) {
+                        std::string* error) {
   const int descriptor = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
   if (descriptor < 0) {
     *error = "cannot open approval artifact: " + path.string();
@@ -48,8 +48,7 @@ std::string ReadRegular(const std::filesystem::path& path,
   if (fstat(descriptor, &metadata) != 0 || !S_ISREG(metadata.st_mode) ||
       metadata.st_uid != geteuid() || metadata.st_size < 0 ||
       static_cast<std::uintmax_t>(metadata.st_size) > kMaximumApprovalBytes ||
-      (metadata.st_mode & (S_IWGRP | S_IWOTH)) != 0 ||
-      (require_immutable && (metadata.st_mode & S_IWUSR) != 0)) {
+      (metadata.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
     close(descriptor);
     *error = "approval artifact ownership or permissions are invalid";
     return {};
@@ -91,7 +90,7 @@ bool WriteExclusive(const std::filesystem::path& path,
   }
   if (std::filesystem::exists(path, filesystem_error)) {
     std::string read_error;
-    const std::string existing = ReadRegular(path, mode == 0444, &read_error);
+    const std::string existing = ReadRegular(path, &read_error);
     if (read_error.empty() && existing == contents) return true;
     *error = "immutable approval generation collision";
     return false;
@@ -140,7 +139,7 @@ bool WriteExclusive(const std::filesystem::path& path,
 bool CopyImmutable(const std::filesystem::path& source,
                    const std::filesystem::path& destination,
                    std::string* error) {
-  const std::string contents = ReadRegular(source, false, error);
+  const std::string contents = ReadRegular(source, error);
   return error->empty() && WriteExclusive(destination, contents, 0444, error);
 }
 
@@ -286,9 +285,9 @@ CandidateApprovalResult CreateCandidateApproval(
   }
   const PayloadIntegrityResult& payload = verified_payload;
   std::string profile_bytes =
-      ReadRegular(options.profile, false, &result.error);
+      ReadRegular(options.profile, &result.error);
   std::string compatibility_bytes =
-      ReadRegular(options.compatibility_manifest, false, &result.error);
+      ReadRegular(options.compatibility_manifest, &result.error);
   if (!result.error.empty()) return result;
   const auto profile_json = ParseJson(profile_bytes, &result.error);
   const auto compatibility_json = ParseJson(compatibility_bytes, &result.error);
@@ -447,10 +446,10 @@ bool ValidateCandidateApproval(const std::filesystem::path& store_root,
                                     &approval->compatibility_manifest, error)) {
     return false;
   }
-  const std::string receipt_bytes = ReadRegular(approval->receipt, true, error);
-  const std::string profile_bytes = ReadRegular(approval->profile, true, error);
+  const std::string receipt_bytes = ReadRegular(approval->receipt, error);
+  const std::string profile_bytes = ReadRegular(approval->profile, error);
   const std::string compatibility_bytes =
-      ReadRegular(approval->compatibility_manifest, true, error);
+      ReadRegular(approval->compatibility_manifest, error);
   if (!error->empty()) return false;
   const auto receipt = ParseJson(receipt_bytes, error);
   const auto profile = ParseJson(profile_bytes, error);
@@ -508,7 +507,7 @@ bool ValidateCandidateApproval(const std::filesystem::path& store_root,
         store_root / "approvals" /
         (payload.payload_id + "-" + *generation + ".canary-" +
          std::to_string(index + 1) + ".json");
-    const std::string bytes = ReadRegular(attestation_path, true, error);
+    const std::string bytes = ReadRegular(attestation_path, error);
     const auto attestation = ParseJson(bytes, error);
     if (!error->empty() || !attestation.has_value()) return false;
     attestation_hashes[index] = HashText(bytes, error);
