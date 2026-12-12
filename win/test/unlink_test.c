@@ -2,6 +2,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -60,6 +61,25 @@ static int reads(int fd, const char* text) {
   char buf[64] = "";
   const ssize_t n = pread(fd, buf, sizeof buf - 1, 0);
   return n == (ssize_t)strlen(text) && memcmp(buf, text, (size_t)n) == 0;
+}
+
+static void* win_open(const char* path, uint32_t access, uint32_t share) {
+  enum { kUtf8 = 65001, kOpenExisting = 3, kOpenLink = 0x200000 };
+  void* kernel32 = __w32_pe_open("kernel32.dll");
+  const WidenFn widen = (WidenFn)__w32_pe_symbol(kernel32, "MultiByteToWideChar");
+  const CreateFileWFn create = (CreateFileWFn)__w32_pe_symbol(kernel32, "CreateFileW");
+  char full[1024];
+  uint16_t wide[1024];
+  if (!widen || !create || __w32_win32_path(path, full, sizeof full) != 0 ||
+      widen(kUtf8, 0, full, -1, wide, 1024) <= 0) {
+    return (void*)(intptr_t)-1;
+  }
+  return create(wide, access, share, NULL, kOpenExisting, kOpenLink, NULL);
+}
+
+static void win_close(void* h) {
+  const CloseHandleFn close_handle = (CloseHandleFn)__w32_pe_symbol(__w32_pe_open("kernel32.dll"), "CloseHandle");
+  if (close_handle && h != (void*)(intptr_t)-1) close_handle(h);
 }
 
 static int trash_entries(void) {
@@ -158,25 +178,162 @@ static int unlink_one(int i) {
 }
 
 static int posix_delete_works(void) {
-  enum { kUtf8 = 65001, kDelete = 0x10000, kShareAll = 7, kOpenExisting = 3, kOpenLink = 0x200000, kDispositionEx = 21 };
-  void* kernel32 = __w32_pe_open("kernel32.dll");
-  const WidenFn widen = (WidenFn)__w32_pe_symbol(kernel32, "MultiByteToWideChar");
-  const CreateFileWFn create = (CreateFileWFn)__w32_pe_symbol(kernel32, "CreateFileW");
-  const SetFileInformationFn set = (SetFileInformationFn)__w32_pe_symbol(kernel32, "SetFileInformationByHandle");
-  const CloseHandleFn close_handle = (CloseHandleFn)__w32_pe_symbol(kernel32, "CloseHandle");
+  enum { kDelete = 0x10000, kShareAll = 7, kDispositionEx = 21 };
+  const SetFileInformationFn set =
+      (SetFileInformationFn)__w32_pe_symbol(__w32_pe_open("kernel32.dll"), "SetFileInformationByHandle");
   const int fd = make_file(at("probe"), "probe");
   if (fd >= 0) close(fd);
-  char path[1024];
-  uint16_t wide[1024];
-  void* h = (void*)(intptr_t)-1;
-  if (widen && create && set && close_handle && fd >= 0 && __w32_win32_path(at("probe"), path, sizeof path) == 0 &&
-      widen(kUtf8, 0, path, -1, wide, 1024) > 0)
-    h = create(wide, kDelete, kShareAll, NULL, kOpenExisting, kOpenLink, NULL);
+  void* h = set && fd >= 0 ? win_open(at("probe"), kDelete, kShareAll) : (void*)(intptr_t)-1;
   uint32_t delete_posix = 0x3;
   const int works = h != (void*)(intptr_t)-1 && set(h, kDispositionEx, &delete_posix, sizeof delete_posix);
-  if (h != (void*)(intptr_t)-1) close_handle(h);
+  win_close(h);
   if (!works) unlink(at("probe"));
   return works;
+}
+
+static void rename_over_open(void) {
+  const int held = make_file(at("current"), "old data");
+  expect(held >= 0, "rename over open: create the file");
+  const int next = make_file(at("next"), "new data");
+  expect(next >= 0, "rename over open: create its replacement");
+  if (next >= 0) close(next);
+  expect(rename(at("next"), at("current")) == 0, "rename over open: rename over a file that is open");
+  expect(access(at("next"), F_OK) != 0 && errno == ENOENT, "rename over open: the old name is gone");
+  const int fresh = open(at("current"), O_RDONLY | O_CLOEXEC);
+  expect(fresh >= 0 && reads(fresh, "new data"), "rename over open: the name opens the new file");
+  expect(held >= 0 && reads(held, "old data"), "rename over open: the open fd still reads the old file");
+  if (fresh >= 0) close(fresh);
+  if (held >= 0) close(held);
+  expect(unlink(at("current")) == 0, "rename over open: unlink");
+}
+
+static void rename_over_mapped(void) {
+  const int fd = make_file(at("shown"), "mapped data");
+  expect(fd >= 0 && ftruncate(fd, 65536) == 0, "rename over mapped: create");
+  char* p = fd >= 0 ? mmap(NULL, 65536, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
+  expect(p != MAP_FAILED, "rename over mapped: mmap");
+  if (fd >= 0) close(fd);
+  const int next = make_file(at("shown-next"), "fresh");
+  expect(next >= 0, "rename over mapped: create its replacement");
+  if (next >= 0) close(next);
+  expect(rename(at("shown-next"), at("shown")) == 0, "rename over mapped: rename over a mapped file");
+  const int again = open(at("shown"), O_RDONLY | O_CLOEXEC);
+  expect(again >= 0 && reads(again, "fresh"), "rename over mapped: the name opens the new file");
+  if (again >= 0) close(again);
+  if (p != MAP_FAILED) {
+    expect(memcmp(p, "mapped data", 11) == 0, "rename over mapped: the view still shows the old file");
+    expect(munmap(p, 65536) == 0, "rename over mapped: munmap");
+  }
+  expect(unlink(at("shown")) == 0, "rename over mapped: unlink");
+}
+
+struct Reader {
+  const char* path;
+  int stop;
+  int opened;
+  int missed;
+  int torn;
+};
+
+static void* read_loop(void* arg) {
+  struct Reader* r = arg;
+  while (!__atomic_load_n(&r->stop, __ATOMIC_ACQUIRE)) {
+    const int fd = open(r->path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+      r->missed++;
+      continue;
+    }
+    char buf[32] = "";
+    if (pread(fd, buf, sizeof buf - 1, 0) <= 0 || buf[0] != 'v') r->torn++;
+    r->opened++;
+    close(fd);
+  }
+  return NULL;
+}
+
+static void rename_under_reader(int strict) {
+  enum { kRenames = 2000 };
+  char state[512], next[512];
+  snprintf(state, sizeof state, "%s/state", g_dir);
+  snprintf(next, sizeof next, "%s/state-next", g_dir);
+  int fd = make_file(state, "v0");
+  expect(fd >= 0, "reader: create the state file");
+  if (fd >= 0) close(fd);
+  struct Reader r = {state, 0, 0, 0, 0};
+  pthread_t thread;
+  const int started = pthread_create(&thread, NULL, read_loop, &r) == 0;
+  expect(started, "reader: start the reading thread");
+  int failed = 0;
+  for (int i = 1; i <= kRenames; i++) {
+    char text[16];
+    snprintf(text, sizeof text, "v%d", i);
+    fd = make_file(next, text);
+    if (fd >= 0) close(fd);
+    if (fd < 0 || rename(next, state) != 0) {
+      failed++;
+      unlink(next);
+    }
+  }
+  __atomic_store_n(&r.stop, 1, __ATOMIC_RELEASE);
+  if (started) pthread_join(thread, NULL);
+  printf("reader: %d of %d renames failed, the file was opened %d times and missing %d times\n", failed, kRenames,
+         r.opened, r.missed);
+  expect(failed == 0, "reader: every rename over the file works while another thread reads it");
+  expect(r.opened > 0, "reader: the reading thread opened the file");
+  expect(r.torn == 0, "reader: the reading thread never sees a half written file");
+  if (strict) expect(r.missed == 0, "reader: the name is never missing, windows replaces the file in one step");
+  expect(unlink(state) == 0, "reader: unlink");
+}
+
+static int busy_error(int e) { return e == EBUSY || e == EACCES || e == EPERM; }
+
+static void rename_held_source(void) {
+  enum { kRead = (int)0x80000000, kShareReadWrite = 3, kRenames = 500 };
+  char current[512], next[512];
+  snprintf(current, sizeof current, "%s/held-current", g_dir);
+  snprintf(next, sizeof next, "%s/held-next", g_dir);
+  int fd = make_file(current, "v-old");
+  if (fd >= 0) close(fd);
+  fd = make_file(next, "v-new");
+  if (fd >= 0) close(fd);
+  void* scanner = win_open(next, (uint32_t)kRead, kShareReadWrite);
+  expect(scanner != (void*)(intptr_t)-1, "held source: another program opens the new file");
+  struct Reader r = {current, 0, 0, 0, 0};
+  pthread_t thread;
+  const int started = pthread_create(&thread, NULL, read_loop, &r) == 0;
+  while (started && !__atomic_load_n(&r.opened, __ATOMIC_ACQUIRE)) usleep(100);
+  int refused = 0;
+  for (int i = 0; i < kRenames; i++) refused += rename(next, current) != 0 && busy_error(errno);
+  __atomic_store_n(&r.stop, 1, __ATOMIC_RELEASE);
+  if (started) pthread_join(thread, NULL);
+  printf("held source: %d of %d renames refused, the target was missing %d times\n", refused, kRenames, r.missed);
+  expect(refused == kRenames, "held source: the rename is refused while another program holds the new file");
+  expect(r.missed == 0 && r.torn == 0, "held source: the old file stays in place all the time");
+  win_close(scanner);
+  expect(rename(next, current) == 0, "held source: the rename works once the file is free");
+  fd = open(current, O_RDONLY | O_CLOEXEC);
+  expect(fd >= 0 && reads(fd, "v-new"), "held source: and brings the new file");
+  if (fd >= 0) close(fd);
+  expect(unlink(current) == 0, "held source: unlink");
+}
+
+static void rename_held_target(void) {
+  enum { kRead = (int)0x80000000, kShareReadWrite = 3 };
+  int fd = make_file(at("kept"), "old data");
+  if (fd >= 0) close(fd);
+  fd = make_file(at("kept-next"), "new data");
+  if (fd >= 0) close(fd);
+  void* other = win_open(at("kept"), (uint32_t)kRead, kShareReadWrite);
+  expect(other != (void*)(intptr_t)-1, "held target: another program opens the old file");
+  expect(rename(at("kept-next"), at("kept")) != 0 && busy_error(errno),
+         "held target: the rename is refused while a program that does not share deletes holds it");
+  fd = open(at("kept"), O_RDONLY | O_CLOEXEC);
+  expect(fd >= 0 && reads(fd, "old data"), "held target: the old file is still there");
+  if (fd >= 0) close(fd);
+  expect(access(at("kept-next"), F_OK) == 0, "held target: so is the new one");
+  win_close(other);
+  expect(rename(at("kept-next"), at("kept")) == 0, "held target: the rename works once it is free");
+  expect(unlink(at("kept")) == 0, "held target: unlink");
 }
 
 static void speed(int strict) {
@@ -212,6 +369,11 @@ int main(int argc, char** argv) {
     mapped_file();
     read_only_file();
     links();
+    rename_over_open();
+    rename_over_mapped();
+    rename_under_reader(posix_delete_works());
+    rename_held_source();
+    rename_held_target();
     speed(0);
     expect(trash_entries() == 0, "nothing is left in the trash");
   } else if (strcmp(mode, "speed") == 0) {
