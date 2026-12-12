@@ -1324,6 +1324,9 @@ void verdict(const Totals& t) {
   const double fps = 1e9 * static_cast<double>(t.frames) / static_cast<double>(t.frame_ns);
   const double p50 = percentile(t, 0.5), display = share(t.present_ns + t.pacing_ns, t.frame_ns) + sampled(t, bGpu);
   const double scheduled = sampled(t, bWait);
+  const int64_t elsewhere = other_work(t);
+  const double ours_elsewhere = share(static_cast<uint64_t>(t.other_ns[bOurs]), static_cast<uint64_t>(elsewhere));
+  const bool may_wait_on_ours = ours_elsewhere >= 25 && 10 * t.other_ns[bOurs] >= t.sampled_ns;
   const double cap = frame_cap();
   const bool capped = cap > 0 && fps >= 0.95 * cap && fps <= 1.05 * cap;
   const bool pinned = !capped && fps >= 20 && percentile(t, 0.9) <= 1.1 * p50 && display + scheduled >= 40;
@@ -1336,14 +1339,18 @@ void verdict(const Totals& t) {
                        : "held at about %.0f fps by the gpu or the display",
         1000 / p50);
   } else if (pinned) {
-    add("held at about %.0f fps by Roblox's own frame cap or scheduling", 1000 / p50);
+    add(may_wait_on_ours ? "held at about %.0f fps by Roblox's frame cap or by waits on other threads"
+                         : "held at about %.0f fps by Roblox's own frame cap or scheduling",
+        1000 / p50);
   } else if (display >= 40) {
     add("waiting on the gpu or the display %.0f%% of the time", display);
   }
   if (busy_of(t) >= 85) add("the render thread is busy %.0f%% of the time", busy_of(t));
   if (sampled(t, bRoblox) >= 25) add("Roblox's own code takes %.0f%% of the render thread", sampled(t, bRoblox));
   if (!capped && !pinned && scheduled >= 30) {
-    add("the render thread waits on Roblox's own frame cap or scheduling %.0f%% of the time", scheduled);
+    add(may_wait_on_ours ? "the render thread waits on Roblox's frame cap or on other threads %.0f%% of the time"
+                         : "the render thread waits on Roblox's own frame cap or scheduling %.0f%% of the time",
+        scheduled);
   }
   if (sampled(t, bIo) >= 10) {
     add("file and network i/o Roblox asked for takes %.0f%% of the render thread", sampled(t, bIo));
@@ -1364,10 +1371,7 @@ void verdict(const Totals& t) {
     add("the free memory Roblox was told went down to %.0f MB", static_cast<double>(t.told_min));
   }
   add("Blox7's own code takes %.0f%% of the render thread", sampled(t, bOurs));
-  if (other_work(t)) {
-    add("Blox7's own code takes %.0f%% of the work on the other threads",
-        share(static_cast<uint64_t>(t.other_ns[bOurs]), static_cast<uint64_t>(other_work(t))));
-  }
+  if (elsewhere) add("Blox7's own code takes %.0f%% of the work on the other threads", ours_elsewhere);
   emit("[perf] verdict: %s", text);
 }
 
