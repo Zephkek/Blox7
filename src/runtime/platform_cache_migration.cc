@@ -317,7 +317,7 @@ PlatformCacheMigrationResult MigratePlatformProfileCaches(
   }
 
   const JsonReadResult fingerprint = ReadJson(result.fingerprint_file);
-  if (fingerprint.status == ReadStatus::kInvalid) {
+  if (fingerprint.status == ReadStatus::kInvalid && !fingerprint.damaged) {
     result.error = fingerprint.error;
     return result;
   }
