@@ -196,6 +196,11 @@ static long append_tail(WCHAR* out, size_t pos, size_t cap, const char* tail) {
   return static_cast<long>(pos);
 }
 
+static bool ends_with_slash(const char* path) {
+  const size_t n = strlen(path);
+  return n > 1 && path[n - 1] == '/';
+}
+
 static volatile int g_sys_on_disk = 0;
 
 static long to_win32(const char* abs, WCHAR* out, size_t cap) {
@@ -690,8 +695,8 @@ long openat_impl(long dirfd, long path_l, long flags_l, long mode) {
     f->upath = dup_string(abs);
     return install_new(f, flags & O_CLOEXEC);
   }
-  if (flags & O_DIRECTORY) return exists ? -ENOTDIR : -ENOENT;
   if (!exists && !(flags & O_CREAT)) return w32_fail();
+  if ((flags & O_DIRECTORY) || ends_with_slash(path)) return exists ? -ENOTDIR : -EISDIR;
 
   DWORD access = 0;
   switch (flags & O_ACCMODE) {
@@ -1230,6 +1235,7 @@ long newfstatat_impl(long dirfd, long path_l, long st_l, long flags) {
   WCHAR win[W32_PATH_MAX];
   r = to_win32(abs, win, W32_PATH_MAX);
   if (r < 0) return r;
+  if (ends_with_slash(path)) flags &= ~static_cast<long>(AT_SYMLINK_NOFOLLOW);
   DWORD open_flags = FILE_FLAG_BACKUP_SEMANTICS;
   size_t link_size = 0;
   DWORD attrs = w32.GetFileAttributesW(win);
@@ -1256,6 +1262,7 @@ long newfstatat_impl(long dirfd, long path_l, long st_l, long flags) {
   w32.CloseHandle(h);
   if (!ok) return w32_fail();
   fill_stat(info, st);
+  if (ends_with_slash(path) && !S_ISDIR(st->st_mode)) return -ENOTDIR;
   if (link_size) {
     st->st_mode = S_IFLNK | 0777;
     st->st_size = static_cast<off_t>(link_size);
