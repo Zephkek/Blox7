@@ -5,12 +5,16 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <semaphore.h>
+#include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/statfs.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+
+extern char** environ;
 
 enum { kOpenat, kFstatfs, kRead, kCloseEof, kLseek, kCloseSeek, kReadAgain, kCloseFound, kCloseDone };
 
@@ -247,14 +251,10 @@ static void spill(const char* path, const char* text) {
 }
 
 static int cache_mode(const char* mode) {
-  const char* cache = getenv("BLOX7_SYSCALL_CACHE_HOST_PATH");
+  const char* cache = "/.scans/libroblox.so.syscalls";
   char before[2048] = {0}, after[2048] = {0}, scanner[32] = {0}, rescanned[32] = {0}, id[160] = {0}, now[160] = {0};
   char path[4096], full[2048], what[160];
   unsigned long first = 0, rvas[kSiteCount];
-  if (!cache || !*cache) {
-    expect(0, mode, "BLOX7_SYSCALL_CACHE_HOST_PATH names the cache");
-    return g_failed;
-  }
   slurp(cache, before, sizeof before);
   sscanf(before, "%31s %159s %lx", scanner, id, &first);
   if (strcmp(mode, "cache-new") == 0) {
@@ -324,8 +324,106 @@ static int cache_mode(const char* mode) {
   return g_failed;
 }
 
+static int scans_mode(void) {
+  const char *isa = "/.scans/libroblox.so.isa", *syscalls = "/.scans/libroblox.so.syscalls";
+  char path[4096], text[2048] = {0}, scanner[32] = {0}, id[160] = {0}, hex[80] = {0};
+  char what[320];
+  unsigned char head[52] = {0};
+  unlink(isa);
+  unlink(syscalls);
+  path_next_to("libroblox.so", path, sizeof path);
+  expect(dlopen(path, RTLD_NOW) != NULL, "scans", "the fake libroblox.so loads");
+  const int fd = open(isa, O_RDONLY | O_CLOEXEC);
+  const ssize_t got = fd >= 0 ? read(fd, head, sizeof head) : 0;
+  if (fd >= 0) close(fd);
+  slurp(syscalls, text, sizeof text);
+  sscanf(text, "%31s %159s", scanner, id);
+  unsigned long long isa_scanner = 0;
+  unsigned size = 0;
+  memcpy(&isa_scanner, head + 8, 8);
+  memcpy(&size, head + 48, 4);
+  for (unsigned i = 0; i < size && i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", head[16 + i]);
+  printf("scans: code scan %016llx %s, syscall sites %s %s\n", isa_scanner, hex, scanner, id);
+  snprintf(what, sizeof what,
+           "the code scan and the syscall sites are kept side by side in /.scans under the library's build id "
+           "(%016llx %s, %s %s)",
+           isa_scanner, hex, scanner, id);
+  expect(got == (ssize_t)sizeof head && memcmp(head, "blox7isa", 8) == 0 && isa_scanner && strlen(scanner) == 16 &&
+             hex[0] && strcmp(hex, id) == 0,
+         "scans", what);
+  printf(g_failed ? "FAILED\n" : "raw syscall checks passed\n");
+  return g_failed;
+}
+
+static void windows_path(const char* linux_path, char* out, size_t cap) {
+  snprintf(out, cap, "%c:%s", linux_path[5] - 32, linux_path + 6);
+  for (char* p = out; *p; p++)
+    if (*p == '/') *p = '\\';
+}
+
+static void load_as(const char* self, const char* home, const char* log, char* logged, size_t cap) {
+  char home_env[256], cache_env[256], log_env[4096 + 32];
+  snprintf(home_env, sizeof home_env, "HOME=%s/home", home);
+  snprintf(cache_env, sizeof cache_env, "BLOX7_CACHE_ROOT=%s/cache", home);
+  memcpy(log_env, "BLOX7_W32_LOG=", 14);
+  windows_path(log, log_env + 14, sizeof log_env - 14);
+  size_t count = 0;
+  while (environ[count]) count++;
+  char** env = calloc(count + 4, sizeof *env);
+  size_t used = 0;
+  for (size_t i = 0; i < count; i++)
+    if (strncmp(environ[i], "HOME=", 5) != 0 && strncmp(environ[i], "BLOX7_CACHE_ROOT=", 17) != 0 &&
+        strncmp(environ[i], "BLOX7_W32_LOG=", 14) != 0)
+      env[used++] = environ[i];
+  env[used++] = home_env;
+  env[used++] = cache_env;
+  env[used] = log_env;
+  unlink(log);
+  char* child_argv[] = {(char*)self, "load", NULL};
+  pid_t pid = 0;
+  int status = 1;
+  const int spawned = posix_spawn(&pid, self, NULL, NULL, child_argv, env);
+  free(env);
+  expect(spawned == 0 && waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0, home,
+         "the fake libroblox.so loads in a child process");
+  slurp(log, logged, cap);
+  unlink(log);
+}
+
+static int canary_mode(void) {
+  char self[4096], log[4096 + 16], canary[16384], launch[16384];
+  const ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
+  self[n > 0 ? n : 0] = 0;
+  if (strncmp(self, "/mnt/", 5) != 0 || self[6] != '/') {
+    expect(0, "canary", "the test runs from a /mnt/<drive>/ folder");
+    return g_failed;
+  }
+  snprintf(log, sizeof log, "%s.w32log", self);
+  unlink("/.scans/libroblox.so.isa");
+  unlink("/.scans/libroblox.so.syscalls");
+  load_as(self, "/tmp/vex-canary", log, canary, sizeof canary);
+  load_as(self, "/tmp/vex-launch", log, launch, sizeof launch);
+  printf("canary: %s, %s\n", strstr(canary, "code scan saved") ? "code scan saved" : "no code scan saved",
+         strstr(canary, "raw syscalls trapped") ? "raw syscalls trapped" : "no raw syscalls trapped");
+  printf("launch: %s, %s\n", strstr(launch, "code scan reused") ? "code scan reused" : "code scan not reused",
+         strstr(launch, "sites from the cache") ? "sites from the cache" : "sites not from the cache");
+  expect(strstr(canary, "code scan saved") && strstr(canary, "raw syscalls trapped"), "canary",
+         "an update check with its own HOME and cache root scans libroblox and keeps both scans");
+  expect(strstr(launch, "code scan reused") && strstr(launch, "sites from the cache"), "canary",
+         "the next start with another HOME and cache root reuses both scans");
+  printf(g_failed ? "FAILED\n" : "raw syscall checks passed\n");
+  return g_failed;
+}
+
 int main(int argc, char** argv) {
   if (argc > 1 && strcmp(argv[1], "odd") == 0) return odd_library();
+  if (argc > 1 && strcmp(argv[1], "scans") == 0) return scans_mode();
+  if (argc > 1 && strcmp(argv[1], "canary") == 0) return canary_mode();
+  if (argc > 1 && strcmp(argv[1], "load") == 0) {
+    char path[4096];
+    path_next_to("libroblox.so", path, sizeof path);
+    return dlopen(path, RTLD_NOW) != NULL ? 0 : 1;
+  }
   if (argc > 1 && strncmp(argv[1], "cache", 5) == 0) return cache_mode(argv[1]);
   if (argc > 1 && strcmp(argv[1], "copy") == 0) setenv("BLOX7_W32_IMAGE", "copy", 1);
   sem_init(&g_loaded, 0, 0);
