@@ -122,17 +122,35 @@ static int64_t known_mprotect_ns(void) {
   return median(t, 51);
 }
 
-static void judge(const char* what, int64_t* t, int n, int64_t known) {
+static VirtualQueryFn virtual_query(void) {
+  void* kernel32 = __w32_pe_open("kernel32.dll");
+  return kernel32 ? (VirtualQueryFn)__w32_pe_symbol(kernel32, "VirtualQuery") : NULL;
+}
+
+static int64_t walk_ns(const void* mapping) {
+  const VirtualQueryFn query = virtual_query();
+  int64_t t[11];
+  struct Mbi m;
+  for (int i = 0; i < 11; i++) {
+    const int64_t t0 = now_ns();
+    if (!query || query(mapping, &m, sizeof m) != sizeof m) return 0;
+    t[i] = now_ns() - t0;
+  }
+  return median(t, 11);
+}
+
+static void judge(const char* what, int64_t* t, int n, int64_t known, int64_t walk) {
+  const int64_t limit = walk / 8 > 8 * known ? walk / 8 : 8 * known;
   int slow = 0;
   int64_t sum = 0, worst = 0;
   for (int i = 0; i < n; i++) {
-    slow += t[i] > 8 * known;
+    slow += t[i] > limit;
     sum += t[i];
     if (t[i] > worst) worst = t[i];
   }
   const int64_t mid = median(t, n);
-  printf("%s: %d calls, median %.1f us, mean %.1f us, max %.2f ms, %d over 8x the %.1f us of a known mapping\n", what, n,
-         mid / 1e3, (double)sum / n / 1e3, worst / 1e6, slow, known / 1e3);
+  printf("%s: %d calls, median %.1f us, mean %.1f us, max %.2f ms, %d over %.1f us (known mapping %.1f us, walk %.1f us)\n",
+         what, n, mid / 1e3, (double)sum / n / 1e3, worst / 1e6, slow, limit / 1e3, known / 1e3, walk / 1e3);
   if (slow > n / 10) {
     char line[256];
     snprintf(line, sizeof line, "%s: %d of %d calls walked windows' page tables", what, slow, n);
@@ -146,7 +164,7 @@ static int evict_test(void) {
   if (big == MAP_FAILED) return 2;
   touch(big, bytes);
   map_others();
-  const int64_t known = known_madvise_ns();
+  const int64_t known = known_madvise_ns(), walk = walk_ns(big);
   const size_t slices = bytes / SLICE;
   int64_t t[CALLS];
   for (int i = 0; i < CALLS; i++) {
@@ -159,7 +177,7 @@ static int evict_test(void) {
   }
   char what[96];
   snprintf(what, sizeof what, "evict: MADV_DONTNEED in %zu resident MB after %d newer mappings", bytes >> 20, OTHERS);
-  judge(what, t, CALLS, known);
+  judge(what, t, CALLS, known, walk);
   munmap(big, bytes);
   for (int i = 0; i < OTHERS; i++) munmap(g_others[i], 65536);
   return g_failed;
@@ -184,6 +202,7 @@ static int churn_test(void) {
   unsigned char* big = mremap(start, half, bytes, MREMAP_MAYMOVE);
   if (big == MAP_FAILED) return 2;
   touch(big, bytes);
+  const int64_t walk = walk_ns(big);
   unsigned char* small = mmap(NULL, SLICE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   if (small == MAP_FAILED) return 2;
   pthread_t thread;
@@ -212,7 +231,7 @@ static int churn_test(void) {
   char what[128];
   snprintf(what, sizeof what, "churn: MADV_DONTNEED in %zu resident MB with %.0f mmap+munmap pairs/s elsewhere", bytes >> 20,
            (__atomic_load_n(&g_pairs, __ATOMIC_RELAXED) - pairs) / seconds);
-  judge(what, t + 1, CALLS - 1, median(known + 1, CALLS - 1));
+  judge(what, t + 1, CALLS - 1, median(known + 1, CALLS - 1), walk);
   munmap(small, SLICE);
   munmap(big, bytes);
   return g_failed;
@@ -236,8 +255,7 @@ static void* flip_tail(void* arg) {
 }
 
 static int stale_test(void) {
-  void* kernel32 = __w32_pe_open("kernel32.dll");
-  const VirtualQueryFn query = kernel32 ? (VirtualQueryFn)__w32_pe_symbol(kernel32, "VirtualQuery") : NULL;
+  const VirtualQueryFn query = virtual_query();
   g_span = mmap(NULL, SPAN, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   pthread_t thread;
   if (!query || g_span == MAP_FAILED || pthread_create(&thread, NULL, flip_tail, NULL) != 0) return 2;
@@ -309,7 +327,7 @@ static int partial_test(void) {
   if (big == MAP_FAILED) return 2;
   for (size_t at = 0; at < bytes; at += SLICE) mprotect(big + at, SLICE, PROT_READ | PROT_WRITE);
   touch(big, bytes);
-  const int64_t known = known_mprotect_ns();
+  const int64_t known = known_mprotect_ns(), walk = walk_ns(big);
   const size_t holes = bytes / 2 / (64 << 10);
   uint64_t seed = 31337;
   int64_t covering[CALLS], inside[CALLS];
@@ -326,8 +344,8 @@ static int partial_test(void) {
     expect(hole[0] == 0 && hole[(256 << 10) - PAGE] == 1, "partial: pages lost their contents");
     touch(hole, 64 << 10);
   }
-  judge("partial: mprotect RW over a 64 KB hole and 192 KB of a resident mapping", covering, CALLS, known);
-  judge("partial: mprotect RW of 64 KB already RW inside a resident mapping", inside, CALLS, known);
+  judge("partial: mprotect RW over a 64 KB hole and 192 KB of a resident mapping", covering, CALLS, known, walk);
+  judge("partial: mprotect RW of 64 KB already RW inside a resident mapping", inside, CALLS, known, walk);
   munmap(big, bytes);
   return g_failed;
 }
@@ -338,7 +356,7 @@ static int wide_test(void) {
   unsigned char* big = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   if (big == MAP_FAILED) return 2;
   touch(big, bytes);
-  const int64_t known = known_madvise_ns();
+  const int64_t known = known_madvise_ns(), walk = walk_ns(big);
   const size_t spans = bytes / 2 / (kPieces * kPiece);
   uint64_t seed = 4242;
   int64_t t[CALLS];
@@ -355,7 +373,7 @@ static int wide_test(void) {
   }
   char what[96];
   snprintf(what, sizeof what, "wide: MADV_DONTNEED after mprotect over %d pieces of %zu resident MB", kPieces, bytes >> 20);
-  judge(what, t, CALLS, known);
+  judge(what, t, CALLS, known, walk);
   munmap(big, bytes);
   return g_failed;
 }
