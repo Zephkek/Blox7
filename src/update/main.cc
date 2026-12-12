@@ -148,7 +148,21 @@ void Usage(std::ostream& output) {
 
 static void RunInBackground() {
   constexpr std::uint32_t kProcessModeBackgroundBegin = 0x00100000;
+  struct Version {
+    std::uint32_t size, major, minor, build, platform;
+    char16_t service_pack[128];
+  };
+  using GetVersionFn = int(__attribute__((ms_abi)) *)(Version*);
   using SetPriorityClassFn = int(__attribute__((ms_abi)) *)(void*, std::uint32_t);
+  void* ntdll = __w32_pe_open("ntdll.dll");
+  const auto get_version = ntdll != nullptr
+                               ? reinterpret_cast<GetVersionFn>(
+                                     __w32_pe_symbol(ntdll, "RtlGetVersion"))
+                               : nullptr;
+  Version version{sizeof(Version), 0, 0, 0, 0, {}};
+  if (get_version == nullptr || get_version(&version) != 0 ||
+      version.major < 10)
+    return;
   void* kernel32 = __w32_pe_open("kernel32.dll");
   const auto set_priority_class =
       kernel32 != nullptr ? reinterpret_cast<SetPriorityClassFn>(
