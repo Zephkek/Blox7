@@ -568,14 +568,14 @@ static void check_reads(void) {
   expect(in_line(line_with("[perf] verdict: "), "file and network i/o Roblox asked for takes"), "the verdict names it");
 }
 
-static void hand_refresh(uint64_t period_ns) {
-  void (*refresh)(uint64_t) = (void (*)(uint64_t))dlsym(RTLD_DEFAULT, "__w32_perf_refresh");
-  if (refresh) refresh(period_ns);
+static void hand_refresh(uint64_t window_ns, uint64_t primary_ns) {
+  void (*refresh)(uint64_t, uint64_t) = (void (*)(uint64_t, uint64_t))dlsym(RTLD_DEFAULT, "__w32_perf_refresh");
+  if (refresh) refresh(window_ns, primary_ns);
 }
 
-static void run_gpu_bound(void) {
+static void run_gpu_bound(uint64_t window_ns, uint64_t primary_ns) {
   setenv("BLOX7_VSYNC", "off", 1);
-  hand_refresh(16666667);
+  hand_refresh(window_ns, primary_ns);
   const double start = now_ms();
   while (now_ms() - start < 6000) {
     __w32_present_begin();
@@ -585,20 +585,25 @@ static void run_gpu_bound(void) {
   }
 }
 
-static void check_gpu_bound(void) {
+static void check_gpu_bound(int one_rate) {
   const char* verdict = line_with("[perf] verdict: ");
-  expect(in_line(verdict, "fps by the gpu, presents wait for it"), "steady 20 ms presents at 60 Hz are the gpu");
+  if (one_rate) {
+    expect(in_line(verdict, "fps by the gpu, presents wait for it"), "steady 20 ms presents at 60 Hz are the gpu");
+  } else {
+    expect(in_line(verdict, "fps by the gpu or the display"),
+           "20 ms presents on a 75 Hz window with a 60 Hz main display may be either");
+  }
   expect(!in_line(verdict, "vsync or the display"), "and not vsync or the display");
 }
 
-static void run_vsync(void) {
-  hand_refresh(20000000);
+static void run_vsync(uint64_t window_ns, uint64_t primary_ns, long period_ns) {
+  hand_refresh(window_ns, primary_ns);
   struct timespec at;
   clock_gettime(CLOCK_MONOTONIC, &at);
   const double start = now_ms();
   while (now_ms() - start < 6000) {
     __w32_present_begin();
-    at.tv_nsec += 20000000;
+    at.tv_nsec += period_ns;
     if (at.tv_nsec >= 1000000000) {
       at.tv_nsec -= 1000000000;
       at.tv_sec++;
@@ -609,14 +614,21 @@ static void run_vsync(void) {
   }
 }
 
-static void check_vsync(void) {
-  expect(in_line(line_with("[perf] verdict: "), "held at about 50 fps by vsync or the display"),
-         "presents held to a 50 Hz refresh are vsync or the display");
+static void check_vsync(int primary) {
+  if (primary) {
+    const char* verdict = line_with("[perf] verdict: ");
+    const double fps = number_after(verdict, "held at about ");
+    expect(fps > 56 && fps < 63 && in_line(verdict, " fps by vsync or the display"),
+           "presents held to the 60 Hz main display under a 75 Hz window are vsync or the display");
+  } else {
+    expect(in_line(line_with("[perf] verdict: "), "held at about 50 fps by vsync or the display"),
+           "presents held to a 50 Hz refresh are vsync or the display");
+  }
 }
 
 static void run_display_cap(void) {
   setenv("BLOX7_FRAME_RATE_LIMIT", "display", 1);
-  hand_refresh(13333333);
+  hand_refresh(13333333, 16666667);
   const double start = now_ms();
   while (now_ms() - start < 6000) {
     __w32_present_begin();
@@ -936,8 +948,10 @@ int main(int argc, char** argv) {
   else if (strcmp(mode, "short-hitches") == 0) run_short_hitches();
   else if (strcmp(mode, "contended") == 0) run_contended();
   else if (strcmp(mode, "reads") == 0) run_reads();
-  else if (strcmp(mode, "gpu-bound") == 0) run_gpu_bound();
-  else if (strcmp(mode, "vsync") == 0) run_vsync();
+  else if (strcmp(mode, "gpu-bound") == 0) run_gpu_bound(16666667, 16666667);
+  else if (strcmp(mode, "secondary-gpu") == 0) run_gpu_bound(13333333, 16666667);
+  else if (strcmp(mode, "vsync") == 0) run_vsync(20000000, 20000000, 20000000);
+  else if (strcmp(mode, "secondary") == 0) run_vsync(13333333, 16666667, 16666667);
   else if (strcmp(mode, "display-cap") == 0) run_display_cap();
   else if (strcmp(mode, "foreign") == 0) run_foreign();
   else if (strcmp(mode, "peer-work") == 0) run_peer_work();
@@ -966,8 +980,10 @@ int main(int argc, char** argv) {
   else if (strcmp(mode, "short-hitches") == 0) check_short_hitches();
   else if (strcmp(mode, "contended") == 0) check_contended();
   else if (strcmp(mode, "reads") == 0) check_reads();
-  else if (strcmp(mode, "gpu-bound") == 0) check_gpu_bound();
-  else if (strcmp(mode, "vsync") == 0) check_vsync();
+  else if (strcmp(mode, "gpu-bound") == 0) check_gpu_bound(1);
+  else if (strcmp(mode, "secondary-gpu") == 0) check_gpu_bound(0);
+  else if (strcmp(mode, "vsync") == 0) check_vsync(0);
+  else if (strcmp(mode, "secondary") == 0) check_vsync(1);
   else if (strcmp(mode, "display-cap") == 0) check_display_cap();
   else if (strcmp(mode, "foreign") == 0) check_foreign();
   else if (strcmp(mode, "peer-work") == 0) check_peer_work();
