@@ -2693,7 +2693,7 @@ typedef struct {
 typedef struct {
     uint64_t start, end;
     uint8_t *targets, *orig;
-    int indirect;
+    int indirect, shorts;
     deadrun runs[32];
     int nruns;
 } fninfo;
@@ -2702,10 +2702,27 @@ typedef struct {
     unsigned x, g;
 } rset;
 
+typedef struct {
+    uint32_t site;
+    int32_t hop;
+    uint8_t len, nlen, chain;
+    int8_t align;
+    rset dead[2];
+} plan;
+
+typedef struct {
+    plan *p;
+    size_t n, cap, at;
+    uintptr_t base;
+    const uint8_t *only;
+    uint8_t *found;
+    int broken;
+} plans;
+
 static rset dead_after(const fninfo *fi, uint64_t at, rset want, int *steps, int depth);
 
 static uint64_t make_stub(uint64_t site, const insn *in, const uint8_t *moved, int nmoved, int ripfix,
-                          uint64_t resume, unsigned xfree, unsigned gfree, int align, const fninfo *fi) {
+                          uint64_t resume, unsigned xfree, unsigned gfree, int align, const fninfo *fi, rset *dead) {
     tplfn fn = template_for(in->kind);
     arena *a;
     stubrec *rec;
@@ -2729,12 +2746,14 @@ static uint64_t make_stub(uint64_t site, const insn *in, const uint8_t *moved, i
     if (toggle && !VirtualProtect(at, STUB_MAX, PAGE_EXECUTE_READWRITE, &old)) return 0;
     stub_begin(&t, at, in, a->base, moved, nmoved, ripfix, resume, xfree, gfree, align);
     ok = fn && fn(&t) && !t.bad && t.p <= at + STUB_MAX;
-    if (ok && fi && fi->orig && (t.nx || t.ng)) {
-        rset want = {0xFFFFu & ~xfree, 0xFFCFu & ~gfree}, dead;
-        int steps = 96;
-        dead = dead_after(fi, in->next, want, &steps, 0);
-        if (dead.x | dead.g) {
-            stub_begin(&t, at, in, a->base, moved, nmoved, ripfix, resume, xfree | dead.x, gfree | dead.g, align);
+    if (ok && dead && (t.nx || t.ng)) {
+        if (fi && fi->orig) {
+            rset want = {0xFFFFu & ~xfree, 0xFFCFu & ~gfree};
+            int steps = 96;
+            *dead = dead_after(fi, in->next, want, &steps, 0);
+        }
+        if (dead->x | dead->g) {
+            stub_begin(&t, at, in, a->base, moved, nmoved, ripfix, resume, xfree | dead->x, gfree | dead->g, align);
             if (!fn(&t) || t.bad || t.p > at + STUB_MAX) {
                 stub_begin(&t, at, in, a->base, moved, nmoved, ripfix, resume, xfree, gfree, align);
                 ok = fn(&t) && !t.bad && t.p <= at + STUB_MAX;
@@ -2833,8 +2852,8 @@ static int write_jump(uint64_t site, uint64_t entry) {
 
 static int patch(uint64_t site, const insn *in, int align) {
     slot *s;
-    uint64_t entry = in->len >= 5 && in_code(site, in->len) ? make_stub(site, in, NULL, 0, 0, 0, 0, 0, align, NULL)
-                                                            : 0;
+    uint64_t entry =
+        in->len >= 5 && in_code(site, in->len) ? make_stub(site, in, NULL, 0, 0, 0, 0, 0, align, NULL, NULL) : 0;
     s = slot_add(site);
     if (!s) return 0;
     if (!entry) {
@@ -3461,49 +3480,101 @@ static void trk_leave(stktrack *k, const uint8_t *p, int len, uint64_t at) {
     }
 }
 
-static int patch_now(uint64_t site, const insn *in, fninfo *fi, int align) {
-    uint8_t *p = (uint8_t *)(uintptr_t)site;
-    uint64_t entry, hop = 0, next = site + in->len, chain = 0;
+static int place(uint64_t site, const insn *in, plan *pl, const fninfo *fi) {
+    uint8_t *p = (uint8_t *)(uintptr_t)site, *q = p + in->len;
+    uint64_t next = site + in->len, chain = 0, entry;
     slot *s;
     int32_t rel;
-    int nlen = 0, ripfix = 0;
-    if (in->len < 5 && !(hop = take_hop(site, fi->runs, fi->nruns))) {
-        const uint8_t *q = (const uint8_t *)(uintptr_t)next;
+    int ripfix = 0;
+    if (pl->chain) {
         insn other;
-        if (fi->indirect || !fi->targets || next >= fi->end) return 0;
-        nlen = insn_len(q);
-        if (!nlen || next + (uint64_t)nlen > fi->end || in->len + nlen < 5) return 0;
-        if (fi->targets[(next - fi->start) >> 3] >> ((next - fi->start) & 7) & 1) return 0;
-        if (decode(q, next, &other)) {
-            if (other.len != nlen || !(group_of(other.kind) & g_missing)) return 0;
-            chain = make_stub(next, &other, NULL, 0, 0, 0, 0, 0, align, fi);
-            if (!chain) return 0;
-        } else if (!movable(q, nlen, &ripfix)) {
-            return 0;
-        }
+        decode(q, next, &other);
+        chain = make_stub(next, &other, NULL, 0, 0, 0, 0, 0, pl->align, fi, &pl->dead[1]);
+        if (!chain) return 0;
+    } else if (pl->nlen) {
+        movable(q, pl->nlen, &ripfix);
     }
-    entry = make_stub(site, in, nlen && !chain ? (const uint8_t *)(uintptr_t)next : NULL, chain ? 0 : nlen, ripfix,
-                      chain ? chain : next + (uint64_t)nlen, 0, 0, align, fi);
+    entry = make_stub(site, in, pl->nlen && !chain ? q : NULL, chain ? 0 : pl->nlen, ripfix,
+                      chain ? chain : next + pl->nlen, 0, 0, pl->align, fi, &pl->dead[0]);
     s = entry ? slot_add(site) : NULL;
     if (!s) return 0;
     if (chain) {
         slot *c = slot_add(next);
         if (c) c->state = S_CHAINED;
     }
-    if (hop) {
-        uint8_t *q = (uint8_t *)(uintptr_t)hop;
-        rel = (int32_t)(entry - (hop + 5));
-        q[0] = 0xE9;
-        memcpy(q + 1, &rel, 4);
+    if (pl->hop) {
+        uint8_t *h = p + pl->hop;
+        rel = (int32_t)(entry - ((uint64_t)(uintptr_t)h + 5));
+        h[0] = 0xE9;
+        memcpy(h + 1, &rel, 4);
         p[0] = 0xEB;
-        p[1] = (uint8_t)(int8_t)(hop - (site + 2));
+        p[1] = (uint8_t)(pl->hop - 2);
     } else {
         rel = (int32_t)(entry - (site + 5));
         p[0] = 0xE9;
         memcpy(p + 1, &rel, 4);
     }
     s->state = S_PATCHED;
+    return 1;
+}
+
+static void keep(plans *ps, const plan *pl) {
+    if (!ps->found) return;
+    if (ps->n == ps->cap) {
+        size_t cap = ps->cap ? ps->cap * 2 : 4096;
+        plan *n = ps->p ? HeapReAlloc(GetProcessHeap(), 0, ps->p, cap * sizeof *n)
+                        : HeapAlloc(GetProcessHeap(), 0, cap * sizeof *n);
+        if (!n) {
+            ps->broken = 1;
+            return;
+        }
+        ps->p = n;
+        ps->cap = cap;
+    }
+    ps->p[ps->n++] = *pl;
+}
+
+static int patch_now(uint64_t site, const insn *in, fninfo *fi, int align, plans *ps) {
+    uint64_t hop = 0, next = site + in->len;
+    int nlen = 0, ripfix;
+    plan pl;
+    memset(&pl, 0, sizeof pl);
+    if (in->len < 5 && !(hop = take_hop(site, fi->runs, fi->nruns))) {
+        const uint8_t *q = (const uint8_t *)(uintptr_t)next;
+        insn other;
+        if (fi->indirect || !fi->targets || next >= fi->end) return -1;
+        nlen = insn_len(q);
+        if (!nlen || next + (uint64_t)nlen > fi->end || in->len + nlen < 5) return -1;
+        if (fi->targets[(next - fi->start) >> 3] >> ((next - fi->start) & 7) & 1) return -1;
+        if (decode(q, next, &other)) {
+            if (other.len != nlen || other.a32 || !(group_of(other.kind) & g_missing)) return -1;
+            pl.chain = 1;
+        } else if (!movable(q, nlen, &ripfix)) {
+            return -1;
+        }
+    }
+    pl.site = (uint32_t)(site - ps->base);
+    pl.hop = hop ? (int32_t)(hop - site) : 0;
+    pl.len = in->len;
+    pl.nlen = (uint8_t)nlen;
+    pl.align = (int8_t)align;
+    if (!place(site, in, &pl, fi)) {
+        ps->broken = 1;
+        return 0;
+    }
+    keep(ps, &pl);
     return nlen;
+}
+
+static void replay(plans *ps, uint64_t start, uint64_t end) {
+    for (; ps->at < ps->n; ps->at++) {
+        plan *pl = &ps->p[ps->at];
+        uint64_t site = ps->base + pl->site;
+        insn in;
+        if (site >= end) break;
+        if (site >= start && (!decode((const uint8_t *)(uintptr_t)site, site, &in) || !place(site, &in, pl, NULL)))
+            ps->broken = 1;
+    }
 }
 
 static int has_escape(const uint8_t *p, size_t n) {
@@ -3523,13 +3594,16 @@ static uint8_t *prefetchw_at(uint8_t *p, int len) {
     return p[i + 2] >> 6 != 3 && (p[i + 2] >> 3 & 7) < 3 ? p + i + 1 : NULL;
 }
 
+static int has_prefetchw(const uint8_t *p, size_t n) {
+    size_t i;
+    for (i = 0; i + 1 < n; i++)
+        if (p[i] == 0x0F && p[i + 1] == 0x0D) return 1;
+    return 0;
+}
+
 static int prefetchw_out(uint64_t start, uint64_t end) {
-    const uint8_t *b = (const uint8_t *)(uintptr_t)start;
-    size_t n = (size_t)(end - start), i;
     uint64_t at;
-    for (i = 0; i + 1 < n && (b[i] != 0x0F || b[i + 1] != 0x0D); i++) {
-    }
-    if (i + 1 >= n) return 0;
+    if (!has_prefetchw((const uint8_t *)(uintptr_t)start, (size_t)(end - start))) return 0;
     for (at = start; at < end;) {
         int len = insn_len((const uint8_t *)(uintptr_t)at);
         if (!len || at + (uint64_t)len > end) return 1;
@@ -3591,35 +3665,47 @@ static int fs_out(uint64_t start, uint64_t end) {
     return 1;
 }
 
-static int scan_function(uint64_t start, uint64_t end, uint64_t next) {
-    fninfo fi;
-    int terminal = 0, shorts = 0, found = 0;
-    uint64_t at, run = 0, target;
-    if (g_prefetchw) found |= prefetchw_out(start, end);
-    if (g_fs_gs) found |= fs_out(start, end);
-    if (!g_missing || !has_escape((const uint8_t *)(uintptr_t)start, (size_t)(end - start))) return found;
-    memset(&fi, 0, sizeof fi);
-    fi.start = start;
-    fi.end = end;
-    for (at = start; at < end;) {
+static int find_runs(fninfo *fi, uint64_t next) {
+    uint64_t at, run = 0;
+    int terminal = 0;
+    for (at = fi->start; at < fi->end;) {
         const uint8_t *p = (const uint8_t *)(uintptr_t)at;
         int len = insn_len(p);
-        if (!len || at + (uint64_t)len > end) return found;
-        if (len == 4 && p[0] == 0xF3 && p[1] == 0x0F && p[2] == 0xB8) shorts = 1;
+        if (!len || at + (uint64_t)len > fi->end) return 0;
+        if (len == 4 && p[0] == 0xF3 && p[1] == 0x0F && p[2] == 0xB8) fi->shorts = 1;
         if (is_padding(p, len) && (run || terminal)) {
             if (!run) run = at;
         } else {
-            if (run && at - run >= 5 && fi.nruns < 32) fi.runs[fi.nruns++] = (deadrun){run, at, run};
+            if (run && at - run >= 5 && fi->nruns < 32) fi->runs[fi->nruns++] = (deadrun){run, at, run};
             run = 0;
         }
         terminal = is_terminal(p, len);
         at += (uint64_t)len;
     }
-    if (run && end - run >= 5 && fi.nruns < 32) fi.runs[fi.nruns++] = (deadrun){run, end, run};
-    if (next > end && next - end >= 5 && next - end <= 64 && fi.nruns < 32 && all_padding(end, next))
-        fi.runs[fi.nruns++] = (deadrun){end, next, end};
-    if (shorts) {
+    if (run && fi->end - run >= 5 && fi->nruns < 32) fi->runs[fi->nruns++] = (deadrun){run, fi->end, run};
+    if (next > fi->end && next - fi->end >= 5 && next - fi->end <= 64 && fi->nruns < 32 && all_padding(fi->end, next))
+        fi->runs[fi->nruns++] = (deadrun){fi->end, next, fi->end};
+    return 1;
+}
+
+static int scan_function(uint64_t start, uint64_t end, uint64_t next, plans *ps) {
+    fninfo fi;
+    int found = 0;
+    uint64_t at, target;
+    if (g_prefetchw) found |= prefetchw_out(start, end);
+    if (g_fs_gs) found |= fs_out(start, end);
+    if (ps->only) {
+        replay(ps, start, end);
+        return found;
+    }
+    if (!g_missing || !has_escape((const uint8_t *)(uintptr_t)start, (size_t)(end - start))) return found;
+    memset(&fi, 0, sizeof fi);
+    fi.start = start;
+    fi.end = end;
+    if (!find_runs(&fi, next)) return found;
+    if (fi.shorts) {
         fi.targets = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (size_t)((end - start) / 8 + 1));
+        ps->broken |= !fi.targets;
         for (at = start; fi.targets && at < end;) {
             const uint8_t *p = (const uint8_t *)(uintptr_t)at;
             int len = insn_len(p), i = 0;
@@ -3635,6 +3721,7 @@ static int scan_function(uint64_t start, uint64_t end, uint64_t next) {
         stktrack k;
         int ri = 0;
         trk_init(&k, start, end);
+        ps->broken |= !k.tg;
         for (at = start; at < end;) {
             const uint8_t *p = (const uint8_t *)(uintptr_t)at;
             int len, moved = 0, site, nlen = 0, unused, align;
@@ -3648,7 +3735,7 @@ static int scan_function(uint64_t start, uint64_t end, uint64_t next) {
             }
             len = insn_len(p);
             align = trk_enter(&k, at);
-            site = has_escape(p, (size_t)(len < 7 ? len : 7)) && decode(p, at, &in) && in.len == len &&
+            site = has_escape(p, (size_t)(len < 7 ? len : 7)) && decode(p, at, &in) && in.len == len && !in.a32 &&
                    (group_of(in.kind) & g_missing);
             trk_leave(&k, p, len, at);
             after = k.st;
@@ -3657,10 +3744,13 @@ static int scan_function(uint64_t start, uint64_t end, uint64_t next) {
             if (site && !fi.orig) {
                 fi.orig = HeapAlloc(GetProcessHeap(), 0, (size_t)(end - start));
                 if (fi.orig) memcpy(fi.orig, (const void *)(uintptr_t)start, (size_t)(end - start));
+                else ps->broken = 1;
             }
-            found |= site;
-            if (site) moved = patch_now(at, &in, &fi, align);
-            if (moved) {
+            if (site) {
+                moved = patch_now(at, &in, &fi, align, ps);
+                found |= moved >= 0;
+            }
+            if (moved > 0) {
                 k.st = after;
                 len += moved;
             }
@@ -3673,21 +3763,26 @@ static int scan_function(uint64_t start, uint64_t end, uint64_t next) {
     return found;
 }
 
-static void scan_module(uintptr_t base, uintptr_t lo, uintptr_t hi, const uint8_t *only, uint8_t *found) {
+static uint64_t fn_span(const uint8_t *h, uint32_t n, uint32_t i, uintptr_t lo, uintptr_t hi, uint64_t *s,
+                        uint64_t *e) {
+    uint64_t ns, ne;
+    if (!fde_range(h, i, s, e) || *s < lo || *e > hi || *e <= *s) return 0;
+    if (i + 1 >= n || !fde_range(h, i + 1, &ns, &ne)) ns = 0;
+    return ns > *e && ns - *e <= 64 && ns <= hi ? ns : *e;
+}
+
+static void scan_module(uintptr_t base, uintptr_t lo, uintptr_t hi, plans *ps) {
     uint32_t n = 0, i;
     const uint8_t *h = eh_table(base, &n);
     int a;
     DWORD old;
     MEMORY_BASIC_INFORMATION m;
-    uint64_t s, e, ns = 0, ne, need, from = 0, to = 0;
+    uint64_t s, e, need, from = 0, to = 0;
     if (!h || !VirtualQuery((void *)lo, &m, sizeof m)) return;
     g_bulk = 1;
     for (a = 0; a < g_narenas; a++) VirtualProtect(g_arenas[a].base, ARENA_SIZE, PAGE_EXECUTE_READWRITE, &old);
     for (i = 0; i < n; i++) {
-        if (only && !(only[i >> 3] >> (i & 7) & 1)) continue;
-        if (!fde_range(h, i, &s, &e) || s < lo || e > hi || e <= s) continue;
-        if (i + 1 >= n || !fde_range(h, i + 1, &ns, &ne)) ns = 0;
-        need = ns > e && ns - e <= 64 && ns <= hi ? ns : e;
+        if ((ps->only && !(ps->only[i >> 3] >> (i & 7) & 1)) || !(need = fn_span(h, n, i, lo, hi, &s, &e))) continue;
         if (s < from || need > to) {
             if (to > from) code_protect(from, to, m.Protect);
             from = s & ~0xFFFull;
@@ -3696,11 +3791,11 @@ static void scan_module(uintptr_t base, uintptr_t lo, uintptr_t hi, const uint8_
             if (!code_protect(from, to, 0)) {
                 code_protect(from, to, m.Protect);
                 from = to = 0;
-                if (found) found[i >> 3] |= (uint8_t)(1u << (i & 7));
+                ps->broken = 1;
                 continue;
             }
         }
-        if (scan_function(s, e, ns) && found) found[i >> 3] |= (uint8_t)(1u << (i & 7));
+        if (scan_function(s, e, need, ps) && ps->found) ps->found[i >> 3] |= (uint8_t)(1u << (i & 7));
     }
     if (to > from) code_protect(from, to, m.Protect);
     for (a = 0; a < g_narenas; a++) {
@@ -3708,6 +3803,56 @@ static void scan_module(uintptr_t base, uintptr_t lo, uintptr_t hi, const uint8_
         FlushInstructionCache(GetCurrentProcess(), g_arenas[a].base, ARENA_SIZE);
     }
     g_bulk = 0;
+}
+
+static int in_run(uint64_t hop, uint64_t start, uint64_t end, uint64_t need) {
+    fninfo fi;
+    int i;
+    memset(&fi, 0, sizeof fi);
+    fi.start = start;
+    fi.end = end;
+    if (!find_runs(&fi, need)) return 0;
+    for (i = 0; i < fi.nruns; i++)
+        if (hop >= fi.runs[i].lo && hop + 5 <= fi.runs[i].hi) return 1;
+    return 0;
+}
+
+static int site_fits(const plan *pl, uint64_t site, uint64_t start, uint64_t end, uint64_t need) {
+    uint64_t next = site + pl->len;
+    const uint8_t *q = (const uint8_t *)(uintptr_t)next;
+    insn in, other;
+    int ripfix;
+    if (next + pl->nlen > end || !decode((const uint8_t *)(uintptr_t)site, site, &in) || in.len != pl->len || in.a32 ||
+        !(group_of(in.kind) & g_missing))
+        return 0;
+    if (pl->hop)
+        return in.len < 5 && !pl->nlen && !pl->chain && pl->hop >= -126 && pl->hop <= 129 &&
+               in_run(site + (uint64_t)(int64_t)pl->hop, start, end, need);
+    if (!pl->nlen) return in.len >= 5 && !pl->chain;
+    if (in.len + pl->nlen < 5) return 0;
+    if (pl->chain)
+        return decode(q, next, &other) && other.len == pl->nlen && !other.a32 && (group_of(other.kind) & g_missing);
+    return insn_len(q) == pl->nlen && !decode(q, next, &other) && movable(q, pl->nlen, &ripfix);
+}
+
+static int plans_fit(const plan *p, size_t np, const uint8_t *only, uintptr_t base, uintptr_t lo, uintptr_t hi) {
+    uint32_t n = 0, i;
+    const uint8_t *h = eh_table(base, &n);
+    uint64_t s, e, need, taken, hops;
+    size_t at = 0, first;
+    for (i = 0; h && i < n; i++) {
+        if (!(only[i >> 3] >> (i & 7) & 1) || !(need = fn_span(h, n, i, lo, hi, &s, &e))) continue;
+        for (first = at, taken = hops = s; at < np && base + p[at].site < e; at++) {
+            uint64_t site = base + p[at].site, hop = site + (uint64_t)(int64_t)p[at].hop;
+            if (site < taken || (p[at].hop && hop < hops) || !site_fits(&p[at], site, s, e, need)) return 0;
+            taken = site + p[at].len + p[at].nlen;
+            if (p[at].hop) hops = hop + 5;
+        }
+        if (at == first && !(g_prefetchw && has_prefetchw((const uint8_t *)(uintptr_t)s, (size_t)(e - s))) &&
+            !(g_fs_gs && has_fs_slot_read((const uint8_t *)(uintptr_t)s, (size_t)(e - s))))
+            return 0;
+    }
+    return h && at == np;
 }
 
 static void fetch(uint64_t site, uint8_t *out) {
@@ -3942,8 +4087,8 @@ typedef struct {
     char magic[8];
     uint64_t scanner;
     uint8_t build[32];
-    uint32_t build_size, missing, prefetchw, fs_gs, test, count;
-    uint64_t lo, hi, sum;
+    uint32_t build_size, missing, prefetchw, fs_gs, test, count, tune;
+    uint64_t lo, hi, plans, sum;
 } scankey;
 
 static uint32_t build_id(uintptr_t base, uint8_t *out) {
@@ -3979,65 +4124,90 @@ static int scan_key(uintptr_t base, uintptr_t lo, uintptr_t hi, scankey *k) {
     k->prefetchw = (uint32_t)g_prefetchw;
     k->fs_gs = (uint32_t)g_fs_gs;
 #ifdef BLOX7_ISA_TEST
-    k->test = 1;
+    k->test |= 1;
 #endif
+#ifdef BLOX7_ISA_COUNT
+    k->test |= 2;
+#endif
+    k->tune = (uint32_t)(g_pshufb | g_lahf << 1 | g_slow_unaligned << 2);
     k->lo = lo - base;
     k->hi = hi - base;
-    return k->scanner && eh_table(base, &k->count) && k->count && (k->build_size = build_id(base, k->build)) != 0;
+    return k->scanner && k->hi <= 0xFFFFFFFFu && eh_table(base, &k->count) && k->count &&
+           (k->build_size = build_id(base, k->build)) != 0;
 }
 
-static uint64_t scan_sum(const uint8_t *p, size_t n) {
-    uint64_t h = 0xCBF29CE484222325ull;
-    while (n--) h = (h ^ *p++) * 0x100000001B3ull;
+static uint64_t fold(uint64_t h, const uint8_t *p, size_t n) {
+    uint64_t w;
+    for (; n >= 8; p += 8, n -= 8) {
+        memcpy(&w, p, 8);
+        h = (h ^ w) * 0x100000001B3ull;
+        h ^= h >> 32;
+    }
+    for (; n; n--) h = (h ^ *p++) * 0x100000001B3ull;
     return h;
 }
 
-static uint8_t *saved_scan(const uint16_t *path, const scankey *k, size_t bytes) {
+static uint64_t scan_sum(const scankey *k, const uint8_t *p, size_t n) {
+    return fold(fold(0xCBF29CE484222325ull, (const uint8_t *)k, offsetof(scankey, sum)), p, n);
+}
+
+static uint8_t *saved_scan(const uint16_t *path, const scankey *k, size_t *count) {
     HANDLE f = CreateFileW((const wchar_t *)path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
                            0, NULL);
     LARGE_INTEGER size;
+    scankey head;
     uint8_t *data = NULL;
-    DWORD got = 0;
+    DWORD got = 0, more = 0;
+    size_t rest;
     if (f == INVALID_HANDLE_VALUE) return NULL;
-    if (GetFileSizeEx(f, &size) && size.QuadPart == (LONGLONG)(sizeof *k + bytes))
-        data = HeapAlloc(GetProcessHeap(), 0, sizeof *k + bytes);
-    if (data && (!ReadFile(f, data, (DWORD)(sizeof *k + bytes), &got, NULL) || got != sizeof *k + bytes ||
-                 memcmp(data, k, offsetof(scankey, sum)) != 0 ||
-                 ((const scankey *)data)->sum != scan_sum(data + sizeof *k, bytes))) {
-        HeapFree(GetProcessHeap(), 0, data);
-        data = NULL;
+    if (GetFileSizeEx(f, &size) && ReadFile(f, &head, sizeof head, &got, NULL) && got == sizeof head &&
+        !memcmp(&head, k, offsetof(scankey, plans))) {
+        rest = (size_t)size.QuadPart - sizeof head;
+        if (head.plans <= rest / sizeof(plan) && rest == head.plans * sizeof(plan) + ((size_t)head.count + 7) / 8)
+            data = HeapAlloc(GetProcessHeap(), 0, rest);
+        if (data &&
+            (!ReadFile(f, data, (DWORD)rest, &more, NULL) || more != rest || scan_sum(&head, data, rest) != head.sum)) {
+            HeapFree(GetProcessHeap(), 0, data);
+            data = NULL;
+        }
+        *count = (size_t)head.plans;
     }
     CloseHandle(f);
     return data;
 }
 
-static int save_scan(const uint16_t *path, const scankey *k, const uint8_t *found, size_t bytes) {
-    size_t n = wcslen((const wchar_t *)path), i;
+static int save_scan(const uint16_t *path, const scankey *k, const plans *ps, size_t bytes) {
+    size_t n = wcslen((const wchar_t *)path), i, size = sizeof *k + ps->n * sizeof(plan) + bytes;
     wchar_t *temp = HeapAlloc(GetProcessHeap(), 0, (n + 10) * sizeof *temp);
-    DWORD pid = GetCurrentProcessId(), put = 0, put2 = 0;
-    scankey head = *k;
+    uint8_t *data = temp ? HeapAlloc(GetProcessHeap(), 0, size) : NULL;
+    DWORD pid = GetCurrentProcessId(), put = 0;
+    scankey *head = (scankey *)data;
     HANDLE f;
     int ok;
-    if (!temp) return 0;
-    head.sum = scan_sum(found, bytes);
+    if (!data) {
+        HeapFree(GetProcessHeap(), 0, temp);
+        return 0;
+    }
+    *head = *k;
+    head->plans = ps->n;
+    if (ps->n) memcpy(data + sizeof *k, ps->p, ps->n * sizeof(plan));
+    memcpy(data + size - bytes, ps->found, bytes);
+    head->sum = scan_sum(head, data + sizeof *k, size - sizeof *k);
     memcpy(temp, path, n * sizeof *temp);
     temp[n] = L'.';
     for (i = 0; i < 8; i++) temp[n + 1 + i] = L"0123456789abcdef"[pid >> (28 - 4 * i) & 15];
     temp[n + 9] = 0;
     f = CreateFileW(temp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    ok = f != INVALID_HANDLE_VALUE && WriteFile(f, &head, sizeof head, &put, NULL) && put == sizeof head &&
-         WriteFile(f, found, (DWORD)bytes, &put2, NULL) && put2 == bytes;
+    ok = f != INVALID_HANDLE_VALUE && WriteFile(f, data, (DWORD)size, &put, NULL) && put == size;
     if (f != INVALID_HANDLE_VALUE) ok = CloseHandle(f) && ok;
     ok = ok && MoveFileExW(temp, (const wchar_t *)path, MOVEFILE_REPLACE_EXISTING);
     if (!ok) DeleteFileW(temp);
+    HeapFree(GetProcessHeap(), 0, data);
     HeapFree(GetProcessHeap(), 0, temp);
     return ok;
 }
 
-static int scan_range(uintptr_t base, uintptr_t lo, uintptr_t hi, const char *path, uint8_t *only, uint8_t *found,
-                      size_t bytes) {
-    int stale = 0;
-    size_t i;
+static void scan_range(uintptr_t base, uintptr_t lo, uintptr_t hi, const char *path, plans *ps) {
     AcquireSRWLockExclusive(&g_lock);
     g_owner = GetCurrentThreadId();
     if (g_ncode < (int)(sizeof g_code / sizeof g_code[0])) {
@@ -4053,10 +4223,7 @@ static int scan_range(uintptr_t base, uintptr_t lo, uintptr_t hi, const char *pa
         g_ncode++;
     }
     if (g_patching) {
-        scan_module(base, lo, hi, only, found);
-        stale = only && memcmp(only, found, bytes) != 0;
-        for (i = 0; stale && i < bytes; i++) only[i] = (uint8_t)~only[i];
-        if (stale) scan_module(base, lo, hi, only, found);
+        scan_module(base, lo, hi, ps);
         FlushInstructionCache(GetCurrentProcess(), (void *)lo, hi - lo);
     }
     g_owner = 0;
@@ -4066,30 +4233,43 @@ static int scan_range(uintptr_t base, uintptr_t lo, uintptr_t hi, const char *pa
 #else
     (void)path;
 #endif
-    return stale;
 }
 
 static void HOSTCALL code_range(uintptr_t base, uintptr_t lo, uintptr_t hi, const char *path) {
-    scan_range(base, lo, hi, path, NULL, NULL, 0);
+    plans ps;
+    memset(&ps, 0, sizeof ps);
+    ps.base = base;
+    scan_range(base, lo, hi, path, &ps);
 }
 
 static int HOSTCALL code_range_saved(uintptr_t base, uintptr_t lo, uintptr_t hi, const char *path,
                                      const uint16_t *saved) {
     scankey k;
+    plans ps;
     uint8_t *found = NULL, *last = NULL;
-    size_t bytes = 0;
-    int stale, state;
+    size_t bytes = 0, n = 0;
+    int state;
+    memset(&ps, 0, sizeof ps);
+    ps.base = base;
     if (g_patching && saved && scan_key(base, lo, hi, &k)) {
         bytes = (k.count + 7) / 8;
         found = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, bytes);
-        last = found ? saved_scan(saved, &k, bytes) : NULL;
+        last = found ? saved_scan(saved, &k, &n) : NULL;
     }
-    stale = scan_range(base, lo, hi, path, last ? last + sizeof k : NULL, found, bytes);
-    state = !found                                ? W32BOOT_ISA_SCANNED
-            : last && !stale                      ? W32BOOT_ISA_REUSED
-            : !save_scan(saved, &k, found, bytes) ? W32BOOT_ISA_UNSAVED
-            : stale                               ? W32BOOT_ISA_STALE
-                                                  : W32BOOT_ISA_SAVED;
+    if (last && plans_fit((const plan *)last, n, last + n * sizeof(plan), base, lo, hi)) {
+        ps.p = (plan *)last;
+        ps.n = n;
+        ps.only = last + n * sizeof(plan);
+    }
+    ps.found = ps.only ? NULL : found;
+    scan_range(base, lo, hi, path, &ps);
+    state = !found                              ? W32BOOT_ISA_SCANNED
+            : ps.only                           ? W32BOOT_ISA_REUSED
+            : ps.broken                         ? W32BOOT_ISA_SCANNED
+            : !save_scan(saved, &k, &ps, bytes) ? W32BOOT_ISA_UNSAVED
+            : last                              ? W32BOOT_ISA_STALE
+                                                : W32BOOT_ISA_SAVED;
+    if (!ps.only && ps.p) HeapFree(GetProcessHeap(), 0, ps.p);
     if (last) HeapFree(GetProcessHeap(), 0, last);
     if (found) HeapFree(GetProcessHeap(), 0, found);
     return state;

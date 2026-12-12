@@ -474,7 +474,8 @@ static int differential(int iterations, const char *mode) {
                         busy(&probe);
                         g_dead_x = (unsigned)rnd() & (rnd() % 2 ? 0xFFFFu : 0xFF00u) & ~probe.xbusy;
                         g_dead_g = (unsigned)rnd() & (rnd() % 2 ? 0xFFFFu : 1u << 10 | 1u << 11) & ~probe.gbusy;
-                        entry = make_stub((uint64_t)(uintptr_t)g_site, &in, NULL, 0, 0, 0, g_dead_x, g_dead_g, al, NULL);
+                        entry = make_stub((uint64_t)(uintptr_t)g_site, &in, NULL, 0, 0, 0, g_dead_x, g_dead_g, al, NULL,
+                                          NULL);
                         if (entry) {
                             int32_t rel = (int32_t)(entry - ((uint64_t)(uintptr_t)g_site + 5));
                             g_site[0] = 0xE9;
@@ -736,7 +737,7 @@ static int perf(uint64_t n, int with_free) {
                 probe.in = &in;
                 busy(&probe);
                 entry = make_stub((uint64_t)(uintptr_t)fn, &in, NULL, 0, 0, 0, 0xFF00u & ~probe.xbusy,
-                                  (1u << 10 | 1u << 11) & ~probe.gbusy, al, NULL);
+                                  (1u << 10 | 1u << 11) & ~probe.gbusy, al, NULL, NULL);
                 if (entry) {
                     int32_t rel = (int32_t)(entry - ((uint64_t)(uintptr_t)fn + 5));
                     fn[0] = 0xE9;
@@ -833,7 +834,7 @@ int main(int argc, char **argv) {
         decode(code, (uint64_t)(uintptr_t)buf, &in);
         g_bulk = 1;
         QueryPerformanceCounter(&t0);
-        for (n = 0; n < 20000; n++) make_stub((uint64_t)(uintptr_t)buf, &in, NULL, 0, 0, 0, 0, 0, -1, NULL);
+        for (n = 0; n < 20000; n++) make_stub((uint64_t)(uintptr_t)buf, &in, NULL, 0, 0, 0, 0, 0, -1, NULL, NULL);
         QueryPerformanceCounter(&t1);
         printf("make_stub %.2f us each, %d arenas\n",
                (double)(t1.QuadPart - t0.QuadPart) * 1e6 / (double)freq.QuadPart / 20000, g_narenas);
