@@ -36,6 +36,8 @@ class SessionLog final {
   std::string Header(const RuntimePaths& paths,
                      std::string_view graphics_backend) const;
 
+  [[noreturn]] void Exit(int status);
+
  private:
   void Stop();
 

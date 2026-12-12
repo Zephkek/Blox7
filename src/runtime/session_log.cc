@@ -14,6 +14,7 @@
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <fstream>
@@ -618,6 +619,13 @@ void SessionLog::Stop() {
   if (latest_descriptor_ >= 0) close(latest_descriptor_);
   latest_descriptor_ = -1;
   active_ = false;
+}
+
+void SessionLog::Exit(int status) {
+  Stop();
+  std::cout.flush();
+  std::cerr.flush();
+  std::_Exit(status);
 }
 
 }  // namespace runtime

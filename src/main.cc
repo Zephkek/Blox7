@@ -963,6 +963,10 @@ int main(int argc, char* argv[]) {
             environment, paths, auth_service, http_client, nullptr,
             website_session ? &*website_session : nullptr);
       });
+  const auto fail_while_signing_in = [&] {
+    background_update.Stop();
+    session_log.Exit(EXIT_FAILURE);
+  };
 
   blox7::runtime::RobloxFullscreenRuntimeBridge fullscreen_bridge;
   blox7::audio::RobloxOutputDeviceBridge output_device_bridge;
@@ -977,21 +981,21 @@ int main(int argc, char* argv[]) {
             command_line.options.allow_unverified_build);
     if (!compatibility) {
       std::cerr << "[FATAL] " << compatibility.error << '\n';
-      return EXIT_FAILURE;
+      fail_while_signing_in();
     }
     const blox7::Status fullscreen_status =
         fullscreen_bridge.Install(compatibility.profile);
     if (!fullscreen_status.ok()) {
       std::cerr << "[FATAL] Cannot install fullscreen runtime bridge: "
                 << fullscreen_status.message() << '\n';
-      return EXIT_FAILURE;
+      fail_while_signing_in();
     }
     const blox7::Status output_device_status =
         output_device_bridge.Install(compatibility.profile);
     if (!output_device_status.ok()) {
       std::cerr << "[FATAL] Cannot install Roblox output-device bridge: "
                 << output_device_status.message() << '\n';
-      return EXIT_FAILURE;
+      fail_while_signing_in();
     }
   }
 
