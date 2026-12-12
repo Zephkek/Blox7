@@ -248,30 +248,35 @@ static void spill(const char* path, const char* text) {
 
 static int cache_mode(const char* mode) {
   const char* cache = getenv("BLOX7_SYSCALL_CACHE_HOST_PATH");
-  char before[2048] = {0}, after[2048] = {0}, id[160] = {0}, now[160] = {0}, path[4096], full[2048], what[160];
+  char before[2048] = {0}, after[2048] = {0}, scanner[32] = {0}, rescanned[32] = {0}, id[160] = {0}, now[160] = {0};
+  char path[4096], full[2048], what[160];
   unsigned long first = 0, rvas[kSiteCount];
   if (!cache || !*cache) {
     expect(0, mode, "BLOX7_SYSCALL_CACHE_HOST_PATH names the cache");
     return g_failed;
   }
   slurp(cache, before, sizeof before);
-  sscanf(before, "1 %159s %lx", id, &first);
+  sscanf(before, "%31s %159s %lx", scanner, id, &first);
   if (strcmp(mode, "cache-new") == 0) {
     unlink(cache);
   } else if (!id[0] || !first) {
     expect(0, mode, "an earlier cache-new run left a cache behind");
     return g_failed;
   } else if (strcmp(mode, "cache-subset") == 0) {
-    snprintf(full, sizeof full, "1 %s %lx\n", id, first);
+    snprintf(full, sizeof full, "%s %s %lx\n", scanner, id, first);
     spill(cache, full);
   } else if (strcmp(mode, "cache-bad") == 0) {
-    snprintf(full, sizeof full, "1 %s %lx\n", id, first + 1);
+    snprintf(full, sizeof full, "%s %s %lx\n", scanner, id, first + 1);
     spill(cache, full);
   } else if (strcmp(mode, "cache-wrong") == 0) {
-    snprintf(full, sizeof full, "1 %s %lx\n", id, first - 5);
+    snprintf(full, sizeof full, "%s %s %lx\n", scanner, id, first - 5);
+    spill(cache, full);
+  } else if (strcmp(mode, "cache-scanner") == 0) {
+    snprintf(full, sizeof full, "%s %s %lx\n", scanner, id, first);
+    full[0] = full[0] == '0' ? '1' : '0';
     spill(cache, full);
   } else {
-    before[2] = before[2] == '0' ? '1' : '0';
+    before[strlen(scanner) + 1] = before[strlen(scanner) + 1] == '0' ? '1' : '0';
     spill(cache, before);
   }
   path_next_to("libroblox.so", path, sizeof path);
@@ -304,14 +309,17 @@ static int cache_mode(const char* mode) {
   snprintf(what, sizeof what, "every site is trapped (%d of %d)", trapped, kSiteCount);
   expect(trapped == kSiteCount, mode, what);
   slurp(cache, after, sizeof after);
-  sscanf(after, "1 %159s", now);
+  sscanf(after, "%31s %159s", rescanned, now);
   qsort(rvas, kSiteCount, sizeof rvas[0], compare_rvas);
-  int used = snprintf(full, sizeof full, "1 %s", now);
+  int used = snprintf(full, sizeof full, "%s %s", rescanned, now);
   for (int i = 0; i < kSiteCount; i++) used += snprintf(full + used, sizeof full - (size_t)used, " %lx", rvas[i]);
   snprintf(full + used, sizeof full - (size_t)used, "\n");
   printf("%s: cache now %s", mode, after);
-  expect(strlen(now) == 40 && strcmp(after, full) == 0, mode, "the cache holds the build id and every site");
-  if (strcmp(mode, "cache-new") != 0) expect(strcmp(now, id) == 0, mode, "the rewritten cache has the real build id");
+  expect(strlen(rescanned) == 16 && strlen(now) == 40 && strcmp(after, full) == 0, mode,
+         "the cache holds the scanner, the build id and every site");
+  if (strcmp(mode, "cache-new") != 0)
+    expect(strcmp(rescanned, scanner) == 0 && strcmp(now, id) == 0, mode,
+           "the rewritten cache has the real scanner and build id");
   printf(g_failed ? "FAILED\n" : "raw syscall checks passed\n");
   return g_failed;
 }
