@@ -115,10 +115,8 @@ bool WritePrivateFile(const std::filesystem::path& path,
     }
     offset += static_cast<std::size_t>(bytes);
   }
-  const bool synced = fsync(descriptor) == 0;
   close(descriptor);
-  if (!synced) *error = "cannot persist payload metadata";
-  return synced;
+  return true;
 }
 
 std::string UtcTimestamp() {

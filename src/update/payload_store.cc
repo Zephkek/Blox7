@@ -20,7 +20,9 @@
 #include <nlohmann/json.hpp>
 #include <set>
 #include <string>
+#include <thread>
 #include <utility>
+#include <vector>
 
 #include "compat/host_abi_profile_loader.h"
 #include "update/candidate_approval.h"
@@ -54,6 +56,8 @@ class StoreLock final {
   }
 
   explicit operator bool() const { return descriptor_ >= 0; }
+
+  void FlushRenames() const { (void)fsync(descriptor_); }
 
  private:
   int descriptor_ = -1;
@@ -211,6 +215,19 @@ bool SamePayloadContent(const PayloadMetadata& left,
          left.voice_library_missing == right.voice_library_missing;
 }
 
+constexpr int kMoveTries = 50;
+constexpr auto kMovePause = std::chrono::milliseconds(100);
+
+bool MovePath(const std::filesystem::path& from,
+              const std::filesystem::path& to) {
+  for (int tries = 1; rename(from.c_str(), to.c_str()) != 0; ++tries) {
+    if ((errno != EACCES && errno != EBUSY) || tries == kMoveTries)
+      return false;
+    std::this_thread::sleep_for(kMovePause);
+  }
+  return true;
+}
+
 std::string TimestampSuffix() {
   const auto now = std::chrono::system_clock::now().time_since_epoch();
   return std::to_string(
@@ -259,8 +276,8 @@ bool QuarantinePayloadCollision(const std::filesystem::path& root,
     }
   }
 
-  std::filesystem::rename(payload, quarantine, filesystem_error);
-  if (filesystem_error) {
+  if (!MovePath(payload, quarantine)) {
+    filesystem_error.assign(errno, std::generic_category());
     if (read_only_directory) {
       std::error_code ignored;
       std::filesystem::permissions(payload, status.permissions(),
@@ -292,7 +309,8 @@ bool CloneOrCopyFile(const std::filesystem::path& source,
   }
   const int output =
       open(destination.c_str(),
-           O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+           O_WRONLY | O_CREAT | O_EXCL | O_DSYNC | O_CLOEXEC | O_NOFOLLOW,
+           0600);
   if (output < 0) {
     close(input);
     return false;
@@ -386,6 +404,52 @@ bool CopyTree(const std::filesystem::path& source,
     *error = "cannot copy payload into immutable store";
     return false;
   }
+  return true;
+}
+
+bool TakePrepared(const std::filesystem::path& prepared,
+                  const std::filesystem::path& staging, std::string* error) {
+  std::error_code filesystem_error;
+  if (!std::filesystem::create_directory(staging, filesystem_error)) {
+    *error = "cannot create immutable payload staging directory";
+    return false;
+  }
+  std::vector<std::filesystem::path> entries;
+  std::filesystem::directory_iterator iterator(
+      prepared, std::filesystem::directory_options::none, filesystem_error);
+  while (!filesystem_error &&
+         iterator != std::filesystem::directory_iterator{}) {
+    entries.push_back(iterator->path());
+    iterator.increment(filesystem_error);
+  }
+  if (filesystem_error) {
+    *error = "cannot read the prepared payload";
+    return false;
+  }
+  for (const std::filesystem::path& entry : entries) {
+    const std::filesystem::path target = staging / entry.filename();
+    if (entry.filename() != "sober_apk" && MovePath(entry, target)) continue;
+    if (std::filesystem::is_directory(entry, filesystem_error)) {
+      if (!CopyTree(entry, target, error)) return false;
+    } else if (!CloneOrCopyFile(entry, target)) {
+      *error = "cannot copy payload into immutable store";
+      return false;
+    }
+  }
+  return true;
+}
+
+void FlushDrive(const std::filesystem::path& file) {
+  const int descriptor = open(file.c_str(), O_WRONLY | O_CLOEXEC | O_NOFOLLOW);
+  if (descriptor < 0) return;
+  (void)fsync(descriptor);
+  close(descriptor);
+}
+
+bool MakeImmutable(const std::filesystem::path& destination,
+                   std::string* error) {
+  std::error_code filesystem_error;
+  const std::filesystem::recursive_directory_iterator end;
   std::filesystem::recursive_directory_iterator permission_iterator(
       destination, std::filesystem::directory_options::none, filesystem_error);
   while (!filesystem_error && permission_iterator != end) {
@@ -597,21 +661,22 @@ PayloadStore::PayloadStore(std::filesystem::path root,
       runtime_binary_(std::move(runtime_binary)) {}
 
 PayloadStoreResult PayloadStore::Stage(
-    const std::filesystem::path& prepared_payload) {
+    const std::filesystem::path& prepared_payload,
+    PayloadIntegrityResult* verified) {
   PayloadStoreResult result;
   StoreLock lock(root_, &result.error);
   if (!lock) return result;
-  const PayloadIntegrityResult verified =
+  const PayloadIntegrityResult prepared =
       InspectPreparedPayload(prepared_payload);
-  if (!verified) {
-    result.error = verified.error;
+  if (!prepared) {
+    result.error = prepared.error;
     return result;
   }
-  result.payload_id = verified.payload_id;
+  result.payload_id = prepared.payload_id;
   result.payload_directory = root_ / "payloads" / result.payload_id;
-  result.version_name = verified.metadata.version_name;
-  result.version_code = verified.metadata.version_code;
-  result.build_id = verified.metadata.build_id;
+  result.version_name = prepared.metadata.version_name;
+  result.version_code = prepared.metadata.version_code;
+  result.build_id = prepared.metadata.build_id;
   std::error_code filesystem_error;
   const bool collision =
       std::filesystem::exists(result.payload_directory, filesystem_error);
@@ -619,7 +684,8 @@ PayloadStoreResult PayloadStore::Stage(
     const PayloadIntegrityResult existing =
         VerifyPreparedPayload(result.payload_directory);
     if (existing && existing.payload_id == result.payload_id &&
-        SamePayloadContent(existing.metadata, verified.metadata)) {
+        SamePayloadContent(existing.metadata, prepared.metadata)) {
+      if (verified != nullptr) *verified = existing;
       return result;
     }
   }
@@ -627,7 +693,12 @@ PayloadStoreResult PayloadStore::Stage(
       root_ / "payloads" /
       (".stage-" + result.payload_id + "-" + std::to_string(getpid()));
   RemovePayloadTree(staging, nullptr);
-  if (!CopyTree(prepared_payload, staging, &result.error)) {
+  if (!TakePrepared(prepared_payload, staging, &result.error)) {
+    RemovePayloadTree(staging, nullptr);
+    return result;
+  }
+  FlushDrive(staging / "roblox_payload.json");
+  if (!MakeImmutable(staging, &result.error)) {
     RemovePayloadTree(staging, nullptr);
     return result;
   }
@@ -645,16 +716,15 @@ PayloadStoreResult PayloadStore::Stage(
     RemovePayloadTree(staging, nullptr);
     return result;
   }
-  std::filesystem::rename(staging, result.payload_directory, filesystem_error);
-  if (filesystem_error) {
+  if (!MovePath(staging, result.payload_directory)) {
     result.error = "cannot publish immutable payload";
-    if (!quarantined.empty()) {
-      std::error_code restore_error;
-      std::filesystem::rename(quarantined, result.payload_directory,
-                              restore_error);
-      if (!restore_error) RemovePayloadTree(staging, nullptr);
-    }
+    if (quarantined.empty() ||
+        MovePath(quarantined, result.payload_directory))
+      RemovePayloadTree(staging, nullptr);
+    return result;
   }
+  lock.FlushRenames();
+  if (verified != nullptr) *verified = staged;
   return result;
 }
 

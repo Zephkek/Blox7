@@ -325,7 +325,7 @@ Candidate AddVoiceLibrary(const UpdatePaths& paths, PayloadStore* store,
   if (failure.empty()) {
     Candidate result = candidate;
     result.voice_unchecked = false;
-    result.staged = store->Stage(prepared.directory);
+    result.staged = store->Stage(prepared.directory, &result.verified);
     if (result.staged) {
       std::fprintf(stderr,
                    "  [update] added librobloxwebrtc.so to Roblox %s from its "
@@ -491,7 +491,7 @@ Candidate DownloadCandidate(const ApkProvider* provider, PayloadStore* store,
   }
   download_timer.Report();
   StageTimer stage_timer("stage");
-  result.staged = store->Stage(prepared.directory);
+  result.staged = store->Stage(prepared.directory, &result.verified);
   if (!result.staged) result.error = result.staged.error;
   if (result.staged) {
     std::error_code ignored;

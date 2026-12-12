@@ -41,7 +41,8 @@ class PayloadStore final {
                std::filesystem::path compatibility_manifest,
                std::filesystem::path runtime_binary = {});
 
-  PayloadStoreResult Stage(const std::filesystem::path& prepared_payload);
+  PayloadStoreResult Stage(const std::filesystem::path& prepared_payload,
+                           PayloadIntegrityResult* verified = nullptr);
   PayloadStoreResult Promote(std::string_view payload_id,
                              const PayloadIntegrityResult& verified);
   PayloadStoreResult PromoteProbation(

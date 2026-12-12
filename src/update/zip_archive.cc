@@ -237,7 +237,8 @@ bool ExtractZipEntry(const std::filesystem::path& archive_path,
   }
   const int descriptor =
       open(destination.c_str(),
-           O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+           O_WRONLY | O_CREAT | O_EXCL | O_DSYNC | O_CLOEXEC | O_NOFOLLOW,
+           0600);
   if (descriptor < 0) {
     *error = "cannot create extracted ZIP entry";
     return false;
@@ -245,13 +246,10 @@ bool ExtractZipEntry(const std::filesystem::path& archive_path,
   std::size_t written = 0;
   const bool extracted =
       WriteCurrent(archive.get(), descriptor, maximum_bytes, &written, error);
-  const bool synced = fsync(descriptor) == 0;
   close(descriptor);
-  if (!extracted || !synced || written != metadata.uncompressed_size) {
+  if (!extracted || written != metadata.uncompressed_size) {
     std::filesystem::remove(destination, filesystem_error);
-    if (extracted && (!synced || written != metadata.uncompressed_size)) {
-      *error = "extracted ZIP entry is truncated";
-    }
+    if (extracted) *error = "extracted ZIP entry is truncated";
     return false;
   }
   return true;
@@ -322,7 +320,8 @@ bool ExtractZipPrefix(const std::filesystem::path& archive_path,
       }
       const int descriptor =
           open(output.c_str(),
-               O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+               O_WRONLY | O_CREAT | O_EXCL | O_DSYNC | O_CLOEXEC | O_NOFOLLOW,
+               0600);
       if (descriptor < 0) {
         *error = "cannot create extracted ZIP entry";
         return false;
