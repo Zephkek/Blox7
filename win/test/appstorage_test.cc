@@ -1,9 +1,8 @@
 #include <dlfcn.h>
 #include <fcntl.h>
-#include <sys/file.h>
-#include <unistd.h>
 
 #include <cstdarg>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -20,6 +19,10 @@
 #include "runtime/platform_cache_migration.h"
 #include "runtime/roblox_desktop_app_policy.h"
 #include "runtime/runtime_paths.h"
+
+extern "C" void* __w32_pe_open(const char* utf8_path);
+extern "C" void* __w32_pe_symbol(void* module, const char* name);
+extern "C" int __w32_win32_path(const char* path, char* out, std::size_t capacity);
 
 namespace {
 
@@ -82,6 +85,29 @@ struct Root {
   MapEnvironment environment;
   blox7::runtime::RuntimePaths paths;
 };
+
+void* kernel(const char* name) { return __w32_pe_symbol(__w32_pe_open("kernel32.dll"), name); }
+
+void* hold_alone(const std::filesystem::path& file) {
+  using Widen = std::int32_t(__attribute__((ms_abi)) *)(std::uint32_t, std::uint32_t, const char*, std::int32_t,
+                                                        std::uint16_t*, std::int32_t);
+  using Create = void*(__attribute__((ms_abi)) *)(const std::uint16_t*, std::uint32_t, std::uint32_t, void*, std::uint32_t,
+                                                  std::uint32_t, void*);
+  char path[1024];
+  std::uint16_t wide[1024];
+  if (__w32_win32_path(file.c_str(), path, sizeof path) != 0 ||
+      reinterpret_cast<Widen>(kernel("MultiByteToWideChar"))(65001, 0, path, -1, wide, 1024) <= 0) {
+    return nullptr;
+  }
+  void* const handle =
+      reinterpret_cast<Create>(kernel("CreateFileW"))(wide, 0x80000000U, 0, nullptr, 3, 0x80, nullptr);
+  return handle == reinterpret_cast<void*>(static_cast<std::intptr_t>(-1)) ? nullptr : handle;
+}
+
+void let_go(void* handle) {
+  using Close = std::int32_t(__attribute__((ms_abi)) *)(void*);
+  reinterpret_cast<Close>(kernel("CloseHandle"))(handle);
+}
 
 constexpr char kDesktop[] = "device-v1-pc-t0-m1-k1";
 
@@ -185,11 +211,10 @@ void TornStorage(const std::filesystem::path& root) {
   const std::string held = "{\"UserId\":\"1\"}";
   write(file, held);
   std::filesystem::remove(kept, ignored);
-  const int lock = open(file.c_str(), O_RDWR | O_CLOEXEC);
-  const bool locked = lock >= 0 && flock(lock, LOCK_EX | LOCK_NB) == 0;
+  void* const alone = hold_alone(file);
   const auto unreadable = migrate(kDesktop);
-  if (lock >= 0) close(lock);
-  check(locked && !unreadable && unreadable.error.find("cannot read") != std::string::npos &&
+  if (alone != nullptr) let_go(alone);
+  check(alone != nullptr && !unreadable && unreadable.error.find("cannot safely open") != std::string::npos &&
             unreadable.app_storage_kept.empty() && !std::filesystem::exists(kept) && read(file) == held,
         ("an app storage that cannot be read right now is not kept aside, the start stops and says why (" +
          unreadable.error + ")")
@@ -201,6 +226,60 @@ void TornStorage(const std::filesystem::path& root) {
   check(!stuck && stuck.error.find("cannot be moved aside: ") != std::string::npos &&
             read(file) == "{\"UserId\":",
         ("a torn app storage that cannot be moved aside stops the start and says why (" + stuck.error + ")").c_str());
+  std::filesystem::remove_all(root, ignored);
+}
+
+void TornFingerprint(const std::filesystem::path& root) {
+  const Root at(root);
+  const auto first = at.Migrate(kDesktop, true);
+  const std::string fingerprint = read(first.fingerprint_file);
+  for (const std::string& torn : {std::string(), std::string(200, '\0'), std::string("{\"schema")}) {
+    write(first.fingerprint_file, torn);
+    const auto again = at.Migrate(kDesktop, true);
+    check(again && again.transitioned && read(first.fingerprint_file) == fingerprint,
+          ("a damaged platform profile is written anew instead of stopping the launch (" + again.error + ")").c_str());
+  }
+  std::error_code ignored;
+  std::filesystem::remove_all(root, ignored);
+}
+
+void OddPolicies(const std::filesystem::path& root) {
+  std::error_code ignored;
+  std::filesystem::remove_all(root, ignored);
+  std::filesystem::create_directories(root, ignored);
+  const std::filesystem::path file = root / "appStorage.json", policy = root / "GuacDefaultPolicy-GlobalDist.json";
+  write(policy, "{\"PlatformGroup\":\"Phone\",\"Extra\":1}");
+  const auto desktop = [](const blox7::runtime::DesktopAppPolicyResult& applied) {
+    const nlohmann::json made = nlohmann::json::parse(applied.policy_json, nullptr, false);
+    return made.is_object() && made.value("PlatformGroup", "") == "Desktop";
+  };
+  for (const char* odd : {"7", "\"not json\"", "{\"a\":1}", "\"[1]\""}) {
+    write(file, std::string("{\"UserId\":\"1\",\"AppConfiguration\":") + odd + "}");
+    const auto applied = blox7::runtime::ApplyDesktopAppPolicy(file, policy, 1, "roblox");
+    check(applied && desktop(applied) && applied.dropped == "AppConfiguration" && parsed(file).value("UserId", "") == "1",
+          (std::string("an AppConfiguration of ") + odd + " is replaced, the rest of app storage stays").c_str());
+  }
+  write(file,
+        nlohmann::json{{"AppConfiguration",
+                        nlohmann::json{{"GUAC:1:app-policy", 5}, {"GUAC:-1:app-policy", "{\"Mine\":2}"}, {"Other", "kept"}}.dump()}}
+            .dump());
+  const auto one = blox7::runtime::ApplyDesktopAppPolicy(file, policy, 1, "roblox");
+  const nlohmann::json stored = nlohmann::json::parse(parsed(file).value("AppConfiguration", ""), nullptr, false);
+  check(one && one.dropped == "GUAC:1:app-policy" && desktop(one) && one.policy_json.find("Mine") != std::string::npos &&
+            stored.value("Other", "") == "kept" && stored.value("GUAC:1:app-policy", "") == one.policy_json,
+        "one unreadable policy is replaced by the others' copy");
+  write(file, "{}");
+  std::filesystem::remove(policy, ignored);
+  const auto bare = blox7::runtime::ApplyDesktopAppPolicy(file, policy, 1, "roblox");
+  check(bare && desktop(bare) && bare.dropped == "GuacDefaultPolicy-GlobalDist.json",
+        "a Roblox without its default policy file still starts");
+  std::filesystem::remove(file, ignored);
+  std::filesystem::create_directories(file / "in-the-way", ignored);
+  const auto unsaved = blox7::runtime::ApplyDesktopAppPolicy(root / "in-the-way" / "x" / "appStorage.json", policy, 1, "roblox");
+  check(unsaved && desktop(unsaved), "a missing folder is made");
+  write(root / "blocked", "a file");
+  const auto refused = blox7::runtime::ApplyDesktopAppPolicy(root / "blocked" / "appStorage.json", policy, 1, "roblox");
+  check(!refused && desktop(refused), ("one that can't be saved still applies to the session (" + refused.error + ")").c_str());
   std::filesystem::remove_all(root, ignored);
 }
 
@@ -229,6 +308,8 @@ int main(int argc, char** argv) {
   }
   KeyboardAndMouse(std::filesystem::path(argv[1]) / "input");
   TornStorage(std::filesystem::path(argv[1]) / "migration");
+  TornFingerprint(std::filesystem::path(argv[1]) / "fingerprint");
+  OddPolicies(std::filesystem::path(argv[1]) / "policies");
   std::printf(g_failed ? "FAILED\n" : "ok\n");
   return g_failed;
 }

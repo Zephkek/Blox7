@@ -5,7 +5,9 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <vector>
 
+#include "runtime/environment.h"
 #include "runtime/runtime_config_bootstrap.h"
 #include "runtime/runtime_config_file.h"
 #include "services/client_settings_service.h"
@@ -50,6 +52,13 @@ int main() {
   Write(config, mistake);
   auto typo = blox7::runtime::EnsureRuntimeConfigFile(config);
   Check(typo && !typo.created() && typo.damaged.empty() && Read(config) == mistake, "a typing mistake stays, for its owner to fix");
+
+  const blox7::runtime::ProcessEnvironment environment;
+  Write(config, "graphics:\n  backend: opengl\n  ray_tracing: on\nwindow:\n  width: 1280\nlater_section:\n  a: 1\n");
+  auto newer = blox7::runtime::LoadRuntimeConfig(environment, config);
+  Check(newer && newer.file_loaded && newer.unknown_keys == std::vector<std::string>{"graphics.ray_tracing"} &&
+            newer.config.window().width == 1280,
+        ("a setting from a newer Blox7 is skipped, the others count (" + newer.error + ")").c_str());
 
   const fs::path flags = dir / "fflags.json";
   for (const std::string& broken : {std::string(), std::string(64, '\0')}) {
