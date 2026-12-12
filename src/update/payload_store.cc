@@ -12,6 +12,7 @@
 #include <cctype>
 #include <cerrno>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -575,9 +576,14 @@ bool PersistPayloadStamp(const std::filesystem::path& root,
   }
   document["payload_sha256"] = payload.metadata.library_sha256;
   document["payload_stamp"] = stamp;
-  std::string ignored;
-  (void)WriteAtomic(root, root / "current.json", document.dump(2) + "\n",
-                    &ignored);
+  std::string failed;
+  if (!WriteAtomic(root, root / "current.json", document.dump(2) + "\n",
+                   &failed)) {
+    std::fprintf(stderr,
+                 "  [update] cannot keep the library stamp in current.json "
+                 "(%s), the next start hashes roblox's library again\n",
+                 failed.c_str());
+  }
   return true;
 }
 

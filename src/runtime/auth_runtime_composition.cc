@@ -398,8 +398,9 @@ void RememberIdentity(RobloxSecretStore& secrets,
   if (sealed) return;
   if (secrets.Store(file, record)) {
     (void)unlink(file.c_str());
-  } else if (!same) {
-    (void)WritePrivateFileAtomically(file, record);
+  } else if (!same && !WritePrivateFileAtomically(file, record)) {
+    std::fprintf(stderr,
+                 "  [auth] cannot keep the saved sign-in for offline starts\n");
   }
 }
 
