@@ -355,9 +355,12 @@ bool create_device(Canvas& canvas) {
                                    canvas.dpi, canvas.dpi);
   if (FAILED(g.d2d->CreateHwndRenderTarget(props, D2D1::HwndRenderTargetProperties(canvas.hwnd, size), &canvas.window_rt)))
     return false;
+  if (FAILED(canvas.window_rt->CreateSolidColorBrush(rgb(kText), &canvas.brush))) {
+    release(canvas.window_rt);
+    return false;
+  }
   canvas.rt = canvas.window_rt;
-  canvas.rt->CreateSolidColorBrush(rgb(kText), &canvas.brush);
-  return canvas.brush != nullptr;
+  return true;
 }
 
 ID2D1Brush* ink(uint32_t color, float alpha = 1) {
