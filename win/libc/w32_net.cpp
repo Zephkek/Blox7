@@ -282,7 +282,15 @@ long loopback_pair(int type, SOCKET out[2]) {
     w32.closesocket(listener);
     return r;
   }
-  SOCKET y = w32.accept(listener, nullptr, nullptr);
+  sockaddr_in mine{}, from{};
+  int mlen = sizeof mine;
+  w32.getsockname(x, &mine, &mlen);
+  SOCKET y = INVALID_SOCKET;
+  do {
+    if (y != INVALID_SOCKET) w32.closesocket(y);
+    int flen = sizeof from;
+    y = w32.accept(listener, &from, &flen);
+  } while (y != INVALID_SOCKET && (from.sin_port != mine.sin_port || from.sin_addr.s_addr != mine.sin_addr.s_addr));
   if (y != INVALID_SOCKET) w32.SetHandleInformation(reinterpret_cast<HANDLE>(y), 1, 0);
   w32.closesocket(listener);
   if (y == INVALID_SOCKET) {
