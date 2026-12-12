@@ -14,7 +14,7 @@ void __w32_frame_beat(void);
 void __w32_present_pacing(int on);
 void __w32_perf_shown(int shown);
 void __w32_perf_finish(void);
-void __w32_perf_pump(int64_t ns, int events, int moves);
+void __w32_perf_pump(int64_t ns, int events, int moves, int step);
 void __w32_perf_jni(const int64_t* objects, const int64_t* locals);
 void* __w32_pe_open(const char* utf8_path);
 void* __w32_pe_symbol(void* module, const char* name);
@@ -178,8 +178,9 @@ static void short_sleeps_and_maps(void) {
 static void pump_turns(void) {
   static const int64_t objects = 1234, locals = 17;
   __w32_perf_jni(&objects, &locals);
-  for (int i = 0; i < 19999; i++) __w32_perf_pump(20000, i % 4 == 0, i % 4 == 0 ? 3 : 0);
-  __w32_perf_pump(7 * 1000000, 1, 1);
+  for (int i = 0; i < 19999; i++) __w32_perf_pump(20000, i % 4 == 0, i % 4 == 0 ? 3 : 0, i % 4);
+  __w32_perf_pump(7 * 1000000, 1, 1, 3);
+  __w32_perf_pump(7 * 1000000 - 1, 1, 1, 1);
 }
 
 static void run_steady(double seconds) {
@@ -230,6 +231,7 @@ static void check_steady(void) {
   expect(number_after(input, "taking ") > 0.018 * turns && number_after(input, "taking ") < 0.024 * turns,
          "the pump time is about 20 us a turn");
   expect(number_after(input, "longest ") > 6.9 && number_after(input, "longest ") < 7.1, "the longest turn is 7 ms");
+  expect(in_line(input, "longest 7.0 ms (input delivery), "), "the longest turn names the step that took it");
   expect(number_after(input, "jni objects ") == 1234 && number_after(input, "largest local frame ") == 17,
          "jni objects and the largest local frame");
   const char* render = session ? strstr(session, "[perf] render thread ") : NULL;

@@ -1,6 +1,8 @@
 #include <SDL3/SDL.h>
 #include <dlfcn.h>
 #include <pthread.h>
+#include <sched.h>
+#include <semaphore.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -17,6 +19,10 @@
 #include "window/window.h"
 #include "window/window_state_store.h"
 
+extern "C" uint64_t __w32_perf_thread_cycles();
+extern "C" void* __w32_pe_open(const char* utf8_path);
+extern "C" void* __w32_pe_symbol(void* module, const char* name);
+
 namespace {
 
 int g_failures = 0;
@@ -32,6 +38,17 @@ uint64_t g_counted_turns = 0;
 uint64_t g_counted_input = 0;
 uint64_t g_counted_moves = 0;
 int64_t g_counted_ns = 0;
+std::atomic<int> g_slow_step{-1};
+int g_last_step = -2;
+int64_t g_last_ns = 0;
+sem_t g_spin_go;
+std::atomic<bool> g_spin_stop{false};
+constexpr int kOtherThread = 4;
+
+bool TakeSlow(int step) {
+  int expected = step;
+  return g_slow_step.compare_exchange_strong(expected, -1);
+}
 
 void Expect(bool ok, const std::string& what) {
   std::printf("%s  %s\n", ok ? "ok  " : "FAIL", what.c_str());
@@ -42,6 +59,12 @@ double NowS() {
   timespec t{};
   clock_gettime(CLOCK_MONOTONIC, &t);
   return static_cast<double>(t.tv_sec) + static_cast<double>(t.tv_nsec) / 1e9;
+}
+
+void Spin(double seconds) {
+  const double until = NowS() + seconds;
+  while (NowS() < until) {
+  }
 }
 
 void* PushMotion(void*) {
@@ -66,6 +89,12 @@ void* PushMotion(void*) {
 
 void Observe(void*, const blox7::platform::PlatformEvent& event) {
   if (std::holds_alternative<blox7::platform::MouseMotionEvent>(event.payload)) g_moves.fetch_add(1);
+  if (!std::holds_alternative<blox7::platform::KeyEvent>(event.payload)) return;
+  if (TakeSlow(3)) Spin(0.03);
+  if (TakeSlow(kOtherThread)) {
+    sem_post(&g_spin_go);
+    sched_yield();
+  }
 }
 
 bool FreeMouse(void*, blox7::window::MouseLockState* lock) {
@@ -233,17 +262,100 @@ void TurnCounters() {
   Expect(counted_s > 0.5 * inside_s && counted_s <= inside_s, "the counted pump time is the time inside the turns");
 }
 
+void PushKey() {
+  SDL_Event key{};
+  key.type = SDL_EVENT_KEY_DOWN;
+  key.key.scancode = SDL_SCANCODE_A;
+  key.key.key = SDLK_A;
+  key.key.down = true;
+  SDL_PushEvent(&key);
+}
+
+void HoldTurn(int step) {
+  Pump(0.05, 0);
+  g_slow_step.store(step);
+  if (step == 0) blox7::window::PostHardwareCursor(Picture(64, static_cast<std::uint8_t>(77)));
+  if (step == 3 || step == kOtherThread) PushKey();
+  for (int turn = 0; turn < 200 && g_slow_step.load() == step; ++turn) {
+    blox7::window::PumpEvents();
+    blox7::window::PaceInputPump();
+  }
+}
+
+void StepNames() {
+  static const char* const kNames[] = {"window work", "Windows messages", "gamepad reads", "input delivery"};
+  const bool cycles = __w32_perf_thread_cycles() != 0;
+  if (!cycles) std::printf("      no invariant TSC here, so no turn may be named\n");
+  for (int step = 0; step < 4; ++step) {
+    HoldTurn(step);
+    Expect(g_slow_step.load() == -1 && g_last_step == (cycles ? step : -1) && g_last_ns >= 25000000,
+           std::string("a turn that runs 30 ms in ") + kNames[step] + (cycles ? " is named for it" : " is not named") +
+               " (step " + std::to_string(g_last_step) + ", " + std::to_string(g_last_ns / 1000000) + " ms)");
+  }
+  Show({});
+}
+
+using Win32Handle = void*(__attribute__((ms_abi))*)();
+using Win32Priority = int(__attribute__((ms_abi))*)(void*, int);
+using Win32GetAffinity = int(__attribute__((ms_abi))*)(void*, uintptr_t*, uintptr_t*);
+using Win32SetAffinity = int(__attribute__((ms_abi))*)(void*, uintptr_t);
+
+void* SpinWhenTold(void*) {
+  void* kernel32 = __w32_pe_open("kernel32.dll");
+  const auto thread = reinterpret_cast<Win32Handle>(__w32_pe_symbol(kernel32, "GetCurrentThread"));
+  const auto priority = reinterpret_cast<Win32Priority>(__w32_pe_symbol(kernel32, "SetThreadPriority"));
+  if (thread == nullptr || priority == nullptr || !priority(thread(), 15)) g_spin_stop.store(true);
+  while (sem_wait(&g_spin_go) == 0 && !g_spin_stop.load()) Spin(0.03);
+  return nullptr;
+}
+
+void OtherThread() {
+  void* kernel32 = __w32_pe_open("kernel32.dll");
+  const auto process = reinterpret_cast<Win32Handle>(__w32_pe_symbol(kernel32, "GetCurrentProcess"));
+  const auto get = reinterpret_cast<Win32GetAffinity>(__w32_pe_symbol(kernel32, "GetProcessAffinityMask"));
+  const auto set = reinterpret_cast<Win32SetAffinity>(__w32_pe_symbol(kernel32, "SetProcessAffinityMask"));
+  uintptr_t mask = 0, system = 0;
+  const bool held = process != nullptr && get != nullptr && set != nullptr && get(process(), &mask, &system) &&
+                    mask != 0 && set(process(), mask & (0 - mask));
+  Expect(held, "the process can be held to one CPU");
+  if (!held) return;
+  sem_init(&g_spin_go, 0, 0);
+  pthread_t spinner;
+  pthread_create(&spinner, nullptr, SpinWhenTold, nullptr);
+  usleep(50000);
+  Expect(!g_spin_stop.load(), "the other thread runs at time-critical priority");
+  for (int round = 0; round < 3 && !g_spin_stop.load(); ++round) {
+    HoldTurn(kOtherThread);
+    Expect(g_slow_step.load() == -1 && g_last_step == -1 && g_last_ns >= 25000000,
+           "a turn held up 30 ms only by another thread on its CPU is not named for a step (step " +
+               std::to_string(g_last_step) + ", " + std::to_string(g_last_ns / 1000000) + " ms)");
+  }
+  g_spin_stop.store(true);
+  sem_post(&g_spin_go);
+  pthread_join(spinner, nullptr);
+  set(process(), mask);
+}
+
 }  // namespace
 
-extern "C" void __w32_perf_pump(int64_t ns, int events, int moves) {
+extern "C" void __w32_perf_pump(int64_t ns, int events, int moves, int step) {
   ++g_counted_turns;
   if (events != 0) ++g_counted_input;
   g_counted_moves += static_cast<uint64_t>(moves);
   g_counted_ns += ns;
+  g_last_step = step;
+  g_last_ns = ns;
+}
+
+extern "C" void SDL_PumpEvents(void) {
+  if (TakeSlow(1)) Spin(0.03);
+  static const auto real = reinterpret_cast<void (*)(void)>(dlsym(RTLD_NEXT, "SDL_PumpEvents"));
+  if (real != nullptr) real();
 }
 
 extern "C" SDL_Cursor* SDL_CreateColorCursor(SDL_Surface* surface, int hot_x, int hot_y) {
   g_cursor_builds.fetch_add(1);
+  if (TakeSlow(0)) Spin(0.03);
   static const auto real =
       reinterpret_cast<SDL_Cursor* (*)(SDL_Surface*, int, int)>(dlsym(RTLD_NEXT, "SDL_CreateColorCursor"));
   return real != nullptr ? real(surface, hot_x, hot_y) : nullptr;
@@ -264,6 +376,7 @@ extern "C" int rename(const char* from, const char* to) {
 
 extern "C" void SDL_UpdateJoysticks(void) {
   g_pad_reads.fetch_add(1);
+  if (TakeSlow(2)) Spin(0.03);
   static const auto real = reinterpret_cast<void (*)(void)>(dlsym(RTLD_NEXT, "SDL_UpdateJoysticks"));
   if (real != nullptr) real();
 }
@@ -275,7 +388,7 @@ int main(int argc, char** argv) {
   }
   g_state_path = std::filesystem::path(argv[1]) / "window-state.json";
   std::filesystem::remove(g_state_path);
-  setenv("BLOX7_GRAPHICS_BACKEND", "direct-vulkan", 1);
+  setenv("BLOX7_GRAPHICS_BACKEND", "direct-vulkan", 0);
   if (!blox7::window::ConfigureWindowStatePersistence(g_state_path).ok() ||
       !blox7::window::Init(640, 400, "input pump test")) {
     std::printf("FAIL  the hidden test window opens\n");
@@ -291,6 +404,8 @@ int main(int argc, char** argv) {
   FullscreenSave();
   CursorPictures();
   TurnCounters();
+  StepNames();
+  OtherThread();
   g_stop.store(true);
   pthread_join(pusher, nullptr);
   blox7::window::ClearMouseLockQueryCallback();
