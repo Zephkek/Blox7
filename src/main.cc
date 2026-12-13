@@ -28,6 +28,7 @@
 #include "blox7/audio/webrtc_jni_audio_bridge.h"
 #include "blox7/audio/roblox_output_device_bridge.h"
 #include "blox7/graphics/roblox_renderer_checks.h"
+#include "blox7/platform/android_log_observer.h"
 #include "runtime/auth_runtime_composition.h"
 #include "runtime/ca_bundle.h"
 #include "runtime/command_line.h"
@@ -43,6 +44,7 @@
 #include "runtime/performance_policy.h"
 #include "runtime/platform_cache_migration.h"
 #include "runtime/process_diagnostics.h"
+#include "runtime/renderer_start_watch.h"
 #include "runtime/reshade_policy.h"
 #include "runtime/roblox_cookie_store.h"
 #include "runtime/roblox_desktop_app_policy.h"
@@ -64,9 +66,18 @@
 #include "window/window.h"
 
 extern "C" int __w32_ask(const char* message);
+extern "C" [[noreturn]] void __w32_fatal(const char* message);
 extern "C" void __w32_perf_finish();
 
 namespace {
+
+template <bool kVulkan>
+void WatchRendererStart(int, const char*, const char* line) {
+  static auto* const watch = new blox7::runtime::RendererStartWatch;
+  if (line == nullptr || blox7::window::HasPresentedFrame()) return;
+  const std::string failure = watch->Observe(line, kVulkan);
+  if (!failure.empty()) __w32_fatal(failure.c_str());
+}
 
 struct AndroidWindowBridgeContext {};
 
@@ -978,6 +989,11 @@ int main(int argc, char* argv[]) {
     session_log.Exit(EXIT_FAILURE);
   };
 
+  blox7_android_log_add_observer(
+      runtime_config.config.graphics_backend() ==
+              blox7::runtime::GraphicsBackend::kVulkan
+          ? &WatchRendererStart<true>
+          : &WatchRendererStart<false>);
   blox7::runtime::RobloxFullscreenRuntimeBridge fullscreen_bridge;
   blox7::audio::RobloxOutputDeviceBridge output_device_bridge;
   {

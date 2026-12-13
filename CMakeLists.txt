@@ -199,6 +199,7 @@ add_library(blox7_runtime STATIC
   src/runtime/memory_pressure.cc
   src/runtime/owned_pthread.cc
   src/runtime/performance_policy.cc
+  src/runtime/renderer_start_watch.cc
   src/runtime/platform_cache_migration.cc
   src/runtime/reshade_policy.cc
   src/runtime/roblox_desktop_app_policy.cc

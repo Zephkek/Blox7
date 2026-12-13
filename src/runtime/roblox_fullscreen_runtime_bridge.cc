@@ -116,7 +116,12 @@ Status RobloxFullscreenRuntimeBridge::Install(
         StatusCode::kFailedPrecondition,
         "fullscreen state synchronizer already has an owner");
   }
-  blox7_android_log_set_observer(&ObserveAndroidLog);
+  if (!blox7_android_log_add_observer(&ObserveAndroidLog)) {
+    window::ClearFullscreenStateSyncCallback();
+    setter_rva_ = 0;
+    return Status::Error(StatusCode::kFailedPrecondition,
+                         "Roblox's log has too many observers");
+  }
   installed_ = true;
   std::fprintf(stderr,
                "  [fullscreen] Roblox menu bridge armed for Build ID %s\n",
@@ -128,7 +133,7 @@ void RobloxFullscreenRuntimeBridge::Shutdown() {
   if (!installed_) {
     return;
   }
-  blox7_android_log_set_observer(nullptr);
+  blox7_android_log_remove_observer(&ObserveAndroidLog);
   window::ClearFullscreenStateSyncCallback();
   installed_ = false;
   setter_validated_ = false;

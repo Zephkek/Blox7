@@ -1,3 +1,4 @@
+#include <array>
 #include <atomic>
 #include <cstdarg>
 #include <cstdint>
@@ -32,13 +33,15 @@ static const char* PriorityChar(int prio) {
 
 namespace {
 
-std::atomic<Blox7AndroidLogObserver> g_log_observer{nullptr};
+std::array<std::atomic<Blox7AndroidLogObserver>, 2> g_log_observers{};
 
-void NotifyObserver(int priority, const char* tag, const char* message) {
-  Blox7AndroidLogObserver observer =
-      g_log_observer.load(std::memory_order_acquire);
-  if (observer != nullptr) {
-    observer(priority, tag, message);
+void NotifyObservers(int priority, const char* tag, const char* message) {
+  for (const auto& slot : g_log_observers) {
+    const Blox7AndroidLogObserver observer =
+        slot.load(std::memory_order_acquire);
+    if (observer != nullptr) {
+      observer(priority, tag, message);
+    }
   }
 }
 
@@ -46,8 +49,21 @@ void NotifyObserver(int priority, const char* tag, const char* message) {
 
 extern "C" {
 
-void blox7_android_log_set_observer(Blox7AndroidLogObserver observer) {
-  g_log_observer.store(observer, std::memory_order_release);
+bool blox7_android_log_add_observer(Blox7AndroidLogObserver observer) {
+  for (auto& slot : g_log_observers) {
+    Blox7AndroidLogObserver none = nullptr;
+    if (slot.compare_exchange_strong(none, observer)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void blox7_android_log_remove_observer(Blox7AndroidLogObserver observer) {
+  for (auto& slot : g_log_observers) {
+    Blox7AndroidLogObserver held = observer;
+    slot.compare_exchange_strong(held, nullptr);
+  }
 }
 
 int __android_log_print(int prio, const char* tag, const char* fmt, ...) {
@@ -81,14 +97,14 @@ int __android_log_print(int prio, const char* tag, const char* fmt, ...) {
     fprintf(stderr, "\n");
   }
   va_end(args);
-  NotifyObserver(prio, tag, message);
+  NotifyObservers(prio, tag, message);
   return ret;
 }
 
 int __android_log_write(int prio, const char* tag, const char* text) {
   const int result = fprintf(stderr, "[%s/%s] %s\n", PriorityChar(prio),
                              tag ? tag : "?", text ? text : "");
-  NotifyObserver(prio, tag, text ? text : "");
+  NotifyObservers(prio, tag, text ? text : "");
   return result;
 }
 
