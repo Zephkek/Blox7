@@ -64,6 +64,7 @@
 #include "runtime/roblox_capability_resolver.h"
 #include "runtime/roblox_hardware_cursor.h"
 #include "runtime/roblox_platform_web_symbols.h"
+#include "runtime/roblox_preview_buffers.h"
 #include "runtime/roblox_start_input.h"
 #include "runtime/roblox_experience_composition.h"
 #include "runtime/roblox_game_session_native_adapter.h"
@@ -885,6 +886,7 @@ extern "C" int blox7_recover_stack_chk_fail() {
 static size_t g_current_ctor_index = 0;
 static std::vector<uintptr_t> g_original_ctors;
 static uintptr_t g_libroblox_base_static = 0;
+static bool g_preview_buffers_apart = false;
 static size_t g_libroblox_ctor_start_index = 0;
 static size_t g_libroblox_ctor_end_index = 0;
 static size_t g_libroblox_ctor_executed_count = 0;
@@ -990,6 +992,8 @@ extern "C" void blox7_before_soinfo_constructors(const char* realpath,
   }
   blox7::runtime::HandCursorToWindows(
       base, CurrentRuntimePaths().cache_root() / "input/hardware-cursor");
+  g_preview_buffers_apart = blox7::runtime::KeepPreviewBuffersApart(
+      base, CurrentRuntimePaths().cache_root() / "graphics/preview-buffers");
 
   g_libroblox_base = base;
   g_blox7_abort_libroblox_base = base;
@@ -1882,6 +1886,9 @@ void* EngineStartupThread(void* arg) {
     overrides = blox7::runtime::ApplyClientSettingsPatches(
         server_settings, overrides, patches, &note);
     std::cout << "  [settings] " << note << '\n';
+  }
+  if (!g_preview_buffers_apart) {
+    overrides = blox7::runtime::LimitForcedSamples(overrides, 4);
   }
   jstring client_settings_overrides = env->NewStringUTF(overrides.c_str());
   jstring client_settings_group =

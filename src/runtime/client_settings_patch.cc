@@ -176,5 +176,26 @@ std::string ApplyClientSettingsPatches(std::string_view server_json,
   return overrides.dump();
 }
 
+std::string LimitForcedSamples(std::string_view overrides_json, int samples) {
+  Json overrides = Json::parse(overrides_json, nullptr, false, true);
+  if (overrides.is_discarded() || !overrides.is_object()) {
+    return std::string(overrides_json);
+  }
+  const auto forced = overrides.find("FIntDebugForceMSAASamples");
+  if (forced == overrides.end()) {
+    return std::string(overrides_json);
+  }
+  const std::string text =
+      forced->is_string() ? forced->get<std::string>() : forced->dump();
+  int value = 0;
+  const auto parsed =
+      std::from_chars(text.data(), text.data() + text.size(), value);
+  if (parsed.ec != std::errc() || value <= samples) {
+    return std::string(overrides_json);
+  }
+  *forced = std::to_string(samples);
+  return overrides.dump();
+}
+
 }  // namespace runtime
 }  // namespace blox7

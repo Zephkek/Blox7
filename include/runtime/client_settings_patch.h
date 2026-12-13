@@ -11,6 +11,7 @@ std::string ApplyClientSettingsPatches(std::string_view server_json,
                                        std::string_view overrides_json,
                                        std::string_view patches_json,
                                        std::string *note);
+std::string LimitForcedSamples(std::string_view overrides_json, int samples);
 
 }  // namespace runtime
 }  // namespace blox7
