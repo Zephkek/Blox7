@@ -153,6 +153,7 @@ enum Control : int {
   kCaptureEncoder,
   kSelfUpdate,
   kDateLink,
+  kDriverLink,
   kAeroOff,
   kTextures,
   kAdvancedFirst = 40,
@@ -256,6 +257,7 @@ struct App {
   std::vector<std::wstring> error_lines;
   std::wstring wrong_date, unpack_error, removed;
   bool gpu_too_old = false;
+  std::wstring gpu_trouble, driver_link;
   DWORD exit_code = 0;
   bool details = false;
   float clock = 0;
@@ -1321,7 +1323,8 @@ std::wstring status_line() {
       }
       if (!g.removed.empty()) return g.removed;
       if (!g.wrong_date.empty()) return L"Windows says it's " + g.wrong_date + L". Set the right date and try again.";
-      if (g.gpu_too_old) return L"Update the graphics driver, Roblox needs a DirectX 10 card or newer.";
+      if (g.gpu_too_old)
+        return !g.gpu_trouble.empty() ? g.gpu_trouble : L"Update the graphics driver, Roblox needs a DirectX 10 card or newer.";
       if (nvidia_ended(g.exit_code)) return nvidia_ended_line();
       if (!g.fatal.empty()) return g.fatal;
       if (g.backend != L"Vulkan") std::swprintf(line, 160, L"It exited with code %lu.", g.exit_code);
@@ -1331,10 +1334,12 @@ std::wstring status_line() {
   }
 }
 
+bool driver_row() { return g.stage == Stage::Failed && g.gpu_too_old && g.wrong_date.empty() && !g.driver_link.empty(); }
+
 float main_content_height() {
   float h = 101;
   if (!status_line().empty()) h += 20;
-  if (g.stage == Stage::Failed && !g.wrong_date.empty()) h += 20;
+  if ((g.stage == Stage::Failed && !g.wrong_date.empty()) || driver_row()) h += 20;
   if (webview2_retry()) h += 20;
   if (busy() || webview2_bar()) h += 22;
   if (g.stage == Stage::Failed && g.details) h += 11 + 16 + 15 * static_cast<float>(std::max<size_t>(1, g.error_lines.size())) + 7 + 15;
@@ -1384,6 +1389,12 @@ void draw_main() {
   if (g.stage == Stage::Failed && !g.wrong_date.empty()) {
     link(kDateLink, x, y, L"Open the Date and Time settings", [] {
       ShellExecuteW(g.main.hwnd, L"open", L"control.exe", L"timedate.cpl", nullptr, SW_SHOWNORMAL);
+    });
+    y += 20;
+  }
+  if (driver_row()) {
+    link(kDriverLink, x, y, L"Find the driver on Microsoft's site", [] {
+      ShellExecuteW(g.main.hwnd, L"open", g.driver_link.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     });
     y += 20;
   }
@@ -2621,6 +2632,8 @@ void launch() {
   g.unpack_error.clear();
   g.removed.clear();
   g.gpu_too_old = false;
+  g.gpu_trouble.clear();
+  g.driver_link.clear();
   g.crashed = false;
   g.crash_module.clear();
   g.fatal.clear();
@@ -2671,6 +2684,15 @@ void watch_shader() {
   repaint(g.main);
 }
 
+void name_graphics_cards() {
+  const std::vector<GraphicsCard> cards = graphics_cards();
+  g.gpu_trouble = graphics_trouble(cards);
+  g.driver_link = driver_search(cards);
+  g.error_lines.push_back(graphics_line(cards));
+  append_line(newest_session_log(g.paths), g.error_lines.back());
+  refresh_log_sizes(g.paths);
+}
+
 void read_error_lines(bool startup) {
   FILETIME written{};
   const std::vector<std::wstring> log = session_log_lines(g.paths, &written);
@@ -2680,6 +2702,7 @@ void read_error_lines(bool startup) {
   g.gpu_too_old = startup && fresh && std::any_of(log.begin(), log.end(), [](const std::wstring& line) {
     return line.find(L"no OpenGL ES 3.0 from the graphics driver or from ANGLE") != std::wstring::npos;
   });
+  if (g.gpu_too_old) name_graphics_cards();
   g.fatal.clear();
   if (!fresh || g.exit_code != kFatalExit) return;
   const auto said = std::find_if(log.rbegin(), log.rend(), [](const std::wstring& line) { return line.rfind(L"blox7: ", 0) == 0; });
@@ -3313,6 +3336,7 @@ int render_ui(const std::wstring& dir) {
                {L"main-fatal", Stage::Failed, true, kDetailsButton},
                {L"main-clock", Stage::Failed, false, 0},
                {L"main-old-gpu", Stage::Failed, false, 0},
+               {L"main-no-driver", Stage::Failed, false, 0},
                {L"main-no-space", Stage::Failed, false, 0},
                {L"main-antivirus", Stage::Failed, false, 0},
                {L"main-roblox-downloading", Stage::Launching, false, 0},
@@ -3373,7 +3397,14 @@ int render_ui(const std::wstring& dir) {
       g.exit_code = fatal ? kFatalExit : g.crashed ? 0xC0000005u : 1;
       g.error_lines = fatal ? fatal_lines : g.crashed ? crash_lines : startup_lines;
       g.wrong_date = wcscmp(shot.name, L"main-clock") == 0 ? L"1 January 2018" : L"";
-      g.gpu_too_old = wcscmp(shot.name, L"main-old-gpu") == 0;
+      const bool bare = wcscmp(shot.name, L"main-no-driver") == 0;
+      g.gpu_too_old = bare || wcscmp(shot.name, L"main-old-gpu") == 0;
+      std::vector<GraphicsCard> cards(1);
+      cards[0].vendor = bare ? 0x1002 : 0x10de;
+      cards[0].name = bare ? L"Standard VGA Graphics Adapter" : L"NVIDIA GeForce 6150SE nForce 430";
+      cards[0].has_driver = cards[0].too_old = !bare;
+      g.gpu_trouble = graphics_trouble(cards);
+      g.driver_link = driver_search(cards);
       g.repairing = wcscmp(shot.name, L"main-repairing") == 0;
       g.removed = wcscmp(shot.name, L"main-antivirus") == 0
                       ? L"An antivirus removed part of Blox7, allow Blox7 in it and try again."

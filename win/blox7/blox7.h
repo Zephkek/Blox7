@@ -94,6 +94,13 @@ struct GpuChoice {
   std::wstring short_name;
 };
 
+struct GraphicsCard {
+  unsigned vendor = 0, device = 0;
+  std::wstring name, service, provider, version;
+  ULONG problem = 0;
+  bool has_driver = false, too_old = false;
+};
+
 struct FastFlag {
   std::wstring name;
   std::wstring value;
@@ -134,6 +141,10 @@ void apply_launch_settings(const Paths& paths, bool vulkan_driver = vulkan_insta
 void refresh_join_links(const Paths& paths);
 std::vector<DeviceChoice> device_choices();
 std::vector<GpuChoice> gpu_choices();
+std::vector<GraphicsCard> graphics_cards();
+std::wstring graphics_trouble(const std::vector<GraphicsCard>& cards);
+std::wstring driver_search(const std::vector<GraphicsCard>& cards);
+std::wstring graphics_line(const std::vector<GraphicsCard>& cards);
 std::vector<int> refresh_rates();
 std::vector<FastFlag> load_fast_flags(const Paths& paths);
 std::wstring check_fast_flag(const std::wstring& name, std::wstring* value, const Settings& pending);
