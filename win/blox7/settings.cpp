@@ -1549,7 +1549,8 @@ std::vector<FastFlag> load_fast_flags(const Paths& paths) {
   for (const auto& [name, raw] : read_flags(read_text(fflags_path(paths)))) {
     const auto owned = ledger.find(name);
     const bool managed = owned != ledger.end();
-    flags.push_back({widen(name), shown_value(raw), managed, managed ? owner_label(owned->second.owner) : L""});
+    flags.push_back({widen(name), shown_value(raw), managed, managed ? owner_label(owned->second.owner) : L"",
+                     managed && !owned->second.prior.empty()});
   }
   return flags;
 }
@@ -1811,10 +1812,13 @@ std::wstring check_fast_flag(const std::wstring& name, std::wstring* value, cons
 std::wstring save_fast_flags(const Paths& paths, const std::vector<FastFlag>& flags) {
   const std::wstring file = fflags_path(paths);
   const auto current = read_flags(read_text(file));
+  auto ledger = read_ledger(paths);
+  const auto old_ledger = ledger;
   std::vector<std::pair<std::string, std::string>> out;
   for (const FastFlag& flag : flags) {
     const std::string name = narrow(flag.name);
     if (flag.managed) {
+      if (const auto owned = ledger.find(name); owned != ledger.end() && !flag.replaced) owned->second.prior.clear();
       for (const auto& entry : current)
         if (entry.first == name) out.push_back(entry);
       continue;
@@ -1822,8 +1826,19 @@ std::wstring save_fast_flags(const Paths& paths, const std::vector<FastFlag>& fl
     const FlagKind kind = flag_kind(flag.name);
     out.emplace_back(name, kind == FlagKind::kInt || kind == FlagKind::kLog ? narrow(flag.value) : json_string(flag.value));
   }
+  if (ledger != old_ledger && !write_ledger(paths, ledger)) return L"cannot write " + ledger_path(paths);
   make_parent(file);
   return write_all(file, write_flags(out)) ? std::wstring() : L"cannot write " + file;
+}
+
+int reset_fast_flags(std::vector<FastFlag>* flags) {
+  int own = 0;
+  for (FastFlag& flag : *flags) {
+    own += !flag.managed || flag.replaced;
+    flag.replaced = false;
+  }
+  flags->erase(std::remove_if(flags->begin(), flags->end(), [](const FastFlag& flag) { return !flag.managed; }), flags->end());
+  return own;
 }
 
 std::wstring import_fast_flags(const std::wstring& file, std::vector<FastFlag>* flags, const Settings& pending, bool* failed) {

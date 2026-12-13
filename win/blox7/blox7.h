@@ -99,6 +99,7 @@ struct FastFlag {
   std::wstring value;
   bool managed = false;
   std::wstring owner;
+  bool replaced = false;
 };
 
 struct PresetChoice {
@@ -137,6 +138,7 @@ std::vector<int> refresh_rates();
 std::vector<FastFlag> load_fast_flags(const Paths& paths);
 std::wstring check_fast_flag(const std::wstring& name, std::wstring* value, const Settings& pending);
 std::wstring save_fast_flags(const Paths& paths, const std::vector<FastFlag>& flags);
+int reset_fast_flags(std::vector<FastFlag>* flags);
 std::wstring refresh_shader(const Paths& paths, const std::wstring& source, bool* rebuilt);
 std::wstring import_fast_flags(const std::wstring& file, std::vector<FastFlag>* flags, const Settings& pending, bool* failed);
 std::vector<PresetChoice> preset_choices();

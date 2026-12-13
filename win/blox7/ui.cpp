@@ -90,6 +90,7 @@ enum : int {
   kFindField,
   kImportFlags,
   kExportFlags,
+  kResetFlags,
   kDataLink,
   kLogsLink,
   kLicensesLink,
@@ -1779,6 +1780,19 @@ void export_flags() {
   g.flag_message = error.empty() ? L"Exported to " + file.substr(file.find_last_of(L"\\/") + 1) + L"." : error;
 }
 
+void reset_flags() {
+  const int own = reset_fast_flags(&g.flags);
+  g.flag_selected = -1;
+  g.flag_error = false;
+  g.flag_message = own == 0   ? L"These are Blox7's defaults already."
+                   : own == 1 ? L"Removed 1 flag, back to Blox7's defaults."
+                              : L"Removed " + std::to_wstring(own) + L" flags, back to Blox7's defaults.";
+  if (own == 0) return;
+  g.name_text.clear();
+  g.value_text.clear();
+  mark_dirty();
+}
+
 bool flag_matches(const FastFlag& flag) {
   if (g.find_text.empty()) return true;
   const auto lower = [](std::wstring text) {
@@ -1792,9 +1806,10 @@ void page_flags(const D2D1_RECT_F& page) {
   const float x = page.left + kMargin, w = page.right - page.left - kMargin * 2;
   float y = page.top + kMargin;
   text(L"Find:", g.fonts.body, rect(x, y + 4, 40, 15), kText);
-  text_field(kFindField, rect(x + 38, y, w - 38 - kButtonWidth * 2 - kGap * 2, kButtonHeight), g.find_text);
-  push_button(kImportFlags, rect(x + w - kButtonWidth * 2 - kGap, y, kButtonWidth, kButtonHeight), L"Import...", true, import_flags);
-  push_button(kExportFlags, rect(x + w - kButtonWidth, y, kButtonWidth, kButtonHeight), L"Export...", !g.flags.empty(), export_flags);
+  text_field(kFindField, rect(x + 38, y, w - 38 - kButtonWidth * 3 - kGap * 3, kButtonHeight), g.find_text);
+  push_button(kImportFlags, rect(x + w - kButtonWidth * 3 - kGap * 2, y, kButtonWidth, kButtonHeight), L"Import...", true, import_flags);
+  push_button(kExportFlags, rect(x + w - kButtonWidth * 2 - kGap, y, kButtonWidth, kButtonHeight), L"Export...", !g.flags.empty(), export_flags);
+  push_button(kResetFlags, rect(x + w - kButtonWidth, y, kButtonWidth, kButtonHeight), L"Reset all", true, reset_flags);
   y += kButtonHeight + kGap;
 
   constexpr float header = 22, row = 20;
