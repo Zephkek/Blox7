@@ -38,6 +38,21 @@ static size_t scaled_index(const char* s, const char* end) {
   return numbers == 2 && q < end && *q == ']' ? length : 0;
 }
 
+static int g_unit_depth;
+static const char kDepthWrite[] = "gl_FragDepth = ";
+static const char kDepthUnit[] = ") * 2.0 - 1.0";
+enum { kDepthWriteSize = sizeof kDepthWrite - 1, kDepthUnitSize = sizeof kDepthUnit - 1 };
+
+static size_t halved_depth(const char* s, const char* end) {
+  if (!g_unit_depth || end - s < kDepthWriteSize || memcmp(s, kDepthWrite, kDepthWriteSize) != 0) return 0;
+  s += kDepthWriteSize;
+  const char* stop = memchr(s, ';', (size_t)(end - s));
+  if (!stop || stop - s < 3 || (memcmp(s, "0.5", 3) != 0 && memcmp(stop - 3, "0.5", 3) != 0)) return 0;
+  return (size_t)(stop - s);
+}
+
+static char* put(char* out, const char* text, size_t n) { return (char*)memcpy(out, text, n) + n; }
+
 static int g_prog_on;
 static void prog_source(GLuint shader, GLsizei count, const GLchar* const* strings, const GLint* lengths);
 static void prog_compiled(GLuint shader);
@@ -49,16 +64,17 @@ void gles_shader_source(void (BRIDGE_MS* real)(GLuint, GLsizei, const GLchar* co
     real(shader, count, strings, lengths);
     return;
   }
-  size_t total = 0, matches = 0;
+  size_t total = 0, extra = 0;
   for (GLsizei i = 0; i < count; i++) {
     const size_t n = strings[i] ? (lengths && lengths[i] >= 0 ? (size_t)lengths[i] : strlen(strings[i])) : 0;
     const char* s = strings[i];
     for (size_t k = 0; k + 1 < n; k++) {
-      if (s[k] == '[' && s[k + 1] == '(' && scaled_index(s + k + 1, s + n)) matches++;
+      if (s[k] == '[' && s[k + 1] == '(' && scaled_index(s + k + 1, s + n)) extra += 3;
+      else if (s[k] == 'g' && halved_depth(s + k, s + n)) extra += 1 + kDepthUnitSize;
     }
     total += n;
   }
-  char* source = matches ? malloc(total + 3 * matches + 1) : NULL;
+  char* source = extra ? malloc(total + extra + 1) : NULL;
   if (source == NULL) {
     if (g_prog_on) prog_source(shader, count, strings, lengths);
     real(shader, count, strings, lengths);
@@ -69,11 +85,15 @@ void gles_shader_source(void (BRIDGE_MS* real)(GLuint, GLsizei, const GLchar* co
     const size_t n = strings[i] ? (lengths && lengths[i] >= 0 ? (size_t)lengths[i] : strlen(strings[i])) : 0;
     const char* s = strings[i];
     for (size_t k = 0; k < n; k++) {
-      *out++ = s[k];
-      if (s[k] == '[' && k + 1 < n && s[k + 1] == '(' && scaled_index(s + k + 1, s + n)) {
-        memcpy(out, "int", 3);
-        out += 3;
+      const size_t depth = s[k] == 'g' ? halved_depth(s + k, s + n) : 0;
+      if (depth) {
+        out = put(put(out, kDepthWrite, kDepthWriteSize), "(", 1);
+        out = put(put(out, s + k + kDepthWriteSize, depth), kDepthUnit, kDepthUnitSize);
+        k += kDepthWriteSize + depth - 1;
+        continue;
       }
+      *out++ = s[k];
+      if (s[k] == '[' && k + 1 < n && s[k + 1] == '(' && scaled_index(s + k + 1, s + n)) out = put(out, "int", 3);
     }
   }
   *out = '\0';
@@ -1306,6 +1326,7 @@ static const char kMarkerExtension[] = "GL_EXT_debug_marker";
 enum { kMarkerNative = 1, kMarkerAdded = 2 };
 
 static const GLubyte* (BRIDGE_MS* g_real_get_string)(GLenum);
+static void (BRIDGE_MS* g_real_clip_control)(GLenum, GLenum);
 static void (BRIDGE_MS* g_real_insert_marker)(GLsizei, const GLchar*);
 static void (BRIDGE_MS* g_real_push_marker)(GLsizei, const GLchar*);
 static void (BRIDGE_MS* g_real_pop_marker)(void);
@@ -2200,6 +2221,8 @@ void gles_bridge_resolve_manual(void* (*lookup)(const char*)) {
   g_get_level_iv = (void (BRIDGE_MS*)(GLenum, GLint, GLenum, GLint*))lookup("glGetTexLevelParameteriv");
   g_real_get_string = (const GLubyte* (BRIDGE_MS*)(GLenum))lookup("glGetString");
   g_real_get_integerv = (void (BRIDGE_MS*)(GLenum, GLint*))lookup("glGetIntegerv");
+  g_real_clip_control = (void (BRIDGE_MS*)(GLenum, GLenum))lookup("glClipControlEXT");
+  if (!g_real_clip_control) g_real_clip_control = (void (BRIDGE_MS*)(GLenum, GLenum))lookup("glClipControl");
   g_real_insert_marker = (void (BRIDGE_MS*)(GLsizei, const GLchar*))lookup("glInsertEventMarkerEXT");
   g_real_push_marker = (void (BRIDGE_MS*)(GLsizei, const GLchar*))lookup("glPushGroupMarkerEXT");
   g_real_pop_marker = (void (BRIDGE_MS*)(void))lookup("glPopGroupMarkerEXT");
@@ -2260,9 +2283,24 @@ static int gles_encoded(int read) {
   return read > kTestGrayAsSrgb - 4 && read < kTestGrayAsSrgb + 4;
 }
 
+static void depth_window_current(void) {
+  const char* choice = getenv("BLOX7_GL_UNIT_DEPTH");
+  const char* list = g_real_get_string ? (const char*)g_real_get_string(GL_EXTENSIONS) : NULL;
+  g_unit_depth = 0;
+  if ((choice && strcmp(choice, "0") == 0) || !g_real_clip_control || !list || !has_extension(list, "GL_EXT_clip_control")) {
+    fprintf(stderr, "[gles] depth runs from -1 to 1, surfaces close together can flicker far away\n");
+    return;
+  }
+  gles_refused();
+  g_real_clip_control(GL_LOWER_LEFT_EXT, GL_ZERO_TO_ONE_EXT);
+  g_unit_depth = !gles_refused();
+  fprintf(stderr, g_unit_depth ? "[gles] depth runs from 0 to 1\n" : "[gles] the driver refused depth from 0 to 1\n");
+}
+
 void gles_window_current(void) {
   if (g_window_checked) return;
   g_window_checked = 1;
+  depth_window_current();
   GLint encoding = GL_LINEAR;
   gles_refused();
   glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_BACK, GL_FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING, &encoding);
