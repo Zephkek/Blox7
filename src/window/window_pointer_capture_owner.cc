@@ -139,13 +139,13 @@ bool WindowPointerCaptureOwner::Pump(bool text_input_active) {
   }
   const bool client_active = query_ok;
   const bool native_capture_active = client_active && native_lock_active;
+  const bool in_place_known = query_ok && lock.in_place_known;
   const bool right_drag_active =
       right_button_held_ &&
-      (!query_ok || !lock.in_place_known || lock.in_place);
-  const bool capture_requested =
-      native_capture_active || (right_drag_active && !text_input_active);
-  const bool pinned = capture_requested && !native_capture_active && query_ok &&
-                      lock.in_place_known && lock.in_place && hardware_cursor_ &&
+      (in_place_known ? lock.in_place : !text_input_active);
+  const bool capture_requested = native_capture_active || right_drag_active;
+  const bool pinned = capture_requested && !native_capture_active &&
+                      in_place_known && lock.in_place && hardware_cursor_ &&
                       (!captured_ || pin_requested_);
   const bool cursor_visible =
       pinned || ((!client_active || hardware_cursor_) && !capture_requested);
