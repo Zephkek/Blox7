@@ -157,9 +157,22 @@ void RefusedPin() {
 
 void TextBox() {
   Session s(true);
-  s.game.lock.in_place = true;
   s.Press(true);
-  Expect(!s.owner.captured(), "text box focused: no capture");
+  Expect(!s.owner.captured(), "typing: no capture while the game has not locked the mouse");
+  s.game.lock.in_place = true;
+  s.owner.Pump(true);
+  Expect(s.owner.captured() && s.owner.pinned(), "typing: a right drag locks the mouse like any other time");
+  s.game.lock.in_place = false;
+  s.owner.OnRightButton(false, true);
+  Expect(!s.owner.captured() && s.owner.cursor_visible(), "typing: released with the button");
+  s.game.lock.center = true;
+  s.owner.Pump(true);
+  Expect(s.owner.captured() && s.last().center, "typing in shift lock or first person: still centred");
+  s.game.lock.center = false;
+  s.owner.Pump(true);
+  s.game.lock.in_place_known = false;
+  s.Press(true);
+  Expect(!s.owner.captured(), "typing with an unknown lock state: no capture");
   s.Release();
 }
 
