@@ -1,7 +1,6 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <pthread.h>
-#include <sched.h>
 #include <stdarg.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -239,15 +238,20 @@ typedef long long blob_size;
 typedef void (BRIDGE_MS* blob_set_fn)(const void*, blob_size, const void*, blob_size);
 typedef blob_size (BRIDGE_MS* blob_get_fn)(const void*, blob_size, void*, blob_size);
 
-struct blob_touch {
-  struct blob_touch* next;
-  char path[];
+struct blob_job {
+  struct blob_job* next;
+  blob_size size;
+  char* path;
+  char value[];
 };
 
 static char g_blob_dir[768];
 static time_t g_blob_since;
-static struct blob_touch* g_blob_touches;
 static int g_blob_marks;
+static pthread_mutex_t g_blob_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_blob_wake = PTHREAD_COND_INITIALIZER;
+static struct blob_job *g_blob_jobs, **g_blob_last = &g_blob_jobs;
+static int g_blob_keeper;
 
 static int blob_path(const void* key, blob_size key_size, char* out, size_t capacity) {
   const unsigned char* k = (const unsigned char*)key;
@@ -258,45 +262,59 @@ static int blob_path(const void* key, blob_size key_size, char* out, size_t capa
   return 1;
 }
 
-static BRIDGE_MS void blob_set(const void* key, blob_size key_size, const void* value, blob_size value_size) {
-  bridge_attach();
+static void blob_store(const char* path, const void* value, blob_size size) {
   static int serial;
-  char path[1024], temp[1100];
-  if (value_size <= 0 || !blob_path(key, key_size, path, sizeof path)) return;
+  char temp[1100];
   snprintf(temp, sizeof temp, "%s.%d.%d.tmp", path, (int)getpid(), __atomic_fetch_add(&serial, 1, __ATOMIC_RELAXED));
   FILE* f = fopen(temp, "wb");
   if (!f) return;
-  const int ok = fwrite(value, 1, (size_t)value_size, f) == (size_t)value_size;
+  const int ok = fwrite(value, 1, (size_t)size, f) == (size_t)size;
   if (fclose(f) != 0 || !ok || rename(temp, path) != 0) remove(temp);
 }
 
-static void blob_free(struct blob_touch* touch) {
-  while (touch) {
-    struct blob_touch* next = touch->next;
-    free(touch);
-    touch = next;
-  }
+static int blob_queue(const char* path, const void* value, blob_size size) {
+  const size_t length = strlen(path) + 1;
+  struct blob_job* job = g_blob_keeper ? malloc(sizeof *job + (size_t)size + length) : NULL;
+  if (!job) return 0;
+  job->next = NULL;
+  job->size = size;
+  job->path = job->value + size;
+  if (size) memcpy(job->value, value, (size_t)size);
+  memcpy(job->path, path, length);
+  pthread_mutex_lock(&g_blob_lock);
+  *g_blob_last = job;
+  g_blob_last = &job->next;
+  pthread_cond_signal(&g_blob_wake);
+  pthread_mutex_unlock(&g_blob_lock);
+  return 1;
 }
 
-static void blob_touch(const char* path) {
-  const size_t length = strlen(path) + 1;
-  struct blob_touch* touch = malloc(sizeof *touch + length);
-  if (!touch) return;
-  memcpy(touch->path, path, length);
-  touch->next = __atomic_load_n(&g_blob_touches, __ATOMIC_RELAXED);
-  while (!__atomic_compare_exchange_n(&g_blob_touches, &touch->next, touch, 1, __ATOMIC_SEQ_CST, __ATOMIC_RELAXED)) {
-  }
-  if (!__atomic_load_n(&g_blob_marks, __ATOMIC_SEQ_CST))
-    blob_free(__atomic_exchange_n(&g_blob_touches, NULL, __ATOMIC_ACQUIRE));
+static blob_size blob_queued(const char* path, void* value, blob_size value_size) {
+  const struct blob_job* found = NULL;
+  pthread_mutex_lock(&g_blob_lock);
+  for (const struct blob_job* job = g_blob_jobs; job; job = job->next)
+    if (job->size && strcmp(job->path, path) == 0) found = job;
+  const blob_size size = found ? found->size : 0;
+  if (size && value && value_size >= size) memcpy(value, found->value, (size_t)size);
+  pthread_mutex_unlock(&g_blob_lock);
+  return size;
+}
+
+static BRIDGE_MS void blob_set(const void* key, blob_size key_size, const void* value, blob_size value_size) {
+  bridge_attach();
+  char path[1024];
+  if (value_size <= 0 || !blob_path(key, key_size, path, sizeof path)) return;
+  if (!blob_queue(path, value, value_size)) blob_store(path, value, value_size);
 }
 
 static BRIDGE_MS blob_size blob_get(const void* key, blob_size key_size, void* value, blob_size value_size) {
   bridge_attach();
   char path[1024];
   if (!blob_path(key, key_size, path, sizeof path)) return 0;
+  blob_size size = blob_queued(path, value, value_size);
+  if (size) return size;
   FILE* f = fopen(path, "rb");
   if (!f) return 0;
-  blob_size size = 0;
   struct stat st;
   if (fseek(f, 0, SEEK_END) == 0) size = (blob_size)ftell(f);
   if (size > 0 && value && value_size >= size &&
@@ -305,7 +323,7 @@ static BRIDGE_MS blob_size blob_get(const void* key, blob_size key_size, void* v
   const int stale = size > 0 && value && __atomic_load_n(&g_blob_marks, __ATOMIC_RELAXED) &&
                     fstat(fileno(f), &st) == 0 && st.st_mtime < g_blob_since;
   fclose(f);
-  if (stale) blob_touch(path);
+  if (stale) blob_queue(path, NULL, 0);
   return size > 0 ? size : 0;
 }
 
@@ -330,8 +348,10 @@ static long long blob_trim(const char* dir, long long limit) {
   char path[1024];
   while ((e = readdir(d))) {
     struct stat st;
+    const size_t n = strlen(e->d_name);
     snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
-    if (e->d_name[0] == '.' || strlen(e->d_name) >= sizeof files->name || stat(path, &st) != 0 ||
+    if (n > 4 && strcmp(e->d_name + n - 4, ".tmp") == 0) remove(path);
+    if (e->d_name[0] == '.' || n >= sizeof files->name || stat(path, &st) != 0 ||
         !S_ISREG(st.st_mode))
       continue;
     total += st.st_size;
@@ -363,19 +383,17 @@ enum { kBlobCacheBytes = 96 << 20 };
 static void* blob_keeper(void* dir) {
   const long long total = blob_trim(dir, kBlobCacheBytes);
   free(dir);
-  if (total <= kBlobCacheBytes / 2) {
-    __atomic_store_n(&g_blob_marks, 0, __ATOMIC_SEQ_CST);
-    blob_free(__atomic_exchange_n(&g_blob_touches, NULL, __ATOMIC_SEQ_CST));
-    return NULL;
-  }
+  if (total <= kBlobCacheBytes / 2) __atomic_store_n(&g_blob_marks, 0, __ATOMIC_RELAXED);
+  pthread_mutex_lock(&g_blob_lock);
   for (;;) {
-    struct blob_touch* queued = __atomic_exchange_n(&g_blob_touches, NULL, __ATOMIC_ACQUIRE);
-    for (struct blob_touch* touch = queued; touch; touch = touch->next) {
-      utimensat(AT_FDCWD, touch->path, NULL, 0);
-      sched_yield();
-    }
-    blob_free(queued);
-    sleep(1);
+    while (!g_blob_jobs) pthread_cond_wait(&g_blob_wake, &g_blob_lock);
+    struct blob_job* job = g_blob_jobs;
+    pthread_mutex_unlock(&g_blob_lock);
+    if (job->size) blob_store(job->path, job->value, job->size);
+    else if (__atomic_load_n(&g_blob_marks, __ATOMIC_RELAXED)) utimensat(AT_FDCWD, job->path, NULL, 0);
+    pthread_mutex_lock(&g_blob_lock);
+    if ((g_blob_jobs = job->next) == NULL) g_blob_last = &g_blob_jobs;
+    free(job);
   }
 }
 
@@ -413,15 +431,18 @@ BRIDGE_EXPORT int blox7_angle_blob_cache(const char* dir) {
   }
   struct stat st;
   if (stat(dir, &st) != 0 || !S_ISDIR(st.st_mode)) return 0;
-  char* later = strdup(dir);
-  pthread_t keeper;
-  __atomic_store_n(&g_blob_marks, 1, __ATOMIC_RELAXED);
-  if (later && pthread_create(&keeper, NULL, blob_keeper, later) == 0) {
-    pthread_detach(keeper);
-  } else {
-    __atomic_store_n(&g_blob_marks, 0, __ATOMIC_RELAXED);
-    free(later);
-    blob_trim(dir, kBlobCacheBytes);
+  if (!g_blob_keeper) {
+    char* later = strdup(dir);
+    pthread_t keeper;
+    __atomic_store_n(&g_blob_marks, 1, __ATOMIC_RELAXED);
+    if (later && pthread_create(&keeper, NULL, blob_keeper, later) == 0) {
+      pthread_detach(keeper);
+      g_blob_keeper = 1;
+    } else {
+      __atomic_store_n(&g_blob_marks, 0, __ATOMIC_RELAXED);
+      free(later);
+      blob_trim(dir, kBlobCacheBytes);
+    }
   }
   snprintf(g_blob_dir, sizeof g_blob_dir, "%s", dir);
   g_blob_since = time(NULL);
