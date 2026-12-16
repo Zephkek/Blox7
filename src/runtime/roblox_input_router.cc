@@ -253,6 +253,8 @@ AndroidKeyMapping MapSdlKeyToAndroid(uint32_t sdl_scancode,
       return {126, 118};
     case SDL_SCANCODE_APPLICATION:
       return {127, 82};
+    case SDL_SCANCODE_NONUSBACKSLASH:
+      return {86, 73};
     default:
       break;
   }
