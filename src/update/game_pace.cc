@@ -20,7 +20,7 @@ namespace blox7::update {
 namespace {
 
 constexpr std::int64_t kNanosecondsPerSecond = 1000000000;
-constexpr std::int64_t kInGameDownloadBytesPerSecond = 128 * 1024;
+constexpr std::int64_t kInGameDownloadBytesPerSecond = 1024 * 1024;
 constexpr std::int64_t kWorkSliceNanoseconds = 8000000;
 constexpr std::int64_t kLongestSliceNanoseconds = 100000000;
 constexpr std::int64_t kRestPerWork = 3;
