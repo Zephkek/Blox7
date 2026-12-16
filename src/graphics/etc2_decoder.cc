@@ -1727,7 +1727,8 @@ std::size_t EtcDecodedTexelBytes(EtcFormat format) {
 namespace {
 
 constexpr std::uint64_t kBlocksPerBand = 1024;
-constexpr std::uint64_t kParallelMinimumBlocks = 4096;
+constexpr std::uint64_t kParallelMinimumBlocks = 8192;
+constexpr std::uint64_t kBlocksPerThread = 2048;
 constexpr std::uint64_t kRowsJobCost = 16;
 
 bool ImageFits(EtcFormat format, const std::uint8_t* source,
@@ -1982,7 +1983,9 @@ void DecodeEtcJobs(EtcDecodeJob* jobs, std::size_t count,
   const std::size_t threads =
       work < kParallelMinimumBlocks
           ? 1
-          : std::min<std::size_t>(std::max(worker_count, 1U), bands.size());
+          : std::min<std::size_t>(
+                {std::max(worker_count, 1U), bands.size(),
+                 static_cast<std::size_t>(work / kBlocksPerThread)});
   if (threads <= 1) {
     for (const DecodeBand& band : bands) {
       RunBand(band);
