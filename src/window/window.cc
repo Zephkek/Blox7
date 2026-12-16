@@ -29,6 +29,7 @@
 #include "runtime/runtime_paths.h"
 #include "window/hardware_cursor.h"
 #include "window/input_pump_pacer.h"
+#include "window/key_release_gate.h"
 #include "window/main_thread_command_gate.h"
 #include "window/present_progress_gate.h"
 #include "window/roblox_fullscreen_menu_request_gate.h"
@@ -2482,6 +2483,25 @@ static void DeliverInput(const platform::PlatformEvent& event) {
   g_turn_delivery_tsc += static_cast<int64_t>(__rdtsc() - before);
 }
 
+static KeyReleaseGate g_key_release_gate;
+
+static void DeliverThroughKeyGate(const platform::PlatformEvent& event, uint64_t now_ns) {
+  const uint64_t held_before = g_key_release_gate.held_total();
+  for (const platform::PlatformEvent& out :
+       g_key_release_gate.Admit(event, g_real_swap_count.load(std::memory_order_acquire), now_ns))
+    DeliverInput(out);
+  if (held_before == 0 && g_key_release_gate.held_total() == 1)
+    fprintf(stderr,
+            "  [input] a key tap was shorter than 2 frames, its release waits until Roblox has seen the press\n");
+}
+
+static void DeliverDueKeyReleases(uint64_t now_ns) {
+  if (!g_key_release_gate.holding()) return;
+  for (const platform::PlatformEvent& out :
+       g_key_release_gate.Due(g_real_swap_count.load(std::memory_order_acquire), now_ns))
+    DeliverInput(out);
+}
+
 static void NotifyPointerWarp() {
   if (g_pointer_capture_owner == nullptr) return;
   const std::optional<PointerPosition> warp = g_pointer_capture_owner->TakeWarp();
@@ -2611,6 +2631,7 @@ bool PumpEvents() {
     }
   };
 
+  DeliverDueKeyReleases(turn_ns);
   SDL_Event event;
   if (!g_in_live_resize_tick && !std::exchange(g_wait_pumped, false)) {
     const uint64_t before = __rdtsc();
@@ -2804,7 +2825,7 @@ bool PumpEvents() {
           }
         }
       } else {
-        DeliverInput(platform_event);
+        DeliverThroughKeyGate(platform_event, turn_ns);
         ++delivered;
       }
     }
