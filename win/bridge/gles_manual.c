@@ -1187,7 +1187,7 @@ void gles_device_source(void* current_display, void* display_attrib, void* devic
   g_device_attrib = (unsigned (BRIDGE_MS*)(void*, int, intptr_t*))device_attrib;
 }
 
-static int device_still_there(void) {
+static int device_removed_reason(long* reason) {
   enum { kEglDevice = 0x322C, kEglD3D11Device = 0x33A1, kGetDeviceRemovedReason = 39 };
   void* display = g_current_display && g_display_attrib && g_device_attrib ? g_current_display() : NULL;
   intptr_t device = 0, d3d11 = 0;
@@ -1195,20 +1195,39 @@ static int device_still_there(void) {
       !g_device_attrib((void*)device, kEglD3D11Device, &d3d11) || !d3d11)
     return 0;
   long (BRIDGE_MS* removed_reason)(void*) = (*(long (BRIDGE_MS***)(void*))d3d11)[kGetDeviceRemovedReason];
-  return removed_reason((void*)d3d11) == 0;
+  *reason = removed_reason((void*)d3d11);
+  return 1;
+}
+
+static const char* removed_reason_name(long reason) {
+  switch ((unsigned long)reason) {
+    case 0x887A0005ul: return "the gpu was removed";
+    case 0x887A0006ul: return "the gpu hung";
+    case 0x887A0007ul: return "the gpu was reset";
+    case 0x887A0020ul: return "the driver failed";
+    default: return "unknown reason";
+  }
 }
 
 void gles_end_if_context_lost(const char* failed) {
   const GLenum status = g_reset_status ? g_reset_status() : GL_NO_ERROR;
   if (status == GL_NO_ERROR) return;
-  if (device_still_there()) {
+  long reason = 0;
+  const int known = device_removed_reason(&reason);
+  if (known && reason == 0) {
     fprintf(stderr, "[gles] out of graphics memory: %s failed and the context is lost (reset status 0x%04x)\n", failed,
             status);
     __w32_fatal("Roblox ran out of memory for its graphics and can't draw anymore. Close other programs or pick Low in "
                 "Settings, then start it again.");
   }
-  fprintf(stderr, "[gles] the graphics driver was reset: %s failed and the context is lost (reset status 0x%04x)\n", failed,
-          status);
+  if (known)
+    fprintf(stderr,
+            "[gles] the graphics driver was reset: %s failed and the context is lost "
+            "(reset status 0x%04x, %s, 0x%08lx)\n",
+            failed, status, removed_reason_name(reason), (unsigned long)reason);
+  else
+    fprintf(stderr, "[gles] the graphics driver was reset: %s failed and the context is lost (reset status 0x%04x)\n",
+            failed, status);
   __w32_fatal("The graphics driver restarted, Roblox can't draw anymore. Start it again.");
 }
 
