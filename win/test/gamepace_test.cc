@@ -368,21 +368,21 @@ int main(int argc, char** argv) {
   check(free.wall < 1.5, "without a game the download is not capped");
 
   game.start();
-  const Run capped = timed([&] { done = download(root, 512 * kKiB); });
-  const double rate = 512.0 / capped.wall;
-  std::printf("     game: 512 KiB in %.3f s, %.0f KiB/s\n", capped.wall, rate);
-  check(done, "a 512 KiB download during a game completes");
-  check(rate <= 150, "during a game the download stays at or below 150 KiB/s");
-  check(rate >= 64, "during a game the download still moves at half the cap or more");
+  const Run capped = timed([&] { done = download(root, 4 * kMiB); });
+  const double rate = 4096.0 / capped.wall;
+  std::printf("     game: 4 MiB in %.3f s, %.0f KiB/s\n", capped.wall, rate);
+  check(done, "a 4 MiB download during a game completes");
+  check(rate <= 1200, "during a game the download stays at or below 1200 KiB/s");
+  check(rate >= 512, "during a game the download still moves at half the cap or more");
 
   Run ending;
   std::thread later([&] {
-    ending = timed([&] { done = download(root, 4 * kMiB); });
+    ending = timed([&] { done = download(root, 16 * kMiB); });
   });
   usleep(1500 * 1000);
   game.stop();
   later.join();
-  std::printf("     game ends 1.5 s into a 4 MiB download: done in %.3f s\n", ending.wall);
+  std::printf("     game ends 1.5 s into a 16 MiB download: done in %.3f s\n", ending.wall);
   check(done && ending.wall < 4.0, "a download goes back to full speed as soon as the game ends");
   origin.Stop();
 
