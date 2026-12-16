@@ -11,13 +11,17 @@
 
 namespace {
 
+using blox7::graphics::BestEtcCpuPath;
 using blox7::graphics::DecodeEtcImage;
 using blox7::graphics::DecodeEtcImageBlockRows;
 using blox7::graphics::DecodeEtcJobs;
 using blox7::graphics::EtcBlockBytes;
+using blox7::graphics::EtcCpuPath;
 using blox7::graphics::EtcDecodedTexelBytes;
 using blox7::graphics::EtcDecodeJob;
 using blox7::graphics::EtcFormat;
+
+constexpr const char* kPathNames[] = {"scalar", "ssse3", "avx2"};
 
 struct Expected {
   EtcFormat format;
@@ -105,84 +109,114 @@ bool MeetAnotherThread(const EtcDecodeJob&, std::uint32_t, std::uint32_t) {
 
 int main() {
   int failed = 0;
+  const int best_path = static_cast<int>(BestEtcCpuPath());
   for (const Expected& expected : kExpected) {
-    const EtcFormat format = expected.format;
-    const std::size_t block = EtcBlockBytes(format);
-    const std::size_t texel = EtcDecodedTexelBytes(format);
-    g_state = 0x9E3779B97F4A7C15ull + static_cast<std::uint64_t>(format);
-    bool ok = true;
+    for (int path_index = 0; path_index <= best_path; ++path_index) {
+      const EtcCpuPath path = static_cast<EtcCpuPath>(path_index);
+      const EtcFormat format = expected.format;
+      const std::size_t block = EtcBlockBytes(format);
+      const std::size_t texel = EtcDecodedTexelBytes(format);
+      g_state = 0x9E3779B97F4A7C15ull + static_cast<std::uint64_t>(format);
+      bool ok = true;
 
-    const std::uint32_t side = 512;
-    std::vector<std::uint8_t> source(side / 4 * (side / 4) * block);
-    std::vector<std::uint8_t> whole(side * side * texel);
-    std::vector<std::uint8_t> threaded(whole.size());
-    std::uint64_t blocks = 0xCBF29CE484222325ull;
-    double best = 1e9;
-    for (int round = 0; round < 8; ++round) {
-      Fill(&source, block);
-      std::memset(whole.data(), 0xA5, whole.size());
-      const double start = Seconds();
-      ok = DecodeEtcImage(format, source.data(), source.size(), side, side,
-                          whole.data(), whole.size()) &&
-           ok;
-      best = std::min(best, Seconds() - start);
-      blocks = Hash(blocks, whole, whole.size());
-      std::memset(threaded.data(), 0x5A, threaded.size());
-      EtcDecodeJob job;
-      job.format = format;
-      job.source = source.data();
-      job.source_bytes = source.size();
-      job.width = side;
-      job.height = side;
-      job.destination = threaded.data();
-      job.destination_bytes = threaded.size();
-      DecodeEtcJobs(&job, 1, 4);
-      ok = ok && job.ok && threaded == whole;
-    }
-
-    std::uint64_t sizes = 0xCBF29CE484222325ull;
-    for (std::uint32_t width = 1; width <= 21; ++width) {
-      for (std::uint32_t height = 1; height <= 21; ++height) {
-        const std::uint32_t rows = (height + 3) / 4;
-        const std::size_t bytes = width * height * texel;
-        std::vector<std::uint8_t> blocks_in((width + 3) / 4 * rows * block);
-        std::vector<std::uint8_t> image(bytes + 8, 0xC3);
-        std::vector<std::uint8_t> banded(bytes + 8, 0xC3);
-        Fill(&blocks_in, block);
-        ok = DecodeEtcImage(format, blocks_in.data(), blocks_in.size(), width,
-                            height, image.data(), bytes) &&
+      const std::uint32_t side = 512;
+      std::vector<std::uint8_t> source(side / 4 * (side / 4) * block);
+      std::vector<std::uint8_t> whole(side * side * texel);
+      std::vector<std::uint8_t> threaded(whole.size());
+      std::uint64_t blocks = 0xCBF29CE484222325ull;
+      double best = 1e9;
+      for (int round = 0; round < 8; ++round) {
+        Fill(&source, block);
+        std::memset(whole.data(), 0xA5, whole.size());
+        const double start = Seconds();
+        ok = DecodeEtcImageBlockRows(path, format, source.data(), source.size(),
+                                     side, side, 0, side / 4, whole.data(),
+                                     whole.size()) &&
              ok;
-        for (std::uint32_t row = 0; row < rows; ++row) {
-          ok = DecodeEtcImageBlockRows(format, blocks_in.data(),
-                                       blocks_in.size(), width, height, row, 1,
-                                       banded.data(), bytes) &&
+        best = std::min(best, Seconds() - start);
+        blocks = Hash(blocks, whole, whole.size());
+        std::memset(threaded.data(), 0x5A, threaded.size());
+        EtcDecodeJob job;
+        job.format = format;
+        job.source = source.data();
+        job.source_bytes = source.size();
+        job.width = side;
+        job.height = side;
+        job.destination = threaded.data();
+        job.destination_bytes = threaded.size();
+        DecodeEtcJobs(&job, 1, 4);
+        ok = ok && job.ok && threaded == whole;
+      }
+
+      std::uint64_t sizes = 0xCBF29CE484222325ull;
+      for (std::uint32_t width = 1; width <= 21; ++width) {
+        for (std::uint32_t height = 1; height <= 21; ++height) {
+          const std::uint32_t rows = (height + 3) / 4;
+          const std::size_t bytes = width * height * texel;
+          std::vector<std::uint8_t> blocks_in((width + 3) / 4 * rows * block);
+          std::vector<std::uint8_t> image(bytes + 8, 0xC3);
+          std::vector<std::uint8_t> banded(bytes + 8, 0xC3);
+          std::vector<std::uint8_t> best_path_image(bytes + 8, 0xC3);
+          Fill(&blocks_in, block);
+          ok = DecodeEtcImageBlockRows(path, format, blocks_in.data(),
+                                       blocks_in.size(), width, height, 0, rows,
+                                       image.data(), bytes) &&
                ok;
+          for (std::uint32_t row = 0; row < rows; ++row) {
+            ok = DecodeEtcImageBlockRows(path, format, blocks_in.data(),
+                                         blocks_in.size(), width, height, row, 1,
+                                         banded.data(), bytes) &&
+                 ok;
+          }
+          ok = DecodeEtcImage(format, blocks_in.data(), blocks_in.size(), width,
+                              height, best_path_image.data(), bytes) &&
+               ok;
+          ok = ok && banded == image && best_path_image == image;
+          for (std::size_t at = bytes; at < image.size(); ++at) {
+            ok = ok && image[at] == 0xC3;
+          }
+          ok = ok && !DecodeEtcImageBlockRows(path, format, blocks_in.data(),
+                                              blocks_in.size() - 1, width,
+                                              height, 0, rows, banded.data(),
+                                              bytes);
+          ok = ok && !DecodeEtcImageBlockRows(path, format, blocks_in.data(),
+                                              blocks_in.size(), width, height,
+                                              0, rows, banded.data(), bytes - 1);
+          ok = ok && !DecodeEtcImageBlockRows(path, format, blocks_in.data(),
+                                              blocks_in.size(), width, height,
+                                              rows, 1, banded.data(), bytes);
+          sizes = Hash(sizes, image, bytes);
         }
-        ok = ok && banded == image;
-        for (std::size_t at = bytes; at < image.size(); ++at) {
-          ok = ok && image[at] == 0xC3;
-        }
-        ok = ok && !DecodeEtcImage(format, blocks_in.data(),
-                                   blocks_in.size() - 1, width, height,
-                                   banded.data(), bytes);
-        ok = ok && !DecodeEtcImage(format, blocks_in.data(), blocks_in.size(),
-                                   width, height, banded.data(), bytes - 1);
-        ok = ok && !DecodeEtcImageBlockRows(format, blocks_in.data(),
-                                            blocks_in.size(), width, height,
-                                            rows, 1, banded.data(), bytes);
-        sizes = Hash(sizes, image, bytes);
+      }
+
+      const bool same = blocks == expected.blocks && sizes == expected.sizes;
+      std::printf("%-6s %-6s %s  %.2f ns per texel  0x%016llXull, 0x%016llXull\n",
+                  expected.name, kPathNames[path_index],
+                  ok && same ? "ok" : "FAILED", best * 1e9 / (side * side),
+                  static_cast<unsigned long long>(blocks),
+                  static_cast<unsigned long long>(sizes));
+      if (!ok || !same) {
+        ++failed;
       }
     }
+  }
 
-    const bool same = blocks == expected.blocks && sizes == expected.sizes;
-    std::printf("%-6s %s  %.2f ns per texel  0x%016llXull, 0x%016llXull\n",
-                expected.name, ok && same ? "ok" : "FAILED",
-                best * 1e9 / (side * side),
-                static_cast<unsigned long long>(blocks),
-                static_cast<unsigned long long>(sizes));
-    if (!ok || !same) {
-      ++failed;
-    }
+  std::vector<std::uint8_t> few_blocks(4096);
+  std::vector<std::uint8_t> few_texels(4096);
+  const bool huge_refused =
+      !DecodeEtcImage(EtcFormat::kEtc2Rgba8, few_blocks.data(),
+                      few_blocks.size(), 0xFFFFFFFFu, 0xFFFFFFFFu,
+                      few_texels.data(), few_texels.size()) &&
+      !DecodeEtcImage(EtcFormat::kEacRg11, few_blocks.data(), few_blocks.size(),
+                      0x80000000u, 0x80000000u, few_texels.data(),
+                      few_texels.size()) &&
+      !DecodeEtcImage(EtcFormat::kEtc2Rgb8, few_blocks.data(),
+                      few_blocks.size(), 0xFFFFFFFDu, 0xFFFFFFFFu,
+                      few_texels.data(), few_texels.size());
+  std::printf("huge   %s  sizes whose byte counts pass 64 bits are refused\n",
+              huge_refused ? "ok" : "FAILED");
+  if (!huge_refused) {
+    ++failed;
   }
 
   std::vector<std::uint8_t> blocks(32 * 32 * 16);
