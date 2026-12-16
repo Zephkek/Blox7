@@ -1846,6 +1846,9 @@ void ShowSelfTestWindowOffScreen() {
   }
   SDL_free(displays);
   g_state.visible = true;
+  g_state.state_persistence_active = false;
+  SDL_SetWindowFullscreen(g_state.sdl_window, false);
+  SDL_RestoreWindow(g_state.sdl_window);
   if (!SDL_SetWindowPosition(g_state.sdl_window, right + 64, top)) {
     fprintf(stderr, "  [window] self-test window stays hidden, moving it off screen failed: %s\n",
             SDL_GetError());
