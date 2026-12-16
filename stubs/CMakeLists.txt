@@ -98,6 +98,7 @@ add_library(stub_vulkan SHARED
 configure_stub(stub_vulkan "libvulkan.so")
 set_property(SOURCE ${CMAKE_SOURCE_DIR}/src/graphics/vulkan_capture_swapchain.cc APPEND PROPERTY COMPILE_OPTIONS
   -Wno-missing-field-initializers)
+set_property(SOURCE ${CMAKE_SOURCE_DIR}/src/graphics/etc2_decoder.cc APPEND PROPERTY COMPILE_OPTIONS -mno-sse3)
 # GetProcAddr lookups stay on our wrappers even if the real loader got in first
 target_link_options(stub_vulkan PRIVATE "LINKER:-Bsymbolic-functions")
 target_include_directories(stub_vulkan PRIVATE ${CMAKE_SOURCE_DIR}/include)

@@ -16,9 +16,17 @@ enum class EtcFormat {
   kEacRg11Signed,
 };
 
+enum class EtcCpuPath {
+  kScalar,
+  kSsse3,
+  kAvx2,
+};
+
 std::size_t EtcBlockBytes(EtcFormat format);
 
 std::size_t EtcDecodedTexelBytes(EtcFormat format);
+
+EtcCpuPath BestEtcCpuPath();
 
 bool DecodeEtcImage(EtcFormat format, const std::uint8_t* source,
                     std::size_t source_bytes, std::uint32_t width,
@@ -26,6 +34,15 @@ bool DecodeEtcImage(EtcFormat format, const std::uint8_t* source,
                     std::size_t destination_bytes);
 
 bool DecodeEtcImageBlockRows(EtcFormat format, const std::uint8_t* source,
+                             std::size_t source_bytes, std::uint32_t width,
+                             std::uint32_t height,
+                             std::uint32_t first_block_row,
+                             std::uint32_t block_row_count,
+                             std::uint8_t* destination,
+                             std::size_t destination_bytes);
+
+bool DecodeEtcImageBlockRows(EtcCpuPath path, EtcFormat format,
+                             const std::uint8_t* source,
                              std::size_t source_bytes, std::uint32_t width,
                              std::uint32_t height,
                              std::uint32_t first_block_row,
