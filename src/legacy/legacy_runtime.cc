@@ -3878,6 +3878,8 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
         game_surface_events_completed = false;
         break;
       }
+      if (experience_composition->TakeWebsiteLaunchArrival())
+        blox7::window::BringToFront();
     }
     blox7::window::PaceInputPump();
   }

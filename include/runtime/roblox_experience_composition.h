@@ -121,6 +121,7 @@ class RobloxExperienceComposition final {
   void NotifyLuaAppDidReturn();
   Status DrainPlatformEvents();
   Status DrainLaunchRequests();
+  bool TakeWebsiteLaunchArrival();
   Status LeaveGame();
   GameSessionUpdateResult SurfaceCreated(uint64_t generation);
   GameSessionUpdateResult SurfaceChanged(GameSurface surface);
@@ -153,6 +154,8 @@ class RobloxExperienceComposition final {
 
   static Status DispatchLaunch(void* context,
                                const RobloxExperienceLaunchRequest& request);
+  static Status DispatchWebsiteLaunch(
+      void* context, const RobloxExperienceLaunchRequest& request);
   Status DrainExternalLaunchRequests();
   static Status DispatchWebViewOpen(void* context,
                                     const RobloxWebViewOpenRequest& request,
@@ -253,6 +256,7 @@ class RobloxExperienceComposition final {
   bool launch_in_progress_ = false;
   bool game_active_ = false;
   bool lua_app_return_pending_ = false;
+  bool website_launch_arrived_ = false;
   bool lua_app_surface_recreation_pending_ = false;
   bool late_surface_tracking_ = false;
   GameSurface late_surface_snapshot_;

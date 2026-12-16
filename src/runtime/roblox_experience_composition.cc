@@ -937,6 +937,24 @@ Status RobloxExperienceComposition::DispatchLaunch(
   return static_cast<RobloxExperienceComposition*>(context)->Dispatch(request);
 }
 
+Status RobloxExperienceComposition::DispatchWebsiteLaunch(
+    void* context, const RobloxExperienceLaunchRequest& request) {
+  const Status status = DispatchLaunch(context, request);
+  if (status.ok()) {
+    auto* self = static_cast<RobloxExperienceComposition*>(context);
+    std::lock_guard<std::mutex> lock(self->mutex_);
+    self->website_launch_arrived_ = true;
+  }
+  return status;
+}
+
+bool RobloxExperienceComposition::TakeWebsiteLaunchArrival() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  const bool arrived = website_launch_arrived_;
+  website_launch_arrived_ = false;
+  return arrived;
+}
+
 Status RobloxExperienceComposition::RouteWebSurfaceEvent(
     WebSurfaceRoute route, const WebViewHelperEvent& event,
     RobloxWebViewBridge* web_view_bridge) {
@@ -1250,7 +1268,8 @@ Status RobloxExperienceComposition::DrainExternalLaunchRequests() {
     available = kMaxPendingLaunchRequests - pending_launch_requests_.size();
   }
   Status status = DrainActiveExternalLaunchRequests(
-      ExternalLaunchSink{this, &RobloxExperienceComposition::DispatchLaunch},
+      ExternalLaunchSink{this,
+                         &RobloxExperienceComposition::DispatchWebsiteLaunch},
       available);
   return status.code() == StatusCode::kUnavailable ? Status::Ok() : status;
 }

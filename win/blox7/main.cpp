@@ -26,6 +26,7 @@ bool wants_play(int argc, wchar_t** argv) {
 }
 
 int play(int argc, wchar_t** argv) {
+  if (starts_with(argv[1], L"roblox:") || starts_with(argv[1], L"roblox-player:")) AllowSetForegroundWindow(ASFW_ANY);
   boot_set_product(L"Blox7");
   boot_prepare();
   const blox7::Paths paths = blox7::resolve_paths();

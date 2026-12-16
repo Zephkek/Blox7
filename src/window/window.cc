@@ -119,6 +119,7 @@ static std::atomic<uint64_t> g_first_present_ticks_ns{0};
 static std::atomic<bool> g_fullscreen_switching{false};
 static std::atomic<SDL_ThreadID> g_pump_thread_id{0};
 static std::atomic<bool> g_show_requested{false};
+static std::atomic<bool> g_front_requested{false};
 static void (*g_live_resize_tick)(void*) = nullptr;
 static void* g_live_resize_context = nullptr;
 static bool g_in_live_resize_tick = false;
@@ -1882,6 +1883,17 @@ void ShowIfHidden() {
   fprintf(stderr, "  [window] shown on first Roblox frame\n");
 }
 
+void BringToFront() {
+  if (SDL_GetCurrentThreadID() != g_pump_thread_id.load(std::memory_order_acquire)) {
+    g_front_requested.store(true, std::memory_order_release);
+    return;
+  }
+  if (!g_state.initialised || !g_state.sdl_window || !g_state.visible || SelfTestWindow()) return;
+  if (SDL_GetWindowFlags(g_state.sdl_window) & SDL_WINDOW_MINIMIZED) SDL_RestoreWindow(g_state.sdl_window);
+  SDL_RaiseWindow(g_state.sdl_window);
+  fprintf(stderr, "  [window] brought to the front for a join from the website\n");
+}
+
 extern "C" bool blox7_window_swap_buffers() { return SwapBuffers(); }
 
 extern "C" bool blox7_window_set_swap_interval(int interval) {
@@ -2555,6 +2567,9 @@ bool PumpEvents() {
   g_pump_thread_id.store(SDL_GetCurrentThreadID(), std::memory_order_release);
   if (g_show_requested.exchange(false, std::memory_order_acq_rel)) {
     ShowIfHidden();
+  }
+  if (g_front_requested.exchange(false, std::memory_order_acq_rel)) {
+    BringToFront();
   }
   MaybeSynchronizeRestoredFullscreenState();
   MaybeApplyRobloxFullscreenMenuRequest(turn_ns);

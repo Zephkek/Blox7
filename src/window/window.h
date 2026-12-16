@@ -23,6 +23,7 @@ Status ConfigureWindowStatePersistence(const std::filesystem::path& path);
 bool Init(int width, int height, const char* title);
 
 bool PumpEvents();
+void BringToFront();
 void SetLiveResizeTick(void (*tick)(void*), void* context);
 
 uint64_t PaceInputPump();
