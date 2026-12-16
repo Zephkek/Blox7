@@ -215,6 +215,8 @@ add_library(blox7_runtime STATIC
   src/runtime/roblox_permissions_bridge.cc
   src/runtime/roblox_message_bus_request_bridge.cc
   src/runtime/roblox_call_protocol_bridge.cc
+  src/runtime/roblox_content_sharing.cc
+  src/runtime/roblox_content_sharing_bridge.cc
   src/runtime/roblox_account_bridge.cc
   src/runtime/payload_update_preflight.cc
   src/runtime/process_diagnostics.cc

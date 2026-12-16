@@ -15,6 +15,7 @@
 #include "runtime/owned_pthread.h"
 #include "runtime/roblox_browser_service_bridge.h"
 #include "runtime/roblox_call_protocol_bridge.h"
+#include "runtime/roblox_content_sharing_bridge.h"
 #include "runtime/roblox_experience_launch_bridge.h"
 #include "runtime/roblox_fresh_game_launch_controller.h"
 #include "runtime/roblox_account_bridge.h"
@@ -122,6 +123,7 @@ class RobloxExperienceComposition final {
   Status DrainPlatformEvents();
   Status DrainLaunchRequests();
   bool TakeWebsiteLaunchArrival();
+  bool TakeTextToCopy(std::string* text);
   Status LeaveGame();
   GameSessionUpdateResult SurfaceCreated(uint64_t generation);
   GameSessionUpdateResult SurfaceChanged(GameSurface surface);
@@ -156,6 +158,7 @@ class RobloxExperienceComposition final {
                                const RobloxExperienceLaunchRequest& request);
   static Status DispatchWebsiteLaunch(
       void* context, const RobloxExperienceLaunchRequest& request);
+  static void CopyTextFromRoblox(void* context, std::string text);
   Status DrainExternalLaunchRequests();
   static Status DispatchWebViewOpen(void* context,
                                     const RobloxWebViewOpenRequest& request,
@@ -233,6 +236,7 @@ class RobloxExperienceComposition final {
   std::unique_ptr<RobloxPermissionsBridge> permissions_bridge_;
   std::unique_ptr<RobloxCallProtocolBridge> call_protocol_bridge_;
   std::unique_ptr<RobloxAccountBridge> account_bridge_;
+  std::unique_ptr<RobloxContentSharingBridge> content_sharing_bridge_;
   std::shared_ptr<WebViewHelperProcess> web_surface_process_;
   std::shared_ptr<WebSurfaceExitTarget> web_surface_exit_target_;
   std::shared_ptr<LifecycleTarget> lifecycle_target_;
@@ -257,6 +261,8 @@ class RobloxExperienceComposition final {
   bool game_active_ = false;
   bool lua_app_return_pending_ = false;
   bool website_launch_arrived_ = false;
+  bool text_to_copy_pending_ = false;
+  std::string text_to_copy_;
   bool lua_app_surface_recreation_pending_ = false;
   bool late_surface_tracking_ = false;
   GameSurface late_surface_snapshot_;

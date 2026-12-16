@@ -1894,6 +1894,14 @@ void BringToFront() {
   fprintf(stderr, "  [window] brought to the front for a join from the website\n");
 }
 
+void CopyToClipboard(const std::string& text) {
+  if (text.empty()) return;
+  if (SDL_SetClipboardText(text.c_str()))
+    fprintf(stderr, "  [window] copied %zu bytes for Roblox\n", text.size());
+  else
+    fprintf(stderr, "  [window] could not copy for Roblox: %s\n", SDL_GetError());
+}
+
 extern "C" bool blox7_window_swap_buffers() { return SwapBuffers(); }
 
 extern "C" bool blox7_window_set_swap_interval(int interval) {

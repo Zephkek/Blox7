@@ -3869,6 +3869,9 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
       game_surface_events_completed = false;
       break;
     }
+    std::string text_to_copy;
+    if (experience_composition->TakeTextToCopy(&text_to_copy))
+      blox7::window::CopyToClipboard(text_to_copy);
     if (experience_composition->subscribed()) {
       const blox7::Status launch_status =
           experience_composition->DrainLaunchRequests();

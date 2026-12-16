@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <string>
 
 #include "blox7/platform/display_refresh_capabilities.h"
 #include "blox7/status.h"
@@ -24,6 +25,7 @@ bool Init(int width, int height, const char* title);
 
 bool PumpEvents();
 void BringToFront();
+void CopyToClipboard(const std::string& text);
 void SetLiveResizeTick(void (*tick)(void*), void* context);
 
 uint64_t PaceInputPump();

@@ -461,6 +461,16 @@ Status RobloxExperienceComposition::InitializePlatformProtocols() {
     (void)ReleaseGlobalObjects();
     return status;
   }
+  auto content_sharing_bridge = std::make_unique<RobloxContentSharingBridge>(
+      environment_, web_view_symbols_, web_view_objects,
+      RobloxContentSharingSink{this,
+                               &RobloxExperienceComposition::CopyTextFromRoblox});
+  const Status content_sharing_status = content_sharing_bridge->Initialize();
+  if (!content_sharing_status.ok()) {
+    std::fprintf(stderr, "  [share] ExternalContentSharing unavailable: %s\n",
+                 content_sharing_status.message().c_str());
+    content_sharing_bridge.reset();
+  }
   std::unique_ptr<RobloxAccountBridge> account_bridge;
   if (account_symbols_.complete()) {
     account_bridge = std::make_unique<RobloxAccountBridge>(
@@ -484,6 +494,7 @@ Status RobloxExperienceComposition::InitializePlatformProtocols() {
     permissions_bridge_ = std::move(permissions_bridge);
     call_protocol_bridge_ = std::move(call_protocol_bridge);
     account_bridge_ = std::move(account_bridge);
+    content_sharing_bridge_ = std::move(content_sharing_bridge);
     platform_protocols_initialized_ = true;
   }
   std::fprintf(stderr,
@@ -953,6 +964,26 @@ bool RobloxExperienceComposition::TakeWebsiteLaunchArrival() {
   const bool arrived = website_launch_arrived_;
   website_launch_arrived_ = false;
   return arrived;
+}
+
+void RobloxExperienceComposition::CopyTextFromRoblox(void* context,
+                                                     std::string text) {
+  auto* self = static_cast<RobloxExperienceComposition*>(context);
+  if (self == nullptr)
+    return;
+  std::lock_guard<std::mutex> lock(self->mutex_);
+  self->text_to_copy_ = std::move(text);
+  self->text_to_copy_pending_ = true;
+}
+
+bool RobloxExperienceComposition::TakeTextToCopy(std::string* text) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!text_to_copy_pending_ || text == nullptr)
+    return false;
+  *text = std::move(text_to_copy_);
+  text_to_copy_.clear();
+  text_to_copy_pending_ = false;
+  return true;
 }
 
 Status RobloxExperienceComposition::RouteWebSurfaceEvent(
@@ -1549,6 +1580,7 @@ Status RobloxExperienceComposition::Shutdown() {
   std::unique_ptr<RobloxPermissionsBridge> permissions_bridge;
   std::unique_ptr<RobloxCallProtocolBridge> call_protocol_bridge;
   std::unique_ptr<RobloxAccountBridge> account_bridge;
+  std::unique_ptr<RobloxContentSharingBridge> content_sharing_bridge;
   std::shared_ptr<WebViewHelperProcess> web_surface_process;
   jnivm::VM* late_lifecycle_vm = nullptr;
   {
@@ -1571,6 +1603,9 @@ Status RobloxExperienceComposition::Shutdown() {
     permissions_bridge = std::move(permissions_bridge_);
     call_protocol_bridge = std::move(call_protocol_bridge_);
     account_bridge = std::move(account_bridge_);
+    content_sharing_bridge = std::move(content_sharing_bridge_);
+    text_to_copy_.clear();
+    text_to_copy_pending_ = false;
     web_surface_process = std::move(web_surface_process_);
     web_surface_logical_exit_observer_ = {};
     web_surface_route_ = WebSurfaceRoute::kNone;
@@ -1587,7 +1622,12 @@ Status RobloxExperienceComposition::Shutdown() {
   if (web_surface_process != nullptr) {
     (void)web_surface_process->RequestClose();
   }
+  const Status content_sharing_status = content_sharing_bridge != nullptr
+                                            ? content_sharing_bridge->Shutdown()
+                                            : Status::Ok();
   Status status = account_bridge != nullptr ? account_bridge->Shutdown() : Status::Ok();
+  if (status.ok())
+    status = content_sharing_status;
   const Status call_status = call_protocol_bridge != nullptr
                                  ? call_protocol_bridge->Shutdown()
                                  : Status::Ok();
@@ -1615,6 +1655,7 @@ Status RobloxExperienceComposition::Shutdown() {
   }
   browser_service_bridge.reset();
   account_bridge.reset();
+  content_sharing_bridge.reset();
   call_protocol_bridge.reset();
   permissions_bridge.reset();
   web_view_bridge.reset();
