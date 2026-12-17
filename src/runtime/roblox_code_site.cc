@@ -165,5 +165,18 @@ bool WriteCode(void* at, const void* bytes, std::size_t size) {
   return mprotect(pages, end - start, PROT_READ | PROT_EXEC) == 0;
 }
 
+bool WriteData(void* at, const void* bytes, std::size_t size) {
+  const auto page_size = static_cast<std::uintptr_t>(sysconf(_SC_PAGESIZE));
+  const auto first = reinterpret_cast<std::uintptr_t>(at);
+  const std::uintptr_t start = first & ~(page_size - 1);
+  const std::uintptr_t end = (first + size + page_size - 1) & ~(page_size - 1);
+  void* pages = reinterpret_cast<void*>(start);
+  if (mprotect(pages, end - start, PROT_READ | PROT_WRITE) != 0) {
+    return false;
+  }
+  std::memcpy(at, bytes, size);
+  return mprotect(pages, end - start, PROT_READ) == 0;
+}
+
 }  // namespace runtime
 }  // namespace blox7

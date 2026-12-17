@@ -68,8 +68,10 @@ int LogicalCpuFallback(const cpu_set_t* allowed) {
   return static_cast<int>(std::max(1U, std::thread::hardware_concurrency()));
 }
 
-constexpr std::array<ClientSetting, 10> kClientFixSettings = {{
+constexpr std::array<ClientSetting, 12> kClientFixSettings = {{
     {"DFFlagDebugEnableToggleForNonWindows", "True"},
+    {"FFlagCaptureTurnOnGraphicsAPIFilter", "False"},
+    {"FFlagVideoCaptureSelfTest", "False"},
     {"DFFlagGImageUseFpngEncoder", "True"},
     {"FFlagSlowDownRenderingHonorEarlyRelease", "True"},
     {"FStringGraphicsGLShlangExcludeListSuperHQShaders", ""},

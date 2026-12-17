@@ -27,6 +27,7 @@
 #include "blox7/platform/sdl_event_converter.h"
 #include "blox7/platform/sdl_window_icon.h"
 #include "runtime/runtime_paths.h"
+#include "window/gl_capture_feed.h"
 #include "window/hardware_cursor.h"
 #include "window/input_pump_pacer.h"
 #include "window/key_release_gate.h"
@@ -2046,6 +2047,7 @@ bool SwapBuffers() {
       g_paced_period_ns.store(period_ns, std::memory_order_relaxed);
     }
   }
+  FeedGlCapture(g_state.egl_context, g_state.sdl_window);
   const uint64_t stall_start_ns = stall_log ? SDL_GetTicksNS() : 0;
   g_present_progress_gate.NotifyHostPresentBegin();
   if (!SDL_GL_SwapWindow(g_state.sdl_window)) {
@@ -2928,6 +2930,7 @@ void Shutdown() {
   g_vulkan_surface_recovery_gate.Deactivate();
   g_window_surface_lifecycle.Deactivate();
   g_present_lifecycle.Deactivate();
+  StopGlCapture();
   if (!g_state.initialised) {
     g_fullscreen_request_gate.Reset();
     g_fullscreen_menu_request_gate.Reset();

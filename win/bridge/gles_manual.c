@@ -1321,6 +1321,7 @@ void gles_tex_sub_image_3d(void (BRIDGE_MS* real)(GLenum, GLint, GLint, GLint, G
 #define GL_BACK_LEFT 0x0402
 
 static int g_window_srgb, g_window_checked;
+static int g_window_format[5];
 static int g_copy_state, g_copy_srgb_control;
 static int g_marker_state;
 static void copy_reset(void);
@@ -1328,6 +1329,7 @@ static void copy_reset(void);
 void gles_window_reset(void) {
   g_window_checked = 0;
   g_window_srgb = 0;
+  memset(g_window_format, 0, sizeof g_window_format);
   g_copy_state = 0;
   g_marker_state = 0;
   copy_reset();
@@ -2321,10 +2323,19 @@ void gles_window_current(void) {
   g_window_checked = 1;
   depth_window_current();
   GLint encoding = GL_LINEAR;
+  GLenum attachment = GL_BACK;
   gles_refused();
   glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_BACK, GL_FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING, &encoding);
-  if (gles_refused())
+  if (gles_refused()) {
+    attachment = GL_BACK_LEFT;
     glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_BACK_LEFT, GL_FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING, &encoding);
+  }
+  static const GLenum kWindowBits[4] = {GL_FRAMEBUFFER_ATTACHMENT_RED_SIZE, GL_FRAMEBUFFER_ATTACHMENT_GREEN_SIZE,
+                                        GL_FRAMEBUFFER_ATTACHMENT_BLUE_SIZE, GL_FRAMEBUFFER_ATTACHMENT_ALPHA_SIZE};
+  for (int i = 0; i < 4; i++)
+    glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, attachment, kWindowBits[i], &g_window_format[i]);
+  g_window_format[4] = encoding;
+  if (gles_refused()) memset(g_window_format, 0, sizeof g_window_format);
   const int readable = gles_window_reads(255) == 255;
   const int before = readable ? gles_window_reads(kTestGray) : -1;
   if (encoding == GL_SRGB || gles_encoded(before)) {
@@ -2344,6 +2355,10 @@ void gles_window_current(void) {
   glClear(GL_COLOR_BUFFER_BIT);
   gles_refused();
 }
+
+BRIDGE_EXPORT int blox7_gl_window_srgb(void) { return g_window_srgb; }
+
+BRIDGE_EXPORT const int* blox7_gl_window_format(void) { return g_window_format; }
 
 void gles_bind_framebuffer(void (BRIDGE_MS* real)(GLenum, GLuint), GLenum target, GLuint framebuffer) {
   real(target, framebuffer);

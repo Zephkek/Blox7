@@ -64,6 +64,7 @@
 #include "runtime/roblox_capability_resolver.h"
 #include "runtime/roblox_hardware_cursor.h"
 #include "runtime/roblox_platform_web_symbols.h"
+#include "runtime/roblox_capture_source.h"
 #include "runtime/roblox_preview_buffers.h"
 #include "runtime/roblox_start_input.h"
 #include "runtime/roblox_experience_composition.h"
@@ -994,6 +995,10 @@ extern "C" void blox7_before_soinfo_constructors(const char* realpath,
       base, CurrentRuntimePaths().cache_root() / "input/hardware-cursor");
   g_preview_buffers_apart = blox7::runtime::KeepPreviewBuffersApart(
       base, CurrentRuntimePaths().cache_root() / "graphics/preview-buffers");
+  if (!blox7::window::UsesDirectVulkan()) {
+    blox7::runtime::LetGlCaptureSourceRun(
+        base, CurrentRuntimePaths().cache_root() / "graphics/capture-source");
+  }
 
   g_libroblox_base = base;
   g_blox7_abort_libroblox_base = base;

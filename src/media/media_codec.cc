@@ -5,6 +5,7 @@
 #include <time.h>
 
 #include <algorithm>
+#include <cmath>
 #include <chrono>
 #include <cstdio>
 #include <utility>
@@ -138,6 +139,8 @@ media_status_t MediaCodec::ConfigureEncoderLocked(const MediaFormat& format) {
       return AMEDIA_ERROR_UNSUPPORTED;
     }
     surface_input_ = true;
+    surface_frame_rate_ = static_cast<std::int32_t>(
+        std::lround(std::clamp(format.FloatOr("frame-rate", 30.0f), 1.0f, 240.0f)));
     output_format_ = video_encoder_->OutputFormat();
   } else if (kind_ == CodecKind::kAac) {
     audio_encoder_ = FfmpegEncoder::Create(format);
@@ -179,6 +182,9 @@ media_status_t MediaCodec::Start() {
     have_announced_ = false;
     config_announced_ = false;
     ResetBuffersLocked();
+    start_time_us_ = MonotonicUs();
+    frames_in_ = 0;
+    frames_late_ = 0;
     state_ = State::kRunning;
     worker_ = std::thread(&MediaCodec::Run, this);
     surface = surface_;
@@ -212,6 +218,11 @@ media_status_t MediaCodec::Stop() {
     worker_.join();
   }
   lock.lock();
+  if (surface_input_ && (frames_in_ != 0 || frames_late_ != 0)) {
+    std::fprintf(stderr, "  [mediacodec] %s: %llu frames in, %llu after the end of input\n",
+                 name_.c_str(), static_cast<unsigned long long>(frames_in_),
+                 static_cast<unsigned long long>(frames_late_));
+  }
   decoder_.reset();
   video_encoder_.reset();
   audio_encoder_.reset();
@@ -398,6 +409,7 @@ media_status_t MediaCodec::CreateInputSurface(ANativeWindow** window) {
   if (surface_ == nullptr) {
     return AMEDIA_ERROR_UNKNOWN;
   }
+  surface_->set_frame_rate(surface_frame_rate_);
   *window = surface_->window();
   std::fprintf(stderr, "  [mediacodec] %s: input surface %dx%d\n",
                name_.c_str(), surface_->width(), surface_->height());
@@ -411,6 +423,9 @@ media_status_t MediaCodec::SignalEndOfInputStream() {
   }
   surface_ended_ = true;
   end_time_us_ = MonotonicUs();
+  std::fprintf(stderr, "  [mediacodec] %s: end of input after %lld ms and %llu frames\n", name_.c_str(),
+               static_cast<long long>((end_time_us_ - start_time_us_) / 1000),
+               static_cast<unsigned long long>(frames_in_));
   changed_.notify_all();
   return AMEDIA_OK;
 }
@@ -463,10 +478,12 @@ void MediaCodec::PushFrame(std::vector<std::uint8_t> frame,
   if (state_ != State::kRunning || Interrupted() ||
       (surface_ended_ && time_us >= end_time_us_) ||
       (have_frame_time_ && time_us <= last_frame_time_us_)) {
+    if (surface_ended_ && time_us >= end_time_us_) ++frames_late_;
     RecycleLocked(std::move(frame));
     changed_.notify_all();
     return;
   }
+  ++frames_in_;
   have_frame_time_ = true;
   last_frame_time_us_ = time_us;
   if (frames_.size() >= kQueuedFrames) {

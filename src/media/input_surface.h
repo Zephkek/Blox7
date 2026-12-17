@@ -1,6 +1,7 @@
 #ifndef BLOX7_MEDIA_INPUT_SURFACE_H_
 #define BLOX7_MEDIA_INPUT_SURFACE_H_
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -40,6 +41,8 @@ class InputSurface final {
   std::int32_t width() const { return width_; }
   std::int32_t height() const { return height_; }
   const PictureLayout& layout() const { return layout_; }
+  std::int32_t frame_rate() const { return frame_rate_.load(); }
+  void set_frame_rate(std::int32_t frame_rate) { frame_rate_.store(frame_rate); }
 
   void Attach(FrameSink* sink);
   void Detach(FrameSink* sink);
@@ -59,6 +62,7 @@ class InputSurface final {
   const std::int32_t width_;
   const std::int32_t height_;
   const PictureLayout layout_;
+  std::atomic<std::int32_t> frame_rate_{30};
   std::mutex sink_mutex_;
   FrameSink* sink_ = nullptr;
   std::mutex convert_mutex_;

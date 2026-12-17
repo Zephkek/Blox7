@@ -35,6 +35,7 @@ void WriteCodeSiteCache(const std::filesystem::path& file,
                         const std::string& build_id,
                         std::optional<std::uintptr_t> rva);
 bool WriteCode(void* at, const void* bytes, std::size_t size);
+bool WriteData(void* at, const void* bytes, std::size_t size);
 
 }  // namespace runtime
 }  // namespace blox7

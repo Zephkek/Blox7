@@ -36,6 +36,22 @@ typedef struct Blox7EncoderSurface {
 typedef const Blox7EncoderSurface* (*Blox7EncoderSurfaceLookup)(
     const void* window);
 
+#define BLOX7_ENCODER_TARGET_SYMBOL "blox7_media_encoder_acquire_target"
+
+typedef struct Blox7EncoderTarget {
+  const void* window;
+  int32_t width;
+  int32_t height;
+  int32_t frame_rate;
+  uint64_t generation;
+} Blox7EncoderTarget;
+
+typedef int (*Blox7EncoderTargetAcquire)(Blox7EncoderTarget* target);
+
+#define BLOX7_ENCODER_STATE_SYMBOL "blox7_media_encoder_state"
+
+typedef uint64_t (*Blox7EncoderState)(void);
+
 #ifdef __cplusplus
 }
 #endif

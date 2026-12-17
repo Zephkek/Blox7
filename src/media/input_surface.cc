@@ -97,6 +97,32 @@ void SurfaceSubmitPlanes(const void* window, const void* data,
   }
 }
 
+struct ActiveTarget {
+  std::mutex mutex;
+  const void* window = nullptr;
+  std::uint64_t generation = 0;
+  std::atomic<std::uint64_t> state{0};
+
+  void Publish() {
+    ++generation;
+    state.store((generation << 1) | (window != nullptr ? 1 : 0),
+                std::memory_order_release);
+  }
+};
+
+ActiveTarget& Active() {
+  static ActiveTarget active;
+  return active;
+}
+
+void ForgetActive(const void* window) {
+  std::lock_guard<std::mutex> lock(Active().mutex);
+  if (Active().window == window) {
+    Active().window = nullptr;
+    Active().Publish();
+  }
+}
+
 const Blox7EncoderSurface kOps = {SurfaceSize,   SurfaceAcquire,
                                   SurfaceRelease, SurfaceQueue,
                                   SurfaceSubmit, SurfacePlanes,
@@ -135,7 +161,10 @@ InputSurface::InputSurface(std::int32_t width, std::int32_t height,
                            const PictureLayout& layout)
     : width_(width), height_(height), layout_(layout) {}
 
-InputSurface::~InputSurface() { sws_freeContext(scaler_); }
+InputSurface::~InputSurface() {
+  ForgetActive(this);
+  sws_freeContext(scaler_);
+}
 
 std::shared_ptr<InputSurface> InputSurface::Create(
     std::int32_t width, std::int32_t height, const PictureLayout& layout) {
@@ -164,14 +193,26 @@ void InputSurface::Release(const void* window) {
 }
 
 void InputSurface::Attach(FrameSink* sink) {
-  std::lock_guard<std::mutex> lock(sink_mutex_);
-  sink_ = sink;
+  {
+    std::lock_guard<std::mutex> lock(sink_mutex_);
+    sink_ = sink;
+  }
+  std::lock_guard<std::mutex> lock(Active().mutex);
+  Active().window = this;
+  Active().Publish();
 }
 
 void InputSurface::Detach(FrameSink* sink) {
-  std::lock_guard<std::mutex> lock(sink_mutex_);
-  if (sink_ == sink) {
-    sink_ = nullptr;
+  bool detached = false;
+  {
+    std::lock_guard<std::mutex> lock(sink_mutex_);
+    if (sink_ == sink) {
+      sink_ = nullptr;
+      detached = true;
+    }
+  }
+  if (detached) {
+    ForgetActive(this);
   }
 }
 
@@ -302,6 +343,41 @@ void InputSurface::Submit(const void* pixels, std::int32_t stride,
 }
 
 }  // namespace blox7::media
+
+extern "C" __attribute__((visibility("default"))) std::uint64_t
+blox7_media_encoder_state() {
+  return blox7::media::Active().state.load(std::memory_order_acquire);
+}
+
+extern "C" __attribute__((visibility("default"))) int
+blox7_media_encoder_acquire_target(Blox7EncoderTarget* target) {
+  if (target == nullptr) {
+    return 0;
+  }
+  *target = Blox7EncoderTarget{};
+  std::shared_ptr<blox7::media::InputSurface> surface;
+  {
+    std::lock_guard<std::mutex> active(blox7::media::Active().mutex);
+    target->generation = blox7::media::Active().generation;
+    if (blox7::media::Active().window == nullptr) {
+      return 0;
+    }
+    std::lock_guard<std::mutex> registry(blox7::media::RegistryMutex());
+    const auto found =
+        blox7::media::Registry().find(blox7::media::Active().window);
+    if (found == blox7::media::Registry().end() ||
+        found->second.surface == nullptr) {
+      return 0;
+    }
+    ++found->second.refs;
+    surface = found->second.surface;
+  }
+  target->window = surface->window();
+  target->width = surface->width();
+  target->height = surface->height();
+  target->frame_rate = surface->frame_rate();
+  return 1;
+}
 
 extern "C" __attribute__((visibility("default"))) const Blox7EncoderSurface*
 blox7_media_encoder_surface(const void* window) {

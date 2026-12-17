@@ -113,11 +113,15 @@ class MediaCodec final : public FrameSink {
   std::unique_ptr<FfmpegEncoder> audio_encoder_;
   std::shared_ptr<InputSurface> surface_;
   bool surface_input_ = false;
+  std::int32_t surface_frame_rate_ = 30;
   std::deque<QueuedFrame> frames_;
   std::vector<std::vector<std::uint8_t>> spare_frames_;
   std::deque<std::int64_t> in_flight_;
   bool surface_ended_ = false;
   std::int64_t end_time_us_ = 0;
+  std::int64_t start_time_us_ = 0;
+  std::uint64_t frames_in_ = 0;
+  std::uint64_t frames_late_ = 0;
   bool end_sent_ = false;
   bool have_frame_time_ = false;
   std::int64_t last_frame_time_us_ = 0;
