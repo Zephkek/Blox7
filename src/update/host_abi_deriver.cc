@@ -207,7 +207,7 @@ class ElfImage final {
     }
     file_size_ = static_cast<std::size_t>(metadata.st_size);
     mapping_ =
-        mmap(nullptr, file_size_, PROT_READ, MAP_PRIVATE, descriptor_, 0);
+        mmap(nullptr, file_size_, PROT_READ, MAP_SHARED, descriptor_, 0);
     if (mapping_ == MAP_FAILED) {
       *error = "cannot map ELF input";
       return false;

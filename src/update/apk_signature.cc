@@ -129,7 +129,7 @@ bool MapFile(const std::filesystem::path& path, Mapping* mapping,
     return false;
   }
   mapping->size = static_cast<std::size_t>(metadata.st_size);
-  void* bytes = mmap(nullptr, mapping->size, PROT_READ, MAP_PRIVATE,
+  void* bytes = mmap(nullptr, mapping->size, PROT_READ, MAP_SHARED,
                      mapping->descriptor, 0);
   if (bytes == MAP_FAILED) {
     *error = "cannot map APK for signature verification";
