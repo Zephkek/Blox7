@@ -95,6 +95,12 @@ std::string PreparedPayloadStamp(const std::filesystem::path& directory) {
   return stamp;
 }
 
+bool EmptiedArchive(const std::filesystem::path& archive) {
+  struct stat status = {};
+  return lstat(archive.c_str(), &status) == 0 && S_ISREG(status.st_mode) &&
+         status.st_size == 0;
+}
+
 }  // namespace
 
 FileDigest::FileDigest() : context_(EVP_MD_CTX_new()) {
@@ -420,6 +426,8 @@ PayloadIntegrityResult VerifyPreparedPayload(
       base_status.st_ino == split_status.st_ino;
   for (const auto& [relative, expected] : files) {
     if (shared_apk && relative == split) continue;
+    if (relative != "libroblox.so" && EmptiedArchive(directory / relative))
+      continue;
     const std::string actual =
         HashRegularFile(directory / relative, &result.error);
     if (!result.error.empty()) return result;

@@ -557,19 +557,10 @@ PreparedPayload PreparePayloadFromArchives(
 
   const std::filesystem::path prepared = workspace / "prepared";
   std::filesystem::create_directories(prepared / "sober_apk", filesystem_error);
-  const std::filesystem::path prepared_split =
-      prepared / "sober_apk" / compat::kGuestSplitApkFile;
-  const auto link_split = [&] {
-    std::error_code link_error;
-    std::filesystem::create_hard_link(prepared / "sober_apk/base.apk",
-                                      prepared_split, link_error);
-    return !link_error;
-  };
   if (filesystem_error ||
-      !CopyRegular(base->path, prepared / "sober_apk/base.apk",
-                   &result.error) ||
-      !((base->path == split->path && link_split()) ||
-        CopyRegular(split->path, prepared_split, &result.error))) {
+      !WritePrivateFile(prepared / "sober_apk/base.apk", {}, &result.error) ||
+      !WritePrivateFile(prepared / "sober_apk" / compat::kGuestSplitApkFile, {},
+                        &result.error)) {
     if (result.error.empty()) result.error = "cannot create prepared payload";
     return result;
   }
@@ -613,13 +604,10 @@ PreparedPayload PreparePayloadFromArchives(
   }
   const std::string library_hash =
       HashRegularFile(prepared / "libroblox.so", &hash_error);
-  const std::string base_hash =
-      HashRegularFile(prepared / "sober_apk/base.apk", &hash_error);
+  const std::string base_hash = HashRegularFile(base->path, &hash_error);
   const std::string split_hash =
-      base->path == split->path
-          ? base_hash
-          : HashRegularFile(prepared / "sober_apk" / compat::kGuestSplitApkFile,
-                            &hash_error);
+      base->path == split->path ? base_hash
+                                : HashRegularFile(split->path, &hash_error);
   const std::string webrtc_hash =
       voice != nullptr
           ? HashRegularFile(prepared / "librobloxwebrtc.so", &hash_error)

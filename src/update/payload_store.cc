@@ -8,6 +8,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <cctype>
 #include <cerrno>
@@ -24,7 +25,9 @@
 #include <utility>
 #include <vector>
 
+#include "compat/guest_abi.h"
 #include "compat/host_abi_profile_loader.h"
+#include "update/apk_bundle.h"
 #include "update/candidate_approval.h"
 #include "update/compatibility_catalog.h"
 #include "update/game_pace.h"
@@ -202,6 +205,39 @@ bool RemovePayloadTree(const std::filesystem::path& payload,
   if (removal) return false;
   if (freed_bytes != nullptr) *freed_bytes += bytes;
   return true;
+}
+
+std::uintmax_t EmptyFile(const std::filesystem::path& file) {
+  struct stat status = {};
+  if (lstat(file.c_str(), &status) != 0 || !S_ISREG(status.st_mode) ||
+      status.st_size == 0)
+    return 0;
+  (void)chmod(file.c_str(), status.st_mode | S_IWUSR);
+  const bool emptied = truncate(file.c_str(), 0) == 0;
+  (void)chmod(file.c_str(), status.st_mode);
+  return emptied ? static_cast<std::uintmax_t>(status.st_size) : 0;
+}
+
+std::uintmax_t DropInstallFiles(const std::filesystem::path& payload,
+                                bool active) {
+  const std::array<std::filesystem::path, 2> archives = {
+      payload / "sober_apk/base.apk",
+      payload / "sober_apk" / compat::kGuestSplitApkFile};
+  std::error_code error;
+  const auto left = [&](const std::filesystem::path& archive) {
+    return std::filesystem::file_size(archive, error) > 0 && !error;
+  };
+  if (std::none_of(archives.begin(), archives.end(), left)) return 0;
+  const PayloadIntegrityResult inspected = InspectPreparedPayload(payload);
+  if (!inspected) return 0;
+  const bool voice_settled = !inspected.metadata.webrtc_sha256.empty() ||
+                             inspected.metadata.voice_library_missing;
+  if (!active && !voice_settled && NeedsVoiceLibrary(payload / "libroblox.so"))
+    return 0;
+  std::uintmax_t freed = 0;
+  for (const std::filesystem::path& archive : archives)
+    freed += EmptyFile(archive);
+  return freed;
 }
 
 bool SamePayloadContent(const PayloadMetadata& left,
@@ -902,14 +938,16 @@ PayloadGarbageResult PayloadStore::CollectGarbage(
   StoreLock lock(root_, &result.error);
   if (!lock) return result;
   std::set<std::string> retained(keep.begin(), keep.end());
+  std::set<std::string> active;
   for (const char* manifest : {"current.json", "previous_good.json"}) {
     const ManifestIdentity identity = ReadManifest(root_ / manifest, true);
     if (!identity.error.empty()) {
       result.error = identity.error;
       return result;
     }
-    if (!identity.payload_id.empty()) retained.insert(identity.payload_id);
+    if (!identity.payload_id.empty()) active.insert(identity.payload_id);
   }
+  retained.insert(active.begin(), active.end());
   std::error_code filesystem_error;
   std::vector<std::filesystem::path> superseded;
   std::filesystem::directory_iterator iterator(
@@ -951,6 +989,14 @@ PayloadGarbageResult PayloadStore::CollectGarbage(
     if (RemovePayloadTree(payload, &result.freed_bytes)) {
       result.removed.push_back(payload.filename().string());
     }
+  }
+  for (const std::string& name : retained) {
+    const std::filesystem::path payload = root_ / "payloads" / name;
+    if (!ValidPayloadId(name) ||
+        !std::filesystem::is_directory(
+            std::filesystem::symlink_status(payload, filesystem_error)))
+      continue;
+    result.freed_bytes += DropInstallFiles(payload, active.count(name) != 0);
   }
   return result;
 }

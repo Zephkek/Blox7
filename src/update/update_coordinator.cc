@@ -808,11 +808,15 @@ std::vector<std::string> ReferencePayloadIds(
 std::string CollectSupersededPayloads(PayloadStore* store,
                                       const std::vector<std::string>& keep) {
   const PayloadGarbageResult collected = store->CollectGarbage(keep);
-  if (!collected || collected.removed.empty()) return {};
-  return "; freed " +
-         std::to_string(collected.freed_bytes / (1024ULL * 1024ULL)) +
-         " MiB from " + std::to_string(collected.removed.size()) +
-         " superseded payload" + (collected.removed.size() == 1 ? "" : "s");
+  const std::uintmax_t freed = collected.freed_bytes / (1024ULL * 1024ULL);
+  if (!collected || (collected.removed.empty() && freed == 0)) return {};
+  std::string message = "; freed " + std::to_string(freed) + " MiB";
+  if (!collected.removed.empty()) {
+    message += " from " + std::to_string(collected.removed.size()) +
+               " superseded payload" +
+               (collected.removed.size() == 1 ? "" : "s");
+  }
+  return message;
 }
 
 std::vector<UpdateCandidatePlan> PlanUpdateCandidates(
