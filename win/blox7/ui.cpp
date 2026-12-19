@@ -1210,7 +1210,7 @@ std::wstring wrong_clock_date(const std::vector<std::wstring>& lines) {
 
 bool nvidia_ended(DWORD code) { return (code >> 16) == 0x6E76; }
 
-constexpr DWORD kBadArgumentsExit = 64, kAlreadyRunningExit = 75, kFatalExit = 127;
+constexpr DWORD kBadArgumentsExit = 64, kAlreadyRunningExit = 75, kMadeRoomExit = 76, kFatalExit = 127;
 constexpr DWORD kNoMemoryStatus = 0xC0000017, kCommitLimitStatus = 0xC000012D;
 constexpr wchar_t kBadLinkLine[] = L"Blox7 can't open this kind of Roblox link.";
 constexpr wchar_t kAlreadyOpenLine[] = L"Blox7 is already open, close it first.";
@@ -2849,7 +2849,11 @@ void watch_child() {
     g.child = {};
     KillTimer(g.main.hwnd, kWatchTimer);
     g.exit_code = code;
-    if (!g.window_seen && code != 0) {
+    if (code == kMadeRoomExit) {
+      g.stage = Stage::Ready;
+      g.detail.clear();
+      g.minimized_by_us = false;
+    } else if (!g.window_seen && code != 0) {
       g.stage = Stage::Failed;
       read_error_lines(true);
       g.removed = sentence(runtime_damage(g.paths));
@@ -3756,7 +3760,7 @@ int watch_link(HINSTANCE instance, const wchar_t* process, const wchar_t* link) 
   DWORD code = 0;
   GetExitCodeProcess(g.child.hProcess, &code);
   const bool closed = g.window_seen && !crash_exit(code) && !nvidia_ended(code);
-  if (code == 0 || code == kAlreadyRunningExit || closed) return 0;
+  if (code == 0 || code == kAlreadyRunningExit || code == kMadeRoomExit || closed) return 0;
   g.stage = Stage::Launching;
   g.link = link;
   return run_launcher(instance, SW_SHOWNORMAL);

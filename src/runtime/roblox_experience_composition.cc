@@ -1160,6 +1160,7 @@ Status RobloxExperienceComposition::PromoteAuthenticatedSession() {
     late_surface_tracking_ = true;
     late_surface_snapshot_ = surface;
   }
+  NoteOwnerSignedIn(true);
   std::fprintf(stderr,
                "  [experience] native sign-in completed; dynamic launch "
                "requests subscribed without restart\n");

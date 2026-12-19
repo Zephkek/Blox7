@@ -3,6 +3,7 @@
 
 #include <jni.h>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -64,6 +65,7 @@ using RobloxImageSavedToAlbumFinished = void (*)(JNIEnv* env, jclass clazz,
                                                  jboolean success,
                                                  jstring message);
 using RobloxGameLoadedHook = void (*)();
+using RobloxSignedInHook = void (*)(bool signed_in);
 
 struct RobloxCredentialSinkCallbacks {
   bool (*store)(void *context, const char *data, std::size_t size) = nullptr;
@@ -255,6 +257,8 @@ public:
   bool RefreshRobloxCredentialFromEngine(JNIEnv* env);
   void SetRobloxGameLoadedHook(RobloxGameLoadedHook hook);
   void DispatchRobloxGameLoaded();
+  void SetRobloxSignedInHook(RobloxSignedInHook hook);
+  void DispatchRobloxSignedIn(bool signed_in);
 
   void SetRobloxCredentialSink(std::shared_ptr<void> context,
                                const RobloxCredentialSinkCallbacks &callbacks);
@@ -405,6 +409,7 @@ private:
 
   mutable std::mutex roblox_game_loaded_hook_mutex_;
   RobloxGameLoadedHook roblox_game_loaded_hook_ = nullptr;
+  std::atomic<RobloxSignedInHook> roblox_signed_in_hook_{nullptr};
 
   struct RobloxCredentialSinkBinding {
     std::shared_ptr<void> context;

@@ -276,6 +276,37 @@ std::optional<blox7::runtime::CheckedRobloxSession> SignInFromWebsite(
   return checked;
 }
 
+bool TakeOverWhenSignedOut(
+    const blox7::runtime::ProcessEnvironment& environment,
+    const blox7::runtime::RuntimePaths& paths,
+    blox7::runtime::ExternalLaunchBrokerOptions* options,
+    blox7::runtime::SingleInstanceLock* lock) {
+  using Clock = std::chrono::steady_clock;
+  const std::chrono::milliseconds patience(options->forwarding_timeout_ms);
+  const Clock::time_point latest = Clock::now() + 5 * patience;
+  Clock::time_point give_up = Clock::now() + patience;
+  Clock::time_point next_ask;
+  blox7::runtime::ExternalLaunchBrokerOptions ask = *options;
+  ask.forwarding_timeout_ms = 200;
+  while (lock->already_running() && Clock::now() < give_up) {
+    if (Clock::now() >= next_ask) {
+      const blox7::Status asked =
+          blox7::runtime::ExternalLaunchBroker::AskOwnerToMakeRoom(ask);
+      if (asked.ok()) {
+        give_up = std::min(Clock::now() + patience, latest);
+      } else if (asked.code() != blox7::StatusCode::kUnavailable) {
+        return false;
+      }
+      next_ask = Clock::now() + std::chrono::seconds(1);
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    *lock = blox7::runtime::SingleInstanceLock::AcquireForLaunch(environment,
+                                                                 paths);
+  }
+  options->forwarding_timeout_ms = 1000;
+  return lock->acquired();
+}
+
 void PromptFirstLaunchSignIn(
     const blox7::runtime::ProcessEnvironment& environment,
     const blox7::runtime::RuntimePaths& paths,
@@ -441,6 +472,13 @@ int main(int argc, char* argv[]) {
     instance_lock.emplace(
         blox7::runtime::SingleInstanceLock::AcquireForLaunch(environment,
                                                                 paths));
+    if (!isolated_canary && instance_lock->already_running() &&
+        !website_ticket.value.empty() &&
+        TakeOverWhenSignedOut(environment, paths, &broker_options,
+                              &*instance_lock)) {
+      std::cout << "  [launch] the open Blox7 was signed out, this one takes "
+                   "over\n";
+    }
     if (!instance_lock->acquired()) {
       if (!isolated_canary && instance_lock->already_running() &&
           external_launch_request.has_value()) {
@@ -1210,6 +1248,9 @@ int main(int argc, char* argv[]) {
                 << voice_status.message() << '\n';
       return EXIT_FAILURE;
     }
+    blox7::runtime::NoteOwnerSignedIn(
+        composition.status ==
+        blox7::runtime::AuthRuntimeStatus::kAuthenticated);
     dependencies = blox7::legacy::RuntimeDependencies(
         std::move(composition), &ShutdownPlatformBridges);
     dependencies.set_browser_tracker_cookie(
@@ -1252,10 +1293,11 @@ int main(int argc, char* argv[]) {
   output_device_bridge.Shutdown();
   fullscreen_bridge.Shutdown();
   memory_limit_watchdog.Stop();
-  if (runtime_status == EXIT_SUCCESS) {
+  const bool made_room = blox7::runtime::OwnerMakesRoom();
+  if (runtime_status == EXIT_SUCCESS || made_room) {
     std::cout.flush();
     std::cerr.flush();
-    std::_Exit(EXIT_SUCCESS);
+    std::_Exit(made_room ? blox7::runtime::kMadeRoomExit : EXIT_SUCCESS);
   }
   return runtime_status;
 }

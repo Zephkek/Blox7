@@ -29,6 +29,9 @@ struct ExternalLaunchSink {
   bool valid() const { return dispatch != nullptr; }
 };
 
+void NoteOwnerSignedIn(bool signed_in);
+bool OwnerMakesRoom();
+
 Status ResolveExternalLaunchSocketPath(bool owner,
                                        std::filesystem::path* socket_path);
 
@@ -48,6 +51,8 @@ class ExternalLaunchBroker final {
 
   static Status ForwardToOwner(const ExternalLaunchBrokerOptions& options,
                                const RobloxExperienceLaunchRequest& request);
+
+  static Status AskOwnerToMakeRoom(const ExternalLaunchBrokerOptions& options);
 
   Status Drain(const ExternalLaunchSink& sink, std::size_t maximum_requests);
 

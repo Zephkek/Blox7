@@ -55,6 +55,7 @@
 #include "runtime/device_memory_profile.h"
 #include "runtime/display_size.h"
 #include "runtime/environment.h"
+#include "runtime/external_launch_broker.h"
 #include "runtime/game_activity.h"
 #include "runtime/jnivm_platform_web_callbacks.h"
 #include "runtime/memory_pressure.h"
@@ -3383,6 +3384,7 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
           "nativeGetCookiesForDomain"));
   jni_vm->SetRobloxCookieGetter(native_get_cookies_for_domain);
   jni_vm->SetRobloxGameLoadedHook(&blox7::runtime::NoteGameLoaded);
+  jni_vm->SetRobloxSignedInHook(&blox7::runtime::NoteOwnerSignedIn);
   jni_vm->SetRobloxAlbumSaver(
       [](const std::string& path, std::string* message) {
         return blox7::runtime::SaveCaptureToWindowsMediaFolder(
@@ -3862,6 +3864,12 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
       game_surface_events_completed = false;
     }
     if (!game_surface_events_completed || !keep_window_open) {
+      break;
+    }
+    if (blox7::runtime::OwnerMakesRoom()) {
+      std::cout << "  [launch] signed out, making room for the sign-in from "
+                   "roblox.com\n"
+                << std::flush;
       break;
     }
     RunPendingMainThreadTaskSchedulerForeground();

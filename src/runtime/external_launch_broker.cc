@@ -37,6 +37,7 @@ namespace runtime {
 namespace {
 
 constexpr std::string_view kWirePrefix = "BLOX7-EXTERNAL-LAUNCH/1\n";
+constexpr std::string_view kMakeRoomPacket = "BLOX7-MAKE-ROOM/1\n";
 constexpr std::array<unsigned char, 4> kReplyPrefix = {'M', 'T', 'L', '1'};
 constexpr std::size_t kReplySize = kReplyPrefix.size() + 1;
 constexpr std::size_t kWorkerStackSize = 1024 * 1024;
@@ -54,6 +55,8 @@ enum class WireReply : unsigned char {
 
 std::mutex g_active_broker_mutex;
 std::weak_ptr<ExternalLaunchBroker> g_active_broker;
+std::atomic<bool> g_owner_signed_in{true};
+std::atomic<bool> g_owner_makes_room{false};
 
 Status Invalid(std::string message) {
   return Status::Error(StatusCode::kInvalidArgument, std::move(message));
@@ -295,7 +298,55 @@ Status SendForwardPacket(
   return Platform("external-launch owner returned an unknown ACK");
 }
 
+Status SendToOwner(const ExternalLaunchBrokerOptions& options,
+                   std::string_view packet) {
+  if (options.forwarding_timeout_ms <= 0 ||
+      options.forwarding_timeout_ms > 30000) {
+    return Invalid("external-launch forwarding timeout is invalid");
+  }
+  const auto deadline =
+      std::chrono::steady_clock::now() +
+      std::chrono::milliseconds(options.forwarding_timeout_ms);
+  int last_error = ENOENT;
+  while (RemainingMilliseconds(deadline) > 0) {
+    std::filesystem::path socket_path = options.socket_path;
+    const Status status =
+        socket_path.empty()
+            ? ResolveExternalLaunchSocketPath(false, &socket_path)
+            : ValidateSocketPath(socket_path);
+    if (!status.ok()) {
+      if (status.code() != StatusCode::kUnavailable) return status;
+    } else {
+      int connect_error = 0;
+      const int descriptor = ConnectOnce(
+          socket_path, RemainingMilliseconds(deadline), &connect_error);
+      if (descriptor >= 0) {
+        const Status sent = SendForwardPacket(descriptor, packet, deadline);
+        close(descriptor);
+        return sent;
+      }
+      last_error = connect_error;
+      if (last_error != ENOENT && last_error != ECONNREFUSED &&
+          last_error != EAGAIN && last_error != ETIMEDOUT) {
+        return Platform(ErrnoMessage("cannot connect to external-launch owner",
+                                     last_error));
+      }
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  return Unavailable(
+      ErrnoMessage("external-launch owner is unavailable", last_error));
+}
+
 }  // namespace
+
+void NoteOwnerSignedIn(bool signed_in) {
+  g_owner_signed_in.store(signed_in, std::memory_order_release);
+}
+
+bool OwnerMakesRoom() {
+  return g_owner_makes_room.load(std::memory_order_acquire);
+}
 
 Status ResolveExternalLaunchSocketPath(bool owner,
                                        std::filesystem::path* socket_path) {
@@ -510,6 +561,15 @@ class ExternalLaunchBroker::Impl final {
                              kMaximumExperienceLaunchJsonBytes);
     const ssize_t received =
         recv(peer, packet.data(), packet.size(), MSG_TRUNC);
+    if (received == static_cast<ssize_t>(kMakeRoomPacket.size()) &&
+        std::equal(kMakeRoomPacket.begin(), kMakeRoomPacket.end(),
+                   packet.begin())) {
+      const bool signed_in = g_owner_signed_in.load(std::memory_order_acquire);
+      if (!signed_in) g_owner_makes_room.store(true, std::memory_order_release);
+      (void)SendReply(peer,
+                      signed_in ? WireReply::kDenied : WireReply::kAccepted);
+      return;
+    }
     if (received <= static_cast<ssize_t>(kWirePrefix.size()) ||
         received > static_cast<ssize_t>(packet.size()) ||
         !std::equal(kWirePrefix.begin(), kWirePrefix.end(), packet.begin())) {
@@ -609,46 +669,16 @@ Status ExternalLaunchBroker::StartOwnerAfterLockAcquired(
 Status ExternalLaunchBroker::ForwardToOwner(
     const ExternalLaunchBrokerOptions& options,
     const RobloxExperienceLaunchRequest& request) {
-  if (options.forwarding_timeout_ms <= 0 ||
-      options.forwarding_timeout_ms > 30000) {
-    return Invalid("external-launch forwarding timeout is invalid");
-  }
   RobloxExperienceLaunchRequest normalized;
-  Status status = NormalizeRequest(request, &normalized);
+  const Status status = NormalizeRequest(request, &normalized);
   if (!status.ok()) return status;
-  const std::string packet =
-      std::string(kWirePrefix) + normalized.canonical_json;
-  const auto deadline =
-      std::chrono::steady_clock::now() +
-      std::chrono::milliseconds(options.forwarding_timeout_ms);
-  int last_error = ENOENT;
-  while (RemainingMilliseconds(deadline) > 0) {
-    std::filesystem::path socket_path = options.socket_path;
-    status = socket_path.empty()
-                 ? ResolveExternalLaunchSocketPath(false, &socket_path)
-                 : ValidateSocketPath(socket_path);
-    if (!status.ok()) {
-      if (status.code() != StatusCode::kUnavailable) return status;
-    } else {
-      int connect_error = 0;
-      const int descriptor = ConnectOnce(
-          socket_path, RemainingMilliseconds(deadline), &connect_error);
-      if (descriptor >= 0) {
-        status = SendForwardPacket(descriptor, packet, deadline);
-        close(descriptor);
-        return status;
-      }
-      last_error = connect_error;
-      if (last_error != ENOENT && last_error != ECONNREFUSED &&
-          last_error != EAGAIN && last_error != ETIMEDOUT) {
-        return Platform(ErrnoMessage("cannot connect to external-launch owner",
-                                     last_error));
-      }
-    }
-    std::this_thread::sleep_for(std::chrono::milliseconds(20));
-  }
-  return Unavailable(
-      ErrnoMessage("external-launch owner is unavailable", last_error));
+  return SendToOwner(options,
+                     std::string(kWirePrefix) + normalized.canonical_json);
+}
+
+Status ExternalLaunchBroker::AskOwnerToMakeRoom(
+    const ExternalLaunchBrokerOptions& options) {
+  return SendToOwner(options, kMakeRoomPacket);
 }
 
 Status ExternalLaunchBroker::Drain(const ExternalLaunchSink& sink,

@@ -424,6 +424,13 @@ void SetNativeHelperBoolean(jobject helper,
 
 void RecordNativeHelperCallback(jobject obj, const char* name) {
   SetBooleanFieldRaw(obj, name, JNI_TRUE);
+  const bool signed_in =
+      std::strcmp(name, "gameActivity_onDidLogInReceived") == 0;
+  if (!signed_in &&
+      std::strcmp(name, "gameActivity_onDidLogOutReceived") != 0) {
+    return;
+  }
+  if (VM* vm = CurrentVM()) vm->DispatchRobloxSignedIn(signed_in);
 }
 
 bool IsJavaStringGetBytesMethod(jobject obj, jmethodID method_id) {
@@ -5041,6 +5048,16 @@ void VM::DispatchRobloxGameLoaded() {
   if (hook != nullptr) {
     hook();
   }
+}
+
+void VM::SetRobloxSignedInHook(RobloxSignedInHook hook) {
+  roblox_signed_in_hook_.store(hook, std::memory_order_release);
+}
+
+void VM::DispatchRobloxSignedIn(bool signed_in) {
+  const RobloxSignedInHook hook =
+      roblox_signed_in_hook_.load(std::memory_order_acquire);
+  if (hook != nullptr) hook(signed_in);
 }
 
 bool VM::SaveRobloxImageToAlbum(JNIEnv* env, jstring path) {

@@ -10,6 +10,7 @@ namespace runtime {
 
 inline constexpr int kBadArgumentsExit = 64;
 inline constexpr int kAlreadyRunningExit = 75;
+inline constexpr int kMadeRoomExit = 76;
 
 enum class CommandMode {
   kRun,
