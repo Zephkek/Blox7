@@ -679,6 +679,12 @@ long sys_wait4(long pid_l, long status_l, long options, long, long, long) {
     const int sig = signal_of(code);
     *reinterpret_cast<int*>(status_l) = sig ? sig : static_cast<int>((code & 0xff) << 8);
   }
+  if (code >= 0x80000000) {
+    char line[96];
+    const int size = snprintf(line, sizeof line, "  [process] Windows ended process %d with 0x%08x\n",
+                              static_cast<int>(pids[w]), static_cast<unsigned>(code));
+    if (size > 0) write(2, line, static_cast<size_t>(size));
+  }
   {
     Lock lock(&g_children_lock);
     for (Child& c : g_children) {
