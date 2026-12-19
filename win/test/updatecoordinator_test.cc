@@ -10,6 +10,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <string>
 
@@ -72,7 +73,11 @@ int canary() {
   std::ofstream(exe + ".count", std::ios::app) << "x";
   const std::string damage = read(exe + ".damage");
   if (!damage.empty()) write(damage, std::string(read(damage).size(), 'x'));
-  if (read(exe + ".mode") != "pass") return 5;
+  if (read(exe + ".mode") != "pass") {
+    for (int line = 1; line < 30; line++) std::printf("canary line %d\n", line);
+    std::printf("canary line 30%s\n", std::string(400, '.').c_str());
+    return 5;
+  }
   std::printf(
       "[compat] legacy binary patches: disabled\n"
       "[compat] signal-recovery handler disabled\n"
@@ -241,6 +246,38 @@ void failed_derivation_waits_an_hour(const fs::path& root) {
   const UpdateResult later = launch(paths);
   check(later && later.message.find("remains installed") != std::string::npos,
         "an hour later the rejected update is checked again");
+}
+
+std::string told_by(const std::function<void()>& work) {
+  const fs::path file = "/tmp/updatecoordinator/stderr.txt";
+  std::fflush(stderr);
+  const int kept = dup(2);
+  const int told = open(file.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  dup2(told, 2);
+  close(told);
+  work();
+  std::fflush(stderr);
+  dup2(kept, 2);
+  close(kept);
+  return read(file);
+}
+
+void failed_canary_tells_its_last_lines(const fs::path& root) {
+  const UpdatePaths paths = store(root, nlohmann::json::array({profile_of(300, 'e')}), "");
+  fs::remove(paths.data_root / "current.json");
+  make_payload(paths.data_root, 300, 'e', kMiB, 2 * kMiB, false);
+  canary_mode("fail");
+  UpdateResult result;
+  const std::string told = told_by([&] { result = launch(paths); });
+  check(!result && told.find("  [update] the graphics canary failed, its last lines:\n  | canary line 6\n") !=
+                       std::string::npos,
+        "a failed canary leaves its last 25 lines in the log that people send");
+  check(told.find("  | canary line 5\n") == std::string::npos &&
+            told.find("  | canary line 30" + std::string(300 - 14, '.') + "\n") != std::string::npos,
+        "older lines stay out and long ones are cut");
+  canary_mode("pass");
+  check(told_by([&] { result = launch(paths); }).find("graphics canary failed") == std::string::npos && result,
+        "one that passes says nothing");
 }
 
 void failed_canary_waits_an_hour(const fs::path& root) {
@@ -413,6 +450,7 @@ int main() {
   fs::remove(self() + ".count");
   fs::remove(self() + ".damage");
   failed_derivation_waits_an_hour(root / "derive");
+  failed_canary_tells_its_last_lines(root / "told");
   failed_canary_waits_an_hour(root / "canary");
   failed_canary_retried_after_an_hour(root / "canary-later");
   fresh_install_recovers(root / "fresh");
