@@ -342,6 +342,63 @@ void shared_apk_is_hashed_once(const fs::path& root) {
         "a split apk that is no longer the base apk is hashed and refused");
 }
 
+void activate(const UpdatePaths& paths, const char* manifest, std::uint64_t code, char build) {
+  write(paths.data_root / manifest, nlohmann::json{{"schema_version", 1},
+                                                   {"payload_id", id_of(code, build)},
+                                                   {"payload_path", "payloads/" + id_of(code, build)},
+                                                   {"version_name", name_of(code)},
+                                                   {"version_code", code},
+                                                   {"elf_build_id", std::string(40, build)}}
+                                        .dump(2));
+}
+
+bool install_files_gone(const fs::path& payload) {
+  std::error_code error;
+  return fs::file_size(payload / "sober_apk/base.apk", error) == 0 &&
+         fs::file_size(payload / "sober_apk" / blox7::compat::kGuestSplitApkFile, error) == 0 && !error;
+}
+
+void install_files_are_dropped(const fs::path& root) {
+  const UpdatePaths paths =
+      store(root, nlohmann::json::array({profile_of(100, 'c'), profile_of(300, 'e')}), id_of(300, 'e'));
+  const fs::path payloads = paths.data_root / "payloads";
+  const fs::path oldest = payloads / id_of(100, 'c'), previous = payloads / id_of(200, 'd'),
+                 current = payloads / id_of(300, 'e');
+  make_payload(paths.data_root, 200, 'd', kMiB, 2 * kMiB, true);
+  make_payload(paths.data_root, 300, 'e', kMiB, 2 * kMiB, false);
+  fs::create_directories(oldest / "assets/android/fonts");
+  write(oldest / "assets/android/fonts/a.json", "font");
+  activate(paths, "previous_good.json", 200, 'd');
+  activate(paths, "current.json", 300, 'e');
+  const UpdateResult first = launch(paths);
+  check(first && !first.changed && first.message.find("; freed 6 MiB") != std::string::npos,
+        "the next launch frees what only the install needed");
+  check(install_files_gone(current) && install_files_gone(previous) && install_files_gone(oldest),
+        "every kept version lets go of its apks");
+  check(blox7::update::VerifyPreparedPayload(current) && blox7::update::VerifyPreparedPayload(previous),
+        "the current and the previous version still pass a full check");
+  check(files_in(oldest / "assets/content") == 0 && files_in(oldest / "assets") == 1 &&
+            fs::file_size(oldest / "libroblox.so") == kMiB && blox7::update::InspectPreparedPayload(oldest),
+        "the oldest one, only there to compare with, keeps its library");
+  const std::uint64_t before = ReadBytes();
+  const UpdateResult second = launch(paths);
+  check(second && second.message.find("freed") == std::string::npos && ReadBytes() - before < 2 * kMiB,
+        "after that a launch has nothing left to do");
+}
+
+void updated_version_drops_its_install_files(const fs::path& root) {
+  const UpdatePaths paths =
+      store(root, nlohmann::json::array({profile_of(100, 'c'), profile_of(700, 'b')}), id_of(700, 'b'));
+  make_payload(paths.data_root, 700, 'b', kMiB, 2 * kMiB, false);
+  canary_mode("pass");
+  const UpdateResult installed = launch(paths);
+  const fs::path payloads = paths.data_root / "payloads";
+  check(installed.changed && install_files_gone(payloads / id_of(700, 'b')),
+        "an update drops its apks once it is installed");
+  check(install_files_gone(payloads / id_of(100, 'c')) && files_in(payloads / id_of(100, 'c') / "assets/content") == 1,
+        "the version before it stays whole without them");
+}
+
 }  // namespace
 
 int main() {
@@ -362,6 +419,8 @@ int main() {
   update_changed_after_its_check_is_refused(root / "changed");
   staged_download_is_hashed_once(root / "staged");
   shared_apk_is_hashed_once(root / "shared");
+  install_files_are_dropped(root / "dropped");
+  updated_version_drops_its_install_files(root / "updated");
   std::printf(g_failed ? "FAILED\n" : "ok\n");
   return g_failed;
 }

@@ -223,6 +223,43 @@ int main(int argc, char** argv) {
   if (!copied) std::printf("     %s\n", copied.error.c_str());
   check(copied && blox7::update::VerifyPreparedPayload(payload), "one that keeps reading it only costs a copy");
 
+  fs::remove_all(root / "store");
+  fs::create_directories(root / "store");
+  prepare(root / "five", apk);
+  for (const fs::path& archive : {fs::path("base.apk"), fs::path(blox7::compat::kGuestSplitApkFile)}) {
+    fs::remove(root / "five/sober_apk" / archive);
+    write(root / "five/sober_apk" / archive, "");
+  }
+  const std::uint64_t written = counters().write_bytes;
+  const auto light = store.Stage(root / "five");
+  if (!light) std::printf("     %s\n", light.error.c_str());
+  check(light && blox7::update::VerifyPreparedPayload(payload) && counters().write_bytes - written < kApk.size() / 4,
+        "a payload without its apks is staged without writing them");
+  const std::string base_path = (payload / "sober_apk/base.apk").string();
+  chmod(base_path.c_str(), 0600);
+  write(base_path, kApk.substr(0, kApk.size() / 2));
+  check(!blox7::update::VerifyPreparedPayload(payload), "half an apk is still refused");
+  write(base_path, "");
+  chmod(library_path.c_str(), 0600);
+  write(library_path, "");
+  check(!blox7::update::VerifyPreparedPayload(payload), "an empty library is refused");
+
+  fs::remove_all(root / "store");
+  fs::create_directories(root / "store");
+  prepare(root / "six", apk);
+  check(static_cast<bool>(store.Stage(root / "six")), "a payload whose voice library was never looked at");
+  const std::string marked = kLibrary.substr(0, 1 << 20) + "librobloxwebrtc.so";
+  chmod(library_path.c_str(), 0600);
+  write(library_path, marked);
+  const auto waiting = store.CollectGarbage({kId});
+  check(waiting && waiting.freed_bytes == 0 && fs::file_size(base_path) == kApk.size(),
+        "keeps the apk it would come from");
+  write(library_path, kLibrary);
+  const auto settled = store.CollectGarbage({kId});
+  check(settled && settled.freed_bytes == kApk.size() && fs::file_size(base_path) == 0 &&
+            blox7::update::VerifyPreparedPayload(payload) && (status_of(base_path).st_mode & 0222) == 0,
+        "one that needs none lets go of it");
+
   std::printf(g_failed ? "FAILED\n" : "ok\n");
   return g_failed;
 }
