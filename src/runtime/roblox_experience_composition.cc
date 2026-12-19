@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <limits>
+#include <thread>
 #include <utility>
 
 #include "jnivm/jnivm.h"
@@ -23,6 +24,7 @@ namespace {
 constexpr size_t kMaxPendingLaunchRequests = 8;
 constexpr size_t kLaunchWorkerStackSize = 64ULL * 1024 * 1024;
 constexpr std::chrono::milliseconds kWebSurfaceReadyTimeout{3000};
+constexpr std::chrono::milliseconds kWebSurfaceCloseTimeout{3000};
 constexpr char kRobloxBaseUrl[] = "https://www.roblox.com/";
 
 Status Invalid(std::string message) {
@@ -178,6 +180,29 @@ Status LaunchRobloxWebSurface(
   }
   std::fprintf(stderr, "  [%s] Roblox web surface launched\n", transport);
   return Status::Ok();
+}
+
+void WaitUntilClosed(const WebViewHelperProcess* process) {
+  const auto give_up = std::chrono::steady_clock::now() + kWebSurfaceCloseTimeout;
+  while (process != nullptr && process->running() &&
+         std::chrono::steady_clock::now() < give_up) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+}
+
+std::string_view WebSurfaceKind(const std::string& url) {
+  std::string page;
+  std::string_view found;
+  if (!NormalizeWebViewUrl(url, &page)) return found;
+  for (const std::string_view host :
+       {"https://www.roblox.com", "https://roblox.com"}) {
+    if (page.compare(0, host.size(), host) != 0) continue;
+    for (const std::string_view kind : {"/challenge/", "/captcha/"}) {
+      if (page.compare(host.size(), kind.size(), kind) == 0) found = kind;
+    }
+  }
+  SecurelyClearString(&page);
+  return found;
 }
 
 class ExitUnlessTaken final {
@@ -594,17 +619,22 @@ Status RobloxExperienceComposition::OpenWebSurface(
   std::lock_guard<std::mutex> operation_lock(web_surface_operation_mutex_);
   const ExitUnlessTaken exit_unless_taken(&exit_observer);
 
+  const std::string_view kind = WebSurfaceKind(url);
   std::shared_ptr<WebViewHelperProcess> current;
+  std::shared_ptr<WebViewHelperProcess> closing;
   SecureWebViewRobloxCookie cookie;
   uint64_t process_generation = 0;
   uint64_t logical_generation = 0;
   bool clear_persisted_cookie = false;
+  bool same_kind = false;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!web_view_cookie_synchronized_) {
       return FailedPrecondition("WebView authentication is not synchronized");
     }
     current = web_surface_process_;
+    closing = std::move(closing_web_surface_process_);
+    same_kind = web_surface_kind_ == kind;
     cookie = web_view_cookie_.Clone();
     clear_persisted_cookie = clear_persisted_web_view_cookie_;
     process_generation = web_surface_process_generation_;
@@ -615,8 +645,13 @@ Status RobloxExperienceComposition::OpenWebSurface(
     }
   }
 
+  if (current != nullptr && !same_kind) {
+    (void)current->RequestClose();
+    closing = std::move(current);
+  }
   const bool spawn = current == nullptr || !current->running();
   if (spawn) {
+    WaitUntilClosed(closing.get());
     {
       std::lock_guard<std::mutex> lock(mutex_);
       process_generation = next_web_surface_process_generation_++;
@@ -664,6 +699,7 @@ Status RobloxExperienceComposition::OpenWebSurface(
     web_surface_process_ = current;
     web_surface_process_generation_ = process_generation;
     web_surface_route_ = route;
+    web_surface_kind_ = kind;
     web_surface_logical_generation_ = logical_generation;
     web_surface_logical_exit_observer_ = std::move(exit_observer);
   }
@@ -687,6 +723,7 @@ Status RobloxExperienceComposition::CloseWebSurface() {
       return Status::Ok();
     }
     process = std::move(web_surface_process_);
+    closing_web_surface_process_ = process;
     web_surface_process_generation_ = 0;
     exit_observer = std::move(web_surface_logical_exit_observer_);
     web_surface_route_ = WebSurfaceRoute::kNone;

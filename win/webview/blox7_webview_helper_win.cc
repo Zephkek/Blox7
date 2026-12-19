@@ -42,6 +42,8 @@ constexpr UINT kBrowserEnded = WM_APP + 3;
 constexpr UINT_PTR kCookieTimer = 1;
 constexpr UINT_PTR kSetupTimer = 2;
 constexpr UINT_PTR kFailureTimer = 3;
+constexpr UINT_PTR kStartTimer = 4;
+constexpr int kMostStarts = 40;
 constexpr char kControlMagic[] = "MWVC";
 constexpr char kEventMagic[] = "MWVE";
 constexpr unsigned char kProtocolVersion = 1;
@@ -242,6 +244,8 @@ struct App {
   bool startup_failed = false;
   HRESULT surface_result = S_OK;
   bool security_check = false;
+  std::wstring user_agent_argument;
+  int starts_left = kMostStarts;
   bool setting_up = false;
   bool setup_seen = false;
   ULONGLONG setup_since = 0;
@@ -2335,7 +2339,17 @@ std::wstring WithOldWindowsSwitches(std::wstring arguments) {
   return arguments;
 }
 
+bool StartAgainSoon(HRESULT result) {
+  if (result != HRESULT_FROM_WIN32(ERROR_INVALID_STATE) || g_app.starts_left == 0) return false;
+  if (g_app.starts_left == kMostStarts) Log("the previous page's browser is still closing, trying again");
+  --g_app.starts_left;
+  SafeRelease(&g_app.environment);
+  SetTimer(g_app.message_window, kStartTimer, 250, nullptr);
+  return true;
+}
+
 void CreatePageBrowser(const std::wstring& user_agent_argument) {
+  g_app.user_agent_argument = user_agent_argument;
   std::wstring arguments = WithOldWindowsSwitches(g_app.browser_arguments);
   if (!user_agent_argument.empty()) arguments += (arguments.empty() ? L"" : L" ") + user_agent_argument;
   SetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", arguments.empty() ? nullptr : arguments.c_str());
@@ -2349,7 +2363,7 @@ void CreatePageBrowser(const std::wstring& user_agent_argument) {
       MakeHandler<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler, HRESULT, ICoreWebView2Environment*>(
           [](HRESULT result, ICoreWebView2Environment* environment) -> HRESULT {
             if (FAILED(result) || environment == nullptr) {
-              WebView2Failed(StartFailure(result), result);
+              if (!StartAgainSoon(result)) WebView2Failed(StartFailure(result), result);
               return S_OK;
             }
             environment->AddRef();
@@ -2357,7 +2371,7 @@ void CreatePageBrowser(const std::wstring& user_agent_argument) {
             TraceEnvironment(environment);
             AttachWebView(g_app.primary, [](Surface* surface) {
               if (surface == nullptr) {
-                WebView2Failed("start", g_app.surface_result);
+                if (!StartAgainSoon(g_app.surface_result)) WebView2Failed("start", g_app.surface_result);
                 return;
               }
               Log("WebView2 ready");
@@ -2630,6 +2644,9 @@ LRESULT CALLBACK MessageProc(HWND window, UINT message, WPARAM wparam, LPARAM lp
         RequestRobloxCookie();
       } else if (wparam == kSetupTimer) {
         PollSetup();
+      } else if (wparam == kStartTimer) {
+        KillTimer(window, kStartTimer);
+        if (!g_app.terminating) CreatePageBrowser(std::wstring(g_app.user_agent_argument));
       } else if (wparam == kFailureTimer) {
         g_app.visible = true;
         FinishFailure();

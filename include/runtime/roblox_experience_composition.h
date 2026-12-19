@@ -238,10 +238,12 @@ class RobloxExperienceComposition final {
   std::unique_ptr<RobloxAccountBridge> account_bridge_;
   std::unique_ptr<RobloxContentSharingBridge> content_sharing_bridge_;
   std::shared_ptr<WebViewHelperProcess> web_surface_process_;
+  std::shared_ptr<WebViewHelperProcess> closing_web_surface_process_;
   std::shared_ptr<WebSurfaceExitTarget> web_surface_exit_target_;
   std::shared_ptr<LifecycleTarget> lifecycle_target_;
   WebViewHelperExitObserver web_surface_logical_exit_observer_;
   WebSurfaceRoute web_surface_route_ = WebSurfaceRoute::kNone;
+  std::string_view web_surface_kind_;
   uint64_t web_surface_process_generation_ = 0;
   uint64_t web_surface_logical_generation_ = 0;
   uint64_t next_web_surface_process_generation_ = 1;
