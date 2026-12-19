@@ -7,8 +7,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
+#include <map>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -54,10 +58,13 @@ using blox7::graphics::EtcDecodedTexelBytes;
 using blox7::graphics::EtcDecodeJob;
 using blox7::graphics::EtcFormat;
 using blox7::graphics::EtcToBcEncoder;
+using blox7::graphics::kEtc2StagingBlockBytes;
 using blox7::graphics::LargestDeviceLocalHeap;
 using blox7::graphics::LookupEmulatedEtc2Format;
 using blox7::graphics::PadCompressedCopyRows;
+using blox7::graphics::RefusedMemoryLine;
 using blox7::graphics::VulkanEtc2Emulation;
+using blox7::graphics::WindowsIsFull;
 
 #define INSTANCE_FUNCTIONS(X)               \
   X(EnumeratePhysicalDevices)               \
@@ -3011,6 +3018,389 @@ void RecordTests(PFN_vkGetDeviceProcAddr gdpa) {
 #endif
 }
 
+PFN_vkFreeMemory real_free = nullptr;
+PFN_vkGetFenceStatus real_fence_status = nullptr;
+std::mutex budget_mutex;
+std::map<VkDeviceMemory, VkDeviceSize> budget_live;
+VkDeviceSize budget_used = 0;
+VkDeviceSize budget = UINT64_MAX;
+bool fence_watched = false;
+VkFence budget_fence = VK_NULL_HANDLE;
+std::uint32_t early_frees = 0;
+
+VKAPI_ATTR VkResult VKAPI_CALL BudgetAllocate(
+    VkDevice owner, const VkMemoryAllocateInfo* info,
+    const VkAllocationCallbacks* allocator, VkDeviceMemory* memory) {
+  std::lock_guard<std::mutex> lock(budget_mutex);
+  if (info->allocationSize > budget ||
+      budget_used > budget - info->allocationSize) {
+    return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+  }
+  const VkResult result = real_allocate(owner, info, allocator, memory);
+  if (result == VK_SUCCESS) {
+    budget_live[*memory] = info->allocationSize;
+    budget_used += info->allocationSize;
+  }
+  return result;
+}
+
+VKAPI_ATTR void VKAPI_CALL BudgetFree(VkDevice owner, VkDeviceMemory memory,
+                                      const VkAllocationCallbacks* allocator) {
+  std::lock_guard<std::mutex> lock(budget_mutex);
+  if (const auto live = budget_live.find(memory); live != budget_live.end()) {
+    budget_used -= live->second;
+    budget_live.erase(live);
+    early_frees += budget_fence != VK_NULL_HANDLE &&
+                   real_fence_status(owner, budget_fence) != VK_SUCCESS;
+  }
+  real_free(owner, memory, allocator);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL BudgetSubmit(VkQueue queue, std::uint32_t count,
+                                            const VkSubmitInfo* submits,
+                                            VkFence fence) {
+  budget_fence = fence_watched ? fence : VK_NULL_HANDLE;
+  return real_submit(queue, count, submits, fence);
+}
+
+VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL BudgetDeviceProc(VkDevice owner,
+                                                          const char* name) {
+  return std::strcmp(name, "vkAllocateMemory") == 0
+             ? reinterpret_cast<PFN_vkVoidFunction>(BudgetAllocate)
+         : std::strcmp(name, "vkFreeMemory") == 0
+             ? reinterpret_cast<PFN_vkVoidFunction>(BudgetFree)
+         : std::strcmp(name, "vkQueueSubmit") == 0
+             ? reinterpret_cast<PFN_vkVoidFunction>(BudgetSubmit)
+             : real_device_proc(owner, name);
+}
+
+void HookBudget(PFN_vkGetDeviceProcAddr gdpa) {
+  HookRecord(gdpa);
+  real_free = vk.FreeMemory;
+  real_fence_status = reinterpret_cast<PFN_vkGetFenceStatus>(
+      gdpa(device, "vkGetFenceStatus"));
+}
+
+void DecoderReleaseTests() {
+  std::unique_ptr<Etc2GpuDecoder> decoder = Etc2GpuDecoder::Create(
+      device, properties.limits, memory_properties, families.data(),
+      static_cast<std::uint32_t>(families.size()), BudgetDeviceProc);
+  if (decoder == nullptr) {
+    Result(false, "no decoder to take memory back from");
+    return;
+  }
+  Options quiet;
+  quiet.quiet = true;
+  Spec spec;
+  spec.format = EtcFormat::kEtc2Rgba8;
+  spec.width = 2048;
+  spec.height = 2048;
+  const bool before = Run("", *decoder, queues[0], {spec}, quiet);
+  const VkDeviceSize held = budget_used;
+  const VkDeviceSize released = decoder->ReleaseIdleMemory();
+  const bool empty = budget_used == 0 && decoder->ReleaseIdleMemory() == 0;
+  const bool after = Run("", *decoder, queues[0], {spec}, quiet);
+  Result(before && after && empty && released != 0 && released <= held,
+         "a decoder gives its " + std::to_string(released >> 10) +
+             " KB of idle buffers back once and decodes again afterwards");
+
+  Buffer source =
+      MakeBuffer(VkDeviceSize{4} << 20, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+  FillRandom(source.data, source.size);
+  Buffer target =
+      MakeBuffer(VkDeviceSize{16} << 20, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                 nullptr, true);
+  Etc2GpuUpload upload;
+  upload.format = EtcFormat::kEtc2Rgba8;
+  upload.source = source.buffer;
+  upload.source_row_stride = 512 * 16;
+  upload.source_layer_stride = upload.source_row_stride * 512;
+  upload.target = target.buffer;
+  upload.width = 2048;
+  upload.height = 2048;
+  bool queued = true;
+  std::uint32_t busy = 0;
+  std::uint32_t late = 0;
+  fence_watched = true;
+  for (int round = 0; round < 50; ++round) {
+    queued = decoder->Decode(queues[0].queue, queues[0].family, &upload, 1) &&
+             queued;
+    busy += real_fence_status(device, budget_fence) != VK_SUCCESS;
+    if (decoder->ReleaseIdleMemory() == 0) {
+      ++late;
+      vk.QueueWaitIdle(queues[0].queue);
+      queued = decoder->ReleaseIdleMemory() != 0 && queued;
+    }
+    queued = budget_used == 0 && queued;
+  }
+  vk.QueueWaitIdle(queues[0].queue);
+  Result(queued && early_frees == 0,
+         "buffers of a decode still on the GPU are given back only once it is "
+         "done: 50 decodes, " +
+             std::to_string(busy) + " still running when asked, " +
+             std::to_string(late) + " for longer than the wait");
+  FreeBuffer(&source);
+  FreeBuffer(&target);
+
+  std::atomic<bool> stop{false};
+  std::uint32_t taken = 0;
+  std::thread other([&decoder, &stop, &taken] {
+    while (!stop.load(std::memory_order_relaxed)) {
+      taken += decoder->ReleaseIdleMemory() != 0;
+    }
+  });
+  bool raced = true;
+  for (int round = 0; round < 300; ++round) {
+    spec.format = kFormats[Below(3)];
+    spec.width = 4 * (1 + Below(128));
+    spec.height = 4 * (1 + Below(128));
+    raced = Run("", *decoder, queues[0], {spec}, quiet) && raced;
+  }
+  stop.store(true, std::memory_order_relaxed);
+  other.join();
+  Result(raced && early_frees == 0 && taken != 0,
+         "300 decodes while another thread takes idle buffers away match the "
+         "CPU decode: buffers taken " +
+             std::to_string(taken) + " times");
+  fence_watched = false;
+  budget_fence = VK_NULL_HANDLE;
+  decoder.reset();
+  Result(budget_used == 0, "the decoder leaves no memory behind");
+}
+
+struct Refused {
+  bool stored = false;
+  VkDeviceSize idle = 0;
+  VkResult fits = VK_ERROR_UNKNOWN;
+  VkDeviceSize kept = 0;
+  VkResult too_big = VK_ERROR_UNKNOWN;
+  bool staged = false;
+  VkDeviceSize leaked = 0;
+  std::string log;
+};
+
+Refused RefusedSession(bool emulated) {
+  constexpr VkDeviceSize kMebibyte = VkDeviceSize{1} << 20;
+  Refused out;
+  const char* kCapture = "etc2gpu_test_refused_stderr.txt";
+  int saved = -1;
+  std::FILE* capture = CaptureStderr(kCapture, &saved);
+  budget = UINT64_MAX;
+  {
+    VulkanEtc2Emulation emulation;
+    out.stored =
+        emulated && emulation.PhysicalDeviceStoresBc(
+                        physical, FakeFeatures, FakeProperties, FakeMemory);
+    emulation.RegisterDevice(
+        device, physical, emulated, memory_properties, BudgetDeviceProc,
+        &properties.limits, families.data(),
+        static_cast<std::uint32_t>(families.size()), out.stored);
+    for (const Queue& queue : queues) {
+      emulation.RegisterQueue(device, queue.queue, queue.family);
+    }
+    emulation.WaitForEncoder(device);
+    if (emulated) {
+      UploadBlank(emulation, queues[0], 1);
+    }
+    out.idle = budget_used;
+    VkMemoryAllocateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    info.allocationSize = 2 * kMebibyte;
+    info.memoryTypeIndex =
+        MemoryType(UINT32_MAX, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    budget = out.idle + kMebibyte;
+    out.fits = emulation.AllocateMemory(device, &info, nullptr, &memory);
+    out.kept = budget_used;
+    if (out.fits == VK_SUCCESS) {
+      emulation.FreeMemory(device, memory, nullptr);
+    }
+    info.allocationSize = 256 * kMebibyte;
+    out.too_big = emulation.AllocateMemory(device, &info, nullptr, &memory);
+    if (emulated) {
+      constexpr VkFormat kRgba = VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK;
+      std::uint32_t eligible = 0;
+      std::uint32_t total = 0;
+      budget = UINT64_MAX;
+      out.staged = EmulatedUpload(emulation, queues[0], kRgba,
+                                  {512, 512, 9, 1, 0, 0, 0}, true, false, true,
+                                  &eligible, &total, out.stored);
+      budget = 33 * kMebibyte;
+      out.staged = EmulatedUpload(emulation, queues[0], kRgba,
+                                  {4096, 2048, 1, 1, 0, 0, 0}, true, false,
+                                  false, &eligible, &total, out.stored) &&
+                   out.staged;
+      budget = 0;
+      UploadBlank(emulation, queues[0], 1);
+    }
+    emulation.DestroyDevice(device);
+    emulation.ForgetDevice(device);
+    out.leaked = budget_used;
+  }
+  budget = UINT64_MAX;
+  out.log = Captured(capture, saved, kCapture);
+  return out;
+}
+
+std::size_t Count(const std::string& text, const std::string& part) {
+  std::size_t count = 0;
+  for (std::size_t at = text.find(part); at != std::string::npos;
+       at = text.find(part, at + part.size())) {
+    ++count;
+  }
+  return count;
+}
+
+std::string RefusedLine(VkDeviceSize refused,
+                        std::optional<std::uint64_t> windows_left) {
+  char line[160] = {};
+  const int length =
+      RefusedMemoryLine(line, sizeof(line), refused, windows_left);
+  return static_cast<std::size_t>(length) == std::strlen(line) ? line
+                                                               : "cut off";
+}
+
+void OutOfMemoryTests(PFN_vkGetDeviceProcAddr gdpa) {
+  constexpr VkDeviceSize kTwoMebibytes = VkDeviceSize{2} << 20;
+  Result(RefusedLine(kTwoMebibytes, 66) ==
+                 "the graphics driver ran out of memory: it refused 2048 KB, "
+                 "Windows has 66 MB left" &&
+             RefusedLine(kTwoMebibytes, 65) ==
+                 "Windows ran out of memory: it refused the graphics driver "
+                 "2048 KB with 65 MB left" &&
+             RefusedLine(kTwoMebibytes, std::nullopt) ==
+                 "the graphics driver ran out of memory: it refused 2048 KB" &&
+             RefusedLine(VkDeviceSize{1} << 48, 1ULL << 50) != "cut off" &&
+             WindowsIsFull(VkDeviceSize{256} << 20, 319) &&
+             !WindowsIsFull(VkDeviceSize{256} << 20, 320),
+         "a refused allocation is Windows running out when it would leave "
+         "under 64 MB, the graphics driver otherwise");
+
+  HookBudget(gdpa);
+  DecoderReleaseTests();
+
+  const char* kFolder = "etc2gpu_test_cache";
+  const std::string path = std::string(kFolder) + "/bc-encoder.txt";
+#if defined(_WIN32)
+  CreateDirectoryA(kFolder, nullptr);
+#else
+  mkdir(kFolder, 0755);
+#endif
+  SetEnv("BLOX7_VULKAN_SHADER_CACHE_HOST_PATH",
+         "etc2gpu_test_cache/shadercachevk.bin");
+  std::remove(path.c_str());
+  using Lines = std::vector<std::string>;
+  const std::string kNextStart =
+      "textures are stored as BC from the next start";
+  const std::string kRanOut = "ran out of memory";
+  fake_heap_mib = 8192;
+  fake_driver = 1;
+
+  fake_device = 0x2001;
+  const Refused first = RefusedSession(true);
+  Result(!first.stored && first.idle > kEtc2StagingBlockBytes &&
+             first.fits == VK_SUCCESS && first.kept == kTwoMebibytes &&
+             Count(first.log, "the graphics driver refused 2048 KB, it fit ") ==
+                 1,
+         "an allocation the driver refuses fits once the " +
+             std::to_string(first.idle >> 10) +
+             " KB of idle upload memory are given back");
+  Result(first.too_big == VK_ERROR_OUT_OF_DEVICE_MEMORY &&
+             Count(first.log, "ran out of memory: it refused") != 0,
+         "one that still does not fit fails with the driver's own error");
+  Result(first.staged &&
+             Count(first.log, "the graphics driver refused 32768 KB, it fit ") ==
+                 1 &&
+             Count(first.log, "could not allocate a host-visible staging "
+                              "buffer") == 1,
+         "an upload whose staging is refused goes through once idle memory is "
+         "given back and its image matches the CPU decode, with no memory at "
+         "all it is skipped");
+  Result(first.leaked == 0, "a session full of refusals leaves no memory "
+                            "behind");
+  Result(Facts(path, 0x2001) == Lines{kRanOut} &&
+             Count(first.log, kNextStart) != 0,
+         "a GPU that runs out of memory is written down once per session");
+
+  std::string log;
+  std::string next;
+  const bool after = AutomaticSession(-1, 0, &next);
+  fake_driver = 2;
+  const bool updated = AutomaticSession(-1, 0, &log);
+  fake_device = 0x2002;
+  const bool other = AutomaticSession(-1, 0, &log);
+  Result(after && updated && !other &&
+             Has(next, "with 8192 MB, ETC2 is stored as BC since this GPU ran "
+                       "out of memory\n") &&
+             Has(log, "ETC2 is decoded\n"),
+         "it stores BC from the next start on, after a driver update too, "
+         "while another GPU still decodes");
+
+  fake_device = 0x2001;
+  fake_driver = 1;
+  const Refused second = RefusedSession(true);
+  Result(second.stored && second.fits == VK_SUCCESS &&
+             second.too_big == VK_ERROR_OUT_OF_DEVICE_MEMORY &&
+             second.staged && second.leaked == 0 &&
+             Count(second.log, kNextStart) == 0 &&
+             Facts(path, 0x2001) ==
+                 Lines{kRanOut, "build started", "build ended",
+                       "check started", "checked"},
+         "with textures stored as BC a refused allocation is retried the same "
+         "way and nothing more is written down");
+
+  const std::string identity = Identity(path, 0x2001);
+  if (std::FILE* file = std::fopen(path.c_str(), "a")) {
+    std::fprintf(file,
+                 "10de:2003 00000001 %s ran out of memory\n"
+                 "10de:2003 00000001 %s decoded its BC encoder gave other "
+                 "blocks than the CPU encoder\n",
+                 identity.c_str(), identity.c_str());
+    std::fclose(file);
+  }
+  fake_device = 0x2003;
+  const Refused doubted = RefusedSession(true);
+  Result(identity.size() == 8 && !doubted.stored &&
+             doubted.fits == VK_SUCCESS &&
+             Has(doubted.log, "ETC2 is decoded: with this driver its BC "
+                              "encoder gave other blocks") &&
+             Count(doubted.log, kNextStart) == 0,
+         "a GPU whose BC encoder gives other blocks keeps decoding after it "
+         "ran out of memory");
+
+  fake_device = 0x2004;
+  const int decoded = RunSession("uncompressed");
+  Result(decoded == 0 && Facts(path, 0x2004).empty(),
+         "textures on uncompressed are retried the same way and write nothing "
+         "down (exit code " +
+             std::to_string(decoded) + ")");
+
+  fake_device = 0x2005;
+  const Refused native = RefusedSession(false);
+  Result(native.idle == 0 && native.fits == VK_ERROR_OUT_OF_DEVICE_MEMORY &&
+             native.leaked == 0 && Facts(path, 0x2005).empty(),
+         "a GPU with ETC2 of its own gets the driver's error back");
+
+  SetEnv("BLOX7_VULKAN_SHADER_CACHE_HOST_PATH",
+         "etc2gpu_test_missing/shadercachevk.bin");
+  fake_device = 0x2006;
+  const Refused unwritten = RefusedSession(true);
+  Result(unwritten.fits == VK_SUCCESS &&
+             Has(unwritten.log,
+                 "could not write etc2gpu_test_missing/bc-encoder.txt") &&
+             Count(unwritten.log, kNextStart) == 0,
+         "a record that cannot be written promises nothing for the next "
+         "start");
+
+  fake_heap_mib = 1024;
+  std::remove(path.c_str());
+#if defined(_WIN32)
+  RemoveDirectoryA(kFolder);
+#else
+  rmdir(kFolder);
+#endif
+}
+
 struct StorageCase {
   const char* what;
   VkPhysicalDeviceType type;
@@ -3609,13 +3999,34 @@ bool Setup() {
   return true;
 }
 
+void TearDown() {
+  vk.DeviceWaitIdle(device);
+  for (Queue& queue : queues) {
+    vk.DestroyCommandPool(device, queue.pool, nullptr);
+  }
+  vk.DestroyDevice(device, nullptr);
+  vk.DestroyInstance(instance, nullptr);
+}
+
 int Session(char** argv) {
   const std::string which = argv[2];
   fake_device = static_cast<std::uint32_t>(std::strtoul(argv[3], nullptr, 16));
   fake_driver = static_cast<std::uint32_t>(std::strtoul(argv[4], nullptr, 16));
-  SetEnv("BLOX7_ETC2_STORAGE", which == "compressed" ? "bc" : "auto");
+  SetEnv("BLOX7_ETC2_STORAGE", which == "compressed"     ? "bc"
+                               : which == "uncompressed" ? "decoded"
+                                                         : "auto");
   if (!Setup()) {
     return 2;
+  }
+  if (which == "uncompressed") {
+    HookBudget(vk.GetDeviceProcAddr);
+    const Refused refused = RefusedSession(true);
+    TearDown();
+    return !refused.stored && refused.fits == VK_SUCCESS && refused.staged &&
+                   !Has(refused.log, "Textures on automatic") &&
+                   !Has(refused.log, "from the next start")
+               ? 0
+               : 1;
   }
   HookRecord(vk.GetDeviceProcAddr);
   fault = which == "die-in-build"      ? Fault::kDieInBuild
@@ -3720,6 +4131,7 @@ int main(int argc, char** argv) {
     PaddedUploadTests(gdpa);
     WatchedTests(gdpa);
     RecordTests(gdpa);
+    OutOfMemoryTests(gdpa);
   } else {
     std::printf("     no BC formats on this device: stored images not "
                 "tested\n");
@@ -3735,12 +4147,7 @@ int main(int argc, char** argv) {
   encoder.reset();
   stress_encoder.reset();
   built.reset();
-  vk.DeviceWaitIdle(device);
-  for (Queue& queue : queues) {
-    vk.DestroyCommandPool(device, queue.pool, nullptr);
-  }
-  vk.DestroyDevice(device, nullptr);
-  vk.DestroyInstance(instance, nullptr);
+  TearDown();
   if (failures == 0) {
     std::printf("all GPU decodes and encodes match the CPU\n");
     return 0;
