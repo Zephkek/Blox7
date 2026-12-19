@@ -48,6 +48,11 @@ class RobloxExperienceCompositionWebSurfaceTest {
     return composition->web_surface_process_ != nullptr;
   }
 
+  static std::shared_ptr<WebViewHelperProcess> Process(RobloxExperienceComposition* composition) {
+    std::lock_guard<std::mutex> lock(composition->mutex_);
+    return composition->web_surface_process_;
+  }
+
   static void ExhaustLogical(RobloxExperienceComposition* composition) {
     std::lock_guard<std::mutex> lock(composition->mutex_);
     composition->next_web_surface_logical_generation_ = std::numeric_limits<uint64_t>::max();
@@ -80,6 +85,9 @@ using Peek = blox7::runtime::RobloxExperienceCompositionWebSurfaceTest;
 constexpr char kHelperMode[] = "BLOX7_OPEN_TEST_HELPER";
 constexpr char kServers[] = R"({"url":"https://www.roblox.com/games/1/servers"})";
 constexpr char kElsewhere[] = R"({"url":"https://example.com/"})";
+constexpr char kTerms[] = R"({"url":"https://www.roblox.com/info/terms"})";
+constexpr char kCheck[] = R"({"url":"https://www.roblox.com/challenge/cdn/hybrid?a=1","title":"Security"})";
+constexpr char kSignupCheck[] = R"({"url":"www:captcha/app/signup?hybrid-return-token=1"})";
 
 int g_failures = 0;
 
@@ -508,6 +516,35 @@ void CompositionCases(jnivm::VM* vm, jobject bus, const std::string& self) {
     Expect(WaitFor([&] { return c.harness.Closes() > 0; }, std::chrono::seconds(15)), "its exit gives a close");
     std::this_thread::sleep_for(std::chrono::milliseconds(300));
     Expect(c.harness.Closes() == 1 && !c.HasProcess(), "exactly one");
+  }
+
+  {
+    Composed c(vm, bus, true);
+    SetEnv(kHelperMode, "ready");
+    const auto opened = [&](const char* json) {
+      return c.harness.Open(json).ok() ? Peek::Process(&c.composition) : nullptr;
+    };
+    const auto page = opened(kServers);
+    Expect(page != nullptr && opened(kTerms) == page, "a second page opens in the window of the first");
+    const auto check = opened(kCheck);
+    Expect(check != nullptr && check != page, "a security check gets a window of its own");
+    Expect(!page->running(), "once the page's window is gone");
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    Expect(Peek::Process(&c.composition) == check && check->running() && c.harness.Closes() == 0,
+           "which leaves the check alone");
+    Expect(opened(kCheck) == check, "the next security check stays in that window");
+    const auto signup = opened(kSignupCheck);
+    Expect(signup != nullptr && signup != check, "the check for a new account gets its own too");
+    const auto after = opened(kTerms);
+    Expect(after != nullptr && after != signup && !signup->running(), "and so does a page after a check");
+    (void)c.harness.bridge().HandleCloseWindow();
+    const auto next = opened(kTerms);
+    Expect(next != nullptr && next != after && !after->running(), "a page opened right after a close waits for it");
+    const int closes = c.harness.Closes();
+    (void)next->RequestClose();
+    Expect(WaitFor([&] { return c.harness.Closes() > closes; }, std::chrono::seconds(15)) &&
+               c.harness.Closes() == closes + 1,
+           "closing the last one gives one close");
   }
 
   {
