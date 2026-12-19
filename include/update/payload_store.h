@@ -52,7 +52,9 @@ class PayloadStore final {
       const std::array<std::filesystem::path, 2>& canary_logs);
   PayloadStoreResult InspectCurrent() const;
   PayloadStoreResult VerifyCurrent();
-  PayloadGarbageResult CollectGarbage(const std::vector<std::string>& keep);
+  PayloadGarbageResult CollectGarbage(
+      const std::vector<std::string>& keep,
+      const std::vector<std::string>& references = {});
   std::string StatusJson(std::string* error = nullptr) const;
 
  private:

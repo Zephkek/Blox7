@@ -240,6 +240,24 @@ std::uintmax_t DropInstallFiles(const std::filesystem::path& payload,
   return freed;
 }
 
+std::uintmax_t KeepOnlyLibrary(const std::filesystem::path& payload) {
+  const std::filesystem::path content = payload / "assets/content";
+  std::uintmax_t freed = 0;
+  std::error_code error;
+  std::vector<std::filesystem::path> entries;
+  for (const std::filesystem::path& directory : {payload / "assets", content}) {
+    std::filesystem::directory_iterator iterator(
+        directory, std::filesystem::directory_options::none, error);
+    while (!error && iterator != std::filesystem::directory_iterator{}) {
+      if (iterator->path() != content) entries.push_back(iterator->path());
+      iterator.increment(error);
+    }
+  }
+  for (const std::filesystem::path& entry : entries)
+    (void)RemovePayloadTree(entry, &freed);
+  return freed;
+}
+
 bool SamePayloadContent(const PayloadMetadata& left,
                         const PayloadMetadata& right) {
   return left.library_sha256 == right.library_sha256 &&
@@ -933,7 +951,8 @@ PayloadStoreResult PayloadStore::InspectCurrent() const {
 }
 
 PayloadGarbageResult PayloadStore::CollectGarbage(
-    const std::vector<std::string>& keep) {
+    const std::vector<std::string>& keep,
+    const std::vector<std::string>& references) {
   PayloadGarbageResult result;
   StoreLock lock(root_, &result.error);
   if (!lock) return result;
@@ -948,6 +967,10 @@ PayloadGarbageResult PayloadStore::CollectGarbage(
     if (!identity.payload_id.empty()) active.insert(identity.payload_id);
   }
   retained.insert(active.begin(), active.end());
+  std::set<std::string> libraries;
+  for (const std::string& reference : references) {
+    if (retained.insert(reference).second) libraries.insert(reference);
+  }
   std::error_code filesystem_error;
   std::vector<std::filesystem::path> superseded;
   std::filesystem::directory_iterator iterator(
@@ -997,6 +1020,8 @@ PayloadGarbageResult PayloadStore::CollectGarbage(
             std::filesystem::symlink_status(payload, filesystem_error)))
       continue;
     result.freed_bytes += DropInstallFiles(payload, active.count(name) != 0);
+    if (libraries.count(name) != 0)
+      result.freed_bytes += KeepOnlyLibrary(payload);
   }
   return result;
 }

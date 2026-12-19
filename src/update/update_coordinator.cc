@@ -805,9 +805,11 @@ std::vector<std::string> ReferencePayloadIds(
           reference->elf_build_id};
 }
 
-std::string CollectSupersededPayloads(PayloadStore* store,
-                                      const std::vector<std::string>& keep) {
-  const PayloadGarbageResult collected = store->CollectGarbage(keep);
+std::string CollectSupersededPayloads(
+    PayloadStore* store, const std::vector<std::string>& keep,
+    const std::vector<std::string>& references) {
+  const PayloadGarbageResult collected =
+      store->CollectGarbage(keep, references);
   const std::uintmax_t freed = collected.freed_bytes / (1024ULL * 1024ULL);
   if (!collected || (collected.removed.empty() && freed == 0)) return {};
   std::string message = "; freed " + std::to_string(freed) + " MiB";
@@ -1025,13 +1027,14 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
     result.payload_id = current.payload_id;
     result.message = "Roblox " + current.version_name + " is installed";
     if (!request.download_only) {
-      auto keep = ReferencePayloadIds(paths, catalog.profiles);
+      std::vector<std::string> keep;
       if (downloaded && state["latest_downloaded"].contains("payload_id") &&
           state["latest_downloaded"]["payload_id"].is_string()) {
         keep.push_back(
             state["latest_downloaded"]["payload_id"].get<std::string>());
       }
-      result.message += CollectSupersededPayloads(&store, keep);
+      result.message += CollectSupersededPayloads(
+          &store, keep, ReferencePayloadIds(paths, catalog.profiles));
     }
     return finish();
   }
@@ -1073,8 +1076,7 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
 
   std::string blocked;
   std::size_t attempt = 0;
-  std::vector<std::string> examined =
-      ReferencePayloadIds(paths, catalog.profiles);
+  std::vector<std::string> examined;
   for (const UpdateCandidatePlan& plan : plans) {
     const std::string description = PlanDescription(plan);
     ++attempt;
@@ -1210,7 +1212,8 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
                         request.canary_graphics_backend)) +
                     " graphics canaries and is current";
       if (!blocked.empty()) result.message += "; " + blocked;
-      result.message += CollectSupersededPayloads(&store, examined);
+      result.message += CollectSupersededPayloads(
+          &store, examined, ReferencePayloadIds(paths, catalog.profiles));
       cleanup();
       return finish();
     }
