@@ -13,9 +13,11 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -48,6 +50,8 @@ constexpr std::string_view kEngineStartLine =
 constexpr std::string_view kOutOfMemory = "Windows ran out of memory";
 constexpr int kSlowStartFactor = 30;
 constexpr int kLongestCanarySeconds = 600;
+constexpr std::size_t kToldLines = 25;
+constexpr std::size_t kToldLineBytes = 300;
 
 void AddInherited(std::string_view name, std::vector<std::string>* output) {
   const auto value = EnvironmentValue(name);
@@ -282,7 +286,31 @@ bool ValidateTeardownCrashLog(CanaryGraphicsBackend backend,
   return ValidateAudio(log, false, error);
 }
 
-CanaryResult RunReadinessCanary(const CanaryOptions& options) {
+namespace {
+
+void TellLastLines(const std::filesystem::path& path) {
+  std::string error;
+  std::istringstream log(ReadLog(path, &error));
+  std::deque<std::string> lines;
+  for (std::string line; std::getline(log, line);) {
+    while (!line.empty() && line.back() == '\r') line.pop_back();
+    if (line.empty()) continue;
+    std::size_t size = std::min(line.size(), kToldLineBytes);
+    while (size < line.size() && size > 0 &&
+           (static_cast<unsigned char>(line[size]) & 0xc0U) == 0x80U)
+      --size;
+    lines.push_back(line.substr(0, size));
+    if (lines.size() > kToldLines) lines.pop_front();
+  }
+  std::fprintf(stderr, "  [update] the graphics canary failed, %s\n",
+               !error.empty()  ? error.c_str()
+               : lines.empty() ? "it wrote nothing"
+                               : "its last lines:");
+  for (const std::string& line : lines)
+    std::fprintf(stderr, "  | %s\n", line.c_str());
+}
+
+CanaryResult StartCanary(const CanaryOptions& options) {
   CanaryResult result;
   if (options.timeout_seconds < 1 ||
       options.timeout_seconds > kLongestCanarySeconds) {
@@ -529,6 +557,15 @@ CanaryResult RunReadinessCanary(const CanaryOptions& options) {
   if (!ValidateReadinessLog(options.graphics_backend, log, &result.error)) {
     return result;
   }
+  return result;
+}
+
+}  // namespace
+
+CanaryResult RunReadinessCanary(const CanaryOptions& options) {
+  CanaryResult result = StartCanary(options);
+  if (!result.error.empty() && !result.log_path.empty())
+    TellLastLines(result.log_path);
   return result;
 }
 
