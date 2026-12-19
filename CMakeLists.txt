@@ -189,6 +189,7 @@ add_library(blox7_runtime STATIC
   src/runtime/environment.cc
   src/runtime/external_launch_broker.cc
   src/runtime/frame_rate_policy.cc
+  src/runtime/game_cache_policy.cc
   src/runtime/fleasion.cc
   src/runtime/game_activity.cc
   src/runtime/game_session_coordinator.cc

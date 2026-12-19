@@ -37,6 +37,7 @@
 #include "runtime/environment.h"
 #include "runtime/external_launch_broker.h"
 #include "runtime/fleasion.h"
+#include "runtime/game_cache_policy.h"
 #include "runtime/graphics_launch_policy.h"
 #include "runtime/luau_codegen_policy.h"
 #include "runtime/memory_limit.h"
@@ -134,6 +135,30 @@ class SecretString final {
 
   std::string value;
 };
+
+std::uint32_t GameCacheLimitMb(const blox7::runtime::RuntimePaths& paths) {
+  const std::filesystem::path kept = paths.state_root() / "game-cache-limit";
+  std::error_code error;
+  std::filesystem::space_info disk = std::filesystem::space(
+      paths.android_data_root() / "rbx-storage", error);
+  if (error) disk = std::filesystem::space(paths.data_root(), error);
+  if (error) return 0;
+  std::uint32_t previous = 0;
+  std::ifstream(kept) >> previous;
+  const std::uint32_t limit = blox7::runtime::CalculateGameCacheLimitMb(
+      disk.capacity, disk.available, previous);
+  if (limit != 0) {
+    std::cout << "  [runtime] game cache limited to " << limit << " MB, "
+              << (disk.available >> 30) << " of " << (disk.capacity >> 30)
+              << " GB are free on its disk\n";
+  }
+  if (limit != 0 && limit != previous) {
+    std::ofstream(kept, std::ios::trunc) << limit << '\n';
+  } else if (limit == 0 && previous != 0) {
+    std::filesystem::remove(kept, error);
+  }
+  return limit;
+}
 
 std::string AccountName(const blox7::services::AuthIdentity& identity) {
   if (identity.display_name.empty() ||
@@ -934,8 +959,16 @@ int main(int argc, char* argv[]) {
                           "picked resolution, depth effects line up only at "
                           "Native\n");
     }
+    std::string game_cache_overrides;
+    if (!blox7::runtime::MergeGameCacheClientSettingsOverrides(
+            GameCacheLimitMb(paths), reshade_overrides, &game_cache_overrides,
+            &command_line_error)) {
+      std::cerr << "[FATAL] Cannot apply game cache policy: "
+                << command_line_error << '\n';
+      return EXIT_FAILURE;
+    }
     if (setenv("BLOX7_CLIENT_SETTINGS_OVERRIDES_JSON",
-               reshade_overrides.c_str(), 1) != 0) {
+               game_cache_overrides.c_str(), 1) != 0) {
       std::cerr << "[FATAL] Cannot export runtime client-settings policy\n";
       return EXIT_FAILURE;
     }
