@@ -55,6 +55,7 @@ void w32_init_api() {
     }
     *reinterpret_cast<void**>(reinterpret_cast<char*>(&w32) + e.offset) = fn;
   }
+  w32_mem_watch();
 }
 
 static const WCHAR* env_match(const WCHAR* entry, const char16_t* key) {
@@ -130,6 +131,7 @@ void w32_before_exit(int limit_ms) {
 }
 
 void w32_fatal(const char* message) {
+  w32_mem_report();
   log_write("fatal: ", 7);
   log_write(message, strlen(message));
   log_write("\n", 1);

@@ -156,6 +156,7 @@ enum Control : int {
   kDriverLink,
   kAeroOff,
   kTextures,
+  kPageFileLink,
   kAdvancedFirst = 40,
 };
 
@@ -258,6 +259,7 @@ struct App {
   std::wstring wrong_date, unpack_error, removed;
   bool gpu_too_old = false;
   std::wstring gpu_trouble, driver_link;
+  bool low_memory = false;
   DWORD exit_code = 0;
   bool details = false;
   float clock = 0;
@@ -1202,6 +1204,8 @@ std::wstring wrong_clock_date(const std::vector<std::wstring>& lines) {
 bool nvidia_ended(DWORD code) { return (code >> 16) == 0x6E76; }
 
 constexpr DWORD kFatalExit = 127;
+constexpr DWORD kNoMemoryStatus = 0xC0000017, kCommitLimitStatus = 0xC000012D;
+constexpr wchar_t kNoMemoryLine[] = L"Out of memory. Close other programs or make the page file bigger.";
 
 bool exception_exit(DWORD code) { return (code & 0xC0000000u) == 0xC0000000u || code == 0x80000003u || code == 0xE06D7363u; }
 
@@ -1336,10 +1340,12 @@ std::wstring status_line() {
 
 bool driver_row() { return g.stage == Stage::Failed && g.gpu_too_old && g.wrong_date.empty() && !g.driver_link.empty(); }
 
+bool page_file_row() { return g.stage == Stage::Failed && g.low_memory && g.wrong_date.empty(); }
+
 float main_content_height() {
   float h = 101;
   if (!status_line().empty()) h += 20;
-  if ((g.stage == Stage::Failed && !g.wrong_date.empty()) || driver_row()) h += 20;
+  if ((g.stage == Stage::Failed && !g.wrong_date.empty()) || driver_row() || page_file_row()) h += 20;
   if (webview2_retry()) h += 20;
   if (busy() || webview2_bar()) h += 22;
   if (g.stage == Stage::Failed && g.details) h += 11 + 16 + 15 * static_cast<float>(std::max<size_t>(1, g.error_lines.size())) + 7 + 15;
@@ -1395,6 +1401,12 @@ void draw_main() {
   if (driver_row()) {
     link(kDriverLink, x, y, L"Find the driver on Microsoft's site", [] {
       ShellExecuteW(g.main.hwnd, L"open", g.driver_link.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    });
+    y += 20;
+  }
+  if (page_file_row()) {
+    link(kPageFileLink, x, y, L"Open the page file settings", [] {
+      ShellExecuteW(g.main.hwnd, L"open", L"SystemPropertiesPerformance.exe", L"/pagefile", nullptr, SW_SHOWNORMAL);
     });
     y += 20;
   }
@@ -2637,6 +2649,7 @@ void launch() {
   g.crashed = false;
   g.crash_module.clear();
   g.fatal.clear();
+  g.low_memory = false;
   if (!runtime_ready(g.paths)) {
     start_unpack();
     return;
@@ -2699,11 +2712,20 @@ void read_error_lines(bool startup) {
   const bool fresh = CompareFileTime(&written, &g.launched) >= 0;
   g.error_lines.assign(log.end() - static_cast<long>(std::min<size_t>(10, log.size())), log.end());
   g.wrong_date = startup ? wrong_clock_date(fresh ? g.error_lines : std::vector<std::wstring>()) : L"";
-  g.gpu_too_old = startup && fresh && std::any_of(log.begin(), log.end(), [](const std::wstring& line) {
+  const auto recent = log.end() - static_cast<long>(std::min<size_t>(100, log.size()));
+  g.low_memory = g.exit_code == kNoMemoryStatus || g.exit_code == kCommitLimitStatus ||
+                 (fresh && std::any_of(recent, log.end(), [](const std::wstring& line) {
+                    return line.find(L"Windows ran out of memory") != std::wstring::npos;
+                  }));
+  g.gpu_too_old = startup && fresh && !g.low_memory && std::any_of(log.begin(), log.end(), [](const std::wstring& line) {
     return line.find(L"no OpenGL ES 3.0 from the graphics driver or from ANGLE") != std::wstring::npos;
   });
   if (g.gpu_too_old) name_graphics_cards();
   g.fatal.clear();
+  if (g.low_memory) {
+    g.fatal = kNoMemoryLine;
+    return;
+  }
   if (!fresh || g.exit_code != kFatalExit) return;
   const auto said = std::find_if(log.rbegin(), log.rend(), [](const std::wstring& line) { return line.rfind(L"blox7: ", 0) == 0; });
   if (said == log.rend()) return;
@@ -3339,6 +3361,7 @@ int render_ui(const std::wstring& dir) {
                {L"main-no-driver", Stage::Failed, false, 0},
                {L"main-no-space", Stage::Failed, false, 0},
                {L"main-antivirus", Stage::Failed, false, 0},
+               {L"main-memory", Stage::Failed, false, 0},
                {L"main-roblox-downloading", Stage::Launching, false, 0},
                {L"main-webview2-downloading", Stage::Ready, false, 0},
                {L"main-webview2-unpacking", Stage::Ready, false, 0},
@@ -3393,7 +3416,10 @@ int render_ui(const std::wstring& dir) {
       const bool fatal = wcscmp(shot.name, L"main-fatal") == 0;
       g.crashed = fatal || wcscmp(shot.name, L"main-crashed") == 0;
       g.crash_module = g.crashed && !fatal ? L"nvwgf2umx.dll" : L"";
-      g.fatal = fatal ? L"Roblox ran out of memory for its graphics and can't draw anymore." : L"";
+      g.low_memory = wcscmp(shot.name, L"main-memory") == 0;
+      g.fatal = fatal ? L"Roblox ran out of memory for its graphics and can't draw anymore."
+                : g.low_memory ? kNoMemoryLine
+                               : L"";
       g.exit_code = fatal ? kFatalExit : g.crashed ? 0xC0000005u : 1;
       g.error_lines = fatal ? fatal_lines : g.crashed ? crash_lines : startup_lines;
       g.wrong_date = wcscmp(shot.name, L"main-clock") == 0 ? L"1 January 2018" : L"";

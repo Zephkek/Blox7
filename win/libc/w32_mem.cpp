@@ -8,6 +8,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+#include "platform/bionic/tls.h"
 #include "w32_fd.h"
 #include "w32_kernel.h"
 #include "w32_syscalls.h"
@@ -304,12 +305,26 @@ long map_fixed(uintptr_t addr, size_t len, int prot, bool replace, uintptr_t* al
 }
 
 constexpr DWORD kNotEnoughMemory = 8, kOutOfMemory = 14, kCommitmentLimit = 1455;
+constexpr uint64_t kRefusalMatters = 30000;
+
+bool no_memory(DWORD error) {
+  return error == kCommitmentLimit || error == kNotEnoughMemory || error == kOutOfMemory;
+}
+
+decltype(w32.VirtualAlloc) g_allocate;
+uint64_t g_refused_at, g_refused_bytes;
+
+void* WINAPI allocate(void* at, size_t size, DWORD type, DWORD protect) {
+  void* p = g_allocate(at, size, type, protect);
+  if (!p && (type & MEM_COMMIT)) w32_mem_refused(size, w32.GetLastError());
+  return p;
+}
 
 bool commit_or_wait(uintptr_t start, size_t len, DWORD protect) {
   for (DWORD wait = 1;; wait *= 2) {
     if (w32.VirtualAlloc(reinterpret_cast<void*>(start), len, MEM_COMMIT, protect)) return true;
     const DWORD error = w32.GetLastError();
-    if ((error != kCommitmentLimit && error != kNotEnoughMemory && error != kOutOfMemory) || wait > 1024) return false;
+    if (!no_memory(error) || wait > 1024) return false;
     w32.Sleep(wait);
   }
 }
@@ -1422,6 +1437,37 @@ size_t w32_mem_runs(W32Run* out, size_t cap) {
   for (size_t i = 0; i < n && i < cap; i++) out[i] = W32Run{g_runs[i].start, g_runs[i].end, g_runs[i].protect, g_runs[i].state};
   w32.ReleaseSRWLockShared(&g_runs_lock);
   return n;
+}
+
+void w32_mem_watch() {
+  g_allocate = w32.VirtualAlloc;
+  w32.VirtualAlloc = allocate;
+}
+
+void w32_mem_refused(size_t bytes, DWORD error) {
+  if (!no_memory(error)) return;
+  __atomic_store_n(&g_refused_bytes, bytes, __ATOMIC_RELAXED);
+  __atomic_store_n(&g_refused_at, w32.GetTickCount64(), __ATOMIC_RELEASE);
+}
+
+void w32_mem_report() {
+  const uint64_t at = __atomic_load_n(&g_refused_at, __ATOMIC_ACQUIRE);
+  if (at == 0 || w32.GetTickCount64() - at > kRefusalMatters || __get_tls() == nullptr) return;
+  const uint64_t bytes = __atomic_load_n(&g_refused_bytes, __ATOMIC_RELAXED);
+  W32_MEMORYSTATUSEX m{};
+  m.length = sizeof m;
+  if (!w32.GlobalMemoryStatusEx(&m) || bytes >= m.total_page) return;
+  if (__atomic_exchange_n(&g_refused_at, 0, __ATOMIC_ACQ_REL) == 0) return;
+  const uint64_t page_file = m.total_page > m.total_phys ? m.total_page - m.total_phys : 0;
+  char line[192];
+  const int n = snprintf(line, sizeof line,
+                         "[memory] Windows ran out of memory: it refused %llu KB with %llu MB left, "
+                         "%llu MB of RAM and a page file of %llu MB\n",
+                         static_cast<unsigned long long>(bytes >> 10),
+                         static_cast<unsigned long long>(m.avail_page >> 20),
+                         static_cast<unsigned long long>(m.total_phys >> 20),
+                         static_cast<unsigned long long>(page_file >> 20));
+  write(2, line, static_cast<size_t>(n));
 }
 
 void* w32_mem_map_image(int fd, size_t view, size_t span, bool patched) {

@@ -380,7 +380,7 @@ Object* map_object(const char* path, const char* name, int ns) {
     map = static_cast<uint8_t*>(w32.VirtualAlloc(nullptr, span, 0x3000, 0x04));
   }
   if (!map) {
-    set_error("\"%s\": out of address space", path);
+    set_error("\"%s\": out of memory", path);
     free(ph);
     close(fd);
     return nullptr;

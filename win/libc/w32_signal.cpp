@@ -548,6 +548,7 @@ bool crash_line(const WinExceptionRecord* r, const WinContext* c) {
     for (int i = 0; first != self && i < 100 && !__atomic_load_n(&told, __ATOMIC_ACQUIRE); i++) w32.Sleep(10);
     return first != self;
   }
+  w32_mem_report();
   char line[320];
   int n = snprintf(line, sizeof line, "[crash] exception 0x%08x", r->code);
   if (r->code == kAccessViolation || r->code == kInPageError)
@@ -693,6 +694,7 @@ long WINAPI on_exception(WinExceptionPointers* ep) {
     case SIGCHLD: case SIGURG: case SIGWINCH: case SIGCONT:
       __builtin_unreachable();
     default: {
+      w32_mem_report();
       char line[64];
       const int n = snprintf(line, sizeof line, "[crash] signal %d raised by thread %lu\n", sig,
                              static_cast<unsigned long>(w32.GetCurrentThreadId()));

@@ -443,7 +443,9 @@ extern "C" __LIBC_HIDDEN__ pid_t __bionic_clone(uint32_t flags, void* child_stac
   DWORD id;
   HANDLE h = w32.CreateThread(nullptr, kWindowsStack, thread_entry, start, CREATE_SUSPENDED | 0x10000 /* reservation */, &id);
   if (h == nullptr) {
-    errno = w32_errno_from_win32(w32.GetLastError()) == ENOMEM ? ENOMEM : EAGAIN;
+    const DWORD error = w32.GetLastError();
+    w32_mem_refused(kWindowsStack, error);
+    errno = w32_errno_from_win32(error) == ENOMEM ? ENOMEM : EAGAIN;
     return -1;
   }
   if (flags & CLONE_PARENT_SETTID) *parent_tid = static_cast<int>(id);
@@ -494,6 +496,7 @@ extern "C" __LIBC_HIDDEN__ __noreturn void _exit_with_stack_teardown(void* base,
 long sys_exit(long, long, long, long, long, long) { end_thread(nullptr, 0); }
 
 long sys_exit_group(long status, long, long, long, long, long) {
+  if (status != 0) w32_mem_report();
   w32_before_exit(1000);
   w32.ExitProcess(static_cast<DWORD>(status));
   __builtin_unreachable();

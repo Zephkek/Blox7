@@ -45,6 +45,7 @@ std::optional<std::string> EnvironmentValue(std::string_view name) {
 
 constexpr std::string_view kEngineStartLine =
     "[engine] creating startup thread";
+constexpr std::string_view kOutOfMemory = "Windows ran out of memory";
 constexpr int kSlowStartFactor = 30;
 constexpr int kLongestCanarySeconds = 600;
 
@@ -503,7 +504,9 @@ CanaryResult RunReadinessCanary(const CanaryOptions& options) {
       (WIFEXITED(status) && WEXITSTATUS(status) == 128);
   if (result.exit_code != 0) {
     result.error =
-        log.find(graphics::kNoGles3Line) != log.npos
+        log.find(kOutOfMemory) != log.npos
+            ? std::string(kOutOfMemory)
+        : log.find(graphics::kNoGles3Line) != log.npos
             ? std::string(graphics::kNoGles3Reason)
             : "graphics canary exited with status " +
                   std::to_string(result.exit_code);
