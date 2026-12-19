@@ -755,6 +755,53 @@ UpdateState update_state(const Paths& paths) {
 
 std::wstring logs_dir(const Paths& paths) { return blox7_dir(paths, L".local\\state\\blox7\\logs"); }
 
+static std::wstring game_cache(const Paths& paths, const wchar_t* tail) {
+  return blox7_dir(paths, L".local\\share\\blox7\\android\\data\\") + tail;
+}
+
+static uint64_t each_cached_file(const std::wstring& dir, bool remove) {
+  uint64_t total = 0;
+  WIN32_FIND_DATAW found;
+  HANDLE search = FindFirstFileW((dir + L"\\*").c_str(), &found);
+  if (search == INVALID_HANDLE_VALUE) return 0;
+  do {
+    const std::wstring name = found.cFileName;
+    if (name == L"." || name == L"..") continue;
+    const std::wstring path = dir + L"\\" + name;
+    if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+      if (found.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
+      total += each_cached_file(path, remove);
+      if (remove) RemoveDirectoryW(path.c_str());
+    } else if (!remove || !DeleteFileW(path.c_str())) {
+      total += (static_cast<uint64_t>(found.nFileSizeHigh) << 32) | found.nFileSizeLow;
+    }
+  } while (FindNextFileW(search, &found));
+  FindClose(search);
+  return total;
+}
+
+uint64_t game_cache_size(const Paths& paths) {
+  uint64_t total = each_cached_file(game_cache(paths, L"rbx-storage"), false);
+  for (const wchar_t* tail : {L"", L"-wal"}) {
+    WIN32_FILE_ATTRIBUTE_DATA info;
+    const std::wstring file = game_cache(paths, L"files\\appData\\rbx-storage.db") + tail;
+    if (GetFileAttributesExW(file.c_str(), GetFileExInfoStandard, &info))
+      total += (static_cast<uint64_t>(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
+  }
+  return total;
+}
+
+bool clear_game_cache(const Paths& paths) {
+  const std::wstring database = game_cache(paths, L"files\\appData\\rbx-storage.db");
+  HANDLE held = CreateFileW(database.c_str(), DELETE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+  const DWORD error = held == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
+  if (error != ERROR_SUCCESS && error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND) return false;
+  for (const wchar_t* tail : {L"-wal", L"-shm", L"-journal"}) DeleteFileW((database + tail).c_str());
+  each_cached_file(game_cache(paths, L"rbx-storage"), true);
+  if (held != INVALID_HANDLE_VALUE) CloseHandle(held);
+  return true;
+}
+
 std::wstring newest_session_log(const Paths& paths, FILETIME* written) {
   const std::wstring dir = logs_dir(paths) + L"\\sessions";
   WIN32_FIND_DATAW found;

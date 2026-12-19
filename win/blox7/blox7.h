@@ -203,6 +203,8 @@ std::wstring newest_session_log(const Paths& paths, FILETIME* written = nullptr)
 void refresh_log_sizes(const Paths& paths);
 bool append_line(const std::wstring& path, const std::wstring& line);
 std::wstring logs_dir(const Paths& paths);
+uint64_t game_cache_size(const Paths& paths);
+bool clear_game_cache(const Paths& paths);
 
 struct CrashRecord {
   std::wstring module, line;

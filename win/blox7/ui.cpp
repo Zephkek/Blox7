@@ -37,6 +37,8 @@ constexpr UINT kUnpackProgress = WM_APP + 1;
 constexpr UINT kUnpackDone = WM_APP + 2;
 constexpr UINT kSelfUpdated = WM_APP + 3;
 constexpr UINT kCrashRecord = WM_APP + 4;
+constexpr UINT kCacheCounted = WM_APP + 5;
+constexpr UINT kCacheCleared = WM_APP + 6;
 constexpr UINT_PTR kAnimTimer = 1;
 constexpr UINT_PTR kWatchTimer = 2;
 constexpr UINT_PTR kCaretTimer = 3;
@@ -118,6 +120,7 @@ enum : int {
   kAdvancedReset,
   kDiscordLink,
   kRateField,
+  kClearCache,
   kTabFirst = 100,
   kFlagRowFirst = 200,
   kBackdrop = 899,
@@ -278,6 +281,8 @@ struct App {
   std::wstring shader_error;
   std::wstring mod_error[4];
   HANDLE single = nullptr;
+  uint64_t cache_bytes = 0;
+  bool cache_known = false, clearing = false;
 
   PROCESS_INFORMATION child{};
   bool window_seen = false;
@@ -870,7 +875,7 @@ const Hit* hit_at(float x, float y) {
 }
 
 bool busy() { return g.stage == Stage::Unpacking || g.stage == Stage::Launching; }
-bool can_play() { return g.stage == Stage::Ready || g.stage == Stage::Failed; }
+bool can_play() { return (g.stage == Stage::Ready || g.stage == Stage::Failed) && !g.clearing; }
 
 bool animating() {
   if (c == &g.main && (busy() || (can_play() && c->active))) return true;
@@ -1660,6 +1665,37 @@ void pick_own_rate() {
   mark_dirty();
 }
 
+std::wstring cache_size_label() {
+  if (g.clearing) return L"Clearing...";
+  if (!g.cache_known) return L"Counting...";
+  const double megabytes = static_cast<double>(g.cache_bytes) / 1048576;
+  if (megabytes < 1) return L"Empty";
+  wchar_t label[32];
+  if (megabytes < 1000) std::swprintf(label, 32, L"%.0f MB", megabytes);
+  else std::swprintf(label, 32, L"%.1f GB", megabytes / 1024);
+  return label;
+}
+
+void count_cache() {
+  if (g.clearing) return;
+  g.cache_known = false;
+  std::thread([paths = g.paths, hwnd = g.main.hwnd] {
+    SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+    PostMessageW(hwnd, kCacheCounted, static_cast<WPARAM>(game_cache_size(paths)), 0);
+  }).detach();
+}
+
+void clear_cache() {
+  const wchar_t* question = L"Roblox downloads your games again the next time you join them, so that takes longer.\n\n"
+                            L"Clear the game cache?";
+  if (MessageBoxW(g.dialog.hwnd, question, L"Blox7", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+  g.clearing = true;
+  std::thread([paths = g.paths, hwnd = g.main.hwnd] {
+    const bool cleared = clear_game_cache(paths);
+    PostMessageW(hwnd, kCacheCleared, static_cast<WPARAM>(game_cache_size(paths)), cleared);
+  }).detach();
+}
+
 void page_performance(const D2D1_RECT_F& page) {
   const float x = page.left + kMargin, w = page.right - page.left - kMargin * 2, ix = x + 9, iw = w - 18;
   float y = page.top + kMargin;
@@ -1710,12 +1746,19 @@ void page_performance(const D2D1_RECT_F& page) {
   });
   y += 74 + kMargin;
 
-  if (!g.os.aero()) return;
-  group(rect(x, y, w, 44), L"Screen sharing");
-  checkbox(kAeroOff, ix, y + 16, iw, g.pending.aero_off, L"Turn off Aero while Roblox runs", [] {
-    g.pending.aero_off = !g.pending.aero_off;
-    mark_dirty();
-  });
+  if (g.os.aero()) {
+    group(rect(x, y, w, 44), L"Screen sharing");
+    checkbox(kAeroOff, ix, y + 16, iw, g.pending.aero_off, L"Turn off Aero while Roblox runs", [] {
+      g.pending.aero_off = !g.pending.aero_off;
+      mark_dirty();
+    });
+    y += 44 + kMargin;
+  }
+  group(rect(x, y, w, 48), L"Game cache");
+  text(L"Size:", g.fonts.body, rect(ix, y + 20, 59, 15), kText);
+  text(cache_size_label(), g.fonts.body, rect(ix + 64, y + 20, 160, 15), kText);
+  push_button(kClearCache, rect(ix + iw - kButtonWidth, y + 16, kButtonWidth, kButtonHeight), L"Clear...",
+              g.cache_known && !g.clearing && g.cache_bytes > 0, clear_cache);
 }
 
 void add_flag() {
@@ -3109,6 +3152,18 @@ LRESULT handle(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
     case kSelfUpdated:
       restart_if_idle();
       return 0;
+    case kCacheCounted:
+    case kCacheCleared:
+      if (g.clearing && message == kCacheCounted) return 0;
+      g.cache_bytes = static_cast<uint64_t>(wp);
+      g.cache_known = true;
+      g.clearing = false;
+      repaint(g.main);
+      repaint(g.dialog);
+      if (message == kCacheCleared && !lp)
+        MessageBoxW(g.dialog.hwnd ? g.dialog.hwnd : hwnd, L"Close Roblox first, it's using the game cache.", L"Blox7",
+                    MB_ICONINFORMATION);
+      return 0;
     case kCrashRecord: {
       std::unique_ptr<std::wstring> module(reinterpret_cast<std::wstring*>(lp));
       if (static_cast<unsigned>(wp) == g.runs && g.stage == Stage::Failed && g.crashed) {
@@ -3241,6 +3296,7 @@ void open_settings(Tab tab) {
   if (!hwnd) return;
   EnableWindow(g.main.hwnd, FALSE);
   ShowWindow(hwnd, SW_SHOW);
+  count_cache();
 }
 
 bool init_graphics() {
@@ -3353,6 +3409,8 @@ int render_ui(const std::wstring& dir) {
   g.flags = {{L"FIntDebugForceMSAASamples", L"8", true, L"Ultra"},
              {L"FFlagDebugGraphicsPreferD3D11", L"False", false, {}},
              {L"FIntFRMMinGrassDistance", L"0", false, {}}};
+  g.cache_bytes = 2480926720;
+  g.cache_known = true;
   CreateDirectoryW(dir.c_str(), nullptr);
   g.main.draw = draw_main;
   g.dialog.draw = draw_dialog;
