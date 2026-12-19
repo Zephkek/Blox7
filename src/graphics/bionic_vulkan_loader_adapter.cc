@@ -212,7 +212,6 @@ struct AdapterState {
     PFN_vkBeginCommandBuffer begin_command_buffer = nullptr;
     PFN_vkEndCommandBuffer end_command_buffer = nullptr;
     PFN_vkResetCommandBuffer reset_command_buffer = nullptr;
-    PFN_vkAllocateMemory allocate_memory = nullptr;
     PFN_vkGetSwapchainImagesKHR get_swapchain_images = nullptr;
     PFN_vkGetRefreshCycleDurationGOOGLE get_refresh_cycle_duration = nullptr;
     PFN_vkGetPastPresentationTimingGOOGLE get_past_presentation_timing =
@@ -807,8 +806,6 @@ void RegisterHostDeviceDispatch(VkDevice device,
       get_device_proc_addr(device, "vkEndCommandBuffer"));
   dispatch.reset_command_buffer = reinterpret_cast<PFN_vkResetCommandBuffer>(
       get_device_proc_addr(device, "vkResetCommandBuffer"));
-  dispatch.allocate_memory = reinterpret_cast<PFN_vkAllocateMemory>(
-      get_device_proc_addr(device, "vkAllocateMemory"));
   dispatch.get_swapchain_images = reinterpret_cast<PFN_vkGetSwapchainImagesKHR>(
       get_device_proc_addr(device, "vkGetSwapchainImagesKHR"));
   dispatch.get_refresh_cycle_duration =
@@ -4333,11 +4330,8 @@ VKAPI_ATTR VkResult VKAPI_CALL vkUnmapMemory2(VkDevice device,
 VKAPI_ATTR VkResult VKAPI_CALL vkAllocateMemory(
     VkDevice device, const VkMemoryAllocateInfo* info,
     const VkAllocationCallbacks* allocator, VkDeviceMemory* memory) {
-  const PFN_vkAllocateMemory host = HostDispatchForDevice(device).allocate_memory;
-  if (host == nullptr) {
-    return VK_ERROR_INITIALIZATION_FAILED;
-  }
-  const VkResult result = host(device, info, allocator, memory);
+  const VkResult result =
+      State().etc2.AllocateMemory(device, info, allocator, memory);
   if (result == VK_SUCCESS && KeepVulkanObjects()) {
     AdapterState& state = State();
     std::lock_guard<std::mutex> lock(state.mutex);

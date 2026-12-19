@@ -3,7 +3,9 @@
 
 #include <vulkan/vulkan.h>
 
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 
 #include "blox7/graphics/etc2_bc_encoder.h"
 #include "blox7/graphics/etc2_decoder.h"
@@ -39,6 +41,12 @@ VkDeviceSize LargestDeviceLocalHeap(
     const VkPhysicalDeviceMemoryProperties& memory);
 bool Etc2AutomaticStoresBc(const VkPhysicalDeviceProperties& properties,
                            const VkPhysicalDeviceMemoryProperties& memory);
+
+inline constexpr std::uint64_t kWindowsFullMegabytes = 64;
+bool WindowsIsFull(VkDeviceSize refused,
+                   std::optional<std::uint64_t> windows_left);
+int RefusedMemoryLine(char* line, std::size_t size, VkDeviceSize refused,
+                      std::optional<std::uint64_t> windows_left);
 
 inline constexpr std::uint32_t kSmallTextureMaxExtent = 64;
 inline constexpr std::uint32_t kDefaultSmallTextureUpscale = 1;
@@ -104,6 +112,9 @@ class VulkanEtc2Emulation final {
   void GetDeviceImageSubresourceLayout(VkDevice device,
                                        const VkDeviceImageSubresourceInfo* info,
                                        VkSubresourceLayout2* layout);
+  VkResult AllocateMemory(VkDevice device, const VkMemoryAllocateInfo* info,
+                          const VkAllocationCallbacks* allocator,
+                          VkDeviceMemory* memory);
   VkResult BindBufferMemory(VkDevice device, VkBuffer buffer,
                             VkDeviceMemory memory, VkDeviceSize offset);
   VkResult BindBufferMemory2(VkDevice device, std::uint32_t count,

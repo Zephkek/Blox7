@@ -226,6 +226,33 @@ bool Etc2AutomaticStoresBc(const VkPhysicalDeviceProperties& properties,
          heap != 0 && heap <= kEtc2AutomaticBcMaxHeap;
 }
 
+bool WindowsIsFull(VkDeviceSize refused,
+                   std::optional<std::uint64_t> windows_left) {
+  return windows_left.has_value() &&
+         *windows_left < (refused >> 20) + kWindowsFullMegabytes;
+}
+
+int RefusedMemoryLine(char* line, std::size_t size, VkDeviceSize refused,
+                      std::optional<std::uint64_t> windows_left) {
+  const auto kilobytes = static_cast<unsigned long long>(refused >> 10);
+  if (!windows_left.has_value()) {
+    return std::snprintf(line, size,
+                         "the graphics driver ran out of memory: it refused "
+                         "%llu KB",
+                         kilobytes);
+  }
+  const auto left = static_cast<unsigned long long>(*windows_left);
+  return WindowsIsFull(refused, windows_left)
+             ? std::snprintf(line, size,
+                             "Windows ran out of memory: it refused the "
+                             "graphics driver %llu KB with %llu MB left",
+                             kilobytes, left)
+             : std::snprintf(line, size,
+                             "the graphics driver ran out of memory: it "
+                             "refused %llu KB, Windows has %llu MB left",
+                             kilobytes, left);
+}
+
 std::uint32_t SmallTextureUpscale(const char* value) {
   if (value == nullptr || value[0] < '0' || value[0] > '9') {
     return kDefaultSmallTextureUpscale;
@@ -443,6 +470,8 @@ std::atomic<unsigned> g_image_logs{0};
 std::atomic<unsigned> g_decode_logs{0};
 std::atomic<unsigned> g_gpu_decode_logs{0};
 std::atomic<unsigned> g_failure_logs{0};
+std::atomic<unsigned> g_rescue_logs{0};
+std::atomic<unsigned> g_refusal_logs{0};
 
 void LogFailure(const char* message) {
   if (ShouldLog(&g_failure_logs, 8)) {
@@ -749,12 +778,90 @@ void ReleaseAllStaging(const HostDevice& dev) {
   }
 }
 
+VkDeviceSize ReleaseIdleStaging(const HostDevice& dev) {
+  VkDeviceSize released = 0;
+  std::lock_guard<std::mutex> lock(dev.staging.mutex);
+  for (std::vector<StagingBlock>& blocks : dev.staging.blocks) {
+    for (auto block = blocks.begin(); block != blocks.end();) {
+      if (block->used != 0) {
+        ++block;
+        continue;
+      }
+      DestroyMemory(dev, block->memory);
+      block = blocks.erase(block);
+      released += kEtc2StagingBlockBytes;
+    }
+  }
+  return released;
+}
+
+std::optional<std::uint64_t> WindowsMegabytesLeft() {
+  std::FILE* file = std::fopen("/proc/meminfo", "r");
+  if (file == nullptr) {
+    return std::nullopt;
+  }
+  unsigned long long limit = 0;
+  unsigned long long used = 0;
+  char line[128];
+  while (std::fgets(line, sizeof(line), file) != nullptr) {
+    std::sscanf(line, "CommitLimit: %llu", &limit);
+    std::sscanf(line, "Committed_AS: %llu", &used);
+  }
+  std::fclose(file);
+  if (limit == 0) {
+    return std::nullopt;
+  }
+  return limit > used ? (limit - used) >> 10 : 0;
+}
+
+constexpr int kPageFileTries = 10;
+constexpr std::chrono::milliseconds kPageFileWait{50};
+
+template <typename Attempt>
+__attribute__((cold, noinline)) bool RetryRefused(const HostDevice& dev,
+                                                  VkDeviceSize refused,
+                                                  bool wait_for_page_file,
+                                                  const Attempt& attempt) {
+  const auto start = std::chrono::steady_clock::now();
+  const std::optional<std::uint64_t> left = WindowsMegabytesLeft();
+  const VkDeviceSize freed =
+      ReleaseIdleStaging(dev) +
+      (dev.gpu != nullptr ? dev.gpu->ReleaseIdleMemory() : 0);
+  bool fits = freed != 0 && attempt();
+  const bool wait = wait_for_page_file && WindowsIsFull(refused, left);
+  for (int tries = wait ? kPageFileTries : 0; !fits && tries != 0; --tries) {
+    std::this_thread::sleep_for(kPageFileWait);
+    fits = attempt();
+  }
+  if (ShouldLog(fits ? &g_rescue_logs : &g_refusal_logs, 8)) {
+    const auto waited = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - start);
+    char line[160];
+    if (fits) {
+      std::snprintf(line, sizeof(line),
+                    "the graphics driver refused %llu KB, it fit %lld ms "
+                    "later with %llu KB of idle upload memory freed",
+                    static_cast<unsigned long long>(refused >> 10),
+                    static_cast<long long>(waited.count()),
+                    static_cast<unsigned long long>(freed >> 10));
+    } else {
+      RefusedMemoryLine(line, sizeof(line), refused, left);
+    }
+    std::fprintf(stderr, "  [vulkan] %s\n", line);
+  }
+  return fits;
+}
+
 template <typename Region>
 bool PrepareStaging(const HostDevice& dev, bool gpu, VkDeviceSize total,
                     Staging* staging, std::vector<PendingUpload>* uploads,
                     std::vector<Region>* regions) {
   const bool host = !gpu || !AcquireStaging(dev, false, total, staging);
-  if (host && !AcquireStaging(dev, true, total, staging)) {
+  const auto acquire_host = [&] {
+    return AcquireStaging(dev, true, total, staging);
+  };
+  if (host && !acquire_host() &&
+      (total == 0 || !RetryRefused(dev, total, false, acquire_host))) {
     LogFailure("could not allocate a host-visible staging buffer");
     return false;
   }
@@ -1704,6 +1811,24 @@ void VulkanEtc2Emulation::GetDeviceImageSubresourceLayout(
   VkDeviceImageSubresourceInfo host_info = *info;
   host_info.pCreateInfo = &host_image;
   dev->image_subresource_layout(device, &host_info, layout);
+}
+
+VkResult VulkanEtc2Emulation::AllocateMemory(
+    VkDevice device, const VkMemoryAllocateInfo* info,
+    const VkAllocationCallbacks* allocator, VkDeviceMemory* memory) {
+  const HostDevice* dev = state_->Find(device);
+  if (dev == nullptr || dev->allocate_memory == nullptr) {
+    return VK_ERROR_INITIALIZATION_FAILED;
+  }
+  VkResult result = dev->allocate_memory(device, info, allocator, memory);
+  if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY ||
+      result == VK_ERROR_OUT_OF_HOST_MEMORY) {
+    RetryRefused(*dev, info->allocationSize, true, [&] {
+      result = dev->allocate_memory(device, info, allocator, memory);
+      return result == VK_SUCCESS;
+    });
+  }
+  return result;
 }
 
 VkResult VulkanEtc2Emulation::BindBufferMemory(VkDevice device, VkBuffer buffer,

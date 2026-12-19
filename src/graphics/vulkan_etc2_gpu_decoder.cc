@@ -157,6 +157,7 @@ constexpr VkDeviceSize kMinBufferBytes = VkDeviceSize{64} << 10;
 constexpr VkDeviceSize kMinDescriptorSets = 16;
 constexpr VkDeviceSize kCarryAlignment = 16;
 constexpr std::uint32_t kGroupSize = 8;
+constexpr std::chrono::milliseconds kReleaseWait{100};
 
 std::uint32_t ShaderFormat(EtcFormat format) {
   switch (format) {
@@ -844,6 +845,8 @@ struct Etc2GpuDecoder::State {
   Slot* Acquire(std::uint32_t family);
   bool CreateSlot(std::uint32_t family, Slot* slot);
   void DestroySlot(Slot* slot);
+  VkDeviceSize ReleaseBlocks(Slot* slot);
+  VkDeviceSize ReleaseCarry(Slot* slot);
   bool AllocateBuffer(VkDeviceSize bytes, VkBufferUsageFlags usage, bool host,
                       VkBuffer* buffer, VkDeviceMemory* allocation,
                       std::uint8_t** mapped, bool* device_local = nullptr);
@@ -1044,18 +1047,8 @@ void Etc2GpuDecoder::State::DestroySlot(Slot* slot) {
   if (slot->pending) {
     vk.WaitForFences(device, 1, &slot->fence, VK_TRUE, UINT64_MAX);
   }
-  if (slot->blocks != VK_NULL_HANDLE) {
-    vk.DestroyBuffer(device, slot->blocks, nullptr);
-  }
-  if (slot->blocks_memory != VK_NULL_HANDLE) {
-    vk.FreeMemory(device, slot->blocks_memory, nullptr);
-  }
-  if (slot->carry != VK_NULL_HANDLE) {
-    vk.DestroyBuffer(device, slot->carry, nullptr);
-  }
-  if (slot->carry_memory != VK_NULL_HANDLE) {
-    vk.FreeMemory(device, slot->carry_memory, nullptr);
-  }
+  ReleaseBlocks(slot);
+  ReleaseCarry(slot);
   if (slot->descriptors != VK_NULL_HANDLE) {
     vk.DestroyDescriptorPool(device, slot->descriptors, nullptr);
   }
@@ -1069,6 +1062,29 @@ void Etc2GpuDecoder::State::DestroySlot(Slot* slot) {
     vk.DestroyCommandPool(device, slot->pool, nullptr);
   }
   *slot = Slot{};
+}
+
+VkDeviceSize Etc2GpuDecoder::State::ReleaseBlocks(Slot* slot) {
+  if (slot->blocks == VK_NULL_HANDLE) {
+    return 0;
+  }
+  vk.DestroyBuffer(device, slot->blocks, nullptr);
+  vk.FreeMemory(device, slot->blocks_memory, nullptr);
+  slot->blocks = VK_NULL_HANDLE;
+  slot->blocks_memory = VK_NULL_HANDLE;
+  return std::exchange(slot->blocks_capacity, 0);
+}
+
+VkDeviceSize Etc2GpuDecoder::State::ReleaseCarry(Slot* slot) {
+  if (slot->carry == VK_NULL_HANDLE) {
+    return 0;
+  }
+  vk.DestroyBuffer(device, slot->carry, nullptr);
+  vk.FreeMemory(device, slot->carry_memory, nullptr);
+  slot->carry = VK_NULL_HANDLE;
+  slot->carry_memory = VK_NULL_HANDLE;
+  slot->carry_data = nullptr;
+  return std::exchange(slot->carry_capacity, 0);
 }
 
 Slot* Etc2GpuDecoder::State::Acquire(std::uint32_t family) {
@@ -1193,13 +1209,7 @@ bool Etc2GpuDecoder::State::AllocateBuffer(VkDeviceSize bytes,
 bool Etc2GpuDecoder::State::ReserveBlocks(Slot* slot, VkDeviceSize bytes,
                                           std::size_t set_count) {
   if (slot->blocks_capacity < bytes) {
-    if (slot->blocks != VK_NULL_HANDLE) {
-      vk.DestroyBuffer(device, slot->blocks, nullptr);
-      vk.FreeMemory(device, slot->blocks_memory, nullptr);
-    }
-    slot->blocks = VK_NULL_HANDLE;
-    slot->blocks_memory = VK_NULL_HANDLE;
-    slot->blocks_capacity = 0;
+    ReleaseBlocks(slot);
     const VkDeviceSize capacity =
         PowerOfTwoAtLeast(std::max(bytes, kMinBufferBytes));
     if (!AllocateBuffer(capacity,
@@ -1252,14 +1262,7 @@ bool Etc2GpuDecoder::State::ReserveCarry(Slot* slot, VkDeviceSize bytes) {
   if (slot->carry_capacity >= bytes) {
     return true;
   }
-  if (slot->carry != VK_NULL_HANDLE) {
-    vk.DestroyBuffer(device, slot->carry, nullptr);
-    vk.FreeMemory(device, slot->carry_memory, nullptr);
-  }
-  slot->carry = VK_NULL_HANDLE;
-  slot->carry_memory = VK_NULL_HANDLE;
-  slot->carry_data = nullptr;
-  slot->carry_capacity = 0;
+  ReleaseCarry(slot);
   const VkDeviceSize capacity =
       PowerOfTwoAtLeast(std::max(bytes, kMinBufferBytes));
   if (!AllocateBuffer(capacity, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, true,
@@ -1746,6 +1749,35 @@ bool Etc2GpuDecoder::Copy(VkQueue queue, std::uint32_t family,
     first = last;
   }
   return true;
+}
+
+VkDeviceSize Etc2GpuDecoder::ReleaseIdleMemory() {
+  State& state = *state_;
+  const auto deadline = std::chrono::steady_clock::now() + kReleaseWait;
+  std::unique_lock<std::mutex> lock(state.mutex, std::defer_lock);
+  while (!lock.try_lock()) {
+    if (std::chrono::steady_clock::now() >= deadline) {
+      return 0;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  VkDeviceSize released = 0;
+  for (const auto& pool : state.slots) {
+    for (const auto& slot : pool) {
+      const auto left = std::chrono::duration_cast<std::chrono::nanoseconds>(
+          deadline - std::chrono::steady_clock::now());
+      if (slot->pending &&
+          state.vk.WaitForFences(
+              state.device, 1, &slot->fence, VK_TRUE,
+              static_cast<std::uint64_t>(std::max<std::int64_t>(
+                  left.count(), 0))) != VK_SUCCESS) {
+        continue;
+      }
+      released += state.ReleaseBlocks(slot.get());
+      released += state.ReleaseCarry(slot.get());
+    }
+  }
+  return released;
 }
 
 }  // namespace blox7::graphics

@@ -97,6 +97,7 @@ class Etc2GpuDecoder final {
               const Etc2GpuUpload* uploads, std::size_t count);
   bool Copy(VkQueue queue, std::uint32_t family, const Etc2GpuCopy* copies,
             std::size_t count);
+  VkDeviceSize ReleaseIdleMemory();
 
   struct State;
 
