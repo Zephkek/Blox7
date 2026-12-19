@@ -208,6 +208,7 @@ bool clear_game_cache(const Paths& paths);
 
 struct CrashRecord {
   std::wstring module, line;
+  DWORD code = 0;
 };
 CrashRecord windows_crash_record(DWORD pid, const FILETIME& created);
 

@@ -263,6 +263,7 @@ struct App {
   bool gpu_too_old = false;
   std::wstring gpu_trouble, driver_link;
   bool low_memory = false;
+  bool test_start_died = false;
   std::wstring link;
   DWORD exit_code = 0;
   bool details = false;
@@ -2771,6 +2772,7 @@ void read_error_lines(bool startup) {
       return line.find(words) != std::wstring::npos;
     });
   };
+  g.test_start_died = startup && logged(L"[process] Windows ended process");
   g.low_memory =
       g.exit_code == kNoMemoryStatus || g.exit_code == kCommitLimitStatus || logged(L"Windows ran out of memory");
   g.gpu_too_old = startup && fresh && !g.low_memory && std::any_of(log.begin(), log.end(), [](const std::wstring& line) {
@@ -2815,8 +2817,8 @@ void find_crash_record(DWORD pid, FILETIME created) {
       append_line(log, record.line);
       refresh_log_sizes(paths);
     }
-    auto* module = new std::wstring(record.module);
-    if (!PostMessageW(hwnd, kCrashRecord, run, reinterpret_cast<LPARAM>(module))) delete module;
+    auto* found = new CrashRecord(record);
+    if (!PostMessageW(hwnd, kCrashRecord, run, reinterpret_cast<LPARAM>(found))) delete found;
   }).detach();
 }
 
@@ -2851,6 +2853,7 @@ void watch_child() {
       g.stage = Stage::Failed;
       read_error_lines(true);
       g.removed = sentence(runtime_damage(g.paths));
+      if (g.test_start_died) find_crash_record(0, g.launched);
     } else if (crash_exit(code)) {
       g.stage = Stage::Failed;
       g.crashed = true;
@@ -3174,9 +3177,11 @@ LRESULT handle(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
                     MB_ICONINFORMATION);
       return 0;
     case kCrashRecord: {
-      std::unique_ptr<std::wstring> module(reinterpret_cast<std::wstring*>(lp));
-      if (static_cast<unsigned>(wp) == g.runs && g.stage == Stage::Failed && g.crashed) {
-        g.crash_module = *module;
+      std::unique_ptr<CrashRecord> record(reinterpret_cast<CrashRecord*>(lp));
+      if (static_cast<unsigned>(wp) == g.runs && g.stage == Stage::Failed && (g.crashed || g.test_start_died)) {
+        g.crashed = true;
+        g.exit_code = record->code;
+        g.crash_module = record->module;
         read_error_lines(false);
         fit_main_window();
         repaint(g.main);

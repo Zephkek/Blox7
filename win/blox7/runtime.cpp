@@ -910,9 +910,14 @@ CrashRecord windows_crash_record(DWORD pid, const FILETIME& created) {
       close(events[i]);
       if (!rendered || !record.line.empty()) continue;
       const std::vector<std::wstring> d = event_data(xml.data());
-      if (d.size() < 10 || wcstoul(d[8].c_str(), nullptr, 16) != pid || wcstoull(d[9].c_str(), nullptr, 16) != start) continue;
+      if (d.size() < 10) continue;
+      const unsigned long long began = wcstoull(d[9].c_str(), nullptr, 16);
+      if (pid ? began != start || wcstoul(d[8].c_str(), nullptr, 16) != pid
+              : began < start || _wcsicmp(d[0].c_str(), L"blox7.exe") != 0)
+        continue;
       const bool known = !d[3].empty() && _wcsicmp(d[3].c_str(), L"unknown") != 0;
       record.module = known ? d[3] : L"";
+      record.code = wcstoul(d[6].c_str(), nullptr, 16);
       record.line = L"[crash] Windows: exception 0x" + d[6] +
                     (known ? L" in " + d[3] + L" " + d[4] + L" at offset 0x" + d[7]
                            : L" at 0x" + d[7] + L", outside any Windows module");
