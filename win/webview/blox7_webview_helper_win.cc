@@ -2331,11 +2331,45 @@ std::wstring WithOldWindowsSwitches(std::wstring arguments) {
   if (wv2_windows_major() >= 10) return arguments;
   if (MergeFeature(&arguments, L"--enable-features=", L"msMicrosoftRootStoreUsed"))
     Log("certificates are checked with Edge's own root store");
-  if (MergeFeature(&arguments, L"--disable-features=", L"WebRtcHideLocalIpsWithMdns") &&
-      arguments.find(L"--force-webrtc-ip-handling-policy") == std::wstring::npos) {
-    arguments += L" --force-webrtc-ip-handling-policy=default_public_interface_only";
-    Log("WebRTC stays on the default interface, nothing listens on the local network");
+  return arguments;
+}
+
+bool WriteWhole(const std::wstring& path, const std::string& text) {
+  const std::wstring fresh = path + L".blox7";
+  FILE* file = _wfopen(fresh.c_str(), L"wb");
+  if (file == nullptr) return false;
+  const bool written = fwrite(text.data(), 1, text.size(), file) == text.size();
+  if (fclose(file) == 0 && written && MoveFileExW(fresh.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) return true;
+  DeleteFileW(fresh.c_str());
+  return false;
+}
+
+bool KeepLocalAddressPrivate() {
+  std::wstring path = g_app.data_directory;
+  for (const wchar_t* folder : {L"\\EBWebView", L"\\Default"}) CreateDirectoryW((path += folder).c_str(), nullptr);
+  path += L"\\Preferences";
+  nlohmann::json settings = nlohmann::json::object();
+  if (FILE* file = _wfopen(path.c_str(), L"rb")) {
+    std::string text;
+    char chunk[16384];
+    while (const std::size_t n = fread(chunk, 1, sizeof chunk, file)) text.append(chunk, n);
+    fclose(file);
+    settings = nlohmann::json::parse(text, nullptr, false);
   }
+  if (!settings.is_object()) return false;
+  nlohmann::json& webrtc = settings["webrtc"];
+  if (!webrtc.is_object()) webrtc = nlohmann::json::object();
+  nlohmann::json& policy = webrtc["ip_handling_policy"];
+  if (policy == "default_public_interface_only") return true;
+  policy = "default_public_interface_only";
+  return WriteWhole(path, settings.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
+}
+
+std::wstring WithQuietWebRtc(std::wstring arguments) {
+  if (wv2_windows_major() >= 10 && g_app.runtime_folder.empty()) return arguments;
+  const bool hidden = KeepLocalAddressPrivate();
+  if (MergeFeature(&arguments, L"--disable-features=", L"WebRtcHideLocalIpsWithMdns"))
+    Log("WebRTC doesn't listen on the local network%s", hidden ? " and keeps its address to itself" : "");
   return arguments;
 }
 
@@ -2350,7 +2384,7 @@ bool StartAgainSoon(HRESULT result) {
 
 void CreatePageBrowser(const std::wstring& user_agent_argument) {
   g_app.user_agent_argument = user_agent_argument;
-  std::wstring arguments = WithOldWindowsSwitches(g_app.browser_arguments);
+  std::wstring arguments = WithQuietWebRtc(WithOldWindowsSwitches(g_app.browser_arguments));
   if (!user_agent_argument.empty()) arguments += (arguments.empty() ? L"" : L" ") + user_agent_argument;
   SetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", arguments.empty() ? nullptr : arguments.c_str());
   if (!RuntimeInstalled()) {
