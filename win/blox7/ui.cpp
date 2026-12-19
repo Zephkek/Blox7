@@ -1214,6 +1214,8 @@ constexpr DWORD kNoMemoryStatus = 0xC0000017, kCommitLimitStatus = 0xC000012D;
 constexpr wchar_t kBadLinkLine[] = L"Blox7 can't open this kind of Roblox link.";
 constexpr wchar_t kAlreadyOpenLine[] = L"Blox7 is already open, close it first.";
 constexpr wchar_t kNoMemoryLine[] = L"Out of memory. Close other programs or make the page file bigger.";
+constexpr wchar_t kNoGraphicsMemoryLine[] = L"Out of graphics memory. Close other programs or pick Low in Settings.";
+constexpr wchar_t kSmallerTexturesLine[] = L"Out of graphics memory. Try again, textures will use less of it now.";
 
 bool exception_exit(DWORD code) { return (code & 0xC0000000u) == 0xC0000000u || code == 0x80000003u || code == 0xE06D7363u; }
 
@@ -2764,10 +2766,13 @@ void read_error_lines(bool startup) {
   g.error_lines.assign(log.end() - static_cast<long>(std::min<size_t>(10, log.size())), log.end());
   g.wrong_date = startup ? wrong_clock_date(fresh ? g.error_lines : std::vector<std::wstring>()) : L"";
   const auto recent = log.end() - static_cast<long>(std::min<size_t>(100, log.size()));
-  g.low_memory = g.exit_code == kNoMemoryStatus || g.exit_code == kCommitLimitStatus ||
-                 (fresh && std::any_of(recent, log.end(), [](const std::wstring& line) {
-                    return line.find(L"Windows ran out of memory") != std::wstring::npos;
-                  }));
+  const auto logged = [&](const wchar_t* words) {
+    return fresh && std::any_of(recent, log.end(), [words](const std::wstring& line) {
+      return line.find(words) != std::wstring::npos;
+    });
+  };
+  g.low_memory =
+      g.exit_code == kNoMemoryStatus || g.exit_code == kCommitLimitStatus || logged(L"Windows ran out of memory");
   g.gpu_too_old = startup && fresh && !g.low_memory && std::any_of(log.begin(), log.end(), [](const std::wstring& line) {
     return line.find(L"no OpenGL ES 3.0 from the graphics driver or from ANGLE") != std::wstring::npos;
   });
@@ -2782,6 +2787,10 @@ void read_error_lines(bool startup) {
   }
   if (g.low_memory) {
     g.fatal = kNoMemoryLine;
+    return;
+  }
+  if (logged(L"RBXCRASH: OutOfMemoryGraphics")) {
+    g.fatal = logged(L"textures are stored as BC from the next start") ? kSmallerTexturesLine : kNoGraphicsMemoryLine;
     return;
   }
   if (!fresh || g.exit_code != kFatalExit) return;
@@ -3435,6 +3444,8 @@ int render_ui(const std::wstring& dir) {
                {L"main-no-space", Stage::Failed, false, 0},
                {L"main-antivirus", Stage::Failed, false, 0},
                {L"main-memory", Stage::Failed, false, 0},
+               {L"main-graphics-memory", Stage::Failed, false, 0},
+               {L"main-smaller-textures", Stage::Failed, false, 0},
                {L"main-link", Stage::Failed, true, 0},
                {L"main-roblox-downloading", Stage::Launching, false, 0},
                {L"main-webview2-downloading", Stage::Ready, false, 0},
@@ -3494,6 +3505,8 @@ int render_ui(const std::wstring& dir) {
       const bool unreadable = wcscmp(shot.name, L"main-link") == 0;
       g.fatal = fatal ? L"Roblox ran out of memory for its graphics and can't draw anymore."
                 : g.low_memory ? kNoMemoryLine
+                : wcscmp(shot.name, L"main-graphics-memory") == 0  ? kNoGraphicsMemoryLine
+                : wcscmp(shot.name, L"main-smaller-textures") == 0 ? kSmallerTexturesLine
                 : unreadable ? kBadLinkLine
                              : L"";
       g.exit_code = fatal ? kFatalExit : g.crashed ? 0xC0000005u : unreadable ? kBadArgumentsExit : 1;
