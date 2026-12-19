@@ -360,7 +360,7 @@ int main(int argc, char* argv[]) {
     std::cerr << command_line.error << "\n\n"
               << blox7::runtime::CommandLineUsage(
                      command_line.options.program_name);
-    return EXIT_FAILURE;
+    return blox7::runtime::kBadArgumentsExit;
   }
   if (command_line.options.mode == blox7::runtime::CommandMode::kHelp) {
     std::cout << blox7::runtime::CommandLineUsage(
@@ -436,8 +436,9 @@ int main(int argc, char* argv[]) {
         std::cerr << "[FATAL] Blox7 is already running for this user\n";
       } else {
         std::cerr << "[FATAL] " << instance_lock->error() << '\n';
+        return EXIT_FAILURE;
       }
-      return EXIT_FAILURE;
+      return blox7::runtime::kAlreadyRunningExit;
     }
   }
   const blox7::runtime::RuntimeConfigBootstrapResult config_bootstrap =

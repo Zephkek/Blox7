@@ -227,6 +227,8 @@ void tidy_update(const Paths& paths);
 bool update_self(const Paths& paths);
 
 int run_launcher(HINSTANCE instance, int show);
+void start_watcher(const Paths& paths, std::wstring link);
+int watch_link(HINSTANCE instance, const wchar_t* process, const wchar_t* link);
 bool offer_platform_update(bool (*ready)());
 bool fetch_stopped();
 int render_ui(const std::wstring& dir);

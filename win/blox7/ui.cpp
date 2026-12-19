@@ -260,6 +260,7 @@ struct App {
   bool gpu_too_old = false;
   std::wstring gpu_trouble, driver_link;
   bool low_memory = false;
+  std::wstring link;
   DWORD exit_code = 0;
   bool details = false;
   float clock = 0;
@@ -1203,8 +1204,10 @@ std::wstring wrong_clock_date(const std::vector<std::wstring>& lines) {
 
 bool nvidia_ended(DWORD code) { return (code >> 16) == 0x6E76; }
 
-constexpr DWORD kFatalExit = 127;
+constexpr DWORD kBadArgumentsExit = 64, kAlreadyRunningExit = 75, kFatalExit = 127;
 constexpr DWORD kNoMemoryStatus = 0xC0000017, kCommitLimitStatus = 0xC000012D;
+constexpr wchar_t kBadLinkLine[] = L"Blox7 can't open this kind of Roblox link.";
+constexpr wchar_t kAlreadyOpenLine[] = L"Blox7 is already open, close it first.";
 constexpr wchar_t kNoMemoryLine[] = L"Out of memory. Close other programs or make the page file bigger.";
 
 bool exception_exit(DWORD code) { return (code & 0xC0000000u) == 0xC0000000u || code == 0x80000003u || code == 0xE06D7363u; }
@@ -1470,8 +1473,9 @@ void draw_main() {
   const float right = w - kMargin;
   push_button(kSettingsButton, rect(right - kButtonWidth, by, kButtonWidth, kButtonHeight), L"Settings...", true,
               [] { open_settings(Tab::Graphics); });
+  const bool again = g.stage == Stage::Failed && g.exit_code != kBadArgumentsExit;
   push_button(kPlayButton, rect(right - kButtonWidth * 2 - kGap, by, kButtonWidth, kButtonHeight),
-              g.stage == Stage::Failed ? L"Try again" : L"Play", can_play(), launch, true);
+              again ? L"Try again" : L"Play", can_play(), launch, true);
 }
 
 void mark_dirty() { g.dirty = true; }
@@ -2622,10 +2626,13 @@ void start_unpack() {
   }).detach();
 }
 
+constexpr DWORD kDialogAtom = 32770;
+
 BOOL CALLBACK find_window(HWND hwnd, LPARAM param) {
   DWORD pid = 0;
   GetWindowThreadProcessId(hwnd, &pid);
-  if (pid == static_cast<DWORD>(param) && IsWindowVisible(hwnd) && !GetWindow(hwnd, GW_OWNER)) {
+  if (pid == static_cast<DWORD>(param) && IsWindowVisible(hwnd) && !GetWindow(hwnd, GW_OWNER) &&
+      (g.main.hwnd || GetClassLongW(hwnd, GCW_ATOM) != kDialogAtom)) {
     SetLastError(ERROR_SUCCESS);
     return FALSE;
   }
@@ -2650,11 +2657,12 @@ void launch() {
   g.crash_module.clear();
   g.fatal.clear();
   g.low_memory = false;
+  if (g.stage != Stage::Failed) g.link.clear();
   if (!runtime_ready(g.paths)) {
     start_unpack();
     return;
   }
-  std::wstring command = L"\"" + g.paths.exe + L"\" --play";
+  std::wstring command = L"\"" + g.paths.exe + L"\" --play" + (g.link.empty() ? L"" : L" \"" + g.link + L"\"");
   STARTUPINFOW startup{};
   startup.cb = sizeof startup;
   if (!CreateProcessW(g.paths.exe.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &g.child)) {
@@ -2722,6 +2730,13 @@ void read_error_lines(bool startup) {
   });
   if (g.gpu_too_old) name_graphics_cards();
   g.fatal.clear();
+  if (g.exit_code == kBadArgumentsExit || g.exit_code == kAlreadyRunningExit) {
+    g.fatal = g.exit_code == kBadArgumentsExit ? kBadLinkLine : kAlreadyOpenLine;
+    g.error_lines.clear();
+    if (!g.link.empty()) g.error_lines.push_back(g.link);
+    g.link.clear();
+    return;
+  }
   if (g.low_memory) {
     g.fatal = kNoMemoryLine;
     return;
@@ -3362,6 +3377,7 @@ int render_ui(const std::wstring& dir) {
                {L"main-no-space", Stage::Failed, false, 0},
                {L"main-antivirus", Stage::Failed, false, 0},
                {L"main-memory", Stage::Failed, false, 0},
+               {L"main-link", Stage::Failed, true, 0},
                {L"main-roblox-downloading", Stage::Launching, false, 0},
                {L"main-webview2-downloading", Stage::Ready, false, 0},
                {L"main-webview2-unpacking", Stage::Ready, false, 0},
@@ -3417,11 +3433,14 @@ int render_ui(const std::wstring& dir) {
       g.crashed = fatal || wcscmp(shot.name, L"main-crashed") == 0;
       g.crash_module = g.crashed && !fatal ? L"nvwgf2umx.dll" : L"";
       g.low_memory = wcscmp(shot.name, L"main-memory") == 0;
+      const bool unreadable = wcscmp(shot.name, L"main-link") == 0;
       g.fatal = fatal ? L"Roblox ran out of memory for its graphics and can't draw anymore."
                 : g.low_memory ? kNoMemoryLine
-                               : L"";
-      g.exit_code = fatal ? kFatalExit : g.crashed ? 0xC0000005u : 1;
+                : unreadable ? kBadLinkLine
+                             : L"";
+      g.exit_code = fatal ? kFatalExit : g.crashed ? 0xC0000005u : unreadable ? kBadArgumentsExit : 1;
       g.error_lines = fatal ? fatal_lines : g.crashed ? crash_lines : startup_lines;
+      if (unreadable) g.error_lines = {L"roblox://navigation/game_details?gameId=13822889"};
       g.wrong_date = wcscmp(shot.name, L"main-clock") == 0 ? L"1 January 2018" : L"";
       const bool bare = wcscmp(shot.name, L"main-no-driver") == 0;
       g.gpu_too_old = bare || wcscmp(shot.name, L"main-old-gpu") == 0;
@@ -3537,7 +3556,12 @@ int render_ui(const std::wstring& dir) {
 int run_launcher(HINSTANCE instance, int show) {
   HANDLE single = g.single = CreateMutexW(nullptr, TRUE, L"Local\\Blox7.Launcher");
   if (single && GetLastError() == ERROR_ALREADY_EXISTS) {
-    if (HWND other = FindWindowW(kMainClass, nullptr)) {
+    if (g.child.hProcess) {
+      g.paths = resolve_paths();
+      watch_child();
+      MessageBoxW(nullptr, (headline() + L".\n\n" + status_line()).c_str(), L"Blox7",
+                  MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST);
+    } else if (HWND other = FindWindowW(kMainClass, nullptr)) {
       ShowWindow(other, SW_RESTORE);
       SetForegroundWindow(other);
     }
@@ -3572,7 +3596,7 @@ int run_launcher(HINSTANCE instance, int show) {
   RegisterClassExW(&wc);
 
   g.main.draw = draw_main;
-  if (!runtime_ready(g.paths)) show_unpacking();
+  if (!g.child.hProcess && !runtime_ready(g.paths)) show_unpacking();
   if (webview2_setup_wanted(g.paths)) begin_webview2();
   else if (g.paths.webview2.empty() && wv2_leftover()) std::thread([] { wv2_leftover_remove(); }).detach();
   HWND hwnd = create_window(g.main, kMainClass, L"Blox7", WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, 0, kMainWidth,
@@ -3583,7 +3607,14 @@ int run_launcher(HINSTANCE instance, int show) {
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kAboutCommand, L"About Blox7...");
   }
+  const bool failed = g.child.hProcess != nullptr;
+  if (failed) watch_child();
   ShowWindow(hwnd, show == SW_HIDE ? SW_SHOWNORMAL : show);
+  if (failed) {
+    SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    SetForegroundWindow(hwnd);
+  }
   UpdateWindow(hwnd);
 
   if (g.stage == Stage::Unpacking) start_unpack();
@@ -3601,6 +3632,58 @@ int run_launcher(HINSTANCE instance, int show) {
     DispatchMessageW(&msg);
   }
   return static_cast<int>(msg.wParam);
+}
+
+void start_watcher(const Paths& paths, std::wstring link) {
+  std::wstring lower = link;
+  for (wchar_t& ch : lower) ch = static_cast<wchar_t>(towlower(ch));
+  for (size_t ticket; (ticket = lower.find(L"+gameinfo:")) != std::wstring::npos;) {
+    const size_t length = std::min(lower.find(L'+', ticket + 1), lower.size()) - ticket;
+    lower.erase(ticket, length);
+    link.erase(ticket, length);
+  }
+  if (link.find_first_of(L"\"\\ \t") != std::wstring::npos) link.clear();
+  HANDLE self = nullptr;
+  if (!DuplicateHandle(GetCurrentProcess(), GetCurrentProcess(), GetCurrentProcess(), &self,
+                       SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, TRUE, 0))
+    return;
+  std::wstring command = L"\"" + paths.exe + L"\" --watch " + std::to_wstring(reinterpret_cast<uintptr_t>(self)) +
+                         L" \"" + link + L"\"";
+  SIZE_T size = 0;
+  InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+  std::vector<char> attributes(size);
+  STARTUPINFOEXW startup{};
+  startup.StartupInfo.cb = sizeof startup;
+  startup.StartupInfo.dwFlags = STARTF_FORCEOFFFEEDBACK;
+  startup.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributes.data());
+  PROCESS_INFORMATION process{};
+  if (InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &size)) {
+    if (UpdateProcThreadAttribute(startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &self, sizeof self,
+                                  nullptr, nullptr) &&
+        CreateProcessW(paths.exe.c_str(), command.data(), nullptr, nullptr, TRUE, EXTENDED_STARTUPINFO_PRESENT, nullptr,
+                       paths.home.c_str(), &startup.StartupInfo, &process)) {
+      CloseHandle(process.hThread);
+      CloseHandle(process.hProcess);
+    }
+    DeleteProcThreadAttributeList(startup.lpAttributeList);
+  }
+  CloseHandle(self);
+}
+
+int watch_link(HINSTANCE instance, const wchar_t* process, const wchar_t* link) {
+  g.child.hProcess = reinterpret_cast<HANDLE>(static_cast<uintptr_t>(wcstoull(process, nullptr, 10)));
+  g.child.dwProcessId = GetProcessId(g.child.hProcess);
+  FILETIME exited{}, kernel{}, user{};
+  if (!g.child.dwProcessId || !GetProcessTimes(g.child.hProcess, &g.launched, &exited, &kernel, &user)) return 1;
+  while (WaitForSingleObject(g.child.hProcess, g.window_seen ? INFINITE : 250) == WAIT_TIMEOUT)
+    g.window_seen = child_has_window();
+  DWORD code = 0;
+  GetExitCodeProcess(g.child.hProcess, &code);
+  const bool closed = g.window_seen && !crash_exit(code) && !nvidia_ended(code);
+  if (code == 0 || code == kAlreadyRunningExit || closed) return 0;
+  g.stage = Stage::Launching;
+  g.link = link;
+  return run_launcher(instance, SW_SHOWNORMAL);
 }
 
 }  // namespace blox7

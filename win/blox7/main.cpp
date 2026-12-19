@@ -19,14 +19,15 @@ namespace {
 
 bool starts_with(const wchar_t* text, const wchar_t* prefix) { return _wcsnicmp(text, prefix, wcslen(prefix)) == 0; }
 
+bool is_link(const wchar_t* text) { return starts_with(text, L"roblox:") || starts_with(text, L"roblox-player:"); }
+
 bool wants_play(int argc, wchar_t** argv) {
   if (argc < 2) return false;
-  return wcscmp(argv[1], L"--play") == 0 || wcscmp(argv[1], L"--w32-run") == 0 || starts_with(argv[1], L"roblox:") ||
-         starts_with(argv[1], L"roblox-player:");
+  return wcscmp(argv[1], L"--play") == 0 || wcscmp(argv[1], L"--w32-run") == 0 || is_link(argv[1]);
 }
 
 int play(int argc, wchar_t** argv) {
-  if (starts_with(argv[1], L"roblox:") || starts_with(argv[1], L"roblox-player:")) AllowSetForegroundWindow(ASFW_ANY);
+  if (is_link(argv[1])) AllowSetForegroundWindow(ASFW_ANY);
   boot_set_product(L"Blox7");
   boot_prepare();
   const blox7::Paths paths = blox7::resolve_paths();
@@ -38,6 +39,7 @@ int play(int argc, wchar_t** argv) {
   }
   const std::wstring error = blox7::install_runtime(paths, nullptr);
   if (!error.empty()) boot_fail(error.c_str(), 0);
+  if (is_link(argv[1])) blox7::start_watcher(paths, argv[1]);
   blox7::hold_runtime(paths);
   blox7::prepare_data(paths);
   blox7::set_runtime_environment(paths);
@@ -74,6 +76,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
   if (argv && argc >= 2 && wcscmp(argv[1], WV2_SETUP_SWITCH) == 0)
     return wv2_setup_run(argc >= 3 && wcscmp(argv[2], L"--now") == 0);
   if (argv && wants_play(argc, argv)) return play(argc, argv);
+  if (argv && argc == 4 && wcscmp(argv[1], L"--watch") == 0) return blox7::watch_link(instance, argv[2], argv[3]);
   if (argv && argc == 3 && wcscmp(argv[1], L"--render-ui") == 0) return blox7::render_ui(argv[2]);
   return blox7::run_launcher(instance, show);
 }

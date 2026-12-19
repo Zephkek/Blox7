@@ -8,6 +8,9 @@
 namespace blox7 {
 namespace runtime {
 
+inline constexpr int kBadArgumentsExit = 64;
+inline constexpr int kAlreadyRunningExit = 75;
+
 enum class CommandMode {
   kRun,
   kHelp,
