@@ -48,7 +48,8 @@ struct Etc2BcRecord;
 
 std::shared_ptr<Etc2BcRecord> ReadEtc2BcRecord(
     std::string path, const VkPhysicalDeviceProperties& gpu, bool* usable,
-    std::string* reason);
+    bool* ran_out, std::string* reason);
+bool KeepEtc2RanOut(Etc2BcRecord* record);
 
 class Etc2GpuEncoder final {
  public:

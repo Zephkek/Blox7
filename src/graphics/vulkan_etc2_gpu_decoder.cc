@@ -536,6 +536,8 @@ constexpr std::uint32_t HashWords(const std::uint32_t* words,
 constexpr std::uint32_t kEncoderIdentity =
     HashWords(kEtc2BcEncodeShader, std::size(kEtc2BcEncodeShader));
 constexpr int kUnfinishedLimit = 2;
+constexpr std::size_t kGpuKeySize = 9;
+constexpr char kRanOut[] = "ran out of memory";
 
 }  // namespace
 
@@ -545,6 +547,7 @@ struct Etc2BcRecord {
   std::mutex mutex;
   bool proven = false;
   bool timed = false;
+  bool ran_out = false;
 };
 
 namespace {
@@ -630,7 +633,7 @@ void KeepSpeed(Etc2BcRecord* record, std::uint64_t nanoseconds_per_block) {
 
 std::shared_ptr<Etc2BcRecord> ReadEtc2BcRecord(
     std::string path, const VkPhysicalDeviceProperties& gpu, bool* usable,
-    std::string* reason) {
+    bool* ran_out, std::string* reason) {
   auto record = std::make_shared<Etc2BcRecord>();
   record->path = std::move(path);
   char key[40];
@@ -638,6 +641,7 @@ std::shared_ptr<Etc2BcRecord> ReadEtc2BcRecord(
                 gpu.deviceID, gpu.driverVersion, kEncoderIdentity);
   record->key = key;
   *usable = true;
+  *ran_out = false;
   reason->clear();
   std::FILE* file = std::fopen(record->path.c_str(), "r");
   if (file == nullptr) {
@@ -653,6 +657,11 @@ std::shared_ptr<Etc2BcRecord> ReadEtc2BcRecord(
   char line[256];
   while (std::fgets(line, sizeof(line), file) != nullptr) {
     line[std::strcspn(line, "\r\n")] = '\0';
+    if (std::strncmp(line, key, kGpuKeySize) == 0 &&
+        std::strlen(line) > key_size &&
+        std::strcmp(line + key_size + 1, kRanOut) == 0) {
+      record->ran_out = true;
+    }
     if (std::strncmp(line, key, key_size) != 0 || line[key_size] != ' ') {
       continue;
     }
@@ -673,6 +682,7 @@ std::shared_ptr<Etc2BcRecord> ReadEtc2BcRecord(
     }
   }
   std::fclose(file);
+  *ran_out = record->ran_out;
   if (*usable && !record->proven && unfinished >= kUnfinishedLimit) {
     *usable = false;
     *reason = "its BC encoder did not finish building or checking " +
@@ -682,6 +692,20 @@ std::shared_ptr<Etc2BcRecord> ReadEtc2BcRecord(
     *reason = TookReason(took);
   }
   return record;
+}
+
+bool KeepEtc2RanOut(Etc2BcRecord* record) {
+  std::lock_guard<std::mutex> lock(record->mutex);
+  if (record->ran_out) {
+    return true;
+  }
+  if (const int error = Append(*record, kRanOut); error != 0) {
+    std::fprintf(stderr, "  [vulkan] could not write %s: %s\n",
+                 record->path.c_str(), std::strerror(error));
+    return false;
+  }
+  record->ran_out = true;
+  return true;
 }
 
 struct Etc2GpuEncoder::State {

@@ -360,6 +360,7 @@ struct HostDevice {
   PFN_vkGetBufferMemoryRequirements get_buffer_memory_requirements = nullptr;
   std::unique_ptr<Etc2GpuDecoder> gpu;
   mutable StagingPool staging;
+  std::shared_ptr<Etc2BcRecord> record;
 };
 
 template <typename Function>
@@ -833,6 +834,7 @@ __attribute__((cold, noinline)) bool RetryRefused(const HostDevice& dev,
     std::this_thread::sleep_for(kPageFileWait);
     fits = attempt();
   }
+  const bool stored = dev.record != nullptr && KeepEtc2RanOut(dev.record.get());
   if (ShouldLog(fits ? &g_rescue_logs : &g_refusal_logs, 8)) {
     const auto waited = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - start);
@@ -847,7 +849,9 @@ __attribute__((cold, noinline)) bool RetryRefused(const HostDevice& dev,
     } else {
       RefusedMemoryLine(line, sizeof(line), refused, left);
     }
-    std::fprintf(stderr, "  [vulkan] %s\n", line);
+    std::fprintf(stderr, "  [vulkan] %s%s\n", line,
+                 stored ? ", textures are stored as BC from the next start"
+                        : "");
   }
   return fits;
 }
@@ -1385,6 +1389,7 @@ bool VulkanEtc2Emulation::PhysicalDeviceStoresBc(
     bc = state_->bc_capable[physical_device];
   }
   const bool automatic = state_->storage == Etc2Storage::kAutomatic && bc;
+  bool suited = bc;
   VkPhysicalDeviceProperties device_properties{};
   VkPhysicalDeviceMemoryProperties device_memory{};
   std::shared_ptr<Etc2BcRecord> record;
@@ -1396,12 +1401,20 @@ bool VulkanEtc2Emulation::PhysicalDeviceStoresBc(
     if (memory != nullptr) {
       memory(physical_device, &device_memory);
     }
-    bc = Etc2AutomaticStoresBc(device_properties, device_memory);
-    if (bc && !state_->bc_record_path.empty()) {
+    suited = Etc2AutomaticStoresBc(device_properties, device_memory);
+    bc = suited;
+    if (!state_->bc_record_path.empty()) {
       bool usable = true;
+      bool ran_out = false;
       record = ReadEtc2BcRecord(state_->bc_record_path, device_properties,
-                                &usable, &reason);
-      bc = usable;
+                                &usable, &ran_out, &reason);
+      bc = usable && (suited || ran_out);
+      if (!usable) {
+        record = nullptr;
+      }
+      if (!suited && !ran_out) {
+        reason.clear();
+      }
     }
   }
   std::lock_guard<std::mutex> lock(state_->mutex);
@@ -1413,6 +1426,7 @@ bool VulkanEtc2Emulation::PhysicalDeviceStoresBc(
   if (inserted && automatic) {
     const std::string outcome =
         std::string(bc ? "ETC2 is stored as BC" : "ETC2 is decoded") +
+        (bc && !suited ? " since this GPU ran out of memory" : "") +
         (reason.empty() ? "" : ": with this driver " + reason);
     if (device_properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) {
       std::fprintf(stderr,
@@ -1503,6 +1517,12 @@ void VulkanEtc2Emulation::RegisterDevice(
   dev->get_buffer_memory_requirements =
       DeviceProc<PFN_vkGetBufferMemoryRequirements>(
           get, device, "vkGetBufferMemoryRequirements");
+  if (emulated && !bc) {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    const auto record = state_->bc_records.find(physical_device);
+    dev->record =
+        record != state_->bc_records.end() ? record->second : nullptr;
+  }
   if (emulated) {
     std::fputs(dev->bc ? "  [vulkan] ETC2/EAC emulation enabled: compressed "
                          "uploads are stored as BC7/BC4/BC5 host images\n"
