@@ -28,6 +28,7 @@ constexpr std::size_t kMaximumAuthTicketBytes = 4096;
 constexpr std::string_view kModernExperiencePrefix = "//experiences/start?";
 constexpr std::string_view kModernDirectPrefix = "//placeid=";
 constexpr std::string_view kPlaceLauncherPath = "/game/placelauncher.ashx";
+constexpr std::string_view kRobloxDomain = "roblox.com";
 
 Status Invalid(std::string message) {
   return Status::Error(StatusCode::kInvalidArgument, std::move(message));
@@ -102,6 +103,28 @@ std::string AsciiLower(std::string_view value) {
                    return static_cast<char>(std::tolower(character));
                  });
   return normalized;
+}
+
+bool EndsWith(std::string_view value, std::string_view end) {
+  return value.size() >= end.size() &&
+         value.substr(value.size() - end.size()) == end;
+}
+
+bool IsRobloxHost(std::string_view host) {
+  if (!EndsWith(host, kRobloxDomain)) return false;
+  host.remove_suffix(kRobloxDomain.size());
+  return host.empty() || host.back() == '.';
+}
+
+bool IsPlaceLauncherPath(std::string_view path) {
+  if (!EndsWith(path, kPlaceLauncherPath)) return false;
+  path.remove_suffix(kPlaceLauncherPath.size());
+  if (path.empty()) return true;
+  return path.size() > 1 && path.size() <= 12 && path.front() == '/' &&
+         std::all_of(path.begin() + 1, path.end(), [](unsigned char character) {
+           return std::isalnum(character) || character == '-' ||
+                  character == '_';
+         });
 }
 
 bool ContainsControlBytes(std::string_view value) {
@@ -421,11 +444,8 @@ Status ParsePlaceLauncherUrl(std::string_view launcher_url,
   if (!status.ok()) {
     return status;
   }
-  const std::string normalized_host = AsciiLower(host);
-  if (AsciiLower(scheme) != "https" ||
-      (normalized_host != "www.roblox.com" && normalized_host != "roblox.com" &&
-       normalized_host != "assetgame.roblox.com") ||
-      AsciiLower(path) != kPlaceLauncherPath ||
+  if (AsciiLower(scheme) != "https" || !IsRobloxHost(AsciiLower(host)) ||
+      !IsPlaceLauncherPath(AsciiLower(path)) ||
       HasUrlPart(parsed.get(), CURLUPART_USER) ||
       HasUrlPart(parsed.get(), CURLUPART_PASSWORD) ||
       HasUrlPart(parsed.get(), CURLUPART_FRAGMENT)) {
