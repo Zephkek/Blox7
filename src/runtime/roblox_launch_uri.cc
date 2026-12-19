@@ -295,6 +295,7 @@ Status AssignField(std::string_view raw_key, std::string value,
   } else {
     return Status::Ok();
   }
+  if (value.empty()) return Status::Ok();
 
   Status status = RememberField(canonical_key, fields);
   if (!status.ok()) {
@@ -303,11 +304,7 @@ Status AssignField(std::string_view raw_key, std::string value,
   if (canonical_key == "launchData" && decode_modern_launch_data &&
       value.find('%') != std::string::npos) {
     std::string decoded;
-    status = PercentDecode(value, false, &decoded);
-    if (!status.ok()) {
-      return status;
-    }
-    value = std::move(decoded);
+    if (PercentDecode(value, false, &decoded).ok()) value = std::move(decoded);
   }
   if (canonical_key == "request") {
     fields->request_type = std::move(value);
@@ -319,8 +316,8 @@ Status AssignField(std::string_view raw_key, std::string value,
     status = ReadDecimalInteger(value, "conversationId", true,
                                 &fields->conversation_id);
   } else if (canonical_key == "referredByPlayerId") {
-    status = ReadDecimalInteger(value, "referredByPlayerId", true,
-                                &fields->referred_by_player_id);
+    (void)ReadDecimalInteger(value, "referredByPlayerId", true,
+                             &fields->referred_by_player_id);
   } else if (canonical_key == "gameInstanceId") {
     fields->game_instance_id = std::move(value);
   } else if (canonical_key == "reservedServerAccessCode") {
@@ -504,12 +501,10 @@ Status ParseClassic(std::string_view payload, LaunchFields* fields,
       }
       version_seen = true;
     } else {
-      const std::size_t colon = field.find(':');
-      if (colon == std::string_view::npos || colon == 0) {
-        return Invalid("Roblox player launch field is malformed");
-      }
+      const std::size_t colon = std::min(field.find(':'), field.size());
       const std::string key = AsciiLower(field.substr(0, colon));
-      const std::string_view encoded_value = field.substr(colon + 1);
+      const std::string_view encoded_value =
+          field.substr(std::min(colon + 1, field.size()));
       if (key == "launchmode") {
         if (launch_mode_seen) {
           return Invalid("Roblox player launch repeats launchmode");
@@ -597,11 +592,7 @@ Status ValidateSelector(const LaunchFields& fields) {
                ? Status::Ok()
                : Invalid("RequestGame contains a non-public join selector");
   }
-  if (request == "requestgamejob") {
-    return !fields.game_instance_id.empty()
-               ? Status::Ok()
-               : Invalid("RequestGameJob requires a game instance");
-  }
+  if (request == "requestgamejob") return Status::Ok();
   if (request == "requestprivategame") {
     return private_join || !fields.reserved_server_access_code.empty()
                ? Status::Ok()
@@ -676,6 +667,7 @@ Status MakeRequest(const LaunchFields& fields_in,
 }
 
 Status ParseModern(std::string_view payload, LaunchFields* fields) {
+  payload = payload.substr(0, payload.find('#'));
   std::string_view query;
   bool decode_launch_data_twice = false;
   if (payload.size() > kModernExperiencePrefix.size() &&
@@ -687,12 +679,9 @@ Status ParseModern(std::string_view payload, LaunchFields* fields) {
              AsciiLower(payload.substr(0, kModernDirectPrefix.size())) ==
                  kModernDirectPrefix) {
     query = payload.substr(2);
+    if (query.back() == '/') query.remove_suffix(1);
   } else {
     return Invalid("Roblox launch path is unsupported");
-  }
-  if (query.find('#') != std::string_view::npos ||
-      query.find('/') != std::string_view::npos) {
-    return Invalid("Roblox launch URI contains an unsupported fragment");
   }
   return ParseQuery(query, decode_launch_data_twice, fields);
 }
