@@ -287,6 +287,7 @@ struct App {
 
   PROCESS_INFORMATION child{};
   bool window_seen = false;
+  bool followed = false;
   bool minimized_by_us = false;
   FILETIME launched{};
   UpdateState update;
@@ -1223,6 +1224,12 @@ bool exception_exit(DWORD code) { return (code & 0xC0000000u) == 0xC0000000u || 
 bool crash_exit(DWORD code) {
   return exception_exit(code) || code == kFatalExit || code == 128 + 4 || code == 128 + 5 || code == 128 + 6 ||
          code == 128 + 7 || code == 128 + 8 || code == 128 + 11 || code == 128 + 31;
+}
+
+bool quiet_exit(DWORD code) { return code == 0 || code == kAlreadyRunningExit || code == kMadeRoomExit; }
+
+bool ended_well(DWORD code) {
+  return quiet_exit(code) || (g.window_seen && !crash_exit(code) && !nvidia_ended(code));
 }
 
 const wchar_t* nvidia_ended_line() {
@@ -2678,7 +2685,7 @@ BOOL CALLBACK find_window(HWND hwnd, LPARAM param) {
   DWORD pid = 0;
   GetWindowThreadProcessId(hwnd, &pid);
   if (pid == static_cast<DWORD>(param) && IsWindowVisible(hwnd) && !GetWindow(hwnd, GW_OWNER) &&
-      (g.main.hwnd || GetClassLongW(hwnd, GCW_ATOM) != kDialogAtom)) {
+      ((g.main.hwnd && !g.followed) || GetClassLongW(hwnd, GCW_ATOM) != kDialogAtom)) {
     SetLastError(ERROR_SUCCESS);
     return FALSE;
   }
@@ -2690,8 +2697,14 @@ bool child_has_window() {
   return !EnumWindows(find_window, static_cast<LPARAM>(g.child.dwProcessId)) && GetLastError() == ERROR_SUCCESS;
 }
 
-void launch() {
-  if (!can_play()) return;
+void bring_up(HWND hwnd) {
+  if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+  SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+  SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+  SetForegroundWindow(hwnd);
+}
+
+void forget_failure() {
   g.runs++;
   g.wrong_date.clear();
   g.unpack_error.clear();
@@ -2703,6 +2716,23 @@ void launch() {
   g.crash_module.clear();
   g.fatal.clear();
   g.low_memory = false;
+}
+
+void show_launching() {
+  g.window_seen = false;
+  g.update = {};
+  g.detail.clear();
+  g.error_lines.clear();
+  g.details = false;
+  g.stage = Stage::Launching;
+  SetTimer(g.main.hwnd, kWatchTimer, 250, nullptr);
+  fit_main_window();
+  repaint(g.main);
+}
+
+void launch() {
+  if (!can_play()) return;
+  forget_failure();
   if (g.stage != Stage::Failed) g.link.clear();
   if (!runtime_ready(g.paths)) {
     start_unpack();
@@ -2719,15 +2749,8 @@ void launch() {
     return;
   }
   GetSystemTimeAsFileTime(&g.launched);
-  g.window_seen = false;
-  g.update = {};
-  g.detail.clear();
-  g.error_lines.clear();
-  g.details = false;
-  g.stage = Stage::Launching;
-  SetTimer(g.main.hwnd, kWatchTimer, 250, nullptr);
-  fit_main_window();
-  repaint(g.main);
+  g.followed = false;
+  show_launching();
 }
 
 void watch_shader() {
@@ -2832,11 +2855,12 @@ void watch_child() {
     g.window_seen = true;
     g.detail.clear();
     g.stage = Stage::Running;
-    if (!IsIconic(g.main.hwnd)) {
+    if (!g.followed && !IsIconic(g.main.hwnd)) {
       ShowWindow(g.main.hwnd, SW_MINIMIZE);
       g.minimized_by_us = true;
     }
     fit_main_window();
+    repaint(g.main);
   }
   if (WaitForSingleObject(g.child.hProcess, 0) == WAIT_OBJECT_0) {
     DWORD code = 0;
@@ -2849,7 +2873,7 @@ void watch_child() {
     g.child = {};
     KillTimer(g.main.hwnd, kWatchTimer);
     g.exit_code = code;
-    if (code == kMadeRoomExit) {
+    if (code == kMadeRoomExit || (g.followed && !g.window_seen && quiet_exit(code))) {
       g.stage = Stage::Ready;
       g.detail.clear();
       g.minimized_by_us = false;
@@ -2877,6 +2901,7 @@ void watch_child() {
     refresh_info();
     g.settings = load_settings(g.paths);
     fit_main_window();
+    if (g.followed && !ended_well(code)) bring_up(g.main.hwnd);
   } else if (g.stage == Stage::Launching) {
     const UpdateState update = update_state(g.paths);
     if (CompareFileTime(&update.written, &g.launched) > 0) {
@@ -2887,8 +2912,41 @@ void watch_child() {
       else if (update.phase == L"unpacking") g.detail = L"Unpacking Roblox...";
       else if (update.phase == L"verifying") g.detail = L"Testing the new Roblox before switching to it...";
     }
+  } else {
+    return;
   }
   repaint(g.main);
+}
+
+bool follow(DWORD pid, const std::wstring& link) {
+  HANDLE game = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  FILETIME created, exited, kernel, user;
+  if (!GetProcessTimes(game, &created, &exited, &kernel, &user)) return false;
+  const bool known = CompareFileTime(&created, &g.launched) == 0;
+  if (known || !can_play()) {
+    CloseHandle(game);
+    return known;
+  }
+  forget_failure();
+  g.child.hProcess = game;
+  g.child.dwProcessId = pid;
+  g.launched = created;
+  g.followed = true;
+  g.link = link;
+  show_launching();
+  watch_child();
+  return true;
+}
+
+bool tell_launcher(const wchar_t* link) {
+  COPYDATASTRUCT game{};
+  game.dwData = g.child.dwProcessId;
+  game.cbData = static_cast<DWORD>(wcslen(link) * sizeof(wchar_t));
+  game.lpData = const_cast<wchar_t*>(link);
+  DWORD_PTR follows = 0;
+  if (HWND launcher = FindWindowW(kMainClass, nullptr))
+    SendMessageTimeoutW(launcher, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&game), SMTO_ABORTIFHUNG, 1000, &follows);
+  return follows != 0;
 }
 
 void watch_webview2() {
@@ -3207,6 +3265,11 @@ LRESULT handle(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
       fit_main_window();
       InvalidateRect(hwnd, nullptr, FALSE);
       return 0;
+    }
+    case WM_COPYDATA: {
+      const auto* game = reinterpret_cast<const COPYDATASTRUCT*>(lp);
+      return follow(static_cast<DWORD>(game->dwData),
+                    {static_cast<const wchar_t*>(game->lpData), game->cbData / sizeof(wchar_t)});
     }
     case WM_CLOSE:
       if (c == &g.advanced) {
@@ -3690,11 +3753,7 @@ int run_launcher(HINSTANCE instance, int show) {
   const bool failed = g.child.hProcess != nullptr;
   if (failed) watch_child();
   ShowWindow(hwnd, show == SW_HIDE ? SW_SHOWNORMAL : show);
-  if (failed) {
-    SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-    SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-    SetForegroundWindow(hwnd);
-  }
+  if (failed) bring_up(hwnd);
   UpdateWindow(hwnd);
 
   if (g.stage == Stage::Unpacking) start_unpack();
@@ -3755,12 +3814,13 @@ int watch_link(HINSTANCE instance, const wchar_t* process, const wchar_t* link) 
   g.child.dwProcessId = GetProcessId(g.child.hProcess);
   FILETIME exited{}, kernel{}, user{};
   if (!g.child.dwProcessId || !GetProcessTimes(g.child.hProcess, &g.launched, &exited, &kernel, &user)) return 1;
-  while (WaitForSingleObject(g.child.hProcess, g.window_seen ? INFINITE : 250) == WAIT_TIMEOUT)
+  while (WaitForSingleObject(g.child.hProcess, g.window_seen ? INFINITE : 250) == WAIT_TIMEOUT) {
     g.window_seen = child_has_window();
+    tell_launcher(link);
+  }
   DWORD code = 0;
   GetExitCodeProcess(g.child.hProcess, &code);
-  const bool closed = g.window_seen && !crash_exit(code) && !nvidia_ended(code);
-  if (code == 0 || code == kAlreadyRunningExit || code == kMadeRoomExit || closed) return 0;
+  if (ended_well(code) || tell_launcher(link)) return 0;
   g.stage = Stage::Launching;
   g.link = link;
   return run_launcher(instance, SW_SHOWNORMAL);
