@@ -2819,7 +2819,7 @@ void read_error_lines(bool startup) {
     g.fatal = g.exit_code == kBadArgumentsExit ? kBadLinkLine : kAlreadyOpenLine;
     g.error_lines.clear();
     if (!g.link.empty()) g.error_lines.push_back(g.link);
-    g.link.clear();
+    if (g.exit_code == kBadArgumentsExit) g.link.clear();
     return;
   }
   if (g.low_memory) {
@@ -2886,7 +2886,7 @@ void watch_child() {
     g.child = {};
     KillTimer(g.main.hwnd, kWatchTimer);
     g.exit_code = code;
-    if (code == kMadeRoomExit || (g.followed && !g.window_seen && quiet_exit(code))) {
+    if (code == kMadeRoomExit || (code == 0 && g.followed && !g.window_seen)) {
       g.stage = Stage::Ready;
       g.detail.clear();
       g.minimized_by_us = false;
@@ -3887,7 +3887,8 @@ int watch_link(HINSTANCE instance, const wchar_t* process, const wchar_t* link) 
   }
   DWORD code = 0;
   GetExitCodeProcess(g.child.hProcess, &code);
-  if (ended_well(code) || tell_launcher(link)) return 0;
+  const bool refused = code == kAlreadyRunningExit && !FindWindowW(kMainClass, nullptr) && !running_game();
+  if ((ended_well(code) && !refused) || tell_launcher(link)) return 0;
   g.stage = Stage::Launching;
   g.link = link;
   return run_launcher(instance, SW_SHOWNORMAL);
