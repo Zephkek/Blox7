@@ -21,13 +21,16 @@ bool starts_with(const wchar_t* text, const wchar_t* prefix) { return _wcsnicmp(
 
 bool is_link(const wchar_t* text) { return starts_with(text, L"roblox:") || starts_with(text, L"roblox-player:"); }
 
+bool from_shortcut(const wchar_t* text) { return wcscmp(text, L"--roblox") == 0; }
+
 bool wants_play(int argc, wchar_t** argv) {
   if (argc < 2) return false;
-  return wcscmp(argv[1], L"--play") == 0 || wcscmp(argv[1], L"--w32-run") == 0 || is_link(argv[1]);
+  return wcscmp(argv[1], L"--play") == 0 || wcscmp(argv[1], L"--w32-run") == 0 || is_link(argv[1]) ||
+         from_shortcut(argv[1]);
 }
 
 int play(int argc, wchar_t** argv) {
-  if (is_link(argv[1])) AllowSetForegroundWindow(ASFW_ANY);
+  if (is_link(argv[1]) || from_shortcut(argv[1])) AllowSetForegroundWindow(ASFW_ANY);
   boot_set_product(L"Blox7");
   boot_prepare();
   const blox7::Paths paths = blox7::resolve_paths();
@@ -39,7 +42,7 @@ int play(int argc, wchar_t** argv) {
   }
   const std::wstring error = blox7::install_runtime(paths, nullptr);
   if (!error.empty()) boot_fail(error.c_str(), 0);
-  if (is_link(argv[1])) blox7::start_watcher(paths, argv[1]);
+  if (is_link(argv[1]) || from_shortcut(argv[1])) blox7::start_watcher(paths, from_shortcut(argv[1]) ? L"" : argv[1]);
   blox7::hold_runtime(paths);
   blox7::prepare_data(paths);
   blox7::set_runtime_environment(paths);
@@ -55,7 +58,7 @@ int play(int argc, wchar_t** argv) {
     args.emplace_back(blox7::widen(program));
     if (wcscmp(argv[1], L"--play") == 0) {
       for (int i = 2; i < argc; ++i) args.emplace_back(argv[i]);
-    } else {
+    } else if (!from_shortcut(argv[1])) {
       args.emplace_back(argv[1]);  // links travel alone, a stray quote in one doesn't get to sneak options in
     }
   }

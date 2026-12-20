@@ -2997,7 +2997,7 @@ std::wstring image_path(HANDLE process) {
   return path;
 }
 
-DWORD running_game() {
+HWND game_window() {
   const std::wstring own = image_path(GetCurrentProcess());
   HWND game = nullptr;
   while ((game = FindWindowExW(nullptr, game, kGameClass, nullptr)) != nullptr) {
@@ -3006,9 +3006,15 @@ DWORD running_game() {
     HANDLE process = IsWindowVisible(game) ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : nullptr;
     const bool ours = process && _wcsicmp(image_path(process).c_str(), own.c_str()) == 0;
     if (process) CloseHandle(process);
-    if (ours) return pid;
+    if (ours) return game;
   }
-  return 0;
+  return nullptr;
+}
+
+DWORD running_game() {
+  DWORD pid = 0;
+  if (HWND game = game_window()) GetWindowThreadProcessId(game, &pid);
+  return pid;
 }
 
 void watch_webview2() {
@@ -3914,7 +3920,16 @@ int watch_link(HINSTANCE instance, const wchar_t* process, const wchar_t* link) 
   }
   DWORD code = 0;
   GetExitCodeProcess(g.child.hProcess, &code);
-  const bool refused = code == kAlreadyRunningExit && !FindWindowW(kMainClass, nullptr) && !running_game();
+  const auto someone_shows = [] { return FindWindowW(kMainClass, nullptr) || running_game(); };
+  bool refused = code == kAlreadyRunningExit && !someone_shows();
+  for (int i = 0; refused && i < 20; i++) {
+    Sleep(250);
+    refused = !someone_shows();
+  }
+  if (HWND game = code == kAlreadyRunningExit ? game_window() : nullptr) {
+    if (IsIconic(game)) ShowWindow(game, SW_RESTORE);
+    SetForegroundWindow(game);
+  }
   if ((ended_well(code) && !refused) || tell_launcher(link)) return 0;
   g.stage = Stage::Launching;
   g.link = link;
