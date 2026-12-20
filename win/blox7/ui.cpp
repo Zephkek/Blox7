@@ -152,6 +152,7 @@ enum Control : int {
   kBrightness,
   kFxaa,
   kJoinLinks,
+  kRobloxShortcut,
   kCaptureSize,
   kCaptureRate,
   kCaptureQuality,
@@ -1655,6 +1656,14 @@ void page_display(const D2D1_RECT_F& page) {
   group(rect(x, y, w, 44), L"Browser");
   checkbox(kJoinLinks, ix, y + 16, iw, g.pending.join_links, L"Join games from roblox.com in Blox7", [] {
     g.pending.join_links = !g.pending.join_links;
+    mark_dirty();
+  });
+  y += 44 + kMargin;
+
+  group(rect(x, y, w, 44), L"Desktop");
+  const wchar_t* shortcut_label = L"Roblox shortcut that starts Roblox directly";
+  checkbox(kRobloxShortcut, ix, y + 16, iw, g.pending.roblox_shortcut, shortcut_label, [] {
+    g.pending.roblox_shortcut = !g.pending.roblox_shortcut;
     mark_dirty();
   });
 }
@@ -3796,6 +3805,7 @@ int run_launcher(HINSTANCE instance, int show) {
   read_machine();
   refresh_info();
   refresh_join_links(g.paths);
+  refresh_roblox_shortcut(g.paths);
 
   WNDCLASSEXW wc{};
   wc.cbSize = sizeof wc;

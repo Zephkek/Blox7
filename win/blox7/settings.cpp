@@ -965,6 +965,84 @@ void drop_if_empty(const wchar_t* path) {
   if (!subkeys && !values) RegDeleteKeyW(HKEY_CURRENT_USER, path);
 }
 
+const GUID kShellLink = {0x00021401, 0x0000, 0x0000, {0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
+const GUID kDesktop = {0xb4bfcc3a, 0xdb2c, 0x424c, {0xb0, 0x29, 0x7f, 0xe9, 0x9a, 0x87, 0xc6, 0x41}};
+constexpr wchar_t kShortcutArgument[] = L"--roblox";
+
+bool with_shell_link(const std::function<bool(IShellLinkW*, IPersistFile*)>& use) {
+  HMODULE ole = system_library(L"ole32.dll");
+  using InitFn = HRESULT(WINAPI*)(LPVOID, DWORD);
+  using UninitFn = void(WINAPI*)();
+  using CreateFn = HRESULT(WINAPI*)(REFCLSID, LPUNKNOWN, DWORD, REFIID, LPVOID*);
+  const auto init = ole ? reinterpret_cast<InitFn>(GetProcAddress(ole, "CoInitializeEx")) : nullptr;
+  const auto uninit = ole ? reinterpret_cast<UninitFn>(GetProcAddress(ole, "CoUninitialize")) : nullptr;
+  const auto create = ole ? reinterpret_cast<CreateFn>(GetProcAddress(ole, "CoCreateInstance")) : nullptr;
+  if (!init || !uninit || !create) return false;
+  const HRESULT com = init(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+  IShellLinkW* link = nullptr;
+  IPersistFile* file = nullptr;
+  const bool done =
+      SUCCEEDED(create(kShellLink, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IShellLinkW),
+                       reinterpret_cast<void**>(&link))) &&
+      SUCCEEDED(link->QueryInterface(__uuidof(IPersistFile), reinterpret_cast<void**>(&file))) && use(link, file);
+  release(file);
+  release(link);
+  if (SUCCEEDED(com)) uninit();
+  return done;
+}
+
+std::wstring shortcut_target(const std::wstring& path) {
+  std::wstring target;
+  with_shell_link([&](IShellLinkW* link, IPersistFile* file) {
+    wchar_t exe[MAX_PATH] = {}, arguments[MAX_PATH] = {};
+    if (SUCCEEDED(file->Load(path.c_str(), STGM_READ)) &&
+        SUCCEEDED(link->GetPath(exe, MAX_PATH, nullptr, SLGP_RAWPATH)) &&
+        SUCCEEDED(link->GetArguments(arguments, MAX_PATH)) && wcscmp(arguments, kShortcutArgument) == 0)
+      target = exe;
+    return true;
+  });
+  return target;
+}
+
+bool make_shortcut(const std::wstring& path, const std::wstring& exe) {
+  const std::wstring folder = exe.substr(0, exe.find_last_of(L'\\'));
+  return with_shell_link([&](IShellLinkW* link, IPersistFile* file) {
+    return SUCCEEDED(link->SetPath(exe.c_str())) && SUCCEEDED(link->SetArguments(kShortcutArgument)) &&
+           SUCCEEDED(link->SetWorkingDirectory(folder.c_str())) && SUCCEEDED(link->SetIconLocation(exe.c_str(), 0)) &&
+           SUCCEEDED(link->SetDescription(L"Starts Roblox with Blox7")) && SUCCEEDED(file->Save(path.c_str(), TRUE));
+  });
+}
+
+std::wstring new_shortcut_path() {
+  using FreeFn = void(WINAPI*)(LPVOID);
+  static const auto free_memory =
+      reinterpret_cast<FreeFn>(GetProcAddress(system_library(L"ole32.dll"), "CoTaskMemFree"));
+  PWSTR known = nullptr;
+  std::wstring desktop;
+  if (SUCCEEDED(SHGetKnownFolderPath(kDesktop, 0, nullptr, &known)) && known) desktop = known;
+  if (known && free_memory) free_memory(known);
+  if (desktop.empty()) return L"";
+  const std::wstring plain = desktop + L"\\Roblox.lnk";
+  return GetFileAttributesW(plain.c_str()) == INVALID_FILE_ATTRIBUTES || !shortcut_target(plain).empty()
+             ? plain
+             : desktop + L"\\Roblox (Blox7).lnk";
+}
+
+std::wstring set_roblox_shortcut(const Paths& paths, bool on, std::map<std::string, std::string>& ini) {
+  std::wstring path = widen(ini["roblox_shortcut"]);
+  if (!on) {
+    if (!path.empty() && !shortcut_target(path).empty()) DeleteFileW(path.c_str());
+    ini["roblox_shortcut"] = "";
+    return L"";
+  }
+  if (path.empty()) path = new_shortcut_path();
+  if (path.empty()) return L"cannot find the desktop";
+  if (_wcsicmp(shortcut_target(path).c_str(), paths.exe.c_str()) != 0 && !make_shortcut(path, paths.exe))
+    return L"cannot put the Roblox shortcut on the desktop";
+  ini["roblox_shortcut"] = narrow(path);
+  return L"";
+}
+
 std::wstring set_join_links(const Paths& paths, bool on, std::map<std::string, std::string>& ini) {
   const std::wstring linked = widen(ini["join_links"]);
   std::wstring error;
@@ -1212,6 +1290,8 @@ Settings load_settings(const Paths& paths) {
       textures != ini.end() && (textures->second == "compressed" || textures->second == "uncompressed"))
     s.textures = widen(textures->second);
   if (const auto links = ini.find("join_links"); links != ini.end()) s.join_links = !links->second.empty();
+  if (const auto shortcut = ini.find("roblox_shortcut"); shortcut != ini.end())
+    s.roblox_shortcut = !shortcut->second.empty();
   if (const auto resolution = ini.find("resolution"); resolution != ini.end() && !resolution->second.empty()) {
     const std::string& value = resolution->second;
     const int tenths = atoi(value.c_str());
@@ -1361,8 +1441,9 @@ std::wstring save_settings(const Paths& paths, const Settings& s) {
   const bool vulkan = uses_vulkan(s.backend);
   set_windows_gpu_preference(paths, !vulkan && !s.gpu.empty() ? windows_gpu_preference(s.gpu) : 0, ini);
   std::wstring links = set_join_links(paths, s.join_links, ini);
+  const std::wstring shortcut = set_roblox_shortcut(paths, s.roblox_shortcut, ini);
   if (!write_ini(ini_path(paths), ini)) return L"cannot write launcher.ini";
-  return links;
+  return links.empty() ? shortcut : links;
 }
 
 bool pick_fullscreen(const Paths& paths, bool on) {
@@ -1379,6 +1460,16 @@ void refresh_join_links(const Paths& paths) {
   for (const wchar_t* scheme : kLinkSchemes) current = current && links_to(scheme, paths.exe);
   if (current) return;
   set_join_links(paths, true, ini);
+  write_ini(ini_path(paths), ini);
+}
+
+void refresh_roblox_shortcut(const Paths& paths) {
+  auto ini = read_ini(ini_path(paths));
+  const std::wstring path = widen(ini["roblox_shortcut"]);
+  if (path.empty()) return;
+  const std::wstring target = shortcut_target(path);
+  if (_wcsicmp(target.c_str(), paths.exe.c_str()) == 0) return;
+  if (target.empty() || !make_shortcut(path, paths.exe)) ini["roblox_shortcut"] = "";
   write_ini(ini_path(paths), ini);
 }
 

@@ -63,6 +63,7 @@ struct Settings {
   std::wstring quality = L"auto";
   std::wstring gpu;
   bool join_links = false;
+  bool roblox_shortcut = false;
   int resolution = 0;
   std::map<std::string, std::string> advanced;
   int capture_size = 720;
@@ -140,6 +141,7 @@ bool uses_vulkan(const std::wstring& backend);
 bool vulkan_held_back(const Settings& settings);
 void apply_launch_settings(const Paths& paths, bool vulkan_driver = vulkan_installed());
 void refresh_join_links(const Paths& paths);
+void refresh_roblox_shortcut(const Paths& paths);
 std::vector<DeviceChoice> device_choices();
 std::vector<GpuChoice> gpu_choices();
 std::vector<GraphicsCard> graphics_cards();
