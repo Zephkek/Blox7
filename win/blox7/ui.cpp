@@ -2949,6 +2949,27 @@ bool tell_launcher(const wchar_t* link) {
   return follows != 0;
 }
 
+std::wstring image_path(HANDLE process) {
+  std::wstring path(32768, L'\0');
+  DWORD length = 32768;
+  path.resize(QueryFullProcessImageNameW(process, 0, path.data(), &length) ? length : 0);
+  return path;
+}
+
+DWORD running_game() {
+  const std::wstring own = image_path(GetCurrentProcess());
+  HWND game = nullptr;
+  while ((game = FindWindowExW(nullptr, game, L"SDL_app", nullptr)) != nullptr) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(game, &pid);
+    HANDLE process = IsWindowVisible(game) ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : nullptr;
+    const bool ours = process && _wcsicmp(image_path(process).c_str(), own.c_str()) == 0;
+    if (process) CloseHandle(process);
+    if (ours) return pid;
+  }
+  return 0;
+}
+
 void watch_webview2() {
   const wv2_status before = g.webview2;
   const bool job = g.webview2_job;
@@ -3752,6 +3773,7 @@ int run_launcher(HINSTANCE instance, int show) {
   }
   const bool failed = g.child.hProcess != nullptr;
   if (failed) watch_child();
+  else if (const DWORD game = running_game()) follow(game, L"");
   ShowWindow(hwnd, show == SW_HIDE ? SW_SHOWNORMAL : show);
   if (failed) bring_up(hwnd);
   UpdateWindow(hwnd);
