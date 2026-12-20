@@ -689,6 +689,20 @@ long WINAPI on_exception(WinExceptionPointers* ep) {
   return kContinueExecution;
 }
 
+long WINAPI on_resume(WinExceptionPointers* ep) {
+  fit_stack(ep->context->rsp);
+  return kContinueSearch;
+}
+
+bool stack_is_checked() {
+  using Policy = BOOL(WINAPI*)(HANDLE, int, void*, size_t);
+  constexpr int kControlFlowGuard = 7;
+  void* kernel32 = w32_boot->GetModuleHandleW(reinterpret_cast<const uint16_t*>(u"kernel32.dll"));
+  const auto policy = reinterpret_cast<Policy>(w32_boot->GetProcAddress(kernel32, "GetProcessMitigationPolicy"));
+  DWORD guard = 0;
+  return policy && policy(w32.GetCurrentProcess(), kControlFlowGuard, &guard, sizeof guard) && (guard & 1);
+}
+
 [[noreturn]] void default_action(int sig) {
   switch (sig) {
     case SIGCHLD: case SIGURG: case SIGWINCH: case SIGCONT:
@@ -734,6 +748,7 @@ bool is_self(long pid) {
 void w32_init_signals() {
   g_handling_slot = w32.TlsAlloc();
   w32.AddVectoredExceptionHandler(1, reinterpret_cast<void*>(on_exception));
+  if (stack_is_checked()) w32.AddVectoredContinueHandler(1, reinterpret_cast<void*>(on_resume));
   if (const char* after = getenv("BLOX7_W32_STACKDUMP_AFTER")) {
     uintptr_t seconds = static_cast<uintptr_t>(atoi(after));
     if (seconds > 0) w32.CloseHandle(w32.CreateThread(nullptr, 0, stack_dumper, reinterpret_cast<void*>(seconds), 0, nullptr));
