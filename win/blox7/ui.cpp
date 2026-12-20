@@ -1220,6 +1220,7 @@ constexpr DWORD kNoMemoryStatus = 0xC0000017, kCommitLimitStatus = 0xC000012D;
 constexpr wchar_t kBadLinkLine[] = L"Blox7 can't open this kind of Roblox link.";
 constexpr wchar_t kAlreadyOpenLine[] = L"Blox7 is already open, close it first.";
 constexpr wchar_t kNoMemoryLine[] = L"Out of memory. Close other programs or make the page file bigger.";
+constexpr wchar_t kNoMemoryFullDiskLine[] = L"Out of memory. Free up space on %lc: or close other programs.";
 constexpr wchar_t kNoGraphicsMemoryLine[] = L"Out of graphics memory. Close other programs or pick Low in Settings.";
 constexpr wchar_t kSmallerTexturesLine[] = L"Out of graphics memory. Try again, textures will use less of it now.";
 
@@ -2797,6 +2798,17 @@ void name_graphics_cards() {
   refresh_log_sizes(g.paths);
 }
 
+std::wstring no_memory_line() {
+  constexpr uint64_t kAlmostFull = uint64_t{10} << 30;
+  wchar_t windows[MAX_PATH] = {}, line[80];
+  ULARGE_INTEGER left{};
+  if (!GetSystemWindowsDirectoryW(windows, MAX_PATH) || windows[1] != L':' ||
+      !GetDiskFreeSpaceExW(windows, &left, nullptr, nullptr) || left.QuadPart >= kAlmostFull)
+    return kNoMemoryLine;
+  std::swprintf(line, 80, kNoMemoryFullDiskLine, windows[0]);
+  return line;
+}
+
 bool note_memory_limit() {
   FILETIME written{};
   const std::wstring line = memory_limit_line(windows_memory(), g.memory_peak);
@@ -2834,7 +2846,7 @@ void read_error_lines(bool startup) {
     return;
   }
   if (g.low_memory) {
-    g.fatal = kNoMemoryLine;
+    g.fatal = no_memory_line();
     return;
   }
   if (logged(L"RBXCRASH: OutOfMemoryGraphics")) {
