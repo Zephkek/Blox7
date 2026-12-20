@@ -266,6 +266,7 @@ struct App {
   std::wstring gpu_trouble, driver_link;
   bool low_memory = false;
   bool test_start_died = false;
+  uint64_t memory_peak = 0;
   std::wstring link;
   DWORD exit_code = 0;
   bool details = false;
@@ -2728,6 +2729,7 @@ void forget_failure() {
   g.crash_module.clear();
   g.fatal.clear();
   g.low_memory = false;
+  g.memory_peak = windows_memory().peak;
 }
 
 void show_launching() {
@@ -2793,6 +2795,15 @@ void name_graphics_cards() {
   g.error_lines.push_back(graphics_line(cards));
   append_line(newest_session_log(g.paths), g.error_lines.back());
   refresh_log_sizes(g.paths);
+}
+
+bool note_memory_limit() {
+  FILETIME written{};
+  const std::wstring line = memory_limit_line(windows_memory(), g.memory_peak);
+  const std::wstring log = newest_session_log(g.paths, &written);
+  if (line.empty() || CompareFileTime(&written, &g.launched) < 0 || !append_line(log, line)) return false;
+  refresh_log_sizes(g.paths);
+  return true;
 }
 
 void read_error_lines(bool startup) {
@@ -2893,12 +2904,14 @@ void watch_child() {
     } else if (!g.window_seen && code != 0) {
       g.stage = Stage::Failed;
       read_error_lines(true);
+      if (g.test_start_died && !g.low_memory && note_memory_limit()) read_error_lines(true);
       g.removed = sentence(runtime_damage(g.paths));
       if (g.test_start_died) find_crash_record(0, g.launched);
     } else if (crash_exit(code)) {
       g.stage = Stage::Failed;
       g.crashed = true;
       read_error_lines(false);
+      if (exception_exit(code) && !g.low_memory && note_memory_limit()) read_error_lines(false);
       if (exception_exit(code)) find_crash_record(pid, created);
     } else {
       g.stage = Stage::Ready;
@@ -3876,6 +3889,7 @@ int watch_link(HINSTANCE instance, const wchar_t* process, const wchar_t* link) 
   if (!g.child.dwProcessId || !GetProcessTimes(g.child.hProcess, &g.launched, &exited, &kernel, &user)) return 1;
   const ULONGLONG quiet_until = GetTickCount64() + kQuietStartMs;
   bool shown = false;
+  g.memory_peak = windows_memory().peak;
   while (WaitForSingleObject(g.child.hProcess, g.window_seen ? INFINITE : 250) == WAIT_TIMEOUT) {
     g.window_seen = child_has_window();
     tell_launcher(link);

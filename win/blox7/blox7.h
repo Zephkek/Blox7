@@ -212,6 +212,12 @@ struct CrashRecord {
 };
 CrashRecord windows_crash_record(DWORD pid, const FILETIME& created);
 
+struct MemoryUse {
+  uint64_t used = 0, peak = 0, limit = 0, ram = 0;
+};
+MemoryUse windows_memory();
+std::wstring memory_limit_line(const MemoryUse& now, uint64_t peak_before);
+
 std::wstring widen(const std::string& text);
 std::string narrow(const std::wstring& text);
 bool write_all(const std::wstring& path, const std::string& text);

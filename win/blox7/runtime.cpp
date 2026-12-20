@@ -1,6 +1,7 @@
 #include "blox7.h"
 
 #include <fdi.h>
+#include <psapi.h>
 #include <tlhelp32.h>
 
 #include <algorithm>
@@ -926,6 +927,31 @@ CrashRecord windows_crash_record(DWORD pid, const FILETIME& created) {
   if (results) close(results);
   FreeLibrary(wevt);
   return record;
+}
+
+MemoryUse windows_memory() {
+  using Read = BOOL(WINAPI*)(PERFORMANCE_INFORMATION*, DWORD);
+  static const HMODULE psapi = system_library(L"psapi.dll");
+  static const auto read = reinterpret_cast<Read>(reinterpret_cast<void*>(GetProcAddress(psapi, "GetPerformanceInfo")));
+  PERFORMANCE_INFORMATION now{};
+  if (!read || !read(&now, sizeof now)) return {};
+  const auto megabytes = [&](SIZE_T pages) { return (uint64_t{pages} * now.PageSize) >> 20; };
+  return {megabytes(now.CommitTotal), megabytes(now.CommitPeak), megabytes(now.CommitLimit),
+          megabytes(now.PhysicalTotal)};
+}
+
+std::wstring memory_limit_line(const MemoryUse& now, uint64_t peak_before) {
+  constexpr uint64_t kNothingLeft = 128, kRobloxNeeds = 2048;
+  if (!now.limit || now.peak + kNothingLeft < now.limit) return {};
+  if (now.peak <= peak_before && now.used + kRobloxNeeds < now.limit) return {};
+  wchar_t line[200];
+  std::swprintf(line, 200,
+                L"[memory] Windows ran out of memory: programs had %llu of %llu MB, "
+                L"%llu MB of RAM and a page file of %llu MB",
+                static_cast<unsigned long long>(now.peak), static_cast<unsigned long long>(now.limit),
+                static_cast<unsigned long long>(now.ram),
+                static_cast<unsigned long long>(now.limit > now.ram ? now.limit - now.ram : 0));
+  return line;
 }
 
 std::vector<std::wstring> session_log_lines(const Paths& paths, FILETIME* written) {
