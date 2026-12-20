@@ -306,6 +306,7 @@ long map_fixed(uintptr_t addr, size_t len, int prot, bool replace, uintptr_t* al
 
 constexpr DWORD kNotEnoughMemory = 8, kOutOfMemory = 14, kCommitmentLimit = 1455;
 constexpr uint64_t kRefusalMatters = 30000;
+constexpr size_t kNothingLeft = 64 << 20;
 
 bool no_memory(DWORD error) {
   return error == kCommitmentLimit || error == kNotEnoughMemory || error == kOutOfMemory;
@@ -313,6 +314,12 @@ bool no_memory(DWORD error) {
 
 decltype(w32.VirtualAlloc) g_allocate;
 uint64_t g_refused_at, g_refused_bytes;
+
+bool refused_lately(uint64_t sane) {
+  const uint64_t at = __atomic_load_n(&g_refused_at, __ATOMIC_ACQUIRE);
+  return at != 0 && w32.GetTickCount64() - at <= kRefusalMatters &&
+         __atomic_load_n(&g_refused_bytes, __ATOMIC_RELAXED) < sane;
+}
 
 void* WINAPI allocate(void* at, size_t size, DWORD type, DWORD protect) {
   void* p = g_allocate(at, size, type, protect);
@@ -1451,13 +1458,18 @@ void w32_mem_refused(size_t bytes, DWORD error) {
 }
 
 void w32_mem_report() {
-  const uint64_t at = __atomic_load_n(&g_refused_at, __ATOMIC_ACQUIRE);
-  if (at == 0 || w32.GetTickCount64() - at > kRefusalMatters || __get_tls() == nullptr) return;
-  const uint64_t bytes = __atomic_load_n(&g_refused_bytes, __ATOMIC_RELAXED);
+  static bool told;
+  if (__get_tls() == nullptr || __atomic_load_n(&told, __ATOMIC_ACQUIRE)) return;
   W32_MEMORYSTATUSEX m{};
   m.length = sizeof m;
-  if (!w32.GlobalMemoryStatusEx(&m) || bytes >= m.total_page) return;
-  if (__atomic_exchange_n(&g_refused_at, 0, __ATOMIC_ACQ_REL) == 0) return;
+  if (!w32.GlobalMemoryStatusEx(&m)) return;
+  if (!refused_lately(m.total_page)) {
+    if (void* block = w32.VirtualAlloc(nullptr, kNothingLeft, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE))
+      w32.VirtualFree(block, 0, MEM_RELEASE);
+    if (!refused_lately(m.total_page)) return;
+  }
+  if (__atomic_exchange_n(&told, true, __ATOMIC_ACQ_REL)) return;
+  const uint64_t bytes = __atomic_load_n(&g_refused_bytes, __ATOMIC_RELAXED);
   const uint64_t page_file = m.total_page > m.total_phys ? m.total_page - m.total_phys : 0;
   char line[192];
   const int n = snprintf(line, sizeof line,
