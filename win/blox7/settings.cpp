@@ -968,8 +968,10 @@ void drop_if_empty(const wchar_t* path) {
 std::wstring set_join_links(const Paths& paths, bool on, std::map<std::string, std::string>& ini) {
   const std::wstring linked = widen(ini["join_links"]);
   std::wstring error;
+  bool changed = false;
   for (const wchar_t* scheme : kLinkSchemes) {
     const bool current = links_to(scheme, paths.exe), ours = current || links_to(scheme, linked);
+    changed = changed || (on ? !current : ours);
     if (!on) {
       if (ours || key_exists(parked_key(scheme))) give_back_link(scheme, ours);
     } else if (!current) {
@@ -980,6 +982,7 @@ std::wstring set_join_links(const Paths& paths, bool on, std::map<std::string, s
   }
   drop_if_empty(L"Software\\Blox7\\Replaced links");
   drop_if_empty(L"Software\\Blox7");
+  if (changed) SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
   ini["join_links"] = on ? narrow(paths.exe) : "";
   return error;
 }
