@@ -369,9 +369,10 @@ bool create_device(Canvas& canvas) {
   RECT client;
   GetClientRect(canvas.hwnd, &client);
   const D2D1_SIZE_U size = D2D1::SizeU(static_cast<UINT32>(client.right), static_cast<UINT32>(client.bottom));
-  const D2D1_RENDER_TARGET_PROPERTIES props =
-      D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE),
-                                   canvas.dpi, canvas.dpi);
+  const D2D1_RENDER_TARGET_TYPE type =
+      os_info().windows8_preview() ? D2D1_RENDER_TARGET_TYPE_SOFTWARE : D2D1_RENDER_TARGET_TYPE_DEFAULT;
+  const D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+      type, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE), canvas.dpi, canvas.dpi);
   if (FAILED(g.d2d->CreateHwndRenderTarget(props, D2D1::HwndRenderTargetProperties(canvas.hwnd, size), &canvas.window_rt)))
     return false;
   if (FAILED(canvas.window_rt->CreateSolidColorBrush(rgb(kText), &canvas.brush))) {
