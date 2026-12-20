@@ -48,9 +48,23 @@ static int ask_for(size_t megabytes) {
   return mmap(NULL, megabytes << 20, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) != MAP_FAILED;
 }
 
+static void driver_takes(size_t megabytes) {
+  void*(__attribute__((ms_abi)) * allocate)(void*, size_t, uint32_t, uint32_t) = windows_function("VirtualAlloc");
+  while (megabytes >= 8 && allocate(NULL, (size_t)8 << 20, 0x3000, 4)) megabytes -= 8;
+}
+
 static int child(const char* how) {
   if (strcmp(how, "plain") == 0) abort();
   limit_this_process((size_t)512 << 20);
+  if (strcmp(how, "driver") == 0 || strcmp(how, "both") == 0) {
+    if (strcmp(how, "both") == 0 && ask_for((size_t)4 << 20)) _exit(92);
+    driver_takes(4096);
+    abort();
+  }
+  if (strcmp(how, "roomy") == 0) {
+    driver_takes(256);
+    abort();
+  }
   if (strcmp(how, "absurd") == 0) {
     if (ask_for((size_t)4 << 20)) _exit(92);
     abort();
@@ -102,6 +116,9 @@ int main(int argc, char** argv) {
   failed += check(argv[1], "crash", 1);
   failed += check(argv[1], "fails", 1);
   failed += check(argv[1], "fatal", 1);
+  failed += check(argv[1], "driver", 1);
+  failed += check(argv[1], "both", 1);
+  failed += check(argv[1], "roomy", 0);
   failed += check(argv[1], "fine", 0);
   failed += check(argv[1], "plain", 0);
   failed += check(argv[1], "absurd", 0);
