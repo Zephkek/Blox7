@@ -77,6 +77,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     return wv2_setup_run(argc >= 3 && wcscmp(argv[2], L"--now") == 0);
   if (argv && wants_play(argc, argv)) return play(argc, argv);
   if (argv && argc == 4 && wcscmp(argv[1], L"--watch") == 0) return blox7::watch_link(instance, argv[2], argv[3]);
+  if (argv && argc == 2 && wcscmp(argv[1], L"--starting") == 0) return blox7::show_start(instance);
   if (argv && argc == 3 && wcscmp(argv[1], L"--render-ui") == 0) return blox7::render_ui(argv[2]);
   return blox7::run_launcher(instance, show);
 }

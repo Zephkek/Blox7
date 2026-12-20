@@ -43,6 +43,8 @@ constexpr UINT_PTR kAnimTimer = 1;
 constexpr UINT_PTR kWatchTimer = 2;
 constexpr UINT_PTR kCaretTimer = 3;
 constexpr UINT_PTR kWebView2Timer = 4;
+constexpr UINT_PTR kVisitTimer = 5;
+constexpr ULONGLONG kQuietStartMs = 2000;
 constexpr UINT kAboutCommand = 0x0010;
 
 constexpr float kMargin = 11, kMainWidth = 460, kCommandHeight = 45;
@@ -288,6 +290,7 @@ struct App {
   PROCESS_INFORMATION child{};
   bool window_seen = false;
   bool followed = false;
+  bool visiting = false;
   bool minimized_by_us = false;
   FILETIME launched{};
   UpdateState update;
@@ -2695,11 +2698,22 @@ bool child_has_window() {
   return child_shows(kGameClass) || (g.main.hwnd && !g.followed && child_shows(kMessageBoxClass));
 }
 
+void raise_window(HWND hwnd) {
+  SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+  SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
 void bring_up(HWND hwnd) {
   if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
-  SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-  SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+  raise_window(hwnd);
   SetForegroundWindow(hwnd);
+}
+
+bool end_visit() {
+  const bool leave = g.visiting && g.stage != Stage::Failed && !g.dialog.hwnd;
+  g.visiting = false;
+  if (leave) DestroyWindow(g.main.hwnd);
+  return leave;
 }
 
 void forget_failure() {
@@ -2853,6 +2867,7 @@ void watch_child() {
     g.window_seen = true;
     g.detail.clear();
     g.stage = Stage::Running;
+    if (end_visit()) return;
     if (!g.followed && !IsIconic(g.main.hwnd)) {
       ShowWindow(g.main.hwnd, SW_MINIMIZE);
       g.minimized_by_us = true;
@@ -2891,6 +2906,7 @@ void watch_child() {
                  : nvidia_ended(code) ? nvidia_ended_line()
                                       : L"Roblox closed. See you next time.";
     }
+    if (end_visit()) return;
     if (g.minimized_by_us) {
       ShowWindow(g.main.hwnd, SW_RESTORE);
       SetForegroundWindow(g.main.hwnd);
@@ -2933,6 +2949,7 @@ bool follow(DWORD pid, const std::wstring& link) {
   g.link = link;
   show_launching();
   watch_child();
+  if (g.visiting) raise_window(g.main.hwnd);
   return true;
 }
 
@@ -3233,6 +3250,10 @@ LRESULT handle(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
       if (wp == kAnimTimer) step_animation();
       else if (wp == kWatchTimer) watch_child();
       else if (wp == kWebView2Timer) watch_webview2();
+      else if (wp == kVisitTimer) {
+        KillTimer(hwnd, kVisitTimer);
+        if (!IsWindowVisible(hwnd)) DestroyWindow(hwnd);
+      }
       else if (wp == kCaretTimer) {
         g.caret_on = !g.caret_on;
         if (!g.focus) KillTimer(hwnd, kCaretTimer);
@@ -3718,6 +3739,7 @@ int render_ui(const std::wstring& dir) {
 int run_launcher(HINSTANCE instance, int show) {
   HANDLE single = g.single = CreateMutexW(nullptr, TRUE, L"Local\\Blox7.Launcher");
   if (single && GetLastError() == ERROR_ALREADY_EXISTS) {
+    if (g.visiting) return 0;
     if (g.child.hProcess) {
       g.paths = resolve_paths();
       watch_child();
@@ -3758,7 +3780,7 @@ int run_launcher(HINSTANCE instance, int show) {
   RegisterClassExW(&wc);
 
   g.main.draw = draw_main;
-  if (!g.child.hProcess && !runtime_ready(g.paths)) show_unpacking();
+  if (!g.child.hProcess && !g.visiting && !runtime_ready(g.paths)) show_unpacking();
   if (webview2_setup_wanted(g.paths)) begin_webview2();
   else if (g.paths.webview2.empty() && wv2_leftover()) std::thread([] { wv2_leftover_remove(); }).detach();
   HWND hwnd = create_window(g.main, kMainClass, L"Blox7", WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, 0, kMainWidth,
@@ -3772,16 +3794,17 @@ int run_launcher(HINSTANCE instance, int show) {
   const bool failed = g.child.hProcess != nullptr;
   if (failed) watch_child();
   else if (const DWORD game = running_game()) follow(game, L"");
-  ShowWindow(hwnd, show == SW_HIDE ? SW_SHOWNORMAL : show);
+  if (g.visiting) SetTimer(hwnd, kVisitTimer, kQuietStartMs, nullptr);
+  else ShowWindow(hwnd, show == SW_HIDE ? SW_SHOWNORMAL : show);
   if (failed) bring_up(hwnd);
   UpdateWindow(hwnd);
 
   if (g.stage == Stage::Unpacking) start_unpack();
-  else std::thread([] {
+  else if (!g.visiting) std::thread([] {
     prepare_data(g.paths);
     remove_old_runtimes(g.paths);
   }).detach();
-  if (g.settings.self_update) std::thread([hwnd] {
+  if (g.settings.self_update && !g.visiting) std::thread([hwnd] {
     if (update_self(g.paths)) PostMessageW(hwnd, kSelfUpdated, 0, 0);
   }).detach();
 
@@ -3829,14 +3852,38 @@ void start_watcher(const Paths& paths, std::wstring link) {
   CloseHandle(self);
 }
 
+int show_start(HINSTANCE instance) {
+  g.visiting = true;
+  return run_launcher(instance, SW_HIDE);
+}
+
+void open_launcher() {
+  const std::wstring exe = image_path(GetCurrentProcess());
+  std::wstring command = L"\"" + exe + L"\" --starting";
+  STARTUPINFOW startup{};
+  startup.cb = sizeof startup;
+  PROCESS_INFORMATION process{};
+  if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &process))
+    return;
+  CloseHandle(process.hThread);
+  CloseHandle(process.hProcess);
+}
+
 int watch_link(HINSTANCE instance, const wchar_t* process, const wchar_t* link) {
   g.child.hProcess = reinterpret_cast<HANDLE>(static_cast<uintptr_t>(wcstoull(process, nullptr, 10)));
   g.child.dwProcessId = GetProcessId(g.child.hProcess);
   FILETIME exited{}, kernel{}, user{};
   if (!g.child.dwProcessId || !GetProcessTimes(g.child.hProcess, &g.launched, &exited, &kernel, &user)) return 1;
+  const ULONGLONG quiet_until = GetTickCount64() + kQuietStartMs;
+  bool shown = false;
   while (WaitForSingleObject(g.child.hProcess, g.window_seen ? INFINITE : 250) == WAIT_TIMEOUT) {
     g.window_seen = child_has_window();
     tell_launcher(link);
+    shown = shown || FindWindowW(kMainClass, nullptr);
+    if (shown || g.window_seen || GetTickCount64() < quiet_until || child_shows(kMessageBoxClass) || running_game())
+      continue;
+    shown = true;
+    open_launcher();
   }
   DWORD code = 0;
   GetExitCodeProcess(g.child.hProcess, &code);
