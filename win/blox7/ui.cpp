@@ -2679,22 +2679,20 @@ void start_unpack() {
   }).detach();
 }
 
-constexpr DWORD kDialogAtom = 32770;
+constexpr wchar_t kGameClass[] = L"SDL_app";
+constexpr wchar_t kMessageBoxClass[] = L"#32770";
 
-BOOL CALLBACK find_window(HWND hwnd, LPARAM param) {
-  DWORD pid = 0;
-  GetWindowThreadProcessId(hwnd, &pid);
-  if (pid == static_cast<DWORD>(param) && IsWindowVisible(hwnd) && !GetWindow(hwnd, GW_OWNER) &&
-      ((g.main.hwnd && !g.followed) || GetClassLongW(hwnd, GCW_ATOM) != kDialogAtom)) {
-    SetLastError(ERROR_SUCCESS);
-    return FALSE;
+bool child_shows(const wchar_t* window_class) {
+  for (HWND hwnd = nullptr; (hwnd = FindWindowExW(nullptr, hwnd, window_class, nullptr)) != nullptr;) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid == g.child.dwProcessId && IsWindowVisible(hwnd) && !GetWindow(hwnd, GW_OWNER)) return true;
   }
-  return TRUE;
+  return false;
 }
 
 bool child_has_window() {
-  SetLastError(ERROR_INVALID_DATA);
-  return !EnumWindows(find_window, static_cast<LPARAM>(g.child.dwProcessId)) && GetLastError() == ERROR_SUCCESS;
+  return child_shows(kGameClass) || (g.main.hwnd && !g.followed && child_shows(kMessageBoxClass));
 }
 
 void bring_up(HWND hwnd) {
@@ -2959,7 +2957,7 @@ std::wstring image_path(HANDLE process) {
 DWORD running_game() {
   const std::wstring own = image_path(GetCurrentProcess());
   HWND game = nullptr;
-  while ((game = FindWindowExW(nullptr, game, L"SDL_app", nullptr)) != nullptr) {
+  while ((game = FindWindowExW(nullptr, game, kGameClass, nullptr)) != nullptr) {
     DWORD pid = 0;
     GetWindowThreadProcessId(game, &pid);
     HANDLE process = IsWindowVisible(game) ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : nullptr;
