@@ -414,6 +414,8 @@ std::vector<FlagValue> future_lighting(bool on) {
           {"FFlagFIB3OnAndroidExperimentEnabled", kFalse, kOnVulkan}};
 }
 
+bool lanczos_option(const std::string& id) { return id == "sharp" || id == "sharpest"; }
+
 const std::vector<FlagValue>& crisp_upscaling() {
   static const std::vector<FlagValue> flags = {{"DFFlagDebugRenderSmootherStepUpsampling", kTrue},
                                                {"DFFlagRenderSmootherStepUpsampling2", kTrue}};
@@ -1819,6 +1821,9 @@ SIZE scene_size(SIZE client, int tenths) {
 Settings launch_settings(const Settings& saved, bool vulkan_driver) {
   Settings s = saved;
   if ((!vulkan_driver && uses_vulkan(s.backend)) || vulkan_held_back(s)) s.backend = L"opengl";
+  if (const auto filter = s.advanced.find("filter");
+      filter != s.advanced.end() && lanczos_option(filter->second) && lanczos_too_slow(s.gpu))
+    s.advanced.erase(filter);
   return s;
 }
 
@@ -2052,6 +2057,35 @@ std::vector<AdapterDriver> adapter_drivers() {
   return adapters;
 }
 
+std::vector<std::wstring> render_adapters() {
+  std::vector<std::wstring> ids;
+  HMODULE dxgi = system_library(L"dxgi.dll");
+  using CreateFactory = HRESULT(WINAPI*)(REFIID, void**);
+  const auto create = dxgi ? reinterpret_cast<CreateFactory>(GetProcAddress(dxgi, "CreateDXGIFactory1")) : nullptr;
+  IDXGIFactory1* factory = nullptr;
+  if (!create || FAILED(create(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&factory)))) return ids;
+  IDXGIAdapter1* adapter = nullptr;
+  for (UINT i = 0; factory->EnumAdapters1(i, &adapter) != DXGI_ERROR_NOT_FOUND; ++i) {
+    DXGI_ADAPTER_DESC1 desc{};
+    if (SUCCEEDED(adapter->GetDesc1(&desc)) && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
+      wchar_t id[16];
+      std::swprintf(id, 16, L"%04x:%04x", desc.VendorId, desc.DeviceId);
+      ids.push_back(id);
+    }
+    adapter->Release();
+  }
+  factory->Release();
+  return ids;
+}
+
+bool shared_math_unit(const std::wstring& id) {
+  static const unsigned kDevices[] = {0x2972, 0x2982, 0x2992, 0x29a2, 0x2a02, 0x2a12, 0x2a42, 0x2e02,
+                                      0x2e12, 0x2e22, 0x2e32, 0x2e42, 0x2e92, 0x0042, 0x0046};
+  unsigned vendor = 0, device = 0;
+  return std::swscanf(id.c_str(), L"%4x:%4x", &vendor, &device) == 2 && vendor == 0x8086 &&
+         std::find(std::begin(kDevices), std::end(kDevices), device) != std::end(kDevices);
+}
+
 }  // namespace
 
 bool modded_driver(const std::wstring& gpu) {
@@ -2061,6 +2095,16 @@ bool modded_driver(const std::wstring& gpu) {
                                    [&gpu](const AdapterDriver& adapter) { return adapter.id == gpu; });
   return std::any_of(adapters.begin(), adapters.end(),
                      [&](const AdapterDriver& adapter) { return adapter.modded && (!present || adapter.id == gpu); });
+}
+
+bool lanczos_too_slow(const std::wstring& gpu, const std::vector<std::wstring>& adapters) {
+  if (std::find(adapters.begin(), adapters.end(), gpu) != adapters.end()) return shared_math_unit(gpu);
+  return !adapters.empty() && std::all_of(adapters.begin(), adapters.end(), shared_math_unit);
+}
+
+bool lanczos_too_slow(const std::wstring& gpu) {
+  static const std::vector<std::wstring> adapters = render_adapters();
+  return lanczos_too_slow(gpu, adapters);
 }
 
 bool uses_vulkan(const std::wstring& backend) {
