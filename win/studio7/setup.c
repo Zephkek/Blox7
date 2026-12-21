@@ -6,6 +6,11 @@
 #define PACKAGE_HOST "https://setup.rbxcdn.com/"
 #define MAX_PACKAGES 128
 #define DOWNLOADERS 4
+#define DROPS_PER_PACKAGE 100
+#define STALL_LIMIT_MS 120000
+#define RESUME_WAIT_MS 1000
+#define FIRST_WAIT_MS 2000
+#define LONGEST_WAIT_MS 30000
 
 typedef struct {
     char *data;
@@ -343,6 +348,18 @@ static void fail(Download *d, const char *format, ...) {
     LeaveCriticalSection(&d->lock);
 }
 
+static DWORD drop_wait(const HttpResult *result, DWORD stalled) {
+    if (result->received) return RESUME_WAIT_MS;
+    if (stalled < FIRST_WAIT_MS) return FIRST_WAIT_MS;
+    return stalled * 2 < LONGEST_WAIT_MS ? stalled * 2 : LONGEST_WAIT_MS;
+}
+
+static void rest(const Download *d, DWORD ms) {
+    DWORD started = GetTickCount();
+
+    while (GetTickCount() - started < ms && !d->failed && !ui_cancelled()) Sleep(100);
+}
+
 static DWORD WINAPI download_worker(LPVOID context) {
     Download *d = context;
 
@@ -352,7 +369,8 @@ static DWORD WINAPI download_worker(LPVOID context) {
         WCHAR final[MAX_PATH], partial[MAX_PATH];
         char url[400], md5[33], shown[MAX_PATH * 3];
         WIN32_FILE_ATTRIBUTE_DATA info;
-        int attempt;
+        int attempt, drops = 0;
+        DWORD stalled = 0;
         BOOL ok = FALSE;
 
         if (i >= d->count || d->failed || ui_cancelled()) break;
@@ -366,7 +384,7 @@ static DWORD WINAPI download_worker(LPVOID context) {
             InterlockedExchangeAdd64(&d->done, (LONG64)p->packed);
             continue;
         }
-        for (attempt = 0; attempt < 4 && !ok && !d->failed && !ui_cancelled(); attempt++) {
+        for (attempt = 0; attempt < 4 && !ok && !d->failed && !ui_cancelled();) {
             HttpResult result;
             Part part;
             ULONG64 have = 0;
@@ -400,8 +418,17 @@ static DWORD WINAPI download_worker(LPVOID context) {
             if (ok) continue;
             InterlockedExchangeAdd64(&d->done, -(LONG64)(result.received + have));
             if (ui_cancelled()) break;
-            if (attempt == 3) fail(d, "%s: %s", p->name, result.error[0] ? result.error : "the file arrived damaged");
-            else Sleep(800 * (attempt + 1));
+            if (result.dropped && drops < DROPS_PER_PACKAGE && stalled < STALL_LIMIT_MS) {
+                DWORD wait = drop_wait(&result, stalled);
+
+                if (result.received) stalled = 0;
+                if (!drops++) note("%s: %s, trying again", p->name, result.error);
+                rest(d, wait);
+                stalled += wait;
+                continue;
+            }
+            if (++attempt == 4) fail(d, "%s: %s", p->name, result.error[0] ? result.error : "the file arrived damaged");
+            else Sleep(800 * attempt);
         }
         if (ok && !MoveFileExW(partial, final, MOVEFILE_REPLACE_EXISTING))
             fail(d, "cannot finish %s (error %lu)", p->name, GetLastError());
