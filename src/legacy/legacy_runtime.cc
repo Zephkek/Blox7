@@ -66,6 +66,7 @@
 #include "runtime/roblox_hardware_cursor.h"
 #include "runtime/roblox_platform_web_symbols.h"
 #include "runtime/roblox_capture_source.h"
+#include "runtime/roblox_cloud_assets.h"
 #include "runtime/roblox_preview_buffers.h"
 #include "runtime/roblox_start_input.h"
 #include "runtime/roblox_experience_composition.h"
@@ -3168,6 +3169,13 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
 
   JavaVM* raw_vm = jni_vm->GetJavaVM();
   (void)jni_vm->GetJNIEnv();
+
+  if (libc_shim::HasMods()) {
+    blox7::runtime::KeepModAssetsLocal(
+        g_libroblox_base_static,
+        CurrentRuntimePaths().cache_root() / "mods/cloud-assets",
+        &libc_shim::HasModAsset);
+  }
 
   const jint jni_version = jni_onload(raw_vm, nullptr);
 

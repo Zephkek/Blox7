@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <iostream>
 #include <limits.h>
+#include <map>
 #include <unordered_map>
 #include <unistd.h>
 #include <utility>
@@ -25,6 +26,7 @@ namespace {
 std::unordered_map<std::string, std::string> g_path_mappings;
 std::vector<std::string> g_ca_bundle_aliases;
 std::unordered_map<std::string, std::string> g_mod_files;
+bool g_has_mods = false;
 
 bool g_installed = false;
 std::atomic<GuestAllocator> g_guest_allocator{nullptr};
@@ -51,6 +53,12 @@ constexpr std::array<std::pair<const char*, const char*>, 3> kModFiles = {{
 constexpr std::array<const char*, 11> kModExtensions = {
     ".png", ".jpg", ".jpeg", ".tga", ".dds", ".ktx", ".ttf", ".otf", ".ogg", ".mp3", ".wav",
 };
+constexpr char kModSounds[] = "content/sounds/";
+constexpr std::array<const char*, 3> kSoundExtensions = {".mp3", ".ogg", ".wav"};
+constexpr std::array<std::pair<const char*, const char*>, 2> kRenamedSounds = {{
+    {"content/sounds/ouch", "content/sounds/oof"},
+    {"content/sounds/uuhhh", "content/sounds/oof"},
+}};
 
 std::string Lowercase(std::string text) {
   for (char& ch : text) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
@@ -60,7 +68,33 @@ std::string Lowercase(std::string text) {
 bool IsModFile(const std::string& relative) {
   const std::string extension = Lowercase(std::filesystem::path(relative).extension().string());
   if (extension == ".json") return Lowercase(relative).rfind("content/fonts/families/", 0) == 0;
+  if (extension.empty()) return Lowercase(relative).rfind(kModSounds, 0) == 0;
   return std::find(kModExtensions.begin(), kModExtensions.end(), extension) != kModExtensions.end();
+}
+
+std::string WithoutSoundExtension(std::string name) {
+  const auto ends_name = [&name](const std::string& extension) {
+    return name.size() > extension.size() &&
+           name.compare(name.size() - extension.size(), extension.size(), extension) == 0;
+  };
+  while (std::any_of(kSoundExtensions.begin(), kSoundExtensions.end(), ends_name)) name.resize(name.size() - 4);
+  return name;
+}
+
+std::map<std::string, std::string> OtherSoundNames() {
+  std::map<std::string, std::string> sounds;
+  for (const auto& [name, file] : g_mod_files)
+    if (name.rfind(kModSounds, 0) == 0) sounds.emplace(name, file);
+  std::map<std::string, std::string> others;
+  for (const auto& [name, file] : sounds) {
+    std::vector<std::string> names = {WithoutSoundExtension(name)};
+    for (const auto& [old_name, new_name] : kRenamedSounds)
+      if (names.front() == old_name) names.push_back(new_name);
+    for (const std::string& other : names)
+      for (const char* extension : kSoundExtensions)
+        if (sounds.count(other + extension) == 0) others.emplace(other + extension, file);
+  }
+  return others;
 }
 
 bool IsReplaceableFont(const std::filesystem::path& path) {
@@ -256,7 +290,9 @@ void ConfigureModPathMappings() {
       iterator.increment(error);
     }
     error.clear();
+    for (const auto& [name, file] : OtherSoundNames()) map(name, file);
   }
+  g_has_mods = !g_mod_files.empty();
   const char* font = GetEnvNonEmpty("BLOX7_FONT_FILE");
   if (font != nullptr && !assets.empty() && access(font, R_OK) == 0) {
     for (const std::string folder : {"content/fonts", "fonts"}) {
@@ -273,6 +309,13 @@ void ConfigureModPathMappings() {
     const char* file = GetEnvNonEmpty(variable);
     if (file != nullptr && access(file, R_OK) == 0) map(relative, file);
   }
+}
+
+bool HasMods() { return g_has_mods; }
+
+bool HasModAsset(std::string_view name) {
+  const std::string wanted = Lowercase(std::string(name));
+  return g_mod_files.count("content/" + wanted) != 0 || g_mod_files.count("extracontent/" + wanted) != 0;
 }
 
 const char* HostCaBundleStatusName(HostCaBundleStatus status) {

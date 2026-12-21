@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <dirent.h>
 #include <string>
+#include <string_view>
 #include <sys/stat.h>
 #include <sys/statfs.h>
 #include <sys/statvfs.h>
@@ -36,6 +37,10 @@ HostCaBundleResolution ResolveHostCaBundle();
 HostCaBundleResolution ConfigureHostCaBundlePathMappings();
 
 void ConfigureModPathMappings();
+
+bool HasMods();
+
+bool HasModAsset(std::string_view name);
 
 const char* HostCaBundleStatusName(HostCaBundleStatus status);
 

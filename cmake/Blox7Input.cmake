@@ -13,6 +13,7 @@ get_filename_component(BLOX7_INPUT_ROOT "${CMAKE_CURRENT_LIST_DIR}/.."
 
 add_library(blox7_input_runtime STATIC
   ${BLOX7_INPUT_ROOT}/src/runtime/roblox_capture_source.cc
+  ${BLOX7_INPUT_ROOT}/src/runtime/roblox_cloud_assets.cc
   ${BLOX7_INPUT_ROOT}/src/runtime/roblox_code_site.cc
   ${BLOX7_INPUT_ROOT}/src/runtime/roblox_gamepad_input.cc
   ${BLOX7_INPUT_ROOT}/src/runtime/roblox_hardware_cursor.cc
