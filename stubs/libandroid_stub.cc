@@ -140,6 +140,8 @@ std::string AssetRoot() {
   return "rbx_bin/assets";
 }
 
+std::string ModFile(const std::string& path);
+
 std::string ResolveAssetPath(const char* filename) {
   if (filename == nullptr) {
     return {};
@@ -176,6 +178,9 @@ std::string ResolveAssetPath(const char* filename) {
       found = candidate;
       break;
     }
+  }
+  for (const std::string& candidate : candidates) {
+    if (found.empty() && !ModFile(candidate).empty()) found = candidate;
   }
 
   std::scoped_lock lock(g_asset_lookup_cache.mutex);
