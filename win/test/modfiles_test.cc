@@ -38,11 +38,58 @@ std::string read(const char* name) {
   return got == static_cast<int>(text.size()) ? text : "(short read)";
 }
 
+void use(const std::filesystem::path& mods) {
+  setenv("BLOX7_MODS_DIR", mods.c_str(), 1);
+  libc_shim::ConfigureModPathMappings();
+}
+
+void sounds(const std::filesystem::path& mods) {
+  const std::filesystem::path folder = mods / "content/sounds";
+  put(folder / "action_footsteps_plastic.mp3", "loud steps");
+  put(folder / "Action_Jump.OGG", "loud jump");
+  put(folder / "action_swim.mp3.mp3", "loud swim");
+  put(folder / "action_get_up", "loud get up");
+  put(folder / "action_falling.ogg", "falling ogg");
+  put(folder / "action_falling.mp3", "falling mp3");
+  put(folder / "ouch.wav", "old oof");
+  put(folder / "readme.txt", "not a sound");
+  put(mods / "ExtraContent/textures/ui/Extra.png", "extra texture");
+  put(mods / "content/textures/plain", "no extension");
+  use(mods);
+  expect(read("content/sounds/action_footsteps_plastic.mp3") == "loud steps", "a sound opens from the mods folder");
+  expect(read("content/sounds/action_jump.mp3") == "loud jump", "an .ogg stands in for Roblox's .mp3, in any case");
+  expect(read("content/sounds/action_swim.mp3") == "loud swim", "a doubled extension still counts");
+  expect(read("content/sounds/action_get_up.mp3") == "loud get up", "a sound without an extension still counts");
+  expect(read("content/sounds/action_falling.ogg") == "falling ogg" &&
+             read("content/sounds/action_falling.mp3") == "falling mp3",
+         "with both formats each name keeps its own file");
+  expect(read("content/sounds/oof.ogg") == "old oof" && read("content/sounds/ouch.ogg") == "old oof",
+         "ouch is the death sound under its old name");
+  expect(read("content/sounds/impact_water.mp3") == "(none)", "a sound without a mod is not made up");
+  expect(read("content/sounds/readme.txt") == "(none)" && read("content/sounds/readme.mp3") == "(none)",
+         "a text file is not a sound");
+  expect(read("content/textures/plain") == "(none)", "only sounds may miss their extension");
+  expect(libc_shim::HasMods(), "the mods folder has files");
+  expect(libc_shim::HasModAsset("sounds/action_footsteps_plastic.mp3") &&
+             libc_shim::HasModAsset("sounds/action_jump.mp3") && libc_shim::HasModAsset("sounds/action_swim.mp3") &&
+             libc_shim::HasModAsset("sounds/action_get_up.mp3") && libc_shim::HasModAsset("sounds/oof.ogg"),
+         "every sound above is known by Roblox's name");
+  expect(libc_shim::HasModAsset("textures/ui/extra.PNG") && !libc_shim::HasModAsset("textures/ui/Missing.png") &&
+             !libc_shim::HasModAsset("sounds/impact_water.mp3") && !libc_shim::HasModAsset(""),
+         "files in ExtraContent count, missing ones don't");
+}
+
+void death(const std::filesystem::path& mods, int count, char** files) {
+  for (int i = 0; i < count; ++i) put(mods / "content/sounds" / files[i], files[i]);
+  use(mods);
+  expect(read("content/sounds/oof.ogg") == files[0], (std::string("the death sound is ") + files[0]).c_str());
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
   if (argc < 2) {
-    std::printf("usage: modfiles_test <path of libandroid.so>\n");
+    std::printf("usage: modfiles_test <path of libandroid.so> [death sound that wins] [others]\n");
     return 2;
   }
   const std::filesystem::path base = "/tmp/modfiles-" + std::to_string(getpid());
@@ -58,10 +105,8 @@ int main(int argc, char** argv) {
   put(mods / "content/fonts/gothamssm-light.otf", "own light");
   put(mods / "content/Sky/Added.png", "own sky");
   setenv("BLOX7_ASSET_PATH", (assets / "content/").c_str(), 1);
-  setenv("BLOX7_MODS_DIR", mods.c_str(), 1);
   unsetenv("BLOX7_ASSET_ROOT");
   unsetenv("BLOX7_FONT_FILE");
-  libc_shim::ConfigureModPathMappings();
   void* stub = dlopen(argv[1], RTLD_NOW);
   if (stub == nullptr) {
     std::printf("FAILED: dlopen %s: %s\n", argv[1], dlerror());
@@ -73,6 +118,19 @@ int main(int argc, char** argv) {
   g_close = reinterpret_cast<decltype(g_close)>(dlsym(stub, "AAsset_close"));
   if (!g_open || !g_length || !g_read || !g_close) return 2;
 
+  if (argc > 2) {
+    death(base / "death", argc - 2, argv + 2);
+    std::filesystem::remove_all(base);
+    return g_failed;
+  }
+  use(base / "missing");
+  expect(!libc_shim::HasMods(), "a missing mods folder changes nothing");
+  std::filesystem::create_directories(base / "empty/content/sounds");
+  use(base / "empty");
+  expect(!libc_shim::HasMods() && !libc_shim::HasModAsset("sounds/impact_water.mp3") &&
+             read("content/sounds/impact_water.mp3") == "(none)",
+         "neither does an empty one");
+  use(mods);
   expect(read("content/fonts/families/Montserrat.json") == "own family",
          "a font family file in the mods folder replaces Roblox's");
   expect(read("content/fonts/GothamSSm-Book.otf") == "own font", "a font Roblox doesn't ship opens from the mods folder");
@@ -87,10 +145,10 @@ int main(int argc, char** argv) {
   expect(read("content/sky/Added.png") == "own sky", "folder names in the mods folder match in any case");
   put(base / "mods2/Content/Fonts/Families/BuilderSans.json", "own builder");
   put(assets / "content/fonts/families/BuilderSans.json", "shipped builder");
-  setenv("BLOX7_MODS_DIR", (base / "mods2").c_str(), 1);
-  libc_shim::ConfigureModPathMappings();
+  use(base / "mods2");
   expect(read("content/fonts/families/BuilderSans.json") == "own builder",
          "a font family file in differently cased folders is taken too");
+  sounds(base / "mods3");
   std::filesystem::remove_all(base);
   if (!g_failed) std::printf("ok\n");
   return g_failed;
