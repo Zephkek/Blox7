@@ -57,8 +57,9 @@ std::string Lowercase(std::string text) {
   return text;
 }
 
-bool IsModFile(const std::filesystem::path& path) {
-  const std::string extension = Lowercase(path.extension().string());
+bool IsModFile(const std::string& relative) {
+  const std::string extension = Lowercase(std::filesystem::path(relative).extension().string());
+  if (extension == ".json") return relative.rfind("content/fonts/families/", 0) == 0;
   return std::find(kModExtensions.begin(), kModExtensions.end(), extension) != kModExtensions.end();
 }
 
@@ -250,8 +251,8 @@ void ConfigureModPathMappings() {
     std::filesystem::recursive_directory_iterator iterator(root, error);
     const std::filesystem::recursive_directory_iterator end;
     while (!error && iterator != end) {
-      if (iterator->is_regular_file(error) && IsModFile(iterator->path()))
-        map(iterator->path().lexically_relative(root).generic_string(), iterator->path().string());
+      const std::string relative = iterator->path().lexically_relative(root).generic_string();
+      if (iterator->is_regular_file(error) && IsModFile(relative)) map(relative, iterator->path().string());
       iterator.increment(error);
     }
     error.clear();
