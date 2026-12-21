@@ -59,7 +59,7 @@ std::string Lowercase(std::string text) {
 
 bool IsModFile(const std::string& relative) {
   const std::string extension = Lowercase(std::filesystem::path(relative).extension().string());
-  if (extension == ".json") return relative.rfind("content/fonts/families/", 0) == 0;
+  if (extension == ".json") return Lowercase(relative).rfind("content/fonts/families/", 0) == 0;
   return std::find(kModExtensions.begin(), kModExtensions.end(), extension) != kModExtensions.end();
 }
 
@@ -240,7 +240,7 @@ void ConfigureModPathMappings() {
     if (root.filename() == "content") assets = root.parent_path().string();
   }
   const auto map = [&assets](const std::string& relative, const std::string& file) {
-    g_mod_files[relative] = file;
+    g_mod_files[Lowercase(relative)] = file;
     if (relative.rfind("content/", 0) == 0) RegisterPathMapping(relative, file);
     RegisterPathMapping("rbx_bin/assets/" + relative, file);
     if (!assets.empty()) RegisterPathMapping(assets + "/" + relative, file);
@@ -391,7 +391,7 @@ const char* HostPath(const char* path, std::string* storage) {
 }  // namespace
 
 extern "C" bool blox7_mod_file(const char* relative, char* file, size_t size) {
-  const auto found = libc_shim::g_mod_files.find(relative == nullptr ? "" : relative);
+  const auto found = libc_shim::g_mod_files.find(libc_shim::Lowercase(relative == nullptr ? "" : relative));
   if (found == libc_shim::g_mod_files.end() || file == nullptr || found->second.size() >= size) return false;
   std::memcpy(file, found->second.c_str(), found->second.size() + 1);
   return true;
