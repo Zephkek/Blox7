@@ -36,6 +36,29 @@ int main() {
   for (const char* off : {"DisableOpenGL", "DisableVulkan", "DisableVulkan11", "PreferNoGraphics"})
     Expect(Has(merged, (R"("FFlagDebugGraphics)" + std::string(off) + R"(":"False")").c_str()),
            std::string("fflags.json can't switch a renderer off, ") + off);
+  const char* stepped = R"("FFlagFRMUseSteppedFrameTimeTarget":"True")";
+  Expect(Has(merged, stepped) && Has(merged, R"("FFlagFRMUseConstantFrameTimeTarget":"False")") &&
+             Has(merged, R"("DFIntFRMConstantFrameTimeTargetMs":"0")"),
+         "automatic graphics gets roblox's pc frame-time target");
+  const auto merge = [&error](const blox7::runtime::FrameRatePolicy& frame_rate, const char* json, std::string* out) {
+    return blox7::runtime::MergeRuntimeClientSettingsOverrides(frame_rate, blox7::runtime::PerformancePolicy{}, json,
+                                                               out, &error);
+  };
+  std::string own, fixed30, roblox30, fixed60;
+  Expect(merge(blox7::runtime::FrameRatePolicy{}, R"({"FFlagFRMUseConstantFrameTimeTarget":"True"})", &own) &&
+             Has(own, R"("FFlagFRMUseConstantFrameTimeTarget":"True")") && !Has(own, "SteppedFrameTimeTarget") &&
+             !Has(own, "DFIntFRMConstantFrameTimeTargetMs"),
+         "a frame-time flag in fflags.json leaves the whole frame-time target to it");
+  blox7::runtime::FrameRatePolicy roblox_cap;
+  roblox_cap.roblox_cap = 30;
+  Expect(merge(blox7::runtime::FrameRatePolicy{blox7::runtime::FrameRateLimitMode::kFixed, 30}, "{}", &fixed30) &&
+             !Has(fixed30, "FrameTimeTarget"),
+         "a blox7 frame cap under 60 keeps the phone frame-time target");
+  Expect(merge(roblox_cap, "{}", &roblox30) && !Has(roblox30, "FrameTimeTarget"),
+         "a roblox frame cap under 60 keeps the phone frame-time target");
+  Expect(merge(blox7::runtime::FrameRatePolicy{blox7::runtime::FrameRateLimitMode::kFixed, 60}, "{}", &fixed60) &&
+             Has(fixed60, stepped),
+         "a 60 fps cap gets the pc frame-time target");
   std::printf("%s\n", g_failures == 0 ? "ok" : "FAILED");
   return g_failures == 0 ? 0 : 1;
 }
