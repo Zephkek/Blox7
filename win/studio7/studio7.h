@@ -132,6 +132,22 @@ typedef struct {
 } Paths;
 
 typedef struct {
+    ULONG64 total, free, commit_left, commit_limit;
+} MemorySample;
+
+typedef struct {
+    ULONG64 low;
+    int tight_samples;
+    BOOL warned;
+    DWORD warned_at, calm_since;
+} MemoryWatch;
+
+void memory_watch_init(MemoryWatch *w, ULONG64 total);
+BOOL memory_watch_step(MemoryWatch *w, const MemorySample *m, DWORD now);
+BOOL watch_spawn(void);
+int watch_run(const Paths *paths);
+
+typedef struct {
     char version[96], name[64];
     ULONG64 download;
 } Release;

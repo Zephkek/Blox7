@@ -111,6 +111,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
   if (argv && argc >= 2 && wcscmp(argv[1], WV2_SETUP_SWITCH) == 0)
     return wv2_setup_run(argc >= 3 && wcscmp(argv[2], L"--now") == 0);
   if (argv && argc == 3 && wcscmp(argv[1], L"--render-ui") == 0) return studio7::render_ui(argv[2]);
+  if (argv && argc == 2 && wcscmp(argv[1], L"--watch") == 0) {
+    Paths watched;
+    return paths_init(&watched) ? watch_run(&watched) : 1;
+  }
   wchar_t self[MAX_PATH];
   const DWORD length = GetModuleFileNameW(nullptr, self, MAX_PATH);
   if (length && length < MAX_PATH) update_tidy(self);

@@ -671,7 +671,7 @@ def build_studio7():
 
     includes = [f'-I{deps}/bearssl/inc', f'-I{deps}/zlib']
     flags = ['-O2', '-Wall', '-Wextra', '-ffunction-sections', '-fdata-sections'] + includes
-    engine = ('bind', 'embed', 'install', 'links', 'luau', 'mods', 'pe', 'setup', 'stub', 'zip', 's7tool')
+    engine = ('bind', 'embed', 'install', 'links', 'luau', 'mods', 'pe', 'setup', 'stub', 'watch', 'zip', 's7tool')
     jobs = update_jobs(deps) + webview2_jobs(deps)
     jobs += [(f'{deps}/zlib/{name}.c', obj_path(f'{deps}/zlib/{name}.c', 's7deps'), ['-O2', '-w', '-ffunction-sections', '-fdata-sections'] + includes)
              for name in ('adler32', 'crc32', 'inffast', 'inflate', 'inftrees', 'zutil')]
@@ -684,7 +684,7 @@ def build_studio7():
     shared = os.path.join(gen, 'shared.rsp')
     with open(shared, 'w', encoding='utf-8') as f:
         f.write('\n'.join(f'"{o}"' for o in objs[:-len(window_parts) - 1]))
-    libs = ['-lws2_32', '-lcrypt32', '-ladvapi32', '-lshell32', '-lversion', '-static', '-Wl,--gc-sections'] + VISTA
+    libs = ['-lws2_32', '-lcrypt32', '-ladvapi32', '-lshell32', '-lversion', '-lpsapi', '-static', '-Wl,--gc-sections'] + VISTA
     release = os.path.join(OUT, 'release')
     os.makedirs(release, exist_ok=True)
     exe = os.path.join(release, 'Studio7.exe')

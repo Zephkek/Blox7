@@ -805,6 +805,7 @@ BOOL run_start(const Paths *paths, const WCHAR *arguments, Run *run) {
         run->ran = TRUE;
         run->trusted = proven(paths, run->version);
         run->plain = !arguments || !arguments[0];
+        watch_spawn();
     } else {
         run->code = GetLastError();
         note("could not start %s (error %lu)", utf8(exe, shown, sizeof(shown)), run->code);
