@@ -120,6 +120,7 @@ typedef BOOL (*HttpSink)(void *context, const BYTE *data, DWORD size);
 typedef struct {
     int status;
     ULONG64 length, received;
+    BOOL dropped;
     char error[300];
 } HttpResult;
 

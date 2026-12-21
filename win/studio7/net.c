@@ -39,6 +39,8 @@ typedef struct {
 
 typedef struct {
     SOCKET socket;
+    int lost;
+    BOOL closed, dropped;
     br_ssl_client_context client;
     br_x509_minimal_context minimal;
     Trust trust;
@@ -433,29 +435,37 @@ static BOOL socket_ready(SOCKET s, BOOL to_write) {
 }
 
 static int socket_read(void *context, unsigned char *data, size_t length) {
-    SOCKET s = *(SOCKET *)context;
+    Link *l = context;
 
     for (;;) {
         int got;
 
-        if (!socket_ready(s, FALSE)) return -1;
-        got = recv(s, (char *)data, length > 0x10000 ? 0x10000 : (int)length, 0);
+        if (!socket_ready(l->socket, FALSE)) break;
+        got = recv(l->socket, (char *)data, length > 0x10000 ? 0x10000 : (int)length, 0);
         if (got > 0) return got;
-        if (!got || WSAGetLastError() != WSAEWOULDBLOCK) return -1;
+        if (!got) {
+            l->closed = TRUE;
+            return -1;
+        }
+        if (WSAGetLastError() != WSAEWOULDBLOCK) break;
     }
+    l->lost = WSAGetLastError();
+    return -1;
 }
 
 static int socket_write(void *context, const unsigned char *data, size_t length) {
-    SOCKET s = *(SOCKET *)context;
+    Link *l = context;
 
     for (;;) {
         int sent;
 
-        if (!socket_ready(s, TRUE)) return -1;
-        sent = send(s, (const char *)data, length > 0x10000 ? 0x10000 : (int)length, 0);
+        if (!socket_ready(l->socket, TRUE)) break;
+        sent = send(l->socket, (const char *)data, length > 0x10000 ? 0x10000 : (int)length, 0);
         if (sent > 0) return sent;
-        if (WSAGetLastError() != WSAEWOULDBLOCK) return -1;
+        if (WSAGetLastError() != WSAEWOULDBLOCK) break;
     }
+    l->lost = WSAGetLastError();
+    return -1;
 }
 
 static BOOL socket_connect(SOCKET s, const struct addrinfo *to) {
@@ -487,6 +497,7 @@ static BOOL link_open(Link *l, const char *host, const char *port, BOOL secure, 
     hints.ai_socktype = SOCK_STREAM;
     if (getaddrinfo(host, port, &hints, &found)) {
         text_format(error, room, "cannot find %s (error %d)", host, WSAGetLastError());
+        l->dropped = TRUE;
         return FALSE;
     }
     for (a = found; a && !ui_cancelled(); a = a->ai_next) {
@@ -500,6 +511,7 @@ static BOOL link_open(Link *l, const char *host, const char *port, BOOL secure, 
     freeaddrinfo(found);
     if (l->socket == INVALID_SOCKET) {
         text_format(error, room, "cannot connect to %s (error %d)", host, problem);
+        l->dropped = TRUE;
         return FALSE;
     }
     if (!secure) return TRUE;
@@ -514,7 +526,7 @@ static BOOL link_open(Link *l, const char *host, const char *port, BOOL secure, 
         closesocket(l->socket);
         return FALSE;
     }
-    br_sslio_init(&l->io, &l->client.eng, socket_read, &l->socket, socket_write, &l->socket);
+    br_sslio_init(&l->io, &l->client.eng, socket_read, l, socket_write, l);
     return TRUE;
 }
 
@@ -526,7 +538,7 @@ static void link_close(Link *l) {
 static BOOL link_send(Link *l, const char *data, size_t length) {
     if (l->secure) return !br_sslio_write_all(&l->io, data, length) && !br_sslio_flush(&l->io);
     while (length) {
-        int sent = socket_write(&l->socket, (const unsigned char *)data, length);
+        int sent = socket_write(l, (const unsigned char *)data, length);
 
         if (sent <= 0) return FALSE;
         data += sent;
@@ -545,7 +557,7 @@ static int link_read(Link *l, BYTE *data, int room) {
         return n;
     }
     if (l->secure) return br_sslio_read(&l->io, data, (size_t)room);
-    return socket_read(&l->socket, data, (size_t)room);
+    return socket_read(l, data, (size_t)room);
 }
 
 static BOOL link_ended(Link *l) {
@@ -555,12 +567,19 @@ static BOOL link_ended(Link *l) {
 static void link_problem(Link *l, const char *host, char *error, size_t room) {
     int tls = l->secure ? br_ssl_engine_last_error(&l->client.eng) : 0;
 
-    if (tls == BR_ERR_X509_NOT_TRUSTED || (tls >= 32 && tls < 64))
+    if (tls == BR_ERR_X509_NOT_TRUSTED || (tls >= 32 && tls < 64)) {
         text_format(error, room, "%s did not present a certificate this Windows trusts (TLS error %d)", host, tls);
-    else if (tls)
+        return;
+    }
+    if (tls && tls != BR_ERR_IO) {
         text_format(error, room, "the secure connection to %s failed (TLS error %d)", host, tls);
+        return;
+    }
+    l->dropped = TRUE;
+    if (l->closed)
+        text_format(error, room, "%s closed the connection early", host);
     else
-        text_format(error, room, "the connection to %s was lost (error %d)", host, WSAGetLastError());
+        text_format(error, room, "the connection to %s was lost (error %d)", host, l->lost);
 }
 
 static BOOL read_head(Link *l, char *head, int room) {
@@ -643,6 +662,7 @@ static BOOL get_once(const char *url, HttpSink sink, void *context, ULONG64 resu
     port = strchr(host, ':');
     if (port) *port++ = 0;
     if (!link_open(l, host, port ? port : secure ? "443" : "80", secure, result->error, sizeof(result->error))) {
+        result->dropped = l->dropped;
         free(l);
         return FALSE;
     }
@@ -732,6 +752,7 @@ lost:
 stopped:
     text_format(result->error, sizeof(result->error), "stopped");
 done:
+    result->dropped = !ok && l->dropped;
     free(block);
     link_close(l);
     free(l);
