@@ -1336,6 +1336,7 @@ Settings load_settings(const Paths& paths) {
   s.window_icon = widen(text("window_icon"));
   s.self_update = text("updates") != "off";
   s.aero_off = text("aero") == "off";
+  if (const std::string theme = text("theme"); theme == "light" || theme == "dark") s.theme = widen(theme);
   return s;
 }
 
@@ -1438,6 +1439,7 @@ std::wstring save_settings(const Paths& paths, const Settings& s) {
   ini["window_icon"] = narrow(s.window_icon);
   ini["updates"] = s.self_update ? "" : "off";
   ini["aero"] = s.aero_off ? "off" : "";
+  ini["theme"] = narrow(s.theme);
   const bool vulkan = uses_vulkan(s.backend);
   set_windows_gpu_preference(paths, !vulkan && !s.gpu.empty() ? windows_gpu_preference(s.gpu) : 0, ini);
   std::wstring links = set_join_links(paths, s.join_links, ini);

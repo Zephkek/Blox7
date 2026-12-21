@@ -79,6 +79,7 @@ struct Settings {
   std::wstring window_icon;
   bool self_update = true;
   bool aero_off = false;
+  std::wstring theme;
 };
 
 enum class DeviceKind { kPhone, kPc };

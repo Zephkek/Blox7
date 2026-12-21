@@ -53,10 +53,27 @@ constexpr float kButtonWidth = 75, kButtonHeight = 23, kGap = 7;
 constexpr float kAdvancedWidth = 520, kAdvancedHeight = 288;
 constexpr int kSlowestRate = 10, kFastestRate = 1000;
 
-constexpr uint32_t kWhite = 0xFFFFFF, kBlack = 0x000000, kFace = 0xF0F0F0, kSeparator = 0xDFDFDF;
-constexpr uint32_t kInstruction = 0x003399, kText = 0x000000, kSecondary = 0x5D5D5D, kDisabled = 0x838383;
-constexpr uint32_t kLink = 0x0066CC, kLinkHot = 0x3399FF, kHighlight = 0x3399FF, kError = 0xC42B1C;
-constexpr uint32_t kGroupEdge = 0xD5DFE5, kTabEdge = 0x898C95, kListEdge = 0x828790, kHeaderText = 0x4C607A;
+constexpr uint32_t kWhite = 0xFFFFFF, kBlack = 0x000000;
+
+struct Palette {
+  bool dark;
+  uint32_t window, face, separator, instruction, text, secondary, disabled, link, link_hot, highlight, error;
+  uint32_t group_edge, tab_edge, list_edge, box_edge, header_text;
+};
+
+constexpr Palette kLight{.dark = false, .window = 0xFFFFFF, .face = 0xF0F0F0, .separator = 0xDFDFDF,
+                         .instruction = 0x003399, .text = 0x000000, .secondary = 0x5D5D5D, .disabled = 0x838383,
+                         .link = 0x0066CC, .link_hot = 0x3399FF, .highlight = 0x3399FF, .error = 0xC42B1C,
+                         .group_edge = 0xD5DFE5, .tab_edge = 0x898C95, .list_edge = 0x828790, .box_edge = 0xABADB3,
+                         .header_text = 0x4C607A};
+constexpr Palette kDark{.dark = true, .window = 0x202020, .face = 0x2B2B2B, .separator = 0x383838,
+                        .instruction = 0x75B6F0, .text = 0xF0F0F0, .secondary = 0xA3A3A3, .disabled = 0x6E6E6E,
+                        .link = 0x5CAEF5, .link_hot = 0x8FCBFF, .highlight = 0x2E78C7, .error = 0xF4776B,
+                        .group_edge = 0x45484C, .tab_edge = 0x5A5D63, .list_edge = 0x5A5D63, .box_edge = 0x55585E,
+                        .header_text = 0xA8B4C4};
+Palette theme = kLight;
+
+uint32_t tone(uint32_t light, uint32_t dark) { return theme.dark ? dark : light; }
 
 D2D1_COLOR_F rgb(uint32_t hex, float alpha = 1.0f) { return D2D1::ColorF(hex, alpha); }
 D2D1_RECT_F rect(float x, float y, float w, float h) { return D2D1::RectF(x, y, x + w, y + h); }
@@ -163,6 +180,7 @@ enum Control : int {
   kAeroOff,
   kTextures,
   kPageFileLink,
+  kTheme,
   kAdvancedFirst = 40,
 };
 
@@ -376,7 +394,7 @@ bool create_device(Canvas& canvas) {
       type, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE), canvas.dpi, canvas.dpi);
   if (FAILED(g.d2d->CreateHwndRenderTarget(props, D2D1::HwndRenderTargetProperties(canvas.hwnd, size), &canvas.window_rt)))
     return false;
-  if (FAILED(canvas.window_rt->CreateSolidColorBrush(rgb(kText), &canvas.brush))) {
+  if (FAILED(canvas.window_rt->CreateSolidColorBrush(rgb(theme.text), &canvas.brush))) {
     release(canvas.window_rt);
     return false;
   }
@@ -975,15 +993,18 @@ void aero_face(const D2D1_RECT_F& r, float radius, Look look, float alpha = 1) {
   struct Face {
     uint32_t border, t1, t2, b1, b2;
   };
-  static const Face faces[] = {
-      {0x707070, 0xF2F2F2, 0xEBEBEB, 0xDDDDDD, 0xCFCFCF},
-      {0x3C7FB1, 0xEAF6FD, 0xD9F0FC, 0xBEE6FD, 0xA7D9F5},
-      {0x2C628B, 0xE5F4FC, 0xC4E5F6, 0x98D1EF, 0x68B3DB},
-      {0xADB2B5, 0xF4F4F4, 0xF4F4F4, 0xF4F4F4, 0xF4F4F4},
-  };
-  const Face& f = faces[static_cast<int>(look)];
+  static const Face faces[2][4] = {{{0x707070, 0xF2F2F2, 0xEBEBEB, 0xDDDDDD, 0xCFCFCF},
+                                    {0x3C7FB1, 0xEAF6FD, 0xD9F0FC, 0xBEE6FD, 0xA7D9F5},
+                                    {0x2C628B, 0xE5F4FC, 0xC4E5F6, 0x98D1EF, 0x68B3DB},
+                                    {0xADB2B5, 0xF4F4F4, 0xF4F4F4, 0xF4F4F4, 0xF4F4F4}},
+                                   {{0x5E5E5E, 0x474747, 0x414141, 0x393939, 0x353535},
+                                    {0x5AA0D6, 0x3D5468, 0x384E62, 0x2F4558, 0x2B4054},
+                                    {0x4A8CC2, 0x2A3B4A, 0x283A4A, 0x223446, 0x1E3042},
+                                    {0x464646, 0x2F2F2F, 0x2F2F2F, 0x2F2F2F, 0x2F2F2F}}};
+  const Face& f = faces[theme.dark][static_cast<int>(look)];
   fill_vgrad(r, radius, {{0, f.t1}, {0.5f, f.t2}, {0.5f, f.b1}, {1, f.b2}}, alpha);
-  stroke_round(inset(r, 1.5f), std::max(0.0f, radius - 1), kWhite, (look == Look::Pressed ? 0.2f : 0.75f) * alpha);
+  const float bevel = (look == Look::Pressed ? 0.2f : 0.75f) * (theme.dark ? 0.14f : 1);
+  stroke_round(inset(r, 1.5f), std::max(0.0f, radius - 1), kWhite, bevel * alpha);
   stroke_round(inset(r, 0.5f), radius, f.border, alpha);
 }
 
@@ -994,21 +1015,21 @@ void button_face(int id, const D2D1_RECT_F& r, bool enabled, bool is_default = f
   float lit = hover(id);
   if (is_default && c->active) lit = std::max(lit, 0.45f * (0.5f - 0.5f * std::cos(g.clock * 2.6f)));
   if (lit > 0.01f) aero_face(r, 3, Look::Hot, lit);
-  if (is_default) stroke_round(inset(r, 1.5f), 2, 0x48D8FB, 0.8f);
+  if (is_default) stroke_round(inset(r, 1.5f), 2, tone(0x48D8FB, 0x4AA8E8), theme.dark ? 0.6f : 0.8f);
 }
 
 void push_button(int id, const D2D1_RECT_F& r, const std::wstring& label, bool enabled, std::function<void()> action,
                  bool is_default = false) {
   button_face(id, r, enabled, is_default && enabled);
-  text(label, g.fonts.centered, r, enabled ? kText : kDisabled);
+  text(label, g.fonts.centered, r, enabled ? theme.text : theme.disabled);
   if (enabled) clickable(id, r, std::move(action));
 }
 
 void link(int id, float x, float y, const std::wstring& label, std::function<void()> action) {
   const float hv = hover(id);
   const float w = text_width(label, g.fonts.body);
-  text(label, g.fonts.body, rect(x, y, w + 2, 15), mix(kLink, kLinkHot, hv));
-  if (hv > 0.5f) hline(x, x + w, y + 13.5f, kLinkHot);
+  text(label, g.fonts.body, rect(x, y, w + 2, 15), mix(theme.link, theme.link_hot, hv));
+  if (hv > 0.5f) hline(x, x + w, y + 13.5f, theme.link_hot);
   clickable(id, rect(x, y, w, 15), std::move(action), Cursor::Hand);
 }
 
@@ -1017,26 +1038,28 @@ void discord_link(float x, float y) {
   const std::wstring label = L"Join our Discord";
   const float w = text_width(label, g.fonts.body);
   discord_mark(x, y - 0.5f, 16);
-  text(label, g.fonts.body, rect(x + 21, y, w + 2, 15), mix(kLink, kLinkHot, hv));
-  if (hv > 0.5f) hline(x + 21, x + 21 + w, y + 13.5f, kLinkHot);
+  text(label, g.fonts.body, rect(x + 21, y, w + 2, 15), mix(theme.link, theme.link_hot, hv));
+  if (hv > 0.5f) hline(x + 21, x + 21 + w, y + 13.5f, theme.link_hot);
   clickable(kDiscordLink, rect(x, y, 21 + w, 15),
             [] { ShellExecuteW(g.main.hwnd, L"open", kDiscordInvite, nullptr, nullptr, SW_SHOWNORMAL); }, Cursor::Hand);
 }
 
 void check_mark(float x, float y, bool checked, float hv) {
-  fill_rect(D2D1::RectF(x, y, x + 13, y + 13), ink(kWhite));
+  fill_rect(D2D1::RectF(x, y, x + 13, y + 13), ink(theme.window));
   const D2D1_RECT_F inner = D2D1::RectF(x + 2, y + 2, x + 11, y + 11);
-  fill_vgrad(inner, 0, {{0, 0xCBCFD5}, {1, 0xF6F6F6}});
-  if (hv > 0.01f) fill_vgrad(inner, 0, {{0, 0xB1DFFD}, {1, 0xE9F7FE}}, hv);
-  stroke_rect(D2D1::RectF(x, y, x + 13, y + 13), mix(0x8E8F8F, 0x3C7FB1, hv));
-  if (checked) path({pt(x + 3, y + 6.8f), pt(x + 5.6f, y + 9.4f), pt(x + 10.2f, y + 3.6f)}, ink(0x33415E), 1.8f, false);
+  fill_vgrad(inner, 0, {{0, tone(0xCBCFD5, 0x171717)}, {1, tone(0xF6F6F6, 0x2C2C2C)}});
+  if (hv > 0.01f) fill_vgrad(inner, 0, {{0, tone(0xB1DFFD, 0x1C3850)}, {1, tone(0xE9F7FE, 0x2B4A66)}}, hv);
+  stroke_rect(D2D1::RectF(x, y, x + 13, y + 13), mix(tone(0x8E8F8F, 0x7A7A7A), tone(0x3C7FB1, 0x5AA0D6), hv));
+  if (checked)
+    path({pt(x + 3, y + 6.8f), pt(x + 5.6f, y + 9.4f), pt(x + 10.2f, y + 3.6f)}, ink(tone(0x33415E, 0xE8EEF6)), 1.8f,
+         false);
 }
 
 void checkbox(Control control, float x, float y, float w, bool checked, const std::wstring& label, std::function<void()> flip,
               bool enabled = true) {
   const int id = option_id(control, 0);
   check_mark(x, y + 2, checked, enabled ? hover(id) : 0);
-  text(label, g.fonts.body, rect(x + 18, y + 1, w - 18, 15), enabled ? kText : kDisabled);
+  text(label, g.fonts.body, rect(x + 18, y + 1, w - 18, 15), enabled ? theme.text : theme.disabled);
   if (enabled) clickable(id, rect(x, y, std::min(w, text_width(label, g.fonts.body) + 22), 17), std::move(flip));
 }
 
@@ -1047,9 +1070,10 @@ void combo(Control control, const D2D1_RECT_F& r, const std::vector<std::wstring
   if (open) aero_face(r, 3, Look::Pressed);
   else button_face(id, r, enabled);
   text(selected < labels.size() ? labels[selected] : L"", g.fonts.field, D2D1::RectF(r.left + 6, r.top, r.right - 20, r.bottom),
-       enabled ? kText : kDisabled);
+       enabled ? theme.text : theme.disabled);
   const float ax = r.right - 11, ay = (r.top + r.bottom) / 2 - 1.5f;
-  path({pt(ax - 3.5f, ay), pt(ax + 3.5f, ay), pt(ax, ay + 4)}, ink(enabled ? kText : 0x9A9A9A), 0, true, true);
+  const uint32_t arrow = enabled ? theme.text : tone(0x9A9A9A, 0x5A5A5A);
+  path({pt(ax - 3.5f, ay), pt(ax + 3.5f, ay), pt(ax, ay + 4)}, ink(arrow), 0, true, true);
   if (!enabled) return;
   const int me = static_cast<int>(control);
   clickable(id, r, [me] { c->open_combo = c->open_combo == me ? -1 : me; });
@@ -1071,17 +1095,19 @@ void draw_popup() {
   float top = p.anchor.bottom;
   if (top + h > c->height - 2) top = p.anchor.top - h;
   const D2D1_RECT_F list = D2D1::RectF(p.anchor.left, top, p.anchor.right, top + h);
-  fill_rect(D2D1::RectF(list.left + 2, list.top + 2, list.right + 2, list.bottom + 2), ink(kBlack, 0.12f));
-  fill_rect(list, ink(kWhite));
-  stroke_rect(list, 0x646464);
+  const float shadow = theme.dark ? 0.4f : 0.12f;
+  fill_rect(D2D1::RectF(list.left + 2, list.top + 2, list.right + 2, list.bottom + 2), ink(kBlack, shadow));
+  fill_rect(list, ink(tone(kWhite, 0x2D2D2D)));
+  stroke_rect(list, tone(0x646464, 0x5A5A5A));
   size_t marked = p.selected;
   for (size_t i = 0; i < p.labels.size(); ++i)
     if (c->hot == kPopupFirst + static_cast<int>(i)) marked = i;
   for (size_t i = 0; i < p.labels.size(); ++i) {
     const float y = list.top + 1 + row * static_cast<float>(i);
     const D2D1_RECT_F item = D2D1::RectF(list.left + 1, y, list.right - 1, y + row);
-    if (i == marked) fill_rect(item, ink(kHighlight));
-    text(p.labels[i], g.fonts.field, D2D1::RectF(item.left + 4, item.top, item.right - 4, item.bottom), i == marked ? kWhite : kText);
+    if (i == marked) fill_rect(item, ink(theme.highlight));
+    text(p.labels[i], g.fonts.field, D2D1::RectF(item.left + 4, item.top, item.right - 4, item.bottom),
+         i == marked ? kWhite : theme.text);
     const std::function<void(size_t)> pick = p.pick;
     clickable(kPopupFirst + static_cast<int>(i), item, [pick, i] {
       c->open_combo = -1;
@@ -1092,14 +1118,15 @@ void draw_popup() {
 
 void group(const D2D1_RECT_F& r, const std::wstring& caption) {
   const float w = text_width(caption, g.fonts.body);
-  stroke_round(D2D1::RectF(r.left + 0.5f, r.top + 7.5f, r.right - 0.5f, r.bottom - 0.5f), 3, kGroupEdge);
-  fill_rect(rect(r.left + 6, r.top, w + 4, 15), ink(kWhite));
-  text(caption, g.fonts.body, rect(r.left + 8, r.top, w + 2, 15), kText);
+  stroke_round(D2D1::RectF(r.left + 0.5f, r.top + 7.5f, r.right - 0.5f, r.bottom - 0.5f), 3, theme.group_edge);
+  fill_rect(rect(r.left + 6, r.top, w + 4, 15), ink(theme.window));
+  text(caption, g.fonts.body, rect(r.left + 8, r.top, w + 2, 15), theme.text);
 }
 
 void progress_bar(const D2D1_RECT_F& r, float fraction, bool marquee) {
-  fill_vgrad(r, 2.5f, {{0, 0xD3D3D3}, {0.3f, 0xEAEAEA}, {1, 0xF7F7F7}});
-  stroke_round(inset(r, 0.5f), 2.5f, 0xA9A9A9);
+  fill_vgrad(r, 2.5f,
+             {{0, tone(0xD3D3D3, 0x161616)}, {0.3f, tone(0xEAEAEA, 0x222222)}, {1, tone(0xF7F7F7, 0x2A2A2A)}});
+  stroke_round(inset(r, 0.5f), 2.5f, tone(0xA9A9A9, 0x555555));
   const D2D1_RECT_F in = inset(r, 1.5f);
   const float span = in.right - in.left;
   D2D1_RECT_F fill = in;
@@ -1118,9 +1145,11 @@ void progress_bar(const D2D1_RECT_F& r, float fraction, bool marquee) {
   if (marquee) {
     const float soft = (fill.right - fill.left) * 0.35f;
     fill_rect(D2D1::RectF(fill.left, in.top, fill.left + soft, in.bottom),
-              gradient({{0, 0xE6E6E6, 1}, {1, 0xE6E6E6, 0}}, pt(fill.left, 0), pt(fill.left + soft, 0)));
+              gradient({{0, tone(0xE6E6E6, 0x222222), 1}, {1, tone(0xE6E6E6, 0x222222), 0}}, pt(fill.left, 0),
+                       pt(fill.left + soft, 0)));
     fill_rect(D2D1::RectF(fill.right - soft, in.top, fill.right, in.bottom),
-              gradient({{0, 0xE6E6E6, 0}, {1, 0xE6E6E6, 1}}, pt(fill.right - soft, 0), pt(fill.right, 0)));
+              gradient({{0, tone(0xE6E6E6, 0x222222), 0}, {1, tone(0xE6E6E6, 0x222222), 1}}, pt(fill.right - soft, 0),
+                       pt(fill.right, 0)));
   } else {
     const float band = 90, t = std::fmod(g.clock, 2.6f) / 2.6f;
     const float gx = fill.left - band + (fill.right - fill.left + band * 2) * t;
@@ -1133,12 +1162,14 @@ void progress_bar(const D2D1_RECT_F& r, float fraction, bool marquee) {
 void text_field(int id, const D2D1_RECT_F& r, const std::wstring& value) {
   const bool focused = g.focus == id;
   const float hv = focused ? 0 : hover(id);
-  fill_rect(r, ink(kWhite));
-  uint32_t top = mix(0xABADB3, 0x5794BF, hv), sides = mix(0xE2E3EA, 0xB7D5EA, hv), bottom = mix(0xE3E9EF, 0xC7E2F1, hv);
+  fill_rect(r, ink(theme.window));
+  uint32_t top = mix(tone(0xABADB3, 0x5C5C5C), tone(0x5794BF, 0x5A9AD0), hv);
+  uint32_t sides = mix(tone(0xE2E3EA, 0x474747), tone(0xB7D5EA, 0x41698A), hv);
+  uint32_t bottom = mix(tone(0xE3E9EF, 0x4A4A4A), tone(0xC7E2F1, 0x47739A), hv);
   if (focused) {
-    top = 0x3D7BAD;
-    sides = 0xA4C9E3;
-    bottom = 0xB7D9ED;
+    top = tone(0x3D7BAD, 0x5AA9E6);
+    sides = tone(0xA4C9E3, 0x3F7FB0);
+    bottom = tone(0xB7D9ED, 0x4787BA);
   }
   hline(r.left, r.right, r.top, top);
   vline(r.left, r.top + 1, r.bottom - 1, sides);
@@ -1150,17 +1181,17 @@ void text_field(int id, const D2D1_RECT_F& r, const std::wstring& value) {
   c->rt->PushAxisAlignedClip(&in, D2D1_ANTIALIAS_MODE_ALIASED);
   const D2D1_RECT_F line = D2D1::RectF(in.left - shift, in.top, in.left - shift + 2000, in.bottom);
   if (c->rt && g.fonts.field && g.glyph_text) {
-    draw_masks(masks_for(value, g.fonts.field, line.left, line.top, 2000, in.bottom - in.top), ink(kText));
+    draw_masks(masks_for(value, g.fonts.field, line.left, line.top, 2000, in.bottom - in.top), ink(theme.text));
   } else if (c->rt && g.fonts.field) {
     IDWriteTextLayout* layout = nullptr;
     if (SUCCEEDED(g.dw->CreateTextLayout(value.c_str(), static_cast<UINT32>(value.size()), g.fonts.field, 2000,
                                          in.bottom - in.top, &layout))) {
       layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-      c->rt->DrawTextLayout(pt(line.left, line.top), layout, ink(kText));
+      c->rt->DrawTextLayout(pt(line.left, line.top), layout, ink(theme.text));
       layout->Release();
     }
   }
-  if (focused && g.caret_on) vline(in.left - shift + caret_x, in.top + 3, in.bottom - 3, kBlack);
+  if (focused && g.caret_on) vline(in.left - shift + caret_x, in.top + 3, in.bottom - 3, theme.text);
   c->rt->PopAxisAlignedClip();
   clickable(id, r, [id, &value] {
     g.focus = id;
@@ -1171,12 +1202,12 @@ void text_field(int id, const D2D1_RECT_F& r, const std::wstring& value) {
 
 void explorer_highlight(const D2D1_RECT_F& r, bool selected, float hv) {
   if (selected) {
-    fill_vgrad(r, 2, {{0, 0xDCEBFC}, {1, 0xC1DBFC}});
-    stroke_round(inset(r, 1.5f), 1.5f, kWhite, 0.5f);
-    stroke_round(inset(r, 0.5f), 2, 0x7DA2CE);
+    fill_vgrad(r, 2, {{0, tone(0xDCEBFC, 0x2B4A68)}, {1, tone(0xC1DBFC, 0x244260)}});
+    stroke_round(inset(r, 1.5f), 1.5f, kWhite, theme.dark ? 0.06f : 0.5f);
+    stroke_round(inset(r, 0.5f), 2, tone(0x7DA2CE, 0x4C7FB0));
   } else if (hv > 0.01f) {
-    fill_vgrad(r, 2, {{0, 0xFAFBFD}, {1, 0xEBF3FD}}, hv);
-    stroke_round(inset(r, 0.5f), 2, 0xB8D6FB, hv);
+    fill_vgrad(r, 2, {{0, tone(0xFAFBFD, 0x2A2F35)}, {1, tone(0xEBF3FD, 0x2C3540)}}, hv);
+    stroke_round(inset(r, 0.5f), 2, tone(0xB8D6FB, 0x3E5B78), hv);
   }
 }
 
@@ -1397,24 +1428,25 @@ void fit_main_window() {
 
 void draw_main() {
   const float w = c->width, content = main_content_height();
-  fill_rect(D2D1::RectF(0, 0, w, content), ink(kWhite));
+  fill_rect(D2D1::RectF(0, 0, w, content), ink(theme.window));
   draw_logo(31, 32, 32);
   const float x = 62, tw = w - x - kMargin;
-  text(headline(), g.fonts.instruction, rect(x, 9, tw, 22), kInstruction);
+  text(headline(), g.fonts.instruction, rect(x, 9, tw, 22), theme.instruction);
   const std::pair<const wchar_t*, std::wstring> facts[] = {
       {L"Renderer:", g.backend},
       {L"Quality:", quality_line(g.settings)},
       {L"Device:", device_name(g.settings.device)}};
   float y = 37;
   for (const auto& [label, value] : facts) {
-    text(label, g.fonts.body, rect(x, y, 64, 15), kSecondary);
-    text(value, g.fonts.body, rect(x + 64, y, tw - 64, 15), kText);
+    text(label, g.fonts.body, rect(x, y, 64, 15), theme.secondary);
+    text(value, g.fonts.body, rect(x + 64, y, tw - 64, 15), theme.text);
     y += 17;
   }
   y += 9;
   const std::wstring status = status_line();
   if (!status.empty()) {
-    text(status, g.fonts.body, rect(x, y, tw, 15), g.stage == Stage::Failed || webview2_failed() ? kError : kText);
+    text(status, g.fonts.body, rect(x, y, tw, 15),
+         g.stage == Stage::Failed || webview2_failed() ? theme.error : theme.text);
     y += 20;
   }
   if (g.stage == Stage::Failed && !g.wrong_date.empty()) {
@@ -1455,12 +1487,14 @@ void draw_main() {
     y += 7;
     const float rows = static_cast<float>(std::max<size_t>(1, g.error_lines.size()));
     const D2D1_RECT_F box = D2D1::RectF(kMargin, y, w - kMargin, y + 16 + rows * 15);
-    fill_rect(box, ink(0xFBFBFB));
-    stroke_rect(box, 0xABADB3);
+    fill_rect(box, ink(tone(0xFBFBFB, 0x1A1A1A)));
+    stroke_rect(box, theme.box_edge);
     float ly = box.top + 8;
-    if (g.error_lines.empty()) text(L"(no session log yet)", g.fonts.mono, rect(box.left + 7, ly, box.right - box.left - 14, 15), kSecondary);
+    if (g.error_lines.empty())
+      text(L"(no session log yet)", g.fonts.mono, rect(box.left + 7, ly, box.right - box.left - 14, 15),
+           theme.secondary);
     for (const std::wstring& entry : g.error_lines) {
-      text(entry, g.fonts.mono, rect(box.left + 7, ly, box.right - box.left - 14, 15), kText);
+      text(entry, g.fonts.mono, rect(box.left + 7, ly, box.right - box.left - 14, 15), theme.text);
       ly += 15;
     }
     link(kLogsLink, kMargin, box.bottom + 7, L"Open the logs folder", [] {
@@ -1470,8 +1504,8 @@ void draw_main() {
   }
 
   const D2D1_RECT_F bar = D2D1::RectF(0, content, w, content + kCommandHeight);
-  fill_rect(bar, ink(kFace));
-  hline(0, w, bar.top, kSeparator);
+  fill_rect(bar, ink(theme.face));
+  hline(0, w, bar.top, theme.separator);
   const float by = bar.top + kMargin;
   float discord_x = kMargin;
   if (g.stage == Stage::Failed && g.unpack_error.empty()) {
@@ -1479,13 +1513,15 @@ void draw_main() {
     const int id = kDetailsButton;
     const float hv = hover(id);
     const D2D1_POINT_2F center = pt(kMargin + 9.5f, by + 11.5f);
-    dot(center, 9.5f, 9.5f, gradient({{0, mix(0xFFFFFF, 0xEAF6FD, hv)}, {1, mix(0xE0E0E0, 0xA7D9F5, hv)}}, pt(0, by + 2), pt(0, by + 21)));
-    ring(center, 9, ink(mix(0x8E8F8F, 0x3C7FB1, hv)));
+    const uint32_t lit = mix(tone(0xFFFFFF, 0x4A4A4A), tone(0xEAF6FD, 0x3D5468), hv);
+    const uint32_t shade = mix(tone(0xE0E0E0, 0x333333), tone(0xA7D9F5, 0x2B4054), hv);
+    dot(center, 9.5f, 9.5f, gradient({{0, lit}, {1, shade}}, pt(0, by + 2), pt(0, by + 21)));
+    ring(center, 9, ink(mix(tone(0x8E8F8F, 0x6A6A6A), tone(0x3C7FB1, 0x5AA0D6), hv)));
     const float d = g.details ? -1.0f : 1.0f;
     path({pt(center.x - 3.5f, center.y - 1.5f * d), pt(center.x, center.y + 2 * d), pt(center.x + 3.5f, center.y - 1.5f * d)},
-         ink(0x333333), 1.4f, false);
+         ink(tone(0x333333, 0xE0E0E0)), 1.4f, false);
     const std::wstring label = g.details ? L"Hide details" : L"Show details";
-    text(label, g.fonts.body, rect(kMargin + 25, by + 4, 120, 15), kText);
+    text(label, g.fonts.body, rect(kMargin + 25, by + 4, 120, 15), theme.text);
     clickable(id, rect(kMargin, by, text_width(label, g.fonts.body) + 27, 23), [] {
       g.details = !g.details;
       fit_main_window();
@@ -1504,7 +1540,7 @@ void mark_dirty() { g.dirty = true; }
 
 float combo_row(const std::wstring& label, float x, float y, float label_width, float field_width, Control control,
                 const std::vector<std::wstring>& labels, size_t selected, bool enabled, std::function<void(size_t)> pick) {
-  text(label, g.fonts.body, rect(x, y + 4, label_width - 5, 15), enabled ? kText : kDisabled);
+  text(label, g.fonts.body, rect(x, y + 4, label_width - 5, 15), enabled ? theme.text : theme.disabled);
   combo(control, rect(x + label_width, y, field_width, kButtonHeight), labels, selected, enabled, std::move(pick));
   return y + kButtonHeight;
 }
@@ -1562,7 +1598,7 @@ void page_graphics(const D2D1_RECT_F& page) {
   if (tenths >= 2 && tenths <= 8) {
     const SIZE size = scene_size(g.client, tenths);
     text(L"3D at " + std::to_wstring(size.cx) + L" x " + std::to_wstring(size.cy), g.fonts.body,
-         rect(ix + 194, y + 46, iw - 194, 15), kSecondary);
+         rect(ix + 194, y + 46, iw - 194, 15), theme.secondary);
   }
   static const std::vector<std::wstring> texture_modes = {L"auto", L"uncompressed", L"compressed"};
   combo_row(L"Textures:", ix, y + 68, 64, 120, kTextures, {L"Automatic", L"Uncompressed", L"Compressed"},
@@ -1570,7 +1606,8 @@ void page_graphics(const D2D1_RECT_F& page) {
               g.pending.textures = texture_modes[i];
               mark_dirty();
             });
-  if (locked) text(L"Roblox's in-game graphics slider is locked.", g.fonts.body, rect(ix, y + 99, iw, 15), kSecondary);
+  if (locked)
+    text(L"Roblox's in-game graphics slider is locked.", g.fonts.body, rect(ix, y + 99, iw, 15), theme.secondary);
   y += quality_height + kMargin;
 
   std::vector<std::wstring> labels{L"Automatic"};
@@ -1592,7 +1629,7 @@ void page_graphics(const D2D1_RECT_F& page) {
     g.pending.gpu = i == 0 ? std::wstring() : g.gpus[i - 1].id;
     mark_dirty();
   });
-  if (!note.empty()) text(note, g.fonts.body, rect(ix, y + 46, iw, 15), kSecondary);
+  if (!note.empty()) text(note, g.fonts.body, rect(ix, y + 46, iw, 15), theme.secondary);
 }
 
 void page_display(const D2D1_RECT_F& page) {
@@ -1653,12 +1690,20 @@ void page_display(const D2D1_RECT_F& page) {
             });
   y += 50 + kMargin;
 
-  group(rect(x, y, w, 44), L"Browser");
-  checkbox(kJoinLinks, ix, y + 16, iw, g.pending.join_links, L"Join games from roblox.com in Blox7", [] {
-    g.pending.join_links = !g.pending.join_links;
-    mark_dirty();
-  });
-  y += 44 + kMargin;
+  group(rect(x, y, w, 50), L"Launcher");
+  std::vector<std::wstring> themes{L"light", L"dark"}, theme_names{L"Light", L"Dark"};
+  if (g.os.major >= 10) {
+    themes.insert(themes.begin(), L"");
+    theme_names.insert(theme_names.begin(), L"Same as Windows");
+  }
+  const std::wstring chosen = g.os.major < 10 && g.pending.theme.empty() ? L"light" : g.pending.theme;
+  combo_row(L"Theme:", ix, y + 16, 92, 190, kTheme, theme_names,
+            static_cast<size_t>(std::find(themes.begin(), themes.end(), chosen) - themes.begin()), true,
+            [themes](size_t i) {
+              g.pending.theme = themes[i];
+              mark_dirty();
+            });
+  y += 50 + kMargin;
 
   group(rect(x, y, w, 44), L"Desktop");
   const wchar_t* shortcut_label = L"Roblox shortcut that starts Roblox directly";
@@ -1748,7 +1793,7 @@ void page_performance(const D2D1_RECT_F& page) {
   if (custom) {
     if (g.focus != kRateField) g.rate_text = g.rate_kept = g.pending.frame_rate_limit;
     text_field(kRateField, rect(ix + 64 + 160 + kGap, y + 16, 44, kButtonHeight), g.rate_text);
-    text(L"FPS", g.fonts.body, rect(ix + 64 + 160 + kGap + 50, y + 20, 40, 15), kText);
+    text(L"FPS", g.fonts.body, rect(ix + 64 + 160 + kGap + 50, y + 20, 40, 15), theme.text);
   }
   static const std::vector<std::wstring> syncs = {L"auto", L"on", L"off"};
   combo_row(L"VSync:", ix, y + 46, 64, 160, kVsync, {L"Automatic", L"On", L"Off"}, index_of(syncs, g.pending.vsync), true,
@@ -1780,8 +1825,8 @@ void page_performance(const D2D1_RECT_F& page) {
     y += 44 + kMargin;
   }
   group(rect(x, y, w, 48), L"Game cache");
-  text(L"Size:", g.fonts.body, rect(ix, y + 20, 59, 15), kText);
-  text(cache_size_label(), g.fonts.body, rect(ix + 64, y + 20, 160, 15), kText);
+  text(L"Size:", g.fonts.body, rect(ix, y + 20, 59, 15), theme.text);
+  text(cache_size_label(), g.fonts.body, rect(ix + 64, y + 20, 160, 15), theme.text);
   push_button(kClearCache, rect(ix + iw - kButtonWidth, y + 16, kButtonWidth, kButtonHeight), L"Clear...",
               g.cache_known && !g.clearing && g.cache_bytes > 0, clear_cache);
 }
@@ -1900,7 +1945,7 @@ bool flag_matches(const FastFlag& flag) {
 void page_flags(const D2D1_RECT_F& page) {
   const float x = page.left + kMargin, w = page.right - page.left - kMargin * 2;
   float y = page.top + kMargin;
-  text(L"Find:", g.fonts.body, rect(x, y + 4, 40, 15), kText);
+  text(L"Find:", g.fonts.body, rect(x, y + 4, 40, 15), theme.text);
   text_field(kFindField, rect(x + 38, y, w - 38 - kButtonWidth * 3 - kGap * 3, kButtonHeight), g.find_text);
   push_button(kImportFlags, rect(x + w - kButtonWidth * 3 - kGap * 2, y, kButtonWidth, kButtonHeight), L"Import...", true, import_flags);
   push_button(kExportFlags, rect(x + w - kButtonWidth * 2 - kGap, y, kButtonWidth, kButtonHeight), L"Export...", !g.flags.empty(), export_flags);
@@ -1911,14 +1956,17 @@ void page_flags(const D2D1_RECT_F& page) {
   const int visible = 6;
   const D2D1_RECT_F list = rect(x, y, w, header + row * visible + 2);
   g.flag_list_area = list;
-  fill_rect(list, ink(kWhite));
-  stroke_rect(list, kListEdge);
+  fill_rect(list, ink(theme.window));
+  stroke_rect(list, theme.list_edge);
   const float name_width = (w - 2) * 0.66f;
-  fill_vgrad(D2D1::RectF(list.left + 1, list.top + 1, list.right - 1, list.top + header), 0, {{0, kWhite}, {1, 0xF6F7F9}});
-  hline(list.left + 1, list.right - 1, list.top + header - 1, 0xE5E5E5);
-  vline(list.left + 1 + name_width, list.top + 4, list.top + header - 4, 0xE3E8EC);
-  text(L"Name", g.fonts.field, D2D1::RectF(list.left + 7, list.top + 1, list.left + name_width, list.top + header), kHeaderText);
-  text(L"Value", g.fonts.field, D2D1::RectF(list.left + name_width + 8, list.top + 1, list.right - 6, list.top + header), kHeaderText);
+  fill_vgrad(D2D1::RectF(list.left + 1, list.top + 1, list.right - 1, list.top + header), 0,
+             {{0, tone(kWhite, 0x2A2A2A)}, {1, tone(0xF6F7F9, 0x262626)}});
+  hline(list.left + 1, list.right - 1, list.top + header - 1, tone(0xE5E5E5, 0x3A3A3A));
+  vline(list.left + 1 + name_width, list.top + 4, list.top + header - 4, tone(0xE3E8EC, 0x404040));
+  text(L"Name", g.fonts.field, D2D1::RectF(list.left + 7, list.top + 1, list.left + name_width, list.top + header),
+       theme.header_text);
+  text(L"Value", g.fonts.field,
+       D2D1::RectF(list.left + name_width + 8, list.top + 1, list.right - 6, list.top + header), theme.header_text);
 
   std::vector<int> shown;
   for (int i = 0; i < static_cast<int>(g.flags.size()); ++i)
@@ -1929,7 +1977,7 @@ void page_flags(const D2D1_RECT_F& page) {
   const float rows_right = scrolling ? list.right - 12 : list.right - 2;
   if (count == 0)
     text(g.flags.empty() ? L"No fast flags yet. Add one below." : L"No flag matches.", g.fonts.centered,
-         D2D1::RectF(list.left, list.top + header, list.right, list.bottom - 1), kSecondary);
+         D2D1::RectF(list.left, list.top + header, list.right, list.bottom - 1), theme.secondary);
   for (int k = g.flag_scroll; k < std::min(count, g.flag_scroll + visible); ++k) {
     const int i = shown[k];
     const FastFlag& flag = g.flags[i];
@@ -1937,7 +1985,7 @@ void page_flags(const D2D1_RECT_F& page) {
     const D2D1_RECT_F item = D2D1::RectF(list.left + 2, ry, rows_right, ry + row - 1);
     const int id = kFlagRowFirst + (k - g.flag_scroll);
     explorer_highlight(item, g.flag_selected == i, g.flag_selected == i ? 0 : hover(id));
-    const uint32_t ink_color = flag.managed ? kDisabled : kText;
+    const uint32_t ink_color = flag.managed ? theme.disabled : theme.text;
     text(flag.name, g.fonts.field, D2D1::RectF(item.left + 5, item.top, list.left + name_width - 4, item.bottom), ink_color);
     text(flag.managed ? flag.value + L" (" + flag.owner + L")" : flag.value, g.fonts.field,
          D2D1::RectF(list.left + name_width + 8, item.top, item.right - 4, item.bottom), ink_color);
@@ -1952,31 +2000,35 @@ void page_flags(const D2D1_RECT_F& page) {
   }
   if (scrolling) {
     const D2D1_RECT_F track = D2D1::RectF(list.right - 11, list.top + header + 1, list.right - 2, list.bottom - 2);
-    fill_rect(track, ink(0xF4F4F4));
+    fill_rect(track, ink(tone(0xF4F4F4, 0x262626)));
     const float span = track.bottom - track.top, size = std::max(18.0f, span * visible / count);
     const float top = track.top + (span - size) * g.flag_scroll / std::max(1, count - visible);
     fill_round(D2D1::RectF(track.left + 1, top + 1, track.right - 1, top + size - 1), 2,
-               gradient({{0, 0xF3F3F3}, {1, 0xD9D9D9}}, pt(track.left, 0), pt(track.right, 0)));
-    stroke_round(D2D1::RectF(track.left + 1.5f, top + 1.5f, track.right - 1.5f, top + size - 1.5f), 2, 0x9A9A9A);
+               gradient({{0, tone(0xF3F3F3, 0x4A4A4A)}, {1, tone(0xD9D9D9, 0x404040)}}, pt(track.left, 0),
+                        pt(track.right, 0)));
+    stroke_round(D2D1::RectF(track.left + 1.5f, top + 1.5f, track.right - 1.5f, top + size - 1.5f), 2,
+                 tone(0x9A9A9A, 0x5E5E5E));
   }
   y = list.bottom + kMargin;
 
-  text(L"Name:", g.fonts.body, rect(x, y + 4, 40, 15), kText);
+  text(L"Name:", g.fonts.body, rect(x, y + 4, 40, 15), theme.text);
   text_field(kNameField, rect(x + 38, y, 168, kButtonHeight), g.name_text);
-  text(L"Value:", g.fonts.body, rect(x + 217, y + 4, 40, 15), kText);
+  text(L"Value:", g.fonts.body, rect(x + 217, y + 4, 40, 15), theme.text);
   text_field(kValueField, rect(x + 255, y, w - 255 - 58, kButtonHeight), g.value_text);
   push_button(kAddFlag, rect(x + w - 51, y, 51, kButtonHeight), L"Add", !g.name_text.empty(), add_flag);
   y += kButtonHeight + kGap;
 
   const bool removable = g.flag_selected >= 0 && g.flag_selected < static_cast<int>(g.flags.size()) &&
                          !g.flags[g.flag_selected].managed;
-  if (!g.flag_message.empty()) text(g.flag_message, g.fonts.body, rect(x, y + 4, w - kButtonWidth - kGap, 15), g.flag_error ? kError : kSecondary);
+  if (!g.flag_message.empty())
+    text(g.flag_message, g.fonts.body, rect(x, y + 4, w - kButtonWidth - kGap, 15),
+         g.flag_error ? theme.error : theme.secondary);
   push_button(kRemoveFlag, rect(x + w - kButtonWidth, y, kButtonWidth, kButtonHeight), L"Remove", removable, remove_flag);
 
   const float wy = page.bottom - kMargin - 15;
   warning_sign(x, wy + 1);
   text(L"Some flags send capability bits to Roblox. Use at your own risk.", g.fonts.body, rect(x + 21, wy, w - 21, 15),
-       kSecondary);
+       theme.secondary);
 }
 
 Glyph device_glyph(DeviceKind kind) { return kind == DeviceKind::kPc ? Glyph::Pc : Glyph::Phone; }
@@ -1989,7 +2041,7 @@ void page_device(const D2D1_RECT_F& page) {
   for (const DeviceChoice& device : g.devices) known |= device.id == current;
   text(known ? L"Roblox sees Blox7 as this device."
              : L"config.yaml asks for \"" + g.pending.device + L"\". Picking a device here replaces it.",
-       g.fonts.body, rect(x, y, w, 15), kText);
+       g.fonts.body, rect(x, y, w, 15), theme.text);
   y += 15 + kGap;
   constexpr float tile_height = 36, gap = 4;
   const float tile_width = (w - gap) / 2;
@@ -2001,8 +2053,10 @@ void page_device(const D2D1_RECT_F& page) {
     const int id = option_id(kProfile, i);
     explorer_highlight(tile, checked, checked ? 0 : hover(id));
     draw_glyph(device_glyph(device.kind), tile.left + 5, tile.top + 4, 28);
-    text(device.name, g.fonts.body, D2D1::RectF(tile.left + 38, tile.top + 3, tile.right - 4, tile.top + 18), kText);
-    text(device.detail, g.fonts.body, D2D1::RectF(tile.left + 38, tile.top + 18, tile.right - 4, tile.top + 33), kSecondary);
+    text(device.name, g.fonts.body, D2D1::RectF(tile.left + 38, tile.top + 3, tile.right - 4, tile.top + 18),
+         theme.text);
+    text(device.detail, g.fonts.body, D2D1::RectF(tile.left + 38, tile.top + 18, tile.right - 4, tile.top + 33),
+         theme.secondary);
     if (!checked)
       clickable(id, tile, [i] {
         g.pending.device = g.devices[i].id;
@@ -2015,16 +2069,16 @@ void page_about(const D2D1_RECT_F& page) {
   const float x = page.left + kMargin, w = page.right - page.left - kMargin * 2;
   float y = page.top + kMargin;
   draw_logo(x + 24, y + 24, 36);
-  text(L"Blox7", g.fonts.instruction, rect(x + 60, y, w - 60, 21), kInstruction);
-  text(L"Version 0.8", g.fonts.body, rect(x + 60, y + 24, w - 60, 15), kSecondary);
-  text(L"Roblox ported back to Windows 7.", g.fonts.body, rect(x + 60, y + 39, w - 60, 15), kText);
+  text(L"Blox7", g.fonts.instruction, rect(x + 60, y, w - 60, 21), theme.instruction);
+  text(L"Version 0.8", g.fonts.body, rect(x + 60, y + 24, w - 60, 15), theme.secondary);
+  text(L"Roblox ported back to Windows 7.", g.fonts.body, rect(x + 60, y + 39, w - 60, 15), theme.text);
   y += 66;
   text(L"Runs Roblox's Android app natively on Windows Vista through 11. Built on Mocktail by komaruworld.",
-       g.fonts.paragraph, rect(x, y, w, 32), kText);
+       g.fonts.paragraph, rect(x, y, w, 32), theme.text);
   y += 40;
   text(L"Blox7 is not affiliated with or endorsed by Roblox Corporation or Microsoft. Roblox and the Roblox logo are "
        L"trademarks of Roblox Corporation. Windows is a trademark of Microsoft.",
-       g.fonts.paragraph, rect(x, y, w, 46), kSecondary);
+       g.fonts.paragraph, rect(x, y, w, 46), theme.secondary);
   y += 58;
   link(kDataLink, x, y, L"Open the data folder", [] { ShellExecuteW(g.dialog.hwnd, L"open", g.paths.data.c_str(), nullptr, nullptr, SW_SHOWNORMAL); });
   link(kLogsLink, x + 140, y, L"Open the logs folder", [] {
@@ -2040,12 +2094,17 @@ void page_about(const D2D1_RECT_F& page) {
     g.pending.self_update = !g.pending.self_update;
     mark_dirty();
   });
+  y += 23;
+  checkbox(kJoinLinks, x, y, w, g.pending.join_links, L"Join games from roblox.com in Blox7", [] {
+    g.pending.join_links = !g.pending.join_links;
+    mark_dirty();
+  });
 
   const float before = text_width(L"Made with ", g.fonts.body), after = text_width(L" by Zeph", g.fonts.body);
   const float left = std::round(x + (w - before - 11 - after) / 2), cy = page.bottom - kMargin - 15;
-  text(L"Made with ", g.fonts.body, rect(left, cy, before + 2, 15), kSecondary);
+  text(L"Made with ", g.fonts.body, rect(left, cy, before + 2, 15), theme.secondary);
   heart(left + before + 5.5f, cy + 8);
-  text(L" by Zeph", g.fonts.body, rect(left + before + 11, cy, after + 2, 15), kSecondary);
+  text(L" by Zeph", g.fonts.body, rect(left + before + 11, cy, after + 2, 15), theme.secondary);
 }
 
 void slider(Control control, float x, float y, float w, float value, float lo, float hi, bool enabled,
@@ -2054,14 +2113,18 @@ void slider(Control control, float x, float y, float w, float value, float lo, f
   const float left = x + 6, right = x + w - 6;
   const float t = std::clamp((value - lo) / (hi - lo), 0.0f, 1.0f);
   const D2D1_RECT_F channel = D2D1::RectF(left - 2, y + 7, right + 2, y + 11);
-  fill_rect(channel, ink(0xE7EAEA));
-  stroke_rect(channel, 0xB0B5BA);
+  fill_rect(channel, ink(tone(0xE7EAEA, 0x1A1A1A)));
+  stroke_rect(channel, tone(0xB0B5BA, 0x555555));
+  const uint32_t tick = enabled ? tone(0xA0A0A0, 0x6A6A6A) : tone(0xCCCCCC, 0x404040);
   for (int i = 0; i <= 10; ++i)
-    vline(std::round(left + (right - left) * static_cast<float>(i) / 10), y + 19, y + 22, enabled ? 0xA0A0A0 : 0xCCCCCC);
+    vline(std::round(left + (right - left) * static_cast<float>(i) / 10), y + 19, y + 22, tick);
   const float cx = std::round(left + (right - left) * t) + 0.5f;
   const Look look = !enabled ? Look::Disabled : c->pressed == id ? Look::Pressed : Look::Normal;
-  static const uint32_t faces[4][3] = {
-      {0x707070, 0xF2F2F2, 0xD6D6D6}, {0x3C7FB1, 0xEAF6FD, 0xA7D9F5}, {0x2C628B, 0xC4E5F6, 0x68B3DB}, {0xADB2B5, 0xF4F4F4, 0xF4F4F4}};
+  static const uint32_t faces[2][4][3] = {
+      {{0x707070, 0xF2F2F2, 0xD6D6D6}, {0x3C7FB1, 0xEAF6FD, 0xA7D9F5}, {0x2C628B, 0xC4E5F6, 0x68B3DB},
+       {0xADB2B5, 0xF4F4F4, 0xF4F4F4}},
+      {{0x6A6A6A, 0x505050, 0x3C3C3C}, {0x5AA0D6, 0x3D5468, 0x2B4054}, {0x4A8CC2, 0x283A4A, 0x1E3042},
+       {0x464646, 0x2F2F2F, 0x2F2F2F}}};
   const auto thumb = [&](const uint32_t* face, float alpha) {
     ID2D1LinearGradientBrush* fill = gradient({{0, face[1]}, {1, face[2]}}, pt(0, y + 1), pt(0, y + 17));
     if (fill) fill->SetOpacity(alpha);
@@ -2069,10 +2132,10 @@ void slider(Control control, float x, float y, float w, float value, float lo, f
     path({pt(cx - 5, y + 1), pt(cx + 5, y + 1), pt(cx + 5, y + 13), pt(cx, y + 18), pt(cx - 5, y + 13)}, ink(face[0], alpha), 1,
          true);
   };
-  thumb(faces[static_cast<int>(look)], 1);
+  thumb(faces[theme.dark][static_cast<int>(look)], 1);
   if (look == Look::Normal) {
     const float hv = hover(id);
-    if (hv > 0.01f) thumb(faces[1], hv);
+    if (hv > 0.01f) thumb(faces[theme.dark][1], hv);
   }
   if (enabled)
     draggable(id, D2D1::RectF(x, y - 2, x + w, y + 22), [left, right, lo, hi, set](float mx) {
@@ -2127,7 +2190,7 @@ void page_effects(const D2D1_RECT_F& page) {
                       {L"Brightness:", kBrightness, &g.pending.brightness, -0.25f, 0.25f, 400}};
   float ry = y + 46;
   for (const Row& row : rows) {
-    text(row.label, g.fonts.body, rect(ix, ry + 3, 80, 15), vulkan ? kText : kDisabled);
+    text(row.label, g.fonts.body, rect(ix, ry + 3, 80, 15), vulkan ? theme.text : theme.disabled);
     slider(row.control, ix + 80, ry, iw - 80 - 48, *row.value, row.lo, row.hi, vulkan, [value = row.value](float v) {
       *value = std::round(v * 100) / 100;
       g.pending.effects = L"custom";
@@ -2136,21 +2199,23 @@ void page_effects(const D2D1_RECT_F& page) {
     wchar_t shown[16];
     const int number = static_cast<int>(std::lround(*row.value * row.scale));
     std::swprintf(shown, 16, row.lo < 0 && number > 0 ? L"+%d%%" : L"%d%%", number);
-    text(shown, g.fonts.body, rect(ix + iw - 42, ry + 3, 42, 15), vulkan ? kText : kDisabled);
+    text(shown, g.fonts.body, rect(ix + iw - 42, ry + 3, 42, 15), vulkan ? theme.text : theme.disabled);
     ry += 26;
   }
-  if (!vulkan) text(L"Effects need the Vulkan renderer (Graphics tab).", g.fonts.body, rect(ix, ry + 2, iw, 15), kSecondary);
+  if (!vulkan)
+    text(L"Effects need the Vulkan renderer (Graphics tab).", g.fonts.body, rect(ix, ry + 2, iw, 15), theme.secondary);
   y += look + kMargin;
 
   group(rect(x, y, w, g.shader_error.empty() ? 50 : 72), L"Custom shader");
   const D2D1_RECT_F box = rect(ix, y + 16, iw - kButtonWidth * 2 - kGap * 2, kButtonHeight);
-  fill_rect(box, ink(vulkan ? kWhite : 0xF4F4F4));
-  stroke_rect(box, 0xABADB3);
+  fill_rect(box, ink(vulkan ? theme.window : tone(0xF4F4F4, 0x262626)));
+  stroke_rect(box, theme.box_edge);
   const size_t slash = g.pending.shader.find_last_of(L"\\/");
   const std::wstring name = g.pending.shader.empty() ? L"(none)"
                             : slash == std::wstring::npos ? g.pending.shader
                                                           : g.pending.shader.substr(slash + 1);
-  text(name, g.fonts.field, D2D1::RectF(box.left + 5, box.top, box.right - 5, box.bottom), g.pending.shader.empty() ? kDisabled : kText);
+  text(name, g.fonts.field, D2D1::RectF(box.left + 5, box.top, box.right - 5, box.bottom),
+       g.pending.shader.empty() ? theme.disabled : theme.text);
   push_button(kBrowseShader, rect(box.right + kGap, y + 16, kButtonWidth, kButtonHeight), L"Browse...", vulkan, browse_shader);
   push_button(kRemoveShader, rect(box.right + kGap * 2 + kButtonWidth, y + 16, kButtonWidth, kButtonHeight), L"Remove",
               vulkan && !g.pending.shader.empty(), [] {
@@ -2158,7 +2223,7 @@ void page_effects(const D2D1_RECT_F& page) {
                 g.shader_error.clear();
                 mark_dirty();
               });
-  if (!g.shader_error.empty()) text(g.shader_error, g.fonts.body, rect(ix, y + 46, iw, 15), kError);
+  if (!g.shader_error.empty()) text(g.shader_error, g.fonts.body, rect(ix, y + 46, iw, 15), theme.error);
 }
 
 std::wstring encoder_label() {
@@ -2267,16 +2332,17 @@ void page_captures(const D2D1_RECT_F& page) {
   wchar_t note[128];
   std::swprintf(note, 128, L"Videos come out at %ld x %ld, about %.0f MB per 30 seconds.", frame.cx, frame.cy,
                 std::max(1.0, capture_megabytes(g.client, g.pending)));
-  text(note, g.fonts.body, rect(ix, y + 124, iw, 15), kSecondary);
+  text(note, g.fonts.body, rect(ix, y + 124, iw, 15), theme.secondary);
   y += 150 + kMargin;
 
   group(rect(x, y, w, 100), L"Saved to");
   const auto folder_row = [&](float row, const wchar_t* label, bool videos, int button) {
-    text(label, g.fonts.body, rect(ix, row + 4, 76, 15), kText);
+    text(label, g.fonts.body, rect(ix, row + 4, 76, 15), theme.text);
     const D2D1_RECT_F box = rect(ix + 76, row, iw - 76 - kButtonWidth - kGap, kButtonHeight);
-    fill_rect(box, ink(kWhite));
-    stroke_rect(box, 0xABADB3);
-    text(capture_folder(g.pending, videos), g.fonts.field, D2D1::RectF(box.left + 5, box.top, box.right - 5, box.bottom), kText);
+    fill_rect(box, ink(theme.window));
+    stroke_rect(box, theme.box_edge);
+    text(capture_folder(g.pending, videos), g.fonts.field,
+         D2D1::RectF(box.left + 5, box.top, box.right - 5, box.bottom), theme.text);
     push_button(button, rect(box.right + kGap, row, kButtonWidth, kButtonHeight), L"Change...", true, [videos] { change_capture_folder(videos); });
   };
   folder_row(y + 16, L"Screenshots:", false, kScreenshotsFolder);
@@ -2346,14 +2412,14 @@ void page_mods(const D2D1_RECT_F& page) {
     const ModPicker& picker = kModPickers[index];
     const std::wstring& value = g.pending.*picker.file;
     const std::wstring& error = g.mod_error[index];
-    text(picker.label, g.fonts.body, rect(ix, row + 4, label, 15), kText);
+    text(picker.label, g.fonts.body, rect(ix, row + 4, label, 15), theme.text);
     const D2D1_RECT_F box = rect(ix + label, row, iw - label - kButtonWidth * 2 - kGap * 2, kButtonHeight);
-    fill_rect(box, ink(kWhite));
-    stroke_rect(box, 0xABADB3);
+    fill_rect(box, ink(theme.window));
+    stroke_rect(box, theme.box_edge);
     const size_t slash = value.find_last_of(L"\\/");
     const std::wstring shown = !error.empty() ? error : value.empty() ? picker.none : value.substr(slash == std::wstring::npos ? 0 : slash + 1);
     text(shown, g.fonts.field, D2D1::RectF(box.left + 5, box.top, box.right - 5, box.bottom),
-         !error.empty() ? kError : value.empty() ? kDisabled : kText);
+         !error.empty() ? theme.error : value.empty() ? theme.disabled : theme.text);
     push_button(picker.browse, rect(box.right + kGap, row, kButtonWidth, kButtonHeight), L"Browse...", true, [index] { browse_mod(index); });
     push_button(picker.remove, rect(box.right + kGap * 2 + kButtonWidth, row, kButtonWidth, kButtonHeight), L"Remove", !value.empty(),
                 [index] {
@@ -2370,11 +2436,12 @@ void page_mods(const D2D1_RECT_F& page) {
   y += 100 + kMargin;
 
   group(rect(x, y, w, 72), L"Window");
-  text(L"Title:", g.fonts.body, rect(ix, y + 20, label, 15), kText);
+  text(L"Title:", g.fonts.body, rect(ix, y + 20, label, 15), theme.text);
   const D2D1_RECT_F title = rect(ix + label, y + 16, iw - label, kButtonHeight);
   text_field(kTitleField, title, g.pending.window_title);
   if (g.pending.window_title.empty() && g.focus != kTitleField)
-    text(L"Roblox", g.fonts.field, D2D1::RectF(title.left + 4, title.top + 1, title.right - 4, title.bottom - 1), kDisabled);
+    text(L"Roblox", g.fonts.field, D2D1::RectF(title.left + 4, title.top + 1, title.right - 4, title.bottom - 1),
+         theme.disabled);
   file_row(y + 44, 3);
   y += 72 + kMargin;
 
@@ -2392,13 +2459,17 @@ void draw_tabs(const D2D1_RECT_F& strip) {
       chosen = D2D1::RectF(x - 2, strip.top, x + w + 2, strip.bottom + 1);
     } else {
       const D2D1_RECT_F r = D2D1::RectF(x, strip.top + 2, x + w, strip.bottom);
-      fill_vgrad(r, 0, {{0, 0xF3F3F3}, {0.5f, 0xEBEBEB}, {0.5f, 0xDDDDDD}, {1, 0xCFCFCF}});
+      fill_vgrad(r, 0, {{0, tone(0xF3F3F3, 0x3A3A3A)}, {0.5f, tone(0xEBEBEB, 0x363636)},
+                        {0.5f, tone(0xDDDDDD, 0x313131)}, {1, tone(0xCFCFCF, 0x2E2E2E)}});
       const float hv = hover(id);
-      if (hv > 0.01f) fill_vgrad(r, 0, {{0, 0xEAF6FD}, {0.5f, 0xD9F0FC}, {0.5f, 0xBEE6FD}, {1, 0xA7D9F5}}, hv);
-      hline(r.left, r.right, r.top, mix(kTabEdge, 0x3C7FB1, hv));
-      vline(r.left, r.top, r.bottom, mix(kTabEdge, 0x3C7FB1, hv));
-      vline(r.right - 1, r.top, r.bottom, mix(kTabEdge, 0x3C7FB1, hv));
-      text(kTabs[i].label, g.fonts.centered, D2D1::RectF(r.left, r.top + 1, r.right, r.bottom), kText);
+      if (hv > 0.01f)
+        fill_vgrad(r, 0, {{0, tone(0xEAF6FD, 0x3D5468)}, {0.5f, tone(0xD9F0FC, 0x384E62)},
+                          {0.5f, tone(0xBEE6FD, 0x2F4558)}, {1, tone(0xA7D9F5, 0x2B4054)}}, hv);
+      const uint32_t edge = mix(theme.tab_edge, tone(0x3C7FB1, 0x5AA0D6), hv);
+      hline(r.left, r.right, r.top, edge);
+      vline(r.left, r.top, r.bottom, edge);
+      vline(r.right - 1, r.top, r.bottom, edge);
+      text(kTabs[i].label, g.fonts.centered, D2D1::RectF(r.left, r.top + 1, r.right, r.bottom), theme.text);
       clickable(id, r, [tab = kTabs[i].tab] {
         g.tab = tab;
         g.focus = 0;
@@ -2407,23 +2478,24 @@ void draw_tabs(const D2D1_RECT_F& strip) {
     x += w;
   }
   if (chosen.right > chosen.left) {
-    fill_rect(chosen, ink(kWhite));
-    hline(chosen.left, chosen.right, chosen.top, kTabEdge);
-    vline(chosen.left, chosen.top, chosen.bottom, kTabEdge);
-    vline(chosen.right - 1, chosen.top, chosen.bottom, kTabEdge);
+    fill_rect(chosen, ink(theme.window));
+    hline(chosen.left, chosen.right, chosen.top, theme.tab_edge);
+    vline(chosen.left, chosen.top, chosen.bottom, theme.tab_edge);
+    vline(chosen.right - 1, chosen.top, chosen.bottom, theme.tab_edge);
     for (size_t i = 0; i < std::size(kTabs); ++i)
       if (g.tab == kTabs[i].tab)
-        text(kTabs[i].label, g.fonts.centered, D2D1::RectF(chosen.left, chosen.top, chosen.right, chosen.bottom - 2), kText);
+        text(kTabs[i].label, g.fonts.centered, D2D1::RectF(chosen.left, chosen.top, chosen.right, chosen.bottom - 2),
+             theme.text);
   }
 }
 
 void draw_dialog() {
   const float w = c->width, h = c->height;
-  fill_rect(D2D1::RectF(0, 0, w, h), ink(kFace));
+  fill_rect(D2D1::RectF(0, 0, w, h), ink(theme.face));
   const D2D1_RECT_F strip = D2D1::RectF(kMargin, kMargin, w - kMargin, kMargin + kTabHeight);
   const D2D1_RECT_F page = D2D1::RectF(kMargin, strip.bottom, w - kMargin, h - kMargin - kButtonHeight - kMargin);
-  fill_rect(page, ink(kWhite));
-  stroke_rect(page, kTabEdge);
+  fill_rect(page, ink(theme.window));
+  stroke_rect(page, theme.tab_edge);
   draw_tabs(strip);
   const D2D1_RECT_F inner = inset(page, 1);
   switch (g.tab) {
@@ -2464,7 +2536,7 @@ bool d2d_draws_text() {
   ID2D1SolidColorBrush* brush = nullptr;
   const RECT area{0, 0, 8, 8};
   bool drawn = true;
-  if (previous && SUCCEEDED(rt->BindDC(dc, &area)) && SUCCEEDED(rt->CreateSolidColorBrush(rgb(kText), &brush))) {
+  if (previous && SUCCEEDED(rt->BindDC(dc, &area)) && SUCCEEDED(rt->CreateSolidColorBrush(rgb(theme.text), &brush))) {
     rt->BeginDraw();
     rt->DrawText(L"x", 1, g.fonts.body, D2D1::RectF(0, 0, 8, 8), brush);
     drawn = SUCCEEDED(rt->EndDraw());
@@ -2515,6 +2587,35 @@ void repaint(Canvas& canvas) {
   if (canvas.hwnd) InvalidateRect(canvas.hwnd, nullptr, FALSE);
 }
 
+bool windows_dark() {
+  DWORD light = 1, size = sizeof light;
+  return RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                      L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size) == ERROR_SUCCESS &&
+         light == 0;
+}
+
+bool dark_frame(HWND hwnd) {
+  if (g.os.major < 10 || g.os.build < 17763) return false;
+  using SetAttribute = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+  static const auto set = [] {
+    HMODULE dwm = system_library(L"dwmapi.dll");
+    return dwm ? reinterpret_cast<SetAttribute>(GetProcAddress(dwm, "DwmSetWindowAttribute")) : nullptr;
+  }();
+  const BOOL dark = theme.dark;
+  return set && SUCCEEDED(set(hwnd, g.os.build >= 18985 ? 20 : 19, &dark, sizeof dark));
+}
+
+void follow_theme() {
+  const bool dark = g.settings.theme == L"dark" || (g.settings.theme.empty() && windows_dark());
+  if (dark == theme.dark) return;
+  theme = dark ? kDark : kLight;
+  for (Canvas* canvas : {&g.main, &g.dialog, &g.advanced}) {
+    if (!canvas->hwnd) continue;
+    if (dark_frame(canvas->hwnd)) SendMessageW(canvas->hwnd, WM_NCACTIVATE, canvas->active, 0);
+    repaint(*canvas);
+  }
+}
+
 void apply_settings() {
   if (!g.dirty) return;
   std::wstring error = save_settings(g.paths, g.pending);
@@ -2527,6 +2628,7 @@ void apply_settings() {
   }
   g.settings = g.pending;
   g.fullscreen_before = g.pending.fullscreen;
+  follow_theme();
   own_flags(g.paths, launch_settings(g.settings, g.vulkan_driver));
   g.flags = load_fast_flags(g.paths);
   g.dirty = false;
@@ -2553,10 +2655,10 @@ void leave_advanced() {
 
 void draw_advanced() {
   const float w = c->width, h = c->height;
-  fill_rect(D2D1::RectF(0, 0, w, h), ink(kFace));
+  fill_rect(D2D1::RectF(0, 0, w, h), ink(theme.face));
   const D2D1_RECT_F page = D2D1::RectF(kMargin, kMargin, w - kMargin, h - kMargin - kButtonHeight - kMargin);
-  fill_rect(page, ink(kWhite));
-  stroke_rect(page, kTabEdge);
+  fill_rect(page, ink(theme.window));
+  stroke_rect(page, theme.tab_edge);
   const std::vector<AdvancedControl> controls = advanced_controls();
   const bool vulkan = runs_vulkan(g.pending);
   const bool scaled_ui = g.pending.ui_scale > 100 || (g.pending.ui_scale == 0 && g.main.dpi > 96);
@@ -2601,7 +2703,7 @@ void draw_advanced() {
                 });
       ry += 26;
     }
-    if (!status.empty()) text(status, g.fonts.body, rect(gx + 9, ry + 3, column - 18, 15), kSecondary);
+    if (!status.empty()) text(status, g.fonts.body, rect(gx + 9, ry + 3, column - 18, 15), theme.secondary);
     tops[side] += height + kMargin;
   }
   const float by = h - kMargin - kButtonHeight, right = w - kMargin;
@@ -3192,6 +3294,8 @@ LRESULT handle(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
     }
     case WM_DISPLAYCHANGE:
     case WM_SETTINGCHANGE:
+      if (message == WM_SETTINGCHANGE && lp && wcscmp(reinterpret_cast<const wchar_t*>(lp), L"ImmersiveColorSet") == 0)
+        follow_theme();
       if (c == &g.dialog) g.client = startup_client_size(g.paths, g.pending);
       break;
     case WM_ACTIVATE:
@@ -3417,6 +3521,7 @@ HWND create_window(Canvas& canvas, const wchar_t* klass, const wchar_t* title, D
   }
   HWND hwnd = CreateWindowExW(ex_style, klass, title, style, x, y, fw, fh, owner, nullptr, GetModuleHandleW(nullptr), &canvas);
   if (!hwnd) return nullptr;
+  if (theme.dark) dark_frame(hwnd);
   const float actual = static_cast<float>(window_dpi(hwnd));
   if (actual != canvas.dpi) {
     canvas.dpi = actual;
@@ -3523,7 +3628,7 @@ bool render_canvas(IWICImagingFactory* wic, Canvas& canvas, float scale, const s
   bool ok = false;
   canvas.dpi = 96 * scale;
   if (SUCCEEDED(g.d2d->CreateWicBitmapRenderTarget(bitmap, props, &canvas.rt)) &&
-      SUCCEEDED(canvas.rt->CreateSolidColorBrush(rgb(kText), &canvas.brush))) {
+      SUCCEEDED(canvas.rt->CreateSolidColorBrush(rgb(theme.text), &canvas.brush))) {
     Canvas* previous = c;
     c = &canvas;
     frame();
@@ -3634,7 +3739,8 @@ int render_ui(const std::wstring& dir) {
                  {L"settings-performance-custom", Tab::Performance, 0, -1},
                  {L"settings-flags", Tab::Flags, kFlagRowFirst + 1, -1},
                  {L"settings-device", Tab::Device, option_id(kProfile, 1), -1},
-                 {L"settings-about", Tab::About, kDataLink, -1}};
+                 {L"settings-about", Tab::About, kDataLink, -1},
+                 {L"settings-display-theme-open", Tab::Display, kPopupFirst + 2, kTheme}};
   const std::vector<std::wstring> startup_lines = g.error_lines;
   const std::vector<std::wstring> crash_lines = {
       L"[FLog::CreatorOutput] [FrozenCrossing] Preloading 3/9 batches",
@@ -3645,7 +3751,10 @@ int render_ui(const std::wstring& dir) {
       L"[gles] out of graphics memory: glTexSubImage2D failed and the context is lost (reset status 0x8253)",
       L"blox7: Roblox ran out of memory for its graphics and can't draw anymore. Close other programs or pick Low in "
       L"Settings, then start it again."};
-  for (const float scale : {1.0f, 1.5f}) {
+  const std::pair<const Palette*, float> passes[] = {{&kLight, 1.0f}, {&kLight, 1.5f}, {&kDark, 1.0f}, {&kDark, 1.5f}};
+  for (const auto& [look, scale] : passes) {
+    theme = *look;
+    const wchar_t* const suffix = theme.dark ? L"-dark" : L"";
     for (const MainShot& shot : mains) {
       g.stage = shot.stage;
       g.details = shot.details;
@@ -3694,7 +3803,7 @@ int render_ui(const std::wstring& dir) {
       g.main.width = kMainWidth;
       g.main.height = main_content_height() + kCommandHeight;
       wchar_t file[64];
-      std::swprintf(file, 64, L"\\%ls@%gx.png", shot.name, scale);
+      std::swprintf(file, 64, L"\\%ls%ls@%gx.png", shot.name, suffix, scale);
       written += render_canvas(wic, g.main, scale, dir + file);
     }
     g.stage = Stage::Ready;
@@ -3736,7 +3845,7 @@ int render_ui(const std::wstring& dir) {
       g.dialog.width = kDialogWidth;
       g.dialog.height = kDialogHeight;
       wchar_t file[64];
-      std::swprintf(file, 64, L"\\%ls@%gx.png", shot.name, scale);
+      std::swprintf(file, 64, L"\\%ls%ls@%gx.png", shot.name, suffix, scale);
       written += render_canvas(wic, g.dialog, scale, dir + file);
     }
     struct AdvancedShot {
@@ -3769,7 +3878,7 @@ int render_ui(const std::wstring& dir) {
       g.advanced.width = kAdvancedWidth;
       g.advanced.height = kAdvancedHeight;
       wchar_t file[64];
-      std::swprintf(file, 64, L"\\%ls@%gx.png", shot.name, scale);
+      std::swprintf(file, 64, L"\\%ls%ls@%gx.png", shot.name, suffix, scale);
       written += render_canvas(wic, g.advanced, scale, dir + file);
     }
   }
@@ -3803,6 +3912,7 @@ int run_launcher(HINSTANCE instance, int show) {
   g.paths = resolve_paths();
   tidy_update(g.paths);
   read_machine();
+  follow_theme();
   refresh_info();
   refresh_join_links(g.paths);
   refresh_roblox_shortcut(g.paths);
