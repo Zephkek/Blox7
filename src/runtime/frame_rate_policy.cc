@@ -3,18 +3,35 @@
 #define JSON_NOEXCEPTION 1
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <array>
 #include <charconv>
 #include <fstream>
 #include <iterator>
 #include <sstream>
 #include <string>
 #include <system_error>
+#include <utility>
 
 namespace blox7 {
 namespace runtime {
 namespace {
 
 constexpr std::string_view kFramerateCapOpen = "<int name=\"FramerateCap\">";
+
+constexpr int kDesktopFrameTimeTargetFps = 60;
+
+constexpr std::array<std::pair<const char *, const char *>, 3>
+    kDesktopFrameTimeTarget = {{
+        {"FFlagFRMUseConstantFrameTimeTarget", "False"},
+        {"FFlagFRMUseSteppedFrameTimeTarget", "True"},
+        {"DFIntFRMConstantFrameTimeTargetMs", "0"},
+    }};
+
+bool CappedUnder(const FrameRatePolicy &policy, int fps) {
+  return (policy.mode == FrameRateLimitMode::kFixed && policy.fixed_fps < fps) ||
+         (policy.roblox_cap > 0 && policy.roblox_cap < fps);
+}
 
 bool SetCompatibleValue(nlohmann::json *object, const char *key,
                         const std::string &value, std::string *error) {
@@ -285,6 +302,17 @@ bool MergeFrameRateClientSettingsOverrides(const FrameRatePolicy &policy,
                           "FFlagGameBasicSettingsFramerateCap5", "True",
                           error)) {
     return false;
+  }
+  const bool frame_time_target_set = std::any_of(
+      kDesktopFrameTimeTarget.begin(), kDesktopFrameTimeTarget.end(),
+      [&overrides](const auto &setting) {
+        return overrides.find(setting.first) != overrides.end();
+      });
+  if (!frame_time_target_set &&
+      !CappedUnder(policy, kDesktopFrameTimeTargetFps)) {
+    for (const auto &[key, value] : kDesktopFrameTimeTarget) {
+      overrides[key] = value;
+    }
   }
   if (policy.cap_above_scheduler &&
       (!SetCompatibleValue(&overrides,

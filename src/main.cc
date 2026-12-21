@@ -934,6 +934,7 @@ int main(int argc, char* argv[]) {
     }
     const int saved_roblox_cap =
         blox7::runtime::ReadRobloxFramerateCap(app_data).value_or(0);
+    frame_rate.roblox_cap = saved_roblox_cap;
     if (saved_roblox_cap > 0) {
       setenv("BLOX7_ROBLOX_FRAMERATE_CAP",
              std::to_string(saved_roblox_cap).c_str(), 1);

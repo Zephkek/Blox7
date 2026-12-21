@@ -23,6 +23,7 @@ enum class FrameRateLimitMode {
 struct FrameRatePolicy {
   FrameRateLimitMode mode = FrameRateLimitMode::kUnmanaged;
   int fixed_fps = 0;
+  int roblox_cap = 0;
   bool held_by_roblox_setting = false;
   bool cap_above_scheduler = false;
 
