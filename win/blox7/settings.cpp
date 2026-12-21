@@ -1845,11 +1845,14 @@ std::vector<PresetChoice> preset_choices() {
 
 std::wstring preset_label(const std::wstring& id) { return preset_of(id).label; }
 
-std::vector<AdvancedControl> advanced_controls() {
+std::vector<AdvancedControl> advanced_controls(const Settings& s) {
+  const bool no_lanczos = lanczos_too_slow(s.gpu);
   std::vector<AdvancedControl> views;
   for (const Control& control : controls()) {
     AdvancedControl view{control.id, control.group, control.label, control.renderers == kOnVulkan, {}};
-    for (const Option& option : control.options) view.options.push_back({option.id, option.label});
+    for (const Option& option : control.options)
+      if (!no_lanczos || std::string(control.id) != "filter" || !lanczos_option(option.id))
+        view.options.push_back({option.id, option.label});
     views.push_back(std::move(view));
   }
   return views;

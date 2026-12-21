@@ -2659,7 +2659,7 @@ void draw_advanced() {
   const D2D1_RECT_F page = D2D1::RectF(kMargin, kMargin, w - kMargin, h - kMargin - kButtonHeight - kMargin);
   fill_rect(page, ink(theme.window));
   stroke_rect(page, theme.tab_edge);
-  const std::vector<AdvancedControl> controls = advanced_controls();
+  const std::vector<AdvancedControl> controls = advanced_controls(g.pending);
   const bool vulkan = runs_vulkan(g.pending);
   const bool scaled_ui = g.pending.ui_scale > 100 || (g.pending.ui_scale == 0 && g.main.dpi > 96);
   const int tenths = effective_resolution(g.pending);

@@ -160,7 +160,7 @@ std::wstring refresh_shader(const Paths& paths, const std::wstring& source, bool
 std::wstring import_fast_flags(const std::wstring& file, std::vector<FastFlag>* flags, const Settings& pending, bool* failed);
 std::vector<PresetChoice> preset_choices();
 std::wstring preset_label(const std::wstring& id);
-std::vector<AdvancedControl> advanced_controls();
+std::vector<AdvancedControl> advanced_controls(const Settings& s);
 std::wstring advanced_default(const Settings& settings, const std::string& control);
 int effective_resolution(const Settings& settings);
 bool quality_locked(const Settings& settings);
