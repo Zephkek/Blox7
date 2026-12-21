@@ -79,6 +79,7 @@ struct RobloxInputSink {
   using KeyFn = Status (*)(void* context, bool pressed, int32_t scan_code,
                            int32_t key_code, bool repeat);
   using ScreenshotFn = Status (*)(void* context);
+  using WindowFocusFn = Status (*)(void* context, bool focused);
 
   void* context = nullptr;
   MouseMoveFn mouse_move = nullptr;
@@ -89,6 +90,7 @@ struct RobloxInputSink {
   RobloxTextSink text;
   RobloxGamepadSink gamepad{};
   ScreenshotFn screenshot = nullptr;
+  WindowFocusFn window_focus = nullptr;
 };
 
 enum class RobloxInputEventKind {
@@ -226,6 +228,7 @@ class RobloxInputRouter final {
   platform::KeyEvent held_key_{};
   bool held_key_valid_ = false;
   bool screenshot_key_down_ = false;
+  bool window_focused_ = false;
 };
 
 }  // namespace runtime

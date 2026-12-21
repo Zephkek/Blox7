@@ -18,6 +18,7 @@
 #include "runtime/roblox_input_router.h"
 #include "runtime/roblox_mouse_lock.h"
 #include "runtime/roblox_native_text_box_info_reader.h"
+#include "runtime/roblox_window_focus.h"
 
 namespace blox7 {
 namespace runtime {
@@ -58,6 +59,7 @@ class RobloxInputNativeAdapter final {
   static Status KeyCallback(void* context, bool pressed, int32_t scan_code,
                             int32_t key_code, bool repeat);
   static Status ScreenshotCallback(void* context);
+  static Status WindowFocusCallback(void* context, bool focused);
   static Status GamepadSupportedKeyCallback(void* context, int32_t device_id,
                                             int32_t key, bool supported,
                                             int32_t type);
@@ -86,6 +88,7 @@ class RobloxInputNativeAdapter final {
                int32_t width, int32_t height);
   Status Key(bool pressed, int32_t scan_code, int32_t key_code, bool repeat);
   Status Screenshot();
+  Status WindowFocus(bool focused);
   Status SyncText(const char* utf8, std::size_t size, int32_t cursor_utf16);
   Status PassText(int64_t textbox_handle, const char* utf8, std::size_t size,
                   bool finished, int32_t cursor_utf16);
@@ -95,6 +98,7 @@ class RobloxInputNativeAdapter final {
   Status RequireReadyLocked(JNIEnv** env) const;
   Status AcquireReadyEnv(JNIEnv** env) const;
   void FindMouseLockLocked();
+  void FindWindowFocusLocked();
 
   const JniEnvironmentProvider environment_;
   const RobloxInputSymbols symbols_;
@@ -105,6 +109,7 @@ class RobloxInputNativeAdapter final {
   bool initialized_ = false;
   std::optional<RobloxImage> image_;
   std::optional<MouseLockSite> mouse_lock_;
+  std::optional<WindowFocusSite> window_focus_;
 };
 
 class RobloxInputRuntime final {

@@ -120,6 +120,7 @@ Status RobloxInputNativeAdapter::Initialize() {
   }
 
   FindMouseLockLocked();
+  FindWindowFocusLocked();
   initialized_ = true;
   ready_.store(true, std::memory_order_release);
   return Status::Ok();
@@ -143,6 +144,19 @@ void RobloxInputNativeAdapter::FindMouseLockLocked() {
     std::fprintf(stderr,
                  "  [input] the game's mouse lock is not known in this Roblox "
                  "build, the right button always captures the pointer\n");
+  }
+}
+
+void RobloxInputNativeAdapter::FindWindowFocusLocked() {
+  if (!window_focus_ && image_) {
+    window_focus_ = FindWindowFocusSite(
+        *image_, reinterpret_cast<std::uintptr_t>(symbols_.pass_mouse_move) -
+                     image_->base);
+  }
+  if (!window_focus_) {
+    std::fprintf(stderr,
+                 "  [input] the game's window focus is not known in this Roblox "
+                 "build, games cannot see alt-tabs\n");
   }
 }
 
@@ -252,6 +266,7 @@ RobloxInputSink RobloxInputNativeAdapter::Sink() {
   if (symbols_.take_screenshot != nullptr) {
     sink.screenshot = &RobloxInputNativeAdapter::ScreenshotCallback;
   }
+  sink.window_focus = &RobloxInputNativeAdapter::WindowFocusCallback;
   if (SupportsGamepads()) {
     sink.gamepad = {this,
                     &RobloxInputNativeAdapter::GamepadSupportedKeyCallback,
@@ -401,6 +416,11 @@ Status RobloxInputNativeAdapter::ScreenshotCallback(void* context) {
   return static_cast<RobloxInputNativeAdapter*>(context)->Screenshot();
 }
 
+Status RobloxInputNativeAdapter::WindowFocusCallback(void* context,
+                                                     bool focused) {
+  return static_cast<RobloxInputNativeAdapter*>(context)->WindowFocus(focused);
+}
+
 Status RobloxInputNativeAdapter::SyncTextCallback(void* context,
                                                   const char* utf8,
                                                   std::size_t size,
@@ -513,6 +533,15 @@ Status RobloxInputNativeAdapter::Screenshot() {
   std::fprintf(stderr, "  [captures] Alt+1 screenshot\n");
   symbols_.take_screenshot(env, native_gl_class_);
   return CheckJniException(env, "takeScreenshot");
+}
+
+Status RobloxInputNativeAdapter::WindowFocus(bool focused) {
+  JNIEnv* env = nullptr;
+  Status status = AcquireReadyEnv(&env);
+  if (status.ok() && window_focus_) {
+    ChangeWindowFocus(*image_, *window_focus_, focused);
+  }
+  return status;
 }
 
 Status RobloxInputNativeAdapter::SyncText(const char* utf8, std::size_t size,

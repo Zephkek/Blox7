@@ -26,6 +26,7 @@ add_library(blox7_input_runtime STATIC
   ${BLOX7_INPUT_ROOT}/src/runtime/roblox_text_editor.cc
   ${BLOX7_INPUT_ROOT}/src/runtime/roblox_text_font_resolver.cc
   ${BLOX7_INPUT_ROOT}/src/runtime/roblox_text_surface_overlay.cc
+  ${BLOX7_INPUT_ROOT}/src/runtime/roblox_window_focus.cc
   ${BLOX7_INPUT_ROOT}/src/runtime/roblox_window_input_runtime.cc
 )
 target_include_directories(blox7_input_runtime PUBLIC

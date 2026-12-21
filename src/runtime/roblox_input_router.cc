@@ -313,6 +313,7 @@ Status RobloxInputRouter::Activate(RobloxInputViewport viewport,
   snapshot_ = {};
   snapshot_.active = true;
   snapshot_.focused = initially_focused;
+  window_focused_ = initially_focused;
   snapshot_.viewport = viewport;
   active_mouse_buttons_.clear();
   active_touches_.clear();
@@ -402,8 +403,9 @@ RobloxInputDispatchResult RobloxInputRouter::HandleEvent(
 
   if (const auto* focus =
           std::get_if<platform::WindowFocusEvent>(&event.payload)) {
+    Status status = Status::Ok();
     if (!focus->focused && snapshot_.focused) {
-      Status status = ReleasePressedInputsLocked();
+      status = ReleasePressedInputsLocked();
       const RobloxTextEditorSnapshot text = text_editor_.Snapshot();
       if (text.focused) {
         Status text_status = text_editor_.EndFocusSession(
@@ -412,14 +414,19 @@ RobloxInputDispatchResult RobloxInputRouter::HandleEvent(
           status = std::move(text_status);
         }
       }
-      snapshot_.focused = false;
-      if (!status.ok()) {
-        ++snapshot_.native_errors;
-        return Result(RobloxInputDispatchState::kNativeError,
-                      RobloxInputEventKind::kFocus, std::move(status));
+    }
+    snapshot_.focused = focus->focused;
+    if (sink_.window_focus != nullptr && window_focused_ != focus->focused) {
+      window_focused_ = focus->focused;
+      Status focus_status = sink_.window_focus(sink_.context, focus->focused);
+      if (status.ok()) {
+        status = std::move(focus_status);
       }
-    } else {
-      snapshot_.focused = focus->focused;
+    }
+    if (!status.ok()) {
+      ++snapshot_.native_errors;
+      return Result(RobloxInputDispatchState::kNativeError,
+                    RobloxInputEventKind::kFocus, std::move(status));
     }
     return Result(RobloxInputDispatchState::kStateUpdated,
                   RobloxInputEventKind::kFocus);
