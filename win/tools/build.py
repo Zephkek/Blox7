@@ -714,6 +714,9 @@ def build_studio7():
     with open(rest, 'w', encoding='utf-8') as f:
         f.write('\n'.join(f'"{o}"' for o in objs[:-len(window_parts) - 1] if o not in faked))
     subprocess.check_call([cxx, '-mconsole', download, f'@{rest}', '-o', os.path.join(test, 's7download.exe')] + libs)
+    watch = os.path.join(gen, 's7watch.o')
+    subprocess.check_call([cc, '-c', os.path.join(WIN, 'test', 's7watch.c'), '-o', watch] + flags)
+    subprocess.check_call([cxx, '-mconsole', watch, f'@{shared}', '-o', os.path.join(test, 's7watch.exe')] + libs)
     net = os.path.join(gen, 's7net.o')
     subprocess.check_call([cc, '-c', os.path.join(WIN, 'test', 's7net.c'), '-o', net] + flags)
     subprocess.check_call([cxx, '-mconsole', net, f'@{shared}', '-o', os.path.join(test, 's7net.exe')] + libs)
