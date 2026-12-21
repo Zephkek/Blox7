@@ -707,6 +707,9 @@ def build_studio7():
     linked = [dll for dll in dlls if os.path.basename(dll) != 's7nomf.dll']
     subprocess.check_call([cc, '-O2', '-Wall', '-Wextra', '-mconsole', os.path.join(WIN, 'test', 's7layer.c'), '-o',
                            os.path.join(test, 's7layer.exe')] + linked + ['-lgdi32', '-lole32', '-static'] + WIN7)
+    net = os.path.join(gen, 's7net.o')
+    subprocess.check_call([cc, '-c', os.path.join(WIN, 'test', 's7net.c'), '-o', net] + flags)
+    subprocess.check_call([cxx, '-mconsole', net, f'@{shared}', '-o', os.path.join(test, 's7net.exe')] + libs)
 
     vista_test = os.path.join(gen, 'test-vista')
     os.makedirs(vista_test, exist_ok=True)
