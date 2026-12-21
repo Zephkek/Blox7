@@ -55,6 +55,8 @@ int main(int argc, char** argv) {
   put(mods / "content/textures/Added.png", "own texture");
   put(mods / "content/configs/Settings.json", "own settings");
   put(mods / "content/scripts/Added.lua", "own script");
+  put(mods / "content/fonts/gothamssm-light.otf", "own light");
+  put(mods / "content/Sky/Added.png", "own sky");
   setenv("BLOX7_ASSET_PATH", (assets / "content/").c_str(), 1);
   setenv("BLOX7_MODS_DIR", mods.c_str(), 1);
   unsetenv("BLOX7_ASSET_ROOT");
@@ -81,6 +83,14 @@ int main(int argc, char** argv) {
   expect(read("content/scripts/Added.lua") == "(none)", "a script in the mods folder is not added");
   expect(read("content/fonts/Missing.ttf") == "(none)", "a name in neither place still fails");
   expect(read("content/fonts/../fonts/GothamSSm-Book.otf") == "(none)", "a name with .. is refused");
+  expect(read("content/fonts/GothamSSm-Light.otf") == "own light", "file names in the mods folder match in any case");
+  expect(read("content/sky/Added.png") == "own sky", "folder names in the mods folder match in any case");
+  put(base / "mods2/Content/Fonts/Families/BuilderSans.json", "own builder");
+  put(assets / "content/fonts/families/BuilderSans.json", "shipped builder");
+  setenv("BLOX7_MODS_DIR", (base / "mods2").c_str(), 1);
+  libc_shim::ConfigureModPathMappings();
+  expect(read("content/fonts/families/BuilderSans.json") == "own builder",
+         "a font family file in differently cased folders is taken too");
   std::filesystem::remove_all(base);
   if (!g_failed) std::printf("ok\n");
   return g_failed;
