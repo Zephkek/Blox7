@@ -198,11 +198,6 @@ struct KmtVideoMemory {
 };
 static_assert(sizeof(KmtVideoMemory) == 56);
 
-struct OsVersion {
-  DWORD size, major, minor, build, platform;
-  WCHAR service[128];
-};
-
 struct ThreadBasics {
   int32_t exit_status;
   uintptr_t teb, process, thread, affinity;
@@ -1447,7 +1442,7 @@ void report_system() {
   g_ram_mb = status.total_phys >> 20;
   const uint64_t page_file = status.total_page > status.total_phys ? status.total_page - status.total_phys : 0;
   char os[96] = "Windows ?";
-  OsVersion version{};
+  W32_OSVERSIONINFOW version{};
   version.size = sizeof version;
   if (w32.RtlGetVersion(&version) >= 0) {
     char service[64] = "";

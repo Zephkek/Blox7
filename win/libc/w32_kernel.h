@@ -57,6 +57,10 @@ struct W32_MEMORYSTATUSEX {
   DWORD length, load;
   uint64_t total_phys, avail_phys, total_page, avail_page, total_virtual, avail_virtual, avail_ext;
 };
+struct W32_OSVERSIONINFOW {
+  DWORD size, major, minor, build, platform;
+  WCHAR service[128];
+};
 struct W32_VM_COUNTERS {
   size_t peak_virtual_size, virtual_size;
   DWORD page_fault_count;

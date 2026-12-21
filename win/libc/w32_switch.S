@@ -45,4 +45,36 @@ __restore_rt:
     ud2
     .size __restore_rt, . - __restore_rt
 
+#define TEB_STACK_BOTTOM %gs:0x1478
+#define TEB_STACK_TOP %gs:8
+
+    .globl w32_covered_syscall
+    .hidden w32_covered_syscall
+    .type w32_covered_syscall, @function
+w32_covered_syscall:
+    cmpq    TEB_STACK_BOTTOM, %rsp
+    jb      .Lcover
+    cmpq    TEB_STACK_TOP, %rsp
+    jae     .Lcover
+    syscall
+    ret
+.Lcover:
+    movq    TEB_STACK_BOTTOM, %r11
+    movq    %r11, 8(%rsp)
+    movq    TEB_STACK_TOP, %r11
+    movq    %r11, 16(%rsp)
+    leaq    8(%rsp), %r11
+    movq    %rsp, TEB_STACK_BOTTOM
+    movq    %r11, TEB_STACK_TOP
+    syscall
+    movq    8(%rsp), %r11
+    movq    %r11, TEB_STACK_BOTTOM
+    movq    16(%rsp), %r11
+    movq    %r11, TEB_STACK_TOP
+    ret
+    .size w32_covered_syscall, . - w32_covered_syscall
+    .globl w32_covered_syscall_end
+    .hidden w32_covered_syscall_end
+w32_covered_syscall_end:
+
     .section .note.GNU-stack, "", @progbits

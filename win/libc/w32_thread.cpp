@@ -11,6 +11,7 @@
 extern "C" void w32_run_on_stack(void* stack_top, void (*fn)(void*, void*), void* a, void* b, void** saved_rsp);
 extern "C" __noreturn void w32_leave_stack(void* saved_rsp, void (*fn)(void*, void*, size_t), void* a, void* b,
                                            size_t c);
+extern "C" const uint8_t w32_covered_syscall[], w32_covered_syscall_end[];
 extern "C" __LIBC_HIDDEN__ void __start_thread(int (*fn)(void*), void* arg);
 extern "C" uintptr_t __stack_chk_guard;
 
@@ -20,6 +21,7 @@ constexpr DWORD MEM_COMMIT = 0x1000;
 constexpr DWORD MEM_RESERVE = 0x2000;
 constexpr DWORD PAGE_READWRITE = 0x04;
 constexpr DWORD PAGE_EXECUTE_READ = 0x20;
+constexpr DWORD PAGE_EXECUTE_WRITECOPY = 0x80;
 constexpr DWORD CREATE_SUSPENDED = 0x4;
 constexpr size_t kWindowsStack = 256 * 1024;
 
@@ -143,6 +145,35 @@ void give_fs_block(uintptr_t* block) {
   w32.ReleaseSRWLockExclusive(&g_fs_lock);
 }
 
+bool memory_calls_check_stack() {
+  W32_OSVERSIONINFOW version{};
+  version.size = sizeof version;
+  return w32.RtlGetVersion(&version) >= 0 && version.major == 6 && version.minor == 2 && version.build < 8250;
+}
+
+void cover_memory_calls() {
+  static const char* const kCalls[] = {"NtAllocateVirtualMemory", "NtProtectVirtualMemory", "NtMapViewOfSection",
+                                       "NtQueryInformationProcess", "NtSetInformationThread"};
+  constexpr uint64_t kSyscallRet = 0x0000441f0fc3050f, kJumpOverRet = 0xe9c301eb;
+  constexpr size_t kStep = 64 * 1024, kReach = size_t{1} << 30;
+  auto* ntdll = static_cast<uint8_t*>(w32_boot->GetModuleHandleW(reinterpret_cast<const uint16_t*>(u"ntdll.dll")));
+  uint8_t* code = nullptr;
+  for (size_t above = kStep; !code && above < kReach; above += kStep)
+    code = static_cast<uint8_t*>(w32.VirtualAlloc(ntdll + above, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+  if (!code) return;
+  memcpy(code, w32_covered_syscall, static_cast<size_t>(w32_covered_syscall_end - w32_covered_syscall));
+  DWORD old;
+  if (!w32.VirtualProtect(code, 4096, PAGE_EXECUTE_READ, &old)) return;
+  for (const char* name : kCalls) {
+    auto* stub = static_cast<uint64_t*>(w32_boot->GetProcAddress(ntdll, name));
+    if (!stub || stub[1] != kSyscallRet || !w32.VirtualProtect(stub, 16, PAGE_EXECUTE_WRITECOPY, &old)) continue;
+    const auto distance = static_cast<uint32_t>(code - reinterpret_cast<uint8_t*>(stub + 2));
+    __atomic_store_n(&stub[1], uint64_t{distance} << 32 | kJumpOverRet, __ATOMIC_SEQ_CST);
+    w32.VirtualProtect(stub, 16, old, &old);
+  }
+  w32.FlushInstructionCache(w32.GetCurrentProcess(), nullptr, 0);
+}
+
 }  // namespace
 
 bool g_w32_fs_modern;
@@ -230,6 +261,7 @@ __attribute__((no_stack_protector)) void w32_init_threads() {
   uint16_t cw = 0x37f;
   __asm__ volatile("fldcw %0" : : "m"(cw));
   g_w32_fs_modern = init_fs_modern();
+  if (memory_calls_check_stack()) cover_memory_calls();
 }
 
 long sys_gettid(long, long, long, long, long, long) {
