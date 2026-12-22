@@ -75,8 +75,12 @@ PARTS = [
     ('SMHasher', 'https://github.com/aappleby/smhasher', 'MurmurHash inside libGLESv2.dll, which is in the public '
      'domain.', [f'{SRC}/angle-win/LICENSE.smhasher']),
     ('Direct3D shader compiler', 'https://learn.microsoft.com/windows/win32/directx-sdk--august-2009-',
-     'd3dcompiler_47.dll from the Windows SDK, which ANGLE uses to compile shaders. Microsoft lets apps ship it '
+     'd3dcompiler_47.dll from the Windows SDK, which ANGLE and b7shaders.exe use to compile shaders. Microsoft lets apps ship it '
      'next to themselves, under the Windows SDK license terms.', []),
+    ('OGRE', 'https://www.ogre3d.org', 'Device setup and device loss handling for the Direct3D 9 renderer, inside '
+     'b7d3d9.dll: the few parts of OGRE 14.6.4 that do this, changed for Blox7. Its MIT License is printed '
+     'with Blox7\'s notice at the top of this file. b7d3d9.dll also contains LLVM libc++, libc++abi and '
+     'libunwind, same license as Scudo above.', []),
     ('Microsoft WebView2 SDK', 'https://developer.microsoft.com/microsoft-edge/webview2/',
      'WebView2Loader.dll, which starts the web view Roblox\'s sign-in pages run in.',
      [f'{SRC}/webview2-sdk/pkg/LICENSE.txt', f'{SRC}/webview2-sdk/pkg/NOTICE.txt']),
@@ -92,7 +96,10 @@ PARTS = [
      'LzmaDec.c and Bcj2.c from the LZMA SDK 25.01 by Igor Pavlov, unmodified, which is in the public domain.', []),
     ('shaderc', 'https://github.com/google/shaderc', 'glslc.exe, which compiles custom effect shaders, from the '
      'Android NDK r28c.', [f'{LIC}/shaderc.txt']),
-    ('glslang', 'https://github.com/KhronosGroup/glslang', 'The GLSL front end inside glslc.exe.', [f'{LIC}/glslang.txt']),
+    ('glslang', 'https://github.com/KhronosGroup/glslang', 'The GLSL front end inside glslc.exe and b7shaders.exe.',
+     [f'{LIC}/glslang.txt']),
+    ('SPIRV-Cross', 'https://github.com/KhronosGroup/SPIRV-Cross', 'Turns shaders into HLSL inside b7shaders.exe.',
+     [f'{LIC}/spirv-cross.txt']),
     ('SPIRV-Tools', 'https://github.com/KhronosGroup/SPIRV-Tools', 'The SPIR-V optimizer inside glslc.exe.',
      [f'{LIC}/spirv-tools.txt']),
     ('SPIRV-Headers', 'https://github.com/KhronosGroup/SPIRV-Headers', 'SPIR-V definitions inside glslc.exe.',
