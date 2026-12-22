@@ -12,7 +12,12 @@ namespace blox7 {
 namespace runtime {
 namespace {
 
+#ifndef BLOX7_BUILD_GIT_COMMIT
+#define BLOX7_BUILD_GIT_COMMIT "unknown"
+#endif
+
 constexpr char kCacheVersion[] = "1";
+constexpr char kMissed[] = "none-" BLOX7_BUILD_GIT_COMMIT;
 constexpr std::uint8_t kEhPeUdata4 = 0x03;
 constexpr std::uint8_t kEhPeDatarelSdata4 = 0x3B;
 
@@ -271,7 +276,7 @@ CachedCodeSite ReadCodeSiteCache(const std::filesystem::path& file,
       id != build_id) {
     return cached;
   }
-  if (site == "none") {
+  if (site == kMissed) {
     cached.known = true;
     return cached;
   }
@@ -298,7 +303,7 @@ void WriteCodeSiteCache(const std::filesystem::path& file,
     if (rva) {
       output << std::hex << *rva;
     } else {
-      output << "none";
+      output << kMissed;
     }
     output << '\n';
     written = static_cast<bool>(output.flush());

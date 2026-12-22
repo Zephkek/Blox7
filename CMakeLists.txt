@@ -246,6 +246,9 @@ set_property(SOURCE src/runtime/session_log.cc APPEND PROPERTY
   "BLOX7_BUILD_TARGET_SYSTEM=\"${CMAKE_SYSTEM_NAME}\""
   "BLOX7_BUILD_TARGET_PROCESSOR=\"${CMAKE_SYSTEM_PROCESSOR}\""
 )
+set_property(SOURCE src/runtime/roblox_code_site.cc APPEND PROPERTY
+  COMPILE_DEFINITIONS "BLOX7_BUILD_GIT_COMMIT=\"${BLOX7_BUILD_GIT_COMMIT}\""
+)
 blox7_apply_compile_options(blox7_runtime)
 target_link_libraries(blox7_runtime PUBLIC Threads::Threads)
 target_link_libraries(blox7_runtime PRIVATE
