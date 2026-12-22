@@ -359,8 +359,10 @@ std::string RedirectUrl(CURL* handle) {
 
 std::string CurlFailure(CURLcode status,
                         const std::array<char, CURL_ERROR_SIZE>& buffer) {
-  return buffer[0] != '\0' ? std::string(buffer.data())
-                           : std::string(curl_easy_strerror(status));
+  const std::string reason = buffer[0] != '\0'
+                                 ? std::string(buffer.data())
+                                 : std::string(curl_easy_strerror(status));
+  return RetryableTransport(status) ? "no connection: " + reason : reason;
 }
 
 std::string UrlHost(std::string_view url) {

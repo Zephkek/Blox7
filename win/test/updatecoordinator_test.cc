@@ -561,6 +561,51 @@ void direct3d9_gets_its_shaders(const fs::path& root) {
   fs::remove_all(programs);
 }
 
+nlohmann::json source_of(std::uint64_t code, char build) {
+  nlohmann::json archives = nlohmann::json::array();
+  for (const char* file : {"base.apk", "split_config.x86_64.apk"})
+    archives.push_back({{"filename", file},
+                        {"url", "https://example.invalid/" + std::to_string(code) + "/" + file},
+                        {"sha256", std::string(64, build)},
+                        {"size", 1024}});
+  return {{"package", "com.roblox.client"}, {"version_name", name_of(code)}, {"version_code", code}, {"abi", "x86_64"},
+          {"elf_build_id", std::string(40, build)}, {"archives", archives}};
+}
+
+void first_direct3d9_takes_one_it_can_run(const fs::path& root) {
+  UpdatePaths paths = store(root, nlohmann::json::array({profile_of(100, 'c'), profile_of(24086, 'd'), profile_of(25104, 'e')}), {});
+  paths.download_sources_manifest = root / "sources.json";
+  write(paths.download_sources_manifest,
+        nlohmann::json{{"schema_version", 1}, {"sources", {source_of(100, 'c'), source_of(24086, 'd'), source_of(25104, 'e')}}}.dump(2));
+  const fs::path current = paths.data_root / "current.json", programs = self() + ".dir", tool = programs / "b7shaders.exe";
+  fs::remove_all(programs);
+  fs::create_directories(programs);
+  fs::copy_file(self(), tool);
+  fs::copy_file(self(), programs / "blox7");
+  write(tool.string() + ".mode", "make");
+  write(programs / "blox7.mode", "pass");
+  paths.runtime_binary = paths.runtime_launcher = programs / "blox7";
+  setenv("TEST_CACHE", paths.cache_root.c_str(), 1);
+
+  fs::remove(current);
+  const UpdateResult nothing = launch(paths, CanaryGraphicsBackend::kDirect3D9);
+  check(!nothing && nothing.error.find(name_of(24086) + " (24086) could not be prepared") != std::string::npos,
+        "a first install on direct3d 9 ends at the oldest Roblox it can run");
+  check(!fs::exists(current) && translations() == 0, "and leaves the older one alone, although it lies there already");
+
+  make_payload(paths.data_root, 24086, 'd', kMiB, 2 * kMiB, false);
+  const UpdateResult older = launch(paths, CanaryGraphicsBackend::kDirect3D9);
+  check(older && older.changed && older.payload_id == id_of(24086, 'd') &&
+            older.message.find(name_of(25104) + " (25104) could not be prepared") != std::string::npos,
+        "it asks for the newest one first and takes the next one it can get");
+
+  fs::remove(current);
+  make_payload(paths.data_root, 25104, 'e', kMiB, 2 * kMiB, false);
+  const UpdateResult newest = launch(paths, CanaryGraphicsBackend::kDirect3D9);
+  check(newest && newest.changed && newest.payload_id == id_of(25104, 'e'), "and the newest one when it is there");
+  fs::remove_all(programs);
+}
+
 }  // namespace
 
 int main(int, char** arguments) {
@@ -586,6 +631,7 @@ int main(int, char** arguments) {
   install_files_are_dropped(root / "dropped");
   updated_version_drops_its_install_files(root / "updated");
   direct3d9_gets_its_shaders(root / "shaders");
+  first_direct3d9_takes_one_it_can_run(root / "first");
   std::printf(g_failed ? "FAILED\n" : "ok\n");
   return g_failed;
 }

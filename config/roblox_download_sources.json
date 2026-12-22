@@ -42,6 +42,48 @@
           "size": 53912538
         }
       ]
+    },
+    {
+      "package": "com.roblox.client",
+      "version_name": "2.749.1427",
+      "version_code": 24086,
+      "abi": "x86_64",
+      "elf_build_id": "b058394e9f1c8a45e8f7a212beed941c1bf69554",
+      "archives": [
+        {
+          "filename": "base.apk",
+          "url": "https://github.com/SPDMTiahh/roblox-updates/releases/download/v2.749.1427/roblox-base-vc24086.apk",
+          "sha256": "8c1fe30447e43546ae50c2991d6afaeafdf504606b997347688bd87ee7214043",
+          "size": 107354286
+        },
+        {
+          "filename": "split_config.x86_64.apk",
+          "url": "https://github.com/SPDMTiahh/roblox-updates/releases/download/v2.749.1427/roblox-x86_64-vc24086.apk",
+          "sha256": "4eb51db56471a2bd75043241b952acad302f0b4406dc2150e7c7ddc4b191900b",
+          "size": 55313370
+        }
+      ]
+    },
+    {
+      "package": "com.roblox.client",
+      "version_name": "2.750.2046",
+      "version_code": 25104,
+      "abi": "x86_64",
+      "elf_build_id": "13370089d386084707905b264a71676e09fdd532",
+      "archives": [
+        {
+          "filename": "base.apk",
+          "url": "https://github.com/SPDMTiahh/roblox-updates/releases/download/v2.750.2046/roblox-base-vc25104.apk",
+          "sha256": "e846f04642a3f5dfd5d386425b644bf5845d11d13eba3cc4886a7396af71d115",
+          "size": 103210402
+        },
+        {
+          "filename": "split_config.x86_64.apk",
+          "url": "https://github.com/SPDMTiahh/roblox-updates/releases/download/v2.750.2046/roblox-x86_64-vc25104.apk",
+          "sha256": "e2e6e620681f4d82ae78b740210aa5f3deec0dfdcd769c50da2f8481c1b5b912",
+          "size": 56419290
+        }
+      ]
     }
   ]
 }

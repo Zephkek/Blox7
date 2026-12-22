@@ -862,6 +862,42 @@ std::vector<UpdateCandidatePlan> PlanUpdateCandidates(
   return plans;
 }
 
+constexpr std::uint64_t kOldestForDirect3D9 = 24086;
+
+std::vector<UpdateCandidatePlan> PlanFirstDirect3D9(
+    const std::vector<SupportedPayloadProfile>& profiles,
+    const std::filesystem::path& sources, const ProviderVersion* latest) {
+  std::vector<UpdateCandidatePlan> plans;
+  const auto add = [&](const std::string& name, std::uint64_t code) {
+    for (const UpdateCandidatePlan& known : plans)
+      if (known.identity.version_code == code) return;
+    UpdateCandidatePlan plan;
+    plan.identity.version_name = name;
+    plan.identity.version_code = code;
+    const std::optional<SupportedPayloadProfile> exact =
+        FindSupportedProfile(profiles, name, code);
+    if (exact.has_value()) plan.identity.exact_build_id = exact->elf_build_id;
+    plan.exact_supported = exact.has_value();
+    plan.origin = "direct3d 9";
+    plans.push_back(std::move(plan));
+  };
+  if (latest != nullptr) add(latest->version_name, latest->version_code);
+  const nlohmann::json pinned = ReadStateFile(sources);
+  if (pinned.is_object() && pinned.contains("sources") &&
+      pinned["sources"].is_array()) {
+    for (const auto& source : pinned["sources"]) {
+      const ProviderVersion version = StoredVersion(source);
+      if (version && version.version_code >= kOldestForDirect3D9)
+        add(version.version_name, version.version_code);
+    }
+  }
+  std::stable_sort(plans.begin(), plans.end(),
+                   [](const auto& a, const auto& b) {
+                     return a.identity.version_code > b.identity.version_code;
+                   });
+  return plans;
+}
+
 constexpr std::size_t kMegabyte = 1000 * 1000;
 constexpr auto kProgressInterval = std::chrono::milliseconds(250);
 
@@ -1012,8 +1048,9 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
   }
   const ProviderChain provider = BuildProviderChain(configured.config, paths.download_sources_manifest);
   std::optional<ProviderVersion> latest_version;
+  const bool first_direct3d9 = direct3d9 && !current && !request.download_only;
   if (request.startup_preflight) state["metadata_status"] = "deferred";
-  if (!request.startup_preflight) {
+  if (!request.startup_preflight || first_direct3d9) {
     const ProviderVersion latest = [&] {
       StageTimer timer("check-latest");
       return provider.CheckLatest();
@@ -1073,10 +1110,14 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
     }
     return finish();
   }
-  const std::vector<UpdateCandidatePlan> plans = PlanUpdateCandidates(
-      catalog.profiles, *preferred,
-      latest_version.has_value() ? &*latest_version : nullptr, current,
-      installed);
+  const ProviderVersion* const newest_offered =
+      latest_version.has_value() ? &*latest_version : nullptr;
+  const std::vector<UpdateCandidatePlan> plans =
+      first_direct3d9
+          ? PlanFirstDirect3D9(catalog.profiles,
+                               paths.download_sources_manifest, newest_offered)
+          : PlanUpdateCandidates(catalog.profiles, *preferred, newest_offered,
+                                 current, installed);
   if (plans.empty()) {
     if (!current) {
       result.error = "no Roblox payload is available to install";

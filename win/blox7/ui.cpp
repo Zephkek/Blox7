@@ -304,6 +304,7 @@ struct App {
 
   wv2_status webview2{};
   bool webview2_job = false;
+  bool play_wanted = false;
   ULONGLONG webview2_wait = 0, webview2_ready = 0, webview2_failure = 0;
 };
 
@@ -312,6 +313,7 @@ Canvas* c = &g.main;
 std::unordered_map<std::wstring, std::wstring> g_fitted;
 
 void launch();
+void play();
 void open_settings(Tab tab);
 void open_advanced();
 DWORD running_game();
@@ -503,6 +505,7 @@ const Hit* hit_at(float x, float y) {
 
 bool busy() { return g.stage == Stage::Unpacking || g.stage == Stage::Launching; }
 bool can_play() { return (g.stage == Stage::Ready || g.stage == Stage::Failed) && !g.clearing; }
+bool can_press_play() { return can_play() || (g.stage == Stage::Unpacking && !g.play_wanted); }
 
 bool animating() {
   if (c == &g.main && (busy() || (can_play() && c->active))) return true;
@@ -822,7 +825,7 @@ std::wstring headline() {
     case Stage::Running: return L"Roblox is running";
     case Stage::Failed:
       return !g.unpack_error.empty() ? L"Couldn't set up Blox7" : g.crashed ? L"Roblox crashed" : L"Roblox didn't start";
-    default: return g.version.empty() ? L"Ready to download Roblox" : L"Roblox " + g.version + L" is ready to play";
+    default: return g.version.empty() ? L"Ready to play" : L"Roblox " + g.version + L" is ready to play";
   }
 }
 
@@ -857,6 +860,8 @@ constexpr wchar_t kNoMemoryLine[] = L"Out of memory. Close other programs or mak
 constexpr wchar_t kNoMemoryFullDiskLine[] = L"Out of memory. Free up space on %lc: or close other programs.";
 constexpr wchar_t kNoGraphicsMemoryLine[] = L"Out of graphics memory. Close other programs or pick Low in Settings.";
 constexpr wchar_t kSmallerTexturesLine[] = L"Out of graphics memory. Try again, textures will use less of it now.";
+constexpr wchar_t kNoDownloadLine[] = L"Blox7 couldn't download Roblox. Check your internet connection.";
+constexpr wchar_t kLostConnection[] = L"no connection: ";
 
 bool exception_exit(DWORD code) { return (code & 0xC0000000u) == 0xC0000000u || code == 0x80000003u || code == 0xE06D7363u; }
 
@@ -1160,7 +1165,7 @@ void draw_main() {
               [] { open_settings(Tab::Graphics); });
   const bool again = g.stage == Stage::Failed && g.exit_code != kBadArgumentsExit;
   push_button(kPlayButton, rect(right - kButtonWidth * 2 - kGap, by, kButtonWidth, kButtonHeight),
-              again ? L"Try again" : L"Play", can_play(), launch, true);
+              again ? L"Try again" : L"Play", can_press_play(), play, true);
 }
 
 void mark_dirty() { g.dirty = true; }
@@ -2537,6 +2542,7 @@ void launch() {
     return;
   }
   if (!runtime_ready(g.paths)) {
+    g.play_wanted = true;
     start_unpack();
     return;
   }
@@ -2553,6 +2559,12 @@ void launch() {
   GetSystemTimeAsFileTime(&g.launched);
   g.followed = false;
   show_launching();
+}
+
+void play() {
+  if (g.stage != Stage::Unpacking) return launch();
+  g.play_wanted = true;
+  repaint(g.main);
 }
 
 void watch_shader() {
@@ -2615,6 +2627,24 @@ std::wstring logged_crash_module(const std::vector<std::wstring>& log) {
   return {};
 }
 
+bool lost_connection(const std::wstring& line) {
+  static const wchar_t* const kNotOffered[] = {L"no APK of ", L"no Roblox base APK ", L"no pinned APK source ", L" not offer "};
+  const std::wstring asked = L" could not be prepared: ";
+  size_t at = line.find(asked, std::min(line.find(L"no Roblox payload could be installed; "), line.size()));
+  if (at == std::wstring::npos) return false;
+  bool lost = false;
+  for (at += asked.size(); at < line.size();) {
+    const size_t end = std::min(line.find(L"; ", at), line.size());
+    const std::wstring reason = line.substr(at, end - at);
+    if (reason.find(kLostConnection) != std::wstring::npos) lost = true;
+    else if (std::none_of(std::begin(kNotOffered), std::end(kNotOffered),
+                          [&reason](const wchar_t* words) { return reason.find(words) != std::wstring::npos; }))
+      return false;
+    at = end + 2;
+  }
+  return lost;
+}
+
 void read_error_lines(bool startup) {
   FILETIME written{};
   const std::vector<std::wstring> log = session_log_lines(g.paths, &written);
@@ -2649,6 +2679,10 @@ void read_error_lines(bool startup) {
   }
   if (logged(L"RBXCRASH: OutOfMemoryGraphics")) {
     g.fatal = logged(L"textures are stored as BC from the next start") ? kSmallerTexturesLine : kNoGraphicsMemoryLine;
+    return;
+  }
+  if (startup && fresh && std::any_of(recent, log.end(), lost_connection)) {
+    g.fatal = kNoDownloadLine;
     return;
   }
   if (!fresh || g.exit_code != kFatalExit) return;
@@ -2794,7 +2828,8 @@ void watch_child() {
       g.update = update;
       const bool idle = !update.message.empty() || update.phase == L"checking";
       if (g.fallback_run && idle) return;
-      if (!update.message.empty()) g.detail = update.message;
+      if (update.message.find(kLostConnection) != std::wstring::npos) g.detail.clear();
+      else if (!update.message.empty()) g.detail = update.message;
       else if (update.phase == L"checking") g.detail = L"Checking for a newer Roblox...";
       else if (update.phase == L"downloading") g.detail = download_line(update);
       else if (update.phase == L"unpacking") g.detail = L"Unpacking Roblox...";
@@ -3115,7 +3150,7 @@ LRESULT handle(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
         else if (c == &g.advanced) leave_advanced();
         else if (c == &g.dialog) leave_settings();
       } else if (wp == VK_RETURN) {
-        if (c == &g.main) launch();
+        if (c == &g.main) play();
         else if (c == &g.advanced && c->open_combo < 0) close_advanced(true);
         else if (c == &g.dialog && c->open_combo < 0) {
           apply_settings();
@@ -3191,10 +3226,12 @@ LRESULT handle(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
         g.stage = Stage::Failed;
         g.unpack_error = sentence(*error);
         g.details = false;
+        g.play_wanted = false;
       }
       delete error;
       fit_main_window();
       InvalidateRect(hwnd, nullptr, FALSE);
+      if (std::exchange(g.play_wanted, false)) launch();
       return 0;
     }
     case WM_COPYDATA: {
