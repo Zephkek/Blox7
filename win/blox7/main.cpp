@@ -30,6 +30,10 @@ bool wants_play(int argc, wchar_t** argv) {
 }
 
 int play(int argc, wchar_t** argv) {
+  if (blox7::old_processor()) {
+    MessageBoxW(nullptr, blox7::kOldProcessorLine, L"Blox7", MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST);
+    return 1;
+  }
   if (is_link(argv[1]) || from_shortcut(argv[1])) AllowSetForegroundWindow(ASFW_ANY);
   boot_set_product(L"Blox7");
   boot_prepare();

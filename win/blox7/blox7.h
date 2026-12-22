@@ -242,6 +242,8 @@ std::wstring check_icon(const std::wstring& file);
 Paths resolve_paths();
 std::map<std::string, std::string> read_ini(const std::wstring& path);
 OsInfo os_info();
+inline constexpr wchar_t kOldProcessorLine[] = L"This processor is too old for Roblox, it lacks SSE3.";
+bool old_processor();
 const wchar_t* payload_id();
 HMODULE system_library(const wchar_t* name);
 

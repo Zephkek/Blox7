@@ -2467,6 +2467,15 @@ void launch() {
   if (!can_play()) return;
   forget_failure();
   if (g.stage != Stage::Failed) g.link.clear();
+  if (old_processor()) {
+    g.stage = Stage::Failed;
+    g.exit_code = 1;
+    g.fatal = kOldProcessorLine;
+    g.error_lines.clear();
+    fit_main_window();
+    repaint(g.main);
+    return;
+  }
   if (!runtime_ready(g.paths)) {
     start_unpack();
     return;
@@ -3313,6 +3322,7 @@ int render_ui(const std::wstring& dir, bool gdi) {
                {L"main-memory", Stage::Failed, false, 0},
                {L"main-graphics-memory", Stage::Failed, false, 0},
                {L"main-smaller-textures", Stage::Failed, false, 0},
+               {L"main-old-processor", Stage::Failed, false, 0},
                {L"main-link", Stage::Failed, true, 0},
                {L"main-roblox-downloading", Stage::Launching, false, 0},
                {L"main-webview2-downloading", Stage::Ready, false, 0},
@@ -3385,6 +3395,7 @@ int render_ui(const std::wstring& dir, bool gdi) {
                 : g.low_memory ? kNoMemoryLine
                 : wcscmp(shot.name, L"main-graphics-memory") == 0  ? kNoGraphicsMemoryLine
                 : wcscmp(shot.name, L"main-smaller-textures") == 0 ? kSmallerTexturesLine
+                : wcscmp(shot.name, L"main-old-processor") == 0    ? kOldProcessorLine
                 : unreadable ? kBadLinkLine
                              : L"";
       g.exit_code = fatal ? kFatalExit : g.crashed ? 0xC0000005u : unreadable ? kBadArgumentsExit : 1;

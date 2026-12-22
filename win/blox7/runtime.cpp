@@ -1,5 +1,6 @@
 #include "blox7.h"
 
+#include <cpuid.h>
 #include <fdi.h>
 #include <psapi.h>
 #include <tlhelp32.h>
@@ -485,6 +486,11 @@ OsInfo os_info() {
     info.build &= 0x0FFFFFFF;
   }
   return info;
+}
+
+bool old_processor() {
+  unsigned a = 0, b = 0, c = 0, d = 0;
+  return __get_cpuid(1, &a, &b, &c, &d) && !(c & bit_SSE3);
 }
 
 Paths resolve_paths() {
