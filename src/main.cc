@@ -61,6 +61,7 @@
 #include "runtime/session_log.h"
 #include "runtime/single_instance_lock.h"
 #include "runtime/supported_launch_policy.h"
+#include "runtime/texture_memory_policy.h"
 #include "runtime/webview_helper_launcher.h"
 #include "services/auth_service.h"
 #include "services/browser_tracker_service.h"
@@ -998,9 +999,18 @@ int main(int argc, char* argv[]) {
                 << blox7::runtime::kMaximumSupportedRobloxSchedulerFps
                 << " vsync=" << runtime_config.config.vsync_mode() << '\n';
     }
+    std::string own_overrides = fflags.json;
+    if (direct3d9 &&
+        !blox7::runtime::MergeTextureMemoryClientSettingsOverrides(
+            blox7::runtime::Direct3D9TexturesNow().card, fflags.json,
+            &own_overrides, &command_line_error)) {
+      std::cerr << "[FATAL] Cannot apply the Direct3D 9 memory policy: "
+                << command_line_error << '\n';
+      return EXIT_FAILURE;
+    }
     std::string client_settings_overrides;
     if (!blox7::runtime::MergeRuntimeClientSettingsOverrides(
-            frame_rate, runtime_config.config.performance(), fflags.json,
+            frame_rate, runtime_config.config.performance(), own_overrides,
             &client_settings_overrides, &command_line_error)) {
       std::cerr << "[FATAL] Cannot apply runtime client-settings policy: "
                 << command_line_error << '\n';

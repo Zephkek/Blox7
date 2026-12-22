@@ -73,6 +73,7 @@
 #include "runtime/roblox_preview_buffers.h"
 #include "runtime/roblox_start_input.h"
 #include "runtime/roblox_texture_filter.h"
+#include "runtime/texture_memory_policy.h"
 #include "runtime/roblox_experience_composition.h"
 #include "runtime/roblox_game_session_native_adapter.h"
 #include "runtime/roblox_window_input_runtime.h"
@@ -1921,6 +1922,14 @@ void* EngineStartupThread(void* arg) {
   }
   if (!g_preview_buffers_apart) {
     overrides = blox7::runtime::LimitForcedSamples(overrides, 4);
+  }
+  if (blox7::runtime::Direct3D9Started()) {
+    std::string note;
+    overrides = blox7::runtime::LimitTextureBudget(
+        server_settings, overrides,
+        blox7::runtime::DetectHostMemoryBytes() >> 20,
+        blox7::runtime::Direct3D9TexturesNow().streamed_mb, &note);
+    if (!note.empty()) std::cout << "  [settings] " << note << '\n';
   }
   if (blox7_reshade_loaded() != 0) {
     overrides = blox7::runtime::KeepIdlePagesSmooth(overrides);

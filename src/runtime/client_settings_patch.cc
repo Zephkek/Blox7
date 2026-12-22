@@ -5,6 +5,7 @@
 
 #include <array>
 #include <charconv>
+#include <cstdint>
 #include <optional>
 
 namespace blox7 {
@@ -14,6 +15,12 @@ namespace {
 using Json = nlohmann::ordered_json;
 
 constexpr std::string_view kLockstep = "FStringFRMLockstepProfileOverride";
+constexpr std::string_view kTextureBudget = "FStringRenderTextureBudgetByRam";
+constexpr std::string_view kTextureShare =
+    "FIntRenderTextureTargetPercentUsageOfRam";
+constexpr std::string_view kKnownTextureBudget =
+    "1024,32,2048,48,3072,72,4096,512,8192,680,16384,1536";
+constexpr std::uint64_t kKnownTextureShare = 33;
 constexpr int kLevels = 22;
 constexpr std::string_view kPerLevel[] = {
     "FrameTime",     "Distance",     "BlockCount",     "Anisotropy",
@@ -128,6 +135,38 @@ std::string ServerValue(std::string_view server_json, std::string_view name) {
              : std::string();
 }
 
+std::optional<std::uint64_t> NextNumber(std::string_view *text) {
+  const std::size_t comma = text->find(',');
+  std::string_view part = text->substr(0, comma);
+  text->remove_prefix(comma == std::string_view::npos ? text->size()
+                                                      : comma + 1);
+  while (!part.empty() && part.front() == ' ') {
+    part.remove_prefix(1);
+  }
+  std::uint64_t value = 0;
+  const auto parsed =
+      std::from_chars(part.data(), part.data() + part.size(), value);
+  if (parsed.ec != std::errc()) {
+    return std::nullopt;
+  }
+  return value;
+}
+
+std::optional<std::uint64_t> BudgetFor(std::string_view table,
+                                       std::uint64_t memory_mb) {
+  while (!table.empty()) {
+    const std::optional<std::uint64_t> memory = NextNumber(&table);
+    const std::optional<std::uint64_t> budget = NextNumber(&table);
+    if (!memory || !budget) {
+      break;
+    }
+    if (*memory >= memory_mb) {
+      return budget;
+    }
+  }
+  return std::nullopt;
+}
+
 }  // namespace
 
 std::string ApplyClientSettingsPatches(std::string_view server_json,
@@ -194,6 +233,45 @@ std::string LimitForcedSamples(std::string_view overrides_json, int samples) {
     return std::string(overrides_json);
   }
   *forced = std::to_string(samples);
+  return overrides.dump();
+}
+
+std::string LimitTextureBudget(std::string_view server_json,
+                               std::string_view overrides_json,
+                               std::uint64_t memory_mb, std::uint32_t most_mb,
+                               std::string *note) {
+  note->clear();
+  const std::string unchanged(overrides_json);
+  Json overrides = Json::parse(overrides_json.empty() ? "{}" : overrides_json,
+                               nullptr, false, true);
+  if (overrides.is_discarded() || !overrides.is_object() || most_mb == 0) {
+    return unchanged;
+  }
+  if (overrides.contains(kTextureBudget)) {
+    *note = "the texture budget from fflags.json stays";
+    return unchanged;
+  }
+  std::string table = ServerValue(server_json, kTextureBudget);
+  if (table.empty()) {
+    table = kKnownTextureBudget;
+  }
+  std::string share = ServerValue(server_json, kTextureShare);
+  if (const auto own = overrides.find(kTextureShare); own != overrides.end()) {
+    share = own->is_string() ? own->get<std::string>() : own->dump();
+  }
+  std::string_view percent(share);
+  const std::uint64_t budget = BudgetFor(table, memory_mb)
+                                   .value_or(memory_mb *
+                                             NextNumber(&percent).value_or(
+                                                 kKnownTextureShare) /
+                                             100U);
+  if (memory_mb != 0 && budget <= most_mb) {
+    return unchanged;
+  }
+  overrides[std::string(kTextureBudget)] =
+      "1048576," + std::to_string(most_mb);
+  *note = "Roblox streams at most " + std::to_string(most_mb) +
+          " MB of textures instead of " + std::to_string(budget);
   return overrides.dump();
 }
 
