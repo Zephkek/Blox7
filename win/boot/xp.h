@@ -21,4 +21,10 @@ void *xp_call(const char *name);
 BOOL xp_loads(void);
 HMODULE WINAPI xp_load(const WCHAR *path);
 
+typedef void (*xp_cpuid_fn)(unsigned leaf, unsigned part, unsigned out[4]);
+struct xp_place { unsigned apic; int core_shift, package_shift; };
+void xp_place_cpu(xp_cpuid_fn cpuid, struct xp_place *place);
+BOOL WINAPI xp_GetLogicalProcessorInformation(PSYSTEM_LOGICAL_PROCESSOR_INFORMATION out, PDWORD length);
+void *xp_instead(const char *name);
+
 #endif

@@ -106,6 +106,11 @@ static LONG NTAPI no_dll_notification(ULONG flags, void *callback, void *context
     return STATUS_NOT_SUPPORTED_;
 }
 
+void *xp_instead(const char *name) {
+    if ((ULONG_PTR)name <= 0xffff || strcmp(name, "GetLogicalProcessorInformation") || !xp_loads()) return NULL;
+    return (void *)xp_GetLogicalProcessorInformation;
+}
+
 void *xp_call(const char *name) {
     static const struct { const char *name; void *call; } calls[] = {
         {"GetTickCount64", (void *)xp_GetTickCount64},

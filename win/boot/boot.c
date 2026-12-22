@@ -281,7 +281,8 @@ static void pick_fs_mode(void) {
 }
 
 static void *WINAPI address_of(HMODULE module, const char *name) {
-    void *found = (void *)GetProcAddress(module, name);
+    void *found = xp_instead(name);
+    if (!found) found = (void *)GetProcAddress(module, name);
     return found ? found : xp_call(name);
 }
 
