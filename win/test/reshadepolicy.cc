@@ -48,17 +48,26 @@ int main() {
   Expect(p.value("DFFlagDisableDPIScale", "") == "True", "dpi scaling is off with it, like Native");
   Expect(p.value("FFlagFoo", "") == "True" && p.value("DFIntTaskSchedulerTargetFps", "") == "240",
          "the other overrides survive");
+  Expect(p.value("DFIntRenderingThrottleDelayInMS", "") == "600000",
+         "the start page keeps its frame rate while ReShade's menu is open");
 
   Merged picked = Merge(true, R"({"DFIntDebugAutomaticDRSAreaScaleOverrideTenths":5,"DFFlagDisableDPIScale":"True"})");
   Expect(picked.ok && !picked.full && Parse(picked.json)["DFIntDebugAutomaticDRSAreaScaleOverrideTenths"] == 5,
          "a picked 71% stays and is not called full resolution");
+  Expect(Parse(picked.json).value("DFIntRenderingThrottleDelayInMS", "") == "600000" && Parse(picked.json).size() == 3,
+         "a picked resolution keeps the start page's frame rate too");
 
   Merged native = Merge(true, R"({"DFIntDebugAutomaticDRSAreaScaleOverrideTenths":10,"DFFlagDisableDPIScale":"True"})");
   Expect(native.ok && native.full, "a picked Native counts as full resolution");
 
   Merged native_text = Merge(true, R"({"DFIntDebugAutomaticDRSAreaScaleOverrideTenths":"10"})");
-  Expect(native_text.ok && native_text.full && Parse(native_text.json).size() == 1,
-         "Native written as text counts too and nothing is added");
+  Expect(native_text.ok && native_text.full && Parse(native_text.json).size() == 2 &&
+             !Parse(native_text.json).contains("DFFlagDisableDPIScale"),
+         "Native written as text counts too and the dpi flag is not added");
+
+  Merged own_delay = Merge(true, R"({"DFIntRenderingThrottleDelayInMS":5})");
+  Expect(own_delay.ok && Parse(own_delay.json)["DFIntRenderingThrottleDelayInMS"] == 5,
+         "the player's own delay is kept");
 
   Merged own_dpi = Merge(true, R"({"DFFlagDisableDPIScale":"False"})");
   nlohmann::json d = Parse(own_dpi.json);
@@ -67,7 +76,7 @@ int main() {
          "the player's own dpi flag is kept");
 
   Merged empty = Merge(true, "");
-  Expect(empty.ok && empty.full && Parse(empty.json).size() == 2, "no overrides at all still gets the two rows");
+  Expect(empty.ok && empty.full && Parse(empty.json).size() == 3, "no overrides at all still gets the three rows");
 
   Merged broken = Merge(true, "[1,2]");
   Expect(!broken.ok && !broken.error.empty(), "overrides that are not an object are refused");
