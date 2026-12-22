@@ -257,14 +257,21 @@ static const stubrec *rec_at(const image *m, uint64_t entry, uint64_t site) {
     return NULL;
 }
 
+static int padded(const uint8_t *p, int n) {
+    for (; n > 1; n--)
+        if (*p++ != 0x66) return 0;
+    return n < 1 || *p == 0x90;
+}
+
 static int consistent(const image *m) {
     uint8_t *hit = big(g_hi - g_lo);
     size_t i, at;
     int ok = 1;
     for (i = 0; i < m->cap && ok; i++) {
         uint64_t site = m->slots[i].site, entry, jump = site;
-        const uint8_t *p = m->code + (site - g_lo);
+        const uint8_t *p = m->code + (site - g_lo), *was = g_rewritten + (site - g_lo);
         int32_t rel;
+        int len, written;
         if (!site || m->slots[i].state != S_PATCHED) continue;
         if (p[0] == 0xEB) {
             jump = site + 2 + (uint64_t)(int64_t)(int8_t)p[1];
@@ -275,6 +282,11 @@ static int consistent(const image *m) {
         entry = jump + 5 + (uint64_t)(int64_t)rel;
         ok = ok && m->code[jump - g_lo] == 0xE9 && !memchr(hit + (jump - g_lo), 1, 5) && rec_at(m, entry, site);
         memset(hit + (jump - g_lo), 1, 5);
+        len = insn_len(was);
+        written = p[0] == 0xEB ? 2 : 5;
+        if (written == 5 && len < 5) len += insn_len(was + len);
+        ok = ok && len >= written && padded(p + written, len - written);
+        if (len > written) memset(hit + (site - g_lo) + written, 1, (size_t)(len - written));
     }
     for (at = 0; at < g_hi - g_lo && ok; at++) ok = m->code[at] == g_rewritten[at] || hit[at];
     unbig(hit);

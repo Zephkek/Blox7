@@ -637,9 +637,31 @@ static uint8_t *map_elf(const char *path, uintptr_t *lo, uintptr_t *hi) {
     return base;
 }
 
+static int loses_step(const uint8_t *was, const uint8_t *is, uint64_t size) {
+    uint64_t at = 0, a, b;
+    while (at < size) {
+        int len = insn_len(was + at), steps = 1;
+        a = at + (uint64_t)len;
+        b = at + (uint64_t)insn_len(is + at);
+        if (!len) return 0;
+        while (a != b) {
+            uint64_t *late = a < b ? &a : &b;
+            int next = insn_len((a < b ? was : is) + *late);
+            steps += a < b;
+            *late += (uint64_t)next;
+            if (!next || steps > 2 || *late > size) return 1;
+        }
+        at = a;
+    }
+    return 0;
+}
+
 static int scan_check(const char *elf, const char *census) {
     uintptr_t lo = 0, hi = 0;
-    uint8_t *base = map_elf(elf, &lo, &hi);
+    uint8_t *base = map_elf(elf, &lo, &hi), *was;
+    const uint8_t *table;
+    uint32_t functions = 0, touched = 0, lost = 0, n;
+    uint64_t from, to;
     FILE *f = fopen(census, "r");
     char line[512];
     int want = 0, found = 0, hops = 0, missed_shown = 0, a, generic = 0, templated = 0, nospill = 0, xspill = 0, xaligned = 0;
@@ -649,10 +671,21 @@ static int scan_check(const char *elf, const char *census) {
         printf("cannot open %s or %s\n", elf, census);
         return 1;
     }
+    was = malloc(hi - lo);
+    if (!was) return 1;
+    memcpy(was, (const void *)lo, hi - lo);
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&t0);
     code_range((uintptr_t)base, lo, hi, elf);
     QueryPerformanceCounter(&t1);
+    table = eh_table((uintptr_t)base, &functions);
+    for (n = 0; table && n < functions; n++) {
+        if (!fde_range(table, n, &from, &to) || from < lo || to > hi || to <= from) continue;
+        if (!memcmp(was + (from - lo), (const void *)(uintptr_t)from, (size_t)(to - from))) continue;
+        touched++;
+        lost += (uint32_t)loses_step(was + (from - lo), (const uint8_t *)(uintptr_t)from, to - from);
+    }
+    free(was);
     for (i = 0; i < g_cap; i++)
         if (g_slots && g_slots[i].site && g_slots[i].state == S_PATCHED) {
             patched++;
@@ -706,7 +739,8 @@ static int scan_check(const char *elf, const char *census) {
            "census sites %d, patched %d\n",
            (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)freq.QuadPart, patched, hops, templated, nospill, generic,
            want, found);
-    return 0;
+    printf("%u functions changed, a decoder loses its step in %u of them\n", touched, lost);
+    return lost > (uint32_t)hops || found != want;
 }
 
 static int stk_dump(const char *elf, uint64_t want, int all) {

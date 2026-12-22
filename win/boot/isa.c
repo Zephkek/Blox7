@@ -2827,9 +2827,15 @@ static int code_protect(uintptr_t lo, uintptr_t hi, DWORD shut) {
     return 1;
 }
 
-static int write_jump(uint64_t site, uint64_t entry) {
+static void idle(volatile uint8_t *p, int n) {
+    for (; n > 1; n--) *p++ = 0x66;
+    if (n > 0) *p = 0x90;
+}
+
+static int write_jump(uint64_t site, int len, uint64_t entry) {
     volatile uint8_t *p = (volatile uint8_t *)(uintptr_t)site;
-    void *page1 = (void *)(uintptr_t)(site & ~0xFFFull), *page2 = (void *)(uintptr_t)((site + 4) & ~0xFFFull);
+    void *page1 = (void *)(uintptr_t)(site & ~0xFFFull);
+    void *page2 = (void *)(uintptr_t)((site + (uint64_t)len - 1) & ~0xFFFull);
     int32_t rel = (int32_t)(entry - (site + 5));
     DWORD old1, old2 = 0, tmp;
     int i;
@@ -2841,10 +2847,11 @@ static int write_jump(uint64_t site, uint64_t entry) {
     p[0] = 0xCC;
     FlushProcessWriteBuffers();
     for (i = 0; i < 4; i++) p[1 + i] = (uint8_t)((uint32_t)rel >> 8 * i);
+    idle(p + 5, len - 5);
     FlushProcessWriteBuffers();
     p[0] = 0xE9;
     FlushProcessWriteBuffers();
-    FlushInstructionCache(GetCurrentProcess(), (void *)(uintptr_t)site, 5);
+    FlushInstructionCache(GetCurrentProcess(), (void *)(uintptr_t)site, (size_t)len);
     if (page2 != page1) VirtualProtect(page2, 1, old2, &tmp);
     VirtualProtect(page1, 1, old1, &tmp);
     return 1;
@@ -2860,7 +2867,7 @@ static int patch(uint64_t site, const insn *in, int align) {
         s->state = S_TRAP;
         return 0;
     }
-    s->state = write_jump(site, entry) ? S_PATCHED : S_TRAP;
+    s->state = write_jump(site, in->len, entry) ? S_PATCHED : S_TRAP;
     return s->state == S_PATCHED;
 }
 
@@ -3509,10 +3516,12 @@ static int place(uint64_t site, const insn *in, plan *pl, const fninfo *fi) {
         memcpy(h + 1, &rel, 4);
         p[0] = 0xEB;
         p[1] = (uint8_t)(pl->hop - 2);
+        idle(p + 2, in->len - 2);
     } else {
         rel = (int32_t)(entry - (site + 5));
         p[0] = 0xE9;
         memcpy(p + 1, &rel, 4);
+        idle(p + 5, in->len + pl->nlen - 5);
     }
     s->state = S_PATCHED;
     return 1;
