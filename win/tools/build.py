@@ -525,6 +525,19 @@ def build_vista_layer(out, rc):
                                os.path.join(src, name + '.def')] + code + VISTA)
 
 
+def build_xp_layer(out):
+    os.makedirs(out, exist_ok=True)
+    cc = f'{MINGW}/bin/clang.exe'
+    src = os.path.join(WIN, 'webview2', 'xp')
+    flags = ['-O2', '-Wall', '-Wextra', '-Werror', '-ffunction-sections', '-fdata-sections']
+    obj = compile_all([(norm(p), obj_path(p, 'xp'), flags) for p in sorted(glob.glob(os.path.join(src, '*.c')))], cc)
+    res = os.path.join(out, 'b7xp.res.o')
+    subprocess.check_call([f'{MINGW}/bin/llvm-windres.exe', '-I', src, '-O', 'coff', os.path.join(src, 'b7xp.rc'), res])
+    dll = os.path.join(out, 'b7xp.dll')
+    subprocess.check_call([cc, '-shared', '-static', '-s', '-Wl,--no-insert-timestamp', '-Wl,--gc-sections', '-Wl,--image-base,0x1f0000000',
+                           '-o', dll, os.path.join(src, 'b7xp.def'), *obj, *boot_objects(out, 'xp'), res, '-luuid', *XP])
+
+
 BLOX7_LATE = {'crypt32.dll', 'gdi32.dll', 'setupapi.dll', 'shell32.dll', 'user32.dll'}
 
 
@@ -538,6 +551,7 @@ def build_blox7():
     write_roots()
     src = os.path.join(WIN, 'blox7')
     build_vista_layer(os.path.join(gen, 'vista'), os.path.join(src, 'blox7.rc'))
+    build_xp_layer(os.path.join(gen, 'xp'))
     res = os.path.join(gen, 'blox7.res.o')
     subprocess.check_call([f'{MINGW}/bin/llvm-windres.exe', '-I', src, '-I', gen, '-O', 'coff',
                            os.path.join(src, 'blox7.rc'), res])
