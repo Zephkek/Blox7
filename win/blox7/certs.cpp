@@ -53,7 +53,7 @@ void mix_tree(HKEY root, const std::wstring& path, std::uint64_t* hash) {
 std::string stamp() {
   std::uint64_t hash = 14695981039346656037ull;
   mix(&hash, payload_id(), std::wcslen(payload_id()) * sizeof(wchar_t));
-  if (const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(GetModuleHandleW(L"crypt32.dll"))) {
+  if (const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(system_library(L"crypt32.dll"))) {
     const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(reinterpret_cast<const BYTE*>(dos) + dos->e_lfanew);
     mix(&hash, &nt->FileHeader.TimeDateStamp, sizeof nt->FileHeader.TimeDateStamp);
   }

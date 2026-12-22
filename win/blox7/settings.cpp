@@ -8,6 +8,7 @@
 #include <wincodec.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -223,6 +224,7 @@ std::string phone_user_agent(const Phone& p) {
 
 std::string windows_name() {
   const OsInfo os = os_info();
+  if (os.xp()) return "Windows XP";
   if (os.vista()) return "Windows Vista";
   if (os.windows7()) return "Windows 7";
   if (os.major == 6) return "Windows 8";
@@ -1535,10 +1537,13 @@ bool in_system32(const wchar_t* name) {
   return n && n < MAX_PATH && GetFileAttributesW((std::wstring(dir, n) + L"\\" + name).c_str()) != INVALID_FILE_ATTRIBUTES;
 }
 
+bool opengl_backend(const std::wstring& backend) { return backend == L"opengl" || backend == L"gles" || backend == L"system"; }
+
 std::wstring forced_backend() {
   wchar_t value[32] = L"";
   const DWORD n = GetEnvironmentVariableW(L"BLOX7_GRAPHICS_BACKEND", value, 32);
-  return n > 0 && n < 32 ? std::wstring(value, n) : std::wstring();
+  const std::wstring forced = n > 0 && n < 32 ? std::wstring(value, n) : std::wstring();
+  return os_info().xp() && forced != L"direct3d9" && !(opengl_backend(forced) && opengl_es_known()) ? std::wstring() : forced;
 }
 
 bool backend_forced() { return !forced_backend().empty(); }
@@ -1548,11 +1553,14 @@ const std::vector<GraphicsCard>& known_cards() {
   return cards;
 }
 
-bool directx10_card() {
-  return in_system32(L"dxgi.dll") &&
-         std::any_of(known_cards().begin(), known_cards().end(),
-                     [](const GraphicsCard& card) { return card.has_driver && !card.too_old; });
+bool opengl_es_runs() {
+  return os_info().xp() ? opengl_es_known()
+                        : in_system32(L"dxgi.dll") && std::any_of(known_cards().begin(), known_cards().end(), [](const GraphicsCard& card) {
+                            return card.has_driver && !card.too_old;
+                          });
 }
+
+std::atomic<int> g_opengl_es{-1};
 
 bool append_direct3d9_record(const Paths& paths, const Direct3D9Failure& failure, const FILETIME& launched) {
   FILETIME written{};
@@ -1616,6 +1624,31 @@ std::vector<GraphicsCard> remembered_cards(const Paths& paths) {
   return cards;
 }
 
+bool opengl_es_known() {
+  if (g_opengl_es < 0) {
+    auto ini = read_ini(ini_path(resolve_paths()));
+    const std::string cards = direct3d9_cards(listed_cards(), "");
+    g_opengl_es = !cards.empty() && ini["opengl_es_cards"] == cards && ini["opengl_es"] == "yes";
+  }
+  return g_opengl_es > 0;
+}
+
+bool opengl_es_asked(const Paths& paths) {
+  return read_ini(ini_path(paths))["opengl_es_cards"] == direct3d9_cards(listed_cards(), "");
+}
+
+void remember_opengl_es(const Paths& paths, bool runs) {
+  auto ini = read_ini(ini_path(paths));
+  ini["opengl_es_cards"] = direct3d9_cards(listed_cards(), "");
+  ini["opengl_es"] = runs ? "yes" : "";
+  write_ini(ini_path(paths), ini);
+  g_opengl_es = runs;
+}
+
+void ask_opengl_es(const Paths& paths) {
+  if (!opengl_es_asked(paths)) remember_opengl_es(paths, opengl_es3_driver(paths.exe));
+}
+
 bool no_directx10_card() {
   static const bool none = every_card_lacks_directx10(known_cards(), in_system32(L"dxgi.dll"));
   return none;
@@ -1634,6 +1667,7 @@ bool runs_direct3d9(const Settings& launch) {
   if (!kDirect3D9Included) return false;
   const std::wstring forced = forced_backend();
   if (!forced.empty()) return forced == L"direct3d9";
+  if (os_info().xp()) return !opengl_backend(launch.backend) || launch.angle || !opengl_es_known();
   return launch.backend == L"direct3d9" ||
          (!uses_vulkan(launch.backend) && !(launch.angle && launch.warp) && no_directx10_card());
 }
@@ -1644,10 +1678,20 @@ bool direct3d9_chosen(const Paths& paths) {
 
 Settings without_direct3d9(const Settings& launch) {
   Settings s = launch;
-  const bool warp = !directx10_card() && in_system32(L"d3d11.dll");
-  if (directx10_card() || warp) s.backend = L"opengl";
+  const bool warp = !opengl_es_runs() && in_system32(L"d3d11.dll");
+  if (opengl_es_runs() || warp) s.backend = L"opengl";
+  if (os_info().xp()) s.angle = s.warp = false;
   if (warp) s.angle = s.warp = true;
   return s;
+}
+
+void direct3d9_worked(const Paths& paths) {
+  if (direct3d9_held_back(paths).empty() || !direct3d9_chosen(paths) ||
+      without_direct3d9(launch_settings(load_settings(paths), vulkan_installed())).backend != L"direct3d9")
+    return;
+  auto ini = read_ini(ini_path(paths));
+  forget_direct3d9_failure(&ini);
+  write_ini(ini_path(paths), ini);
 }
 
 Direct3D9Next direct3d9_after_exit(const Paths& paths, DWORD pid, bool window_seen, const FILETIME& launched,
@@ -1665,8 +1709,9 @@ Direct3D9Next direct3d9_after_exit(const Paths& paths, DWORD pid, bool window_se
     failure.reason = "it stopped without a failure record";
   }
   if (found && direct3d9_failure_lasts(failure.kind, window_seen)) remember_direct3d9_failure(paths, failure);
-  *message = direct3d9_message(failure, os_info().major == 5);
-  return direct3d9_next(failure.kind, directx10_card(), in_system32(L"d3d11.dll"));
+  if (os_info().xp()) ask_opengl_es(paths);
+  *message = direct3d9_message(failure, os_info().xp() && !opengl_es_runs());
+  return direct3d9_next(failure.kind, opengl_es_runs(), in_system32(L"d3d11.dll"));
 }
 
 bool direct3d9_crashed(const Paths& paths, DWORD pid) {
@@ -1694,14 +1739,17 @@ void apply_launch_settings(const Paths& paths, bool vulkan_driver) {
     else
       MoveFileExW(claimed.c_str(), pick.c_str(), 0);
   }
+  const bool xp = os_info().xp();
+  if (xp && opengl_backend(saved.backend) && !saved.angle) ask_opengl_es(paths);
   Settings s = launch_settings(saved, vulkan_driver);
   request_gpu(s.gpu);
   const bool forced = backend_forced();
   if (!forced && runs_direct3d9(s)) s.backend = L"direct3d9";
   if (!forced && s.backend == L"direct3d9" && !direct3d9_held_back(paths).empty()) s = without_direct3d9(s);
-  if (!forced && (s.backend != saved.backend || !kDirect3D9Included)) SetEnvironmentVariableW(L"BLOX7_GRAPHICS_BACKEND", s.backend.c_str());
+  if (!forced && (s.backend != saved.backend || !kDirect3D9Included || xp)) SetEnvironmentVariableW(L"BLOX7_GRAPHICS_BACKEND", s.backend.c_str());
   const bool angle_forced = GetEnvironmentVariableW(L"BLOX7_ANGLE", nullptr, 0) > 1;
-  if (s.angle && !angle_forced && (s.backend == L"opengl" || s.backend == L"gles"))
+  if (xp) SetEnvironmentVariableW(L"BLOX7_ANGLE", L"off");
+  else if (s.angle && !angle_forced && (s.backend == L"opengl" || s.backend == L"gles"))
     SetEnvironmentVariableW(L"BLOX7_ANGLE", s.warp ? L"warp" : L"on");
   SetEnvironmentVariableW(L"BLOX7_ETC2_STORAGE", s.textures == L"uncompressed" ? L"decoded" : s.textures == L"compressed" ? L"bc" : L"auto");
   own_flags(paths, s);
@@ -1711,9 +1759,9 @@ void apply_launch_settings(const Paths& paths, bool vulkan_driver) {
   SetEnvironmentVariableW(L"BLOX7_CLIENT_SETTINGS_PATCHES_JSON",
                           no_ssao ? L"{\"FStringFRMLockstepProfileOverride\":{\"SSAO\":{\"0-21\":0}}}" : nullptr);
   SetEnvironmentVariableW(L"BLOX7_VULKAN_DEVICE", s.gpu.empty() ? nullptr : s.gpu.c_str());
-  SetEnvironmentVariableW(L"BLOX7_SCREENSHOTS_DIR", s.screenshots_dir.empty() ? nullptr : s.screenshots_dir.c_str());
-  SetEnvironmentVariableW(L"BLOX7_VIDEOS_DIR", s.videos_dir.empty() ? nullptr : s.videos_dir.c_str());
-  SetEnvironmentVariableW(L"BLOX7_VIDEO_ENCODER", s.capture_processor ? L"software" : nullptr);
+  SetEnvironmentVariableW(L"BLOX7_SCREENSHOTS_DIR", s.screenshots_dir.empty() && !xp ? nullptr : capture_folder(s, false).c_str());
+  SetEnvironmentVariableW(L"BLOX7_VIDEOS_DIR", s.videos_dir.empty() && !xp ? nullptr : capture_folder(s, true).c_str());
+  SetEnvironmentVariableW(L"BLOX7_VIDEO_ENCODER", s.capture_processor || xp ? L"software" : nullptr);
   const wchar_t* driver = nullptr;
   if (s.gpu.rfind(L"10de:", 0) == 0) driver = L"*nv-vk*";
   else if (s.gpu.rfind(L"8086:", 0) == 0) driver = L"*igvk*";
@@ -2028,7 +2076,8 @@ SIZE scene_size(SIZE client, int tenths) {
 
 Settings launch_settings(const Settings& saved, bool vulkan_driver) {
   Settings s = saved;
-  if ((!vulkan_driver && uses_vulkan(s.backend)) || vulkan_held_back(s)) s.backend = L"opengl";
+  if (kDirect3D9Included && os_info().xp() && uses_vulkan(s.backend)) s.backend = L"direct3d9";
+  else if ((!vulkan_driver && uses_vulkan(s.backend)) || vulkan_held_back(s)) s.backend = L"opengl";
   if (const auto filter = s.advanced.find("filter");
       filter != s.advanced.end() && lanczos_option(filter->second) && lanczos_too_slow(s.gpu))
     s.advanced.erase(filter);

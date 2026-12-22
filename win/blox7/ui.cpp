@@ -314,6 +314,7 @@ std::unordered_map<std::wstring, std::wstring> g_fitted;
 void launch();
 void open_settings(Tab tab);
 void open_advanced();
+DWORD running_game();
 HWND create_window(Canvas& canvas, const wchar_t* klass, const wchar_t* title, DWORD style, DWORD ex_style, float width,
                    float height, HWND owner);
 
@@ -541,7 +542,8 @@ void refresh_info() {
   g.vulkan_driver = vulkan_installed();
   g.direct3d9_held = !direct3d9_held_back(g.paths).empty();
   g.backend = graphics_backend(g.paths);
-  if (g.backend == L"Vulkan" && !g.vulkan_driver) g.backend = L"OpenGL ES (no Vulkan driver)";
+  if (g.os.xp()) g.backend = direct3d9_chosen(g.paths) ? L"Direct3D 9" : L"OpenGL ES";
+  else if (g.backend == L"Vulkan" && !g.vulkan_driver) g.backend = L"OpenGL ES (no Vulkan driver)";
   else if (g.backend == L"Vulkan" && vulkan_held_back(load_settings(g.paths))) g.backend = L"OpenGL ES (modded driver)";
   else if (g.backend == L"OpenGL ES") {
     const Settings saved = load_settings(g.paths);
@@ -549,7 +551,7 @@ void refresh_info() {
   }
   if (g.backend != L"Direct3D 9" && direct3d9_chosen(g.paths)) g.backend = L"Direct3D 9 (no DirectX 10 card)";
   if (g.backend.rfind(L"Direct3D 9", 0) == 0 && g.direct3d9_held) {
-    const Settings next = without_direct3d9(load_settings(g.paths));
+    const Settings saved = load_settings(g.paths), next = without_direct3d9(g.os.xp() ? launch_settings(saved, false) : saved);
     g.backend = next.backend == L"direct3d9" ? L"Direct3D 9 (failed last time)"
                 : next.warp                  ? L"WARP (Direct3D 9 failed last time)"
                 : next.angle                 ? L"ANGLE (Direct3D 9 failed last time)"
@@ -860,7 +862,7 @@ bool exception_exit(DWORD code) { return (code & 0xC0000000u) == 0xC0000000u || 
 
 bool crash_exit(DWORD code) {
   return exception_exit(code) || code == kFatalExit || code == 128 + 4 || code == 128 + 5 || code == 128 + 6 ||
-         code == 128 + 7 || code == 128 + 8 || code == 128 + 11 || code == 128 + 31;
+         code == 128 + 7 || code == 128 + 8 || code == 128 + 11 || code == 128 + 31 || (code == 128 && g.os.xp());
 }
 
 bool quiet_exit(DWORD code) { return code == 0 || code == kAlreadyRunningExit || code == kMadeRoomExit; }
@@ -983,7 +985,9 @@ std::wstring status_line() {
       if (!g.unpack_error.empty()) return g.unpack_error;
       if (g.crashed) {
         if (!g.fatal.empty()) return g.fatal;
-        if (!g.crash_module.empty())
+        if (!g.crash_module.empty() && !exception_exit(g.exit_code))
+          std::swprintf(line, 160, L"It crashed in %ls.", g.crash_module.c_str());
+        else if (!g.crash_module.empty())
           std::swprintf(line, 160, L"It crashed in %ls (exception 0x%08lX).", g.crash_module.c_str(), g.exit_code);
         else if (exception_exit(g.exit_code)) std::swprintf(line, 160, L"It crashed (exception 0x%08lX).", g.exit_code);
         else std::swprintf(line, 160, L"It stopped with code %lu.", g.exit_code);
@@ -1007,6 +1011,8 @@ std::wstring status_line() {
   }
 }
 
+bool date_row() { return (g.stage == Stage::Failed && !g.wrong_date.empty()) || wrong_clock_row(); }
+
 bool driver_row() { return g.stage == Stage::Failed && g.gpu_too_old && g.wrong_date.empty() && !g.driver_link.empty(); }
 
 bool page_file_row() { return g.stage == Stage::Failed && g.low_memory && g.wrong_date.empty(); }
@@ -1020,7 +1026,7 @@ float status_height(const std::wstring& status) {
 float main_content_height() {
   float h = 101;
   if (const std::wstring status = shown_status(); !status.empty()) h += status_height(status) + 5;
-  if ((g.stage == Stage::Failed && !g.wrong_date.empty()) || driver_row() || page_file_row()) h += 20;
+  if (date_row() || driver_row() || page_file_row()) h += 20;
   if (webview2_retry()) h += 20;
   if (busy() || webview2_bar()) h += 22;
   if (g.stage == Stage::Failed && g.details) h += 11 + 16 + 15 * static_cast<float>(std::max<size_t>(1, g.error_lines.size())) + 7 + 15;
@@ -1069,7 +1075,7 @@ void draw_main() {
          g.stage == Stage::Failed || webview2_failed() || wrong_clock_row() ? theme.error : theme.text);
     y += rows + 5;
   }
-  if (g.stage == Stage::Failed && !g.wrong_date.empty()) {
+  if (date_row()) {
     link(kDateLink, x, y, L"Open the Date and Time settings", [] {
       ShellExecuteW(g.main.hwnd, L"open", L"control.exe", L"timedate.cpl", nullptr, SW_SHOWNORMAL);
     });
@@ -1083,7 +1089,8 @@ void draw_main() {
   }
   if (page_file_row()) {
     link(kPageFileLink, x, y, L"Open the page file settings", [] {
-      ShellExecuteW(g.main.hwnd, L"open", L"SystemPropertiesPerformance.exe", L"/pagefile", nullptr, SW_SHOWNORMAL);
+      if (g.os.xp()) ShellExecuteW(g.main.hwnd, L"open", L"control.exe", L"sysdm.cpl,,3", nullptr, SW_SHOWNORMAL);
+      else ShellExecuteW(g.main.hwnd, L"open", L"SystemPropertiesPerformance.exe", L"/pagefile", nullptr, SW_SHOWNORMAL);
     });
     y += 20;
   }
@@ -1183,8 +1190,17 @@ bool shows_direct3d9(const Settings& s) { return shown_renderer(s) == kDirect3D9
 
 bool runs_effects(const Settings& s) { return runs_vulkan(s) || shows_direct3d9(s); }
 
+std::vector<size_t> offered_renderers() {
+  std::vector<size_t> items{kVulkanItem, kGlesItem, kAngleItem, kDirect3D9Item, kWarpItem};
+  if (g.os.xp()) items = {kDirect3D9Item, kGlesItem};
+  std::erase_if(items, [](size_t item) {
+    return (item == kDirect3D9Item && !kDirect3D9Included) || (item == kGlesItem && g.os.xp() && kDirect3D9Included && !opengl_es_known());
+  });
+  return items;
+}
+
 std::vector<std::wstring> renderer_labels() {
-  const bool old = old_cards_only();
+  const bool old = !g.os.xp() && old_cards_only();
   std::wstring trouble = direct3d9_trouble(g.direct3d9, g.pending.gpu);
   if (trouble.empty() && g.direct3d9_held && !g.pending.renderer_picked) trouble = L"failed last time";
   std::vector<std::wstring> labels = {!g.vulkan_driver                 ? L"Vulkan (no Vulkan driver found)"
@@ -1201,7 +1217,13 @@ void page_graphics(const D2D1_RECT_F& page) {
   float y = page.top + kMargin;
   group(rect(x, y, w, 50), L"Renderer");
   const size_t renderer = shown_renderer(g.pending);
-  combo_row(L"Use:", ix, y + 16, 64, iw - 64, kRenderer, renderer_labels(), renderer, true, [](size_t i) {
+  const std::vector<size_t> offered = offered_renderers();
+  const std::vector<std::wstring> all_labels = renderer_labels();
+  std::vector<std::wstring> renderers;
+  for (const size_t item : offered) renderers.push_back(all_labels[item]);
+  const size_t shown = static_cast<size_t>(std::find(offered.begin(), offered.end(), renderer) - offered.begin());
+  combo_row(L"Use:", ix, y + 16, 64, iw - 64, kRenderer, renderers, shown, offered.size() > 1, [offered](size_t picked) {
+    const size_t i = offered[picked];
     g.pending.backend = i == kVulkanItem ? L"direct-vulkan" : i == kDirect3D9Item ? L"direct3d9" : L"opengl";
     g.pending.vulkan_on_modded_driver = i == kVulkanItem && modded_driver(g.pending.gpu);
     g.pending.renderer_picked = true;
@@ -1396,7 +1418,7 @@ void count_cache() {
   if (g.clearing) return;
   g.cache_known = false;
   std::thread([paths = g.paths, hwnd = g.main.hwnd] {
-    SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+    if (!SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN)) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
     PostMessageW(hwnd, kCacheCounted, static_cast<WPARAM>(game_cache_size(paths)), 0);
   }).detach();
 }
@@ -1719,7 +1741,7 @@ void page_about(const D2D1_RECT_F& page) {
   text(L"Version 0.8", g.fonts.body, rect(x + 60, y + 24, w - 60, 15), theme.secondary);
   text(L"Roblox ported back to Windows 7.", g.fonts.body, rect(x + 60, y + 39, w - 60, 15), theme.text);
   y += 66;
-  text(L"Runs Roblox's Android app natively on Windows Vista through 11. Built on Mocktail by komaruworld.",
+  text(L"Runs Roblox's Android app natively on Windows XP x64 through 11. Built on Mocktail by komaruworld.",
        g.fonts.paragraph, rect(x, y, w, 32), theme.text);
   y += 40;
   text(L"Blox7 is not affiliated with or endorsed by Roblox Corporation or Microsoft. Roblox and the Roblox logo are "
@@ -1848,7 +1870,9 @@ void page_effects(const D2D1_RECT_F& page) {
     ry += 26;
   }
   if (!works)
-    text(kDirect3D9Included ? L"Effects need the Vulkan or Direct3D 9 renderer (Graphics tab)." : L"Effects need the Vulkan renderer (Graphics tab).",
+    text(g.os.xp()             ? L"Effects need the Direct3D 9 renderer (Graphics tab)."
+         : kDirect3D9Included ? L"Effects need the Vulkan or Direct3D 9 renderer (Graphics tab)."
+                              : L"Effects need the Vulkan renderer (Graphics tab).",
          g.fonts.body, rect(ix, ry + 2, iw, 15), theme.secondary);
   y += look + kMargin;
 
@@ -1885,6 +1909,25 @@ std::wstring encoder_label() {
   return name.empty() ? L"Graphics card (none found)" : L"Graphics card (" + name + L")";
 }
 
+int CALLBACK select_folder(HWND hwnd, UINT message, LPARAM, LPARAM folder) {
+  if (message == BFFM_INITIALIZED) SendMessageW(hwnd, BFFM_SETSELECTIONW, TRUE, folder);
+  return 0;
+}
+
+std::wstring browse_for_folder(const std::wstring& start, const wchar_t* title, void(WINAPI* free_memory)(LPVOID)) {
+  BROWSEINFOW info{};
+  info.hwndOwner = g.dialog.hwnd;
+  info.lpszTitle = title;
+  info.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+  info.lpfn = select_folder;
+  info.lParam = reinterpret_cast<LPARAM>(start.c_str());
+  wchar_t path[MAX_PATH] = L"";
+  const LPITEMIDLIST picked = SHBrowseForFolderW(&info);
+  if (picked && !SHGetPathFromIDListW(picked, path)) path[0] = 0;
+  free_memory(picked);
+  return path;
+}
+
 std::wstring pick_folder(const std::wstring& start, const wchar_t* title) {
   HMODULE ole = system_library(L"ole32.dll");
   using InitFn = HRESULT(WINAPI*)(LPVOID, DWORD);
@@ -1898,18 +1941,17 @@ std::wstring pick_folder(const std::wstring& start, const wchar_t* title) {
   if (!init || !uninit || !create || !free_memory) return {};
   static const CLSID kFileOpenDialog = {0xDC1C5A9C, 0xE88A, 0x4DDE, {0xA5, 0xA1, 0x60, 0xF8, 0x2A, 0x20, 0xAE, 0xF7}};
   const HRESULT com = init(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-  std::wstring picked;
+  std::wstring picked, folder = start;
+  while (!folder.empty() && GetFileAttributesW(folder.c_str()) == INVALID_FILE_ATTRIBUTES) {
+    const size_t slash = folder.find_last_of(L'\\');
+    folder = slash == std::wstring::npos || slash < 3 ? std::wstring() : folder.substr(0, slash);
+  }
   IFileOpenDialog* dialog = nullptr;
   if (SUCCEEDED(create(kFileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IFileOpenDialog), reinterpret_cast<void**>(&dialog)))) {
     FILEOPENDIALOGOPTIONS options = 0;
     dialog->GetOptions(&options);
     dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
     dialog->SetTitle(title);
-    std::wstring folder = start;
-    while (!folder.empty() && GetFileAttributesW(folder.c_str()) == INVALID_FILE_ATTRIBUTES) {
-      const size_t slash = folder.find_last_of(L'\\');
-      folder = slash == std::wstring::npos || slash < 3 ? std::wstring() : folder.substr(0, slash);
-    }
     IShellItem* item = nullptr;
     if (!folder.empty() && SUCCEEDED(SHCreateItemFromParsingName(folder.c_str(), nullptr, __uuidof(IShellItem), reinterpret_cast<void**>(&item)))) {
       dialog->SetFolder(item);
@@ -1923,6 +1965,8 @@ std::wstring pick_folder(const std::wstring& start, const wchar_t* title) {
       item->Release();
     }
     dialog->Release();
+  } else {
+    picked = browse_for_folder(folder, title, free_memory);
   }
   if (SUCCEEDED(com)) uninit();
   return picked;
@@ -1947,6 +1991,14 @@ void open_capture_folder(bool videos) {
   ShellExecuteW(g.dialog.hwnd, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
+std::wstring shown_folder(const std::wstring& folder) {
+  wchar_t documents[MAX_PATH];
+  if (!g.os.xp() || SHGetFolderPathW(nullptr, CSIDL_PERSONAL, nullptr, SHGFP_TYPE_CURRENT, documents) != S_OK) return folder;
+  const size_t length = wcslen(documents);
+  if (_wcsnicmp(folder.c_str(), documents, length) != 0 || folder[length] != L'\\') return folder;
+  return folder.substr(std::wstring(documents).find_last_of(L'\\') + 1);
+}
+
 void page_captures(const D2D1_RECT_F& page) {
   const float x = page.left + kMargin, w = page.right - page.left - kMargin * 2, ix = x + 9, iw = w - 18;
   float y = page.top + kMargin;
@@ -1969,8 +2021,10 @@ void page_captures(const D2D1_RECT_F& page) {
               g.pending.capture_quality = qualities[i];
               mark_dirty();
             });
-  combo_row(L"Encoder:", ix, y + 94, 76, iw - 76, kCaptureEncoder, {encoder_label(), L"Processor (OpenH264)"},
-            g.pending.capture_processor ? 1 : 0, true, [](size_t i) {
+  const std::wstring processor = L"Processor (OpenH264)";
+  combo_row(L"Encoder:", ix, y + 94, 76, iw - 76, kCaptureEncoder,
+            g.os.xp() ? std::vector<std::wstring>{processor} : std::vector<std::wstring>{encoder_label(), processor},
+            g.pending.capture_processor && !g.os.xp() ? 1 : 0, !g.os.xp(), [](size_t i) {
               g.pending.capture_processor = i == 1;
               mark_dirty();
             });
@@ -1987,7 +2041,7 @@ void page_captures(const D2D1_RECT_F& page) {
     const D2D1_RECT_F box = rect(ix + 76, row, iw - 76 - kButtonWidth - kGap, kButtonHeight);
     fill_rect(box, ink(theme.window));
     stroke_rect(box, theme.box_edge);
-    text(capture_folder(g.pending, videos), g.fonts.field,
+    text(shown_folder(capture_folder(g.pending, videos)), g.fonts.field,
          D2D1::RectF(box.left + 5, box.top, box.right - 5, box.bottom), theme.text);
     push_button(button, rect(box.right + kGap, row, kButtonWidth, kButtonHeight), L"Change...", true, [videos] { change_capture_folder(videos); });
   };
@@ -2188,9 +2242,10 @@ void repaint(Canvas& canvas) {
 
 void check_direct3d9() {
   if (!kDirect3D9Included) return;
-  std::thread([exe = g.paths.exe, hwnd = g.main.hwnd] {
+  std::thread([exe = g.paths.exe, hwnd = g.main.hwnd, ask_opengl = g.os.xp() && !opengl_es_asked(g.paths)] {
     auto* support = new Direct3D9Support(direct3d9_support(exe));
-    if (!PostMessageW(hwnd, kDirect3D9Checked, 0, reinterpret_cast<LPARAM>(support))) delete support;
+    const WPARAM opengl = ask_opengl ? opengl_es3_driver(exe) ? 2 : 1 : 0;
+    if (!PostMessageW(hwnd, kDirect3D9Checked, opengl, reinterpret_cast<LPARAM>(support))) delete support;
   }).detach();
 }
 
@@ -2268,7 +2323,8 @@ void draw_advanced() {
   const D2D1_RECT_F page = D2D1::RectF(kMargin, kMargin, w - kMargin, h - kMargin - kButtonHeight - kMargin);
   fill_rect(page, ink(theme.window));
   stroke_rect(page, theme.tab_edge);
-  const std::vector<AdvancedControl> controls = advanced_controls(g.pending);
+  std::vector<AdvancedControl> controls = advanced_controls(g.pending);
+  if (g.os.xp()) std::erase_if(controls, [](const AdvancedControl& control) { return control.vulkan_only; });
   const bool vulkan = runs_vulkan(g.pending);
   const bool scaled_ui = g.pending.ui_scale > 100 || (g.pending.ui_scale == 0 && g.main.dpi > 96);
   const int tenths = effective_resolution(g.pending);
@@ -2280,6 +2336,7 @@ void draw_advanced() {
     std::vector<size_t> rows;
     for (size_t i = 0; i < controls.size(); ++i)
       if (controls[i].group == groups[at]) rows.push_back(i);
+    if (rows.empty()) continue;
     std::wstring status;
     for (const size_t i : rows) {
       if (controls[i].vulkan_only && !vulkan) status = L"Needs the Vulkan renderer.";
@@ -2549,6 +2606,15 @@ bool note_memory_limit() {
   return true;
 }
 
+std::wstring logged_crash_module(const std::vector<std::wstring>& log) {
+  for (auto line = log.rbegin(); line != log.rend(); ++line) {
+    if (line->rfind(L"[crash] exception", 0) != 0) continue;
+    const size_t at = line->rfind(L" at ") + 4, end = line->find(L".dll+0x", at);
+    return end == std::wstring::npos ? L"" : line->substr(at, end + 4 - at);
+  }
+  return {};
+}
+
 void read_error_lines(bool startup) {
   FILETIME written{};
   const std::vector<std::wstring> log = session_log_lines(g.paths, &written);
@@ -2561,6 +2627,7 @@ void read_error_lines(bool startup) {
       return line.find(words) != std::wstring::npos;
     });
   };
+  if (g.os.xp() && fresh) g.crash_module = logged_crash_module(log);
   g.test_start_died = startup && logged(L"[process] Windows ended process");
   g.low_memory =
       g.exit_code == kNoMemoryStatus || g.exit_code == kCommitLimitStatus || logged(L"Windows ran out of memory");
@@ -2611,6 +2678,12 @@ void find_crash_record(DWORD pid, FILETIME created) {
   }).detach();
 }
 
+void tidy_after_game(DWORD code) {
+  const bool another_took_over = code == kAlreadyRunningExit || code == kMadeRoomExit || running_game();
+  if (os_info().xp() && !another_took_over) remove_package_links(resolve_paths());
+  if (g.window_seen && ended_well(code)) direct3d9_worked(resolve_paths());
+}
+
 void watch_child() {
   if (!g.child.hProcess) {
     KillTimer(g.main.hwnd, kWatchTimer);
@@ -2639,6 +2712,7 @@ void watch_child() {
     CloseHandle(g.child.hThread);
     g.child = {};
     KillTimer(g.main.hwnd, kWatchTimer);
+    tidy_after_game(code);
     g.exit_code = code;
     g.ended = created;
     const bool fallback_run = std::exchange(g.fallback_run, false);
@@ -2653,6 +2727,11 @@ void watch_child() {
       g.crashed = g.window_seen;
       read_error_lines(false);
       g.fatal = d3d9_message;
+      const std::vector<GraphicsCard> cards = listed_cards();
+      if (std::none_of(cards.begin(), cards.end(), [](const GraphicsCard& card) { return card.has_driver; })) {
+        name_graphics_cards();
+        g.gpu_too_old = !g.gpu_trouble.empty();
+      }
     } else if (code == kMadeRoomExit || (code == 0 && g.followed && !g.window_seen)) {
       g.stage = Stage::Ready;
       g.detail.clear();
@@ -2730,7 +2809,7 @@ void watch_child() {
 }
 
 bool follow(DWORD pid, const std::wstring& link) {
-  HANDLE game = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  HANDLE game = OpenProcess(SYNCHRONIZE | query_right(), FALSE, pid);
   FILETIME created, exited, kernel, user;
   if (!GetProcessTimes(game, &created, &exited, &kernel, &user)) return false;
   const bool known = CompareFileTime(&created, &g.launched) == 0 || CompareFileTime(&created, &g.ended) == 0;
@@ -2774,7 +2853,7 @@ HWND game_window() {
   while ((game = FindWindowExW(nullptr, game, kGameClass, nullptr)) != nullptr) {
     DWORD pid = 0;
     GetWindowThreadProcessId(game, &pid);
-    HANDLE process = IsWindowVisible(game) ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : nullptr;
+    HANDLE process = IsWindowVisible(game) ? OpenProcess(query_right(), FALSE, pid) : nullptr;
     const bool ours = process && _wcsicmp(image_path(process).c_str(), own.c_str()) == 0;
     if (process) CloseHandle(process);
     if (ours) return game;
@@ -3086,6 +3165,7 @@ LRESULT handle(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
     case kDirect3D9Checked: {
       const std::unique_ptr<Direct3D9Support> support(reinterpret_cast<Direct3D9Support*>(lp));
       g.direct3d9 = *support;
+      if (wp) remember_opengl_es(g.paths, wp == 2);
       repaint(g.dialog);
       return 0;
     }
@@ -3093,7 +3173,7 @@ LRESULT handle(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
       std::unique_ptr<CrashRecord> record(reinterpret_cast<CrashRecord*>(lp));
       if (static_cast<unsigned>(wp) == g.runs && g.stage == Stage::Failed && (g.crashed || g.test_start_died)) {
         g.crashed = true;
-        g.exit_code = record->code;
+        if (record->code) g.exit_code = record->code;
         g.crash_module = record->module;
         read_error_lines(false);
         fit_main_window();
@@ -3290,7 +3370,8 @@ int render_ui(const std::wstring& dir, bool gdi) {
   effects_preset(&g.settings, L"vivid");
   g.pending = g.settings;
   g.version = L"2.746.1266";
-  g.backend = L"Vulkan";
+  g.backend = g.os.xp() ? L"Direct3D 9" : L"Vulkan";
+  g.vulkan_driver = !g.os.xp();
   g.error_lines = {L"[engine] joining startup thread with timeout 120000ms",
                    L"[runtime] could not open the Vulkan driver: VK_ERROR_INCOMPATIBLE_DRIVER",
                    L"[FATAL] no graphics backend could start"};
@@ -3613,7 +3694,7 @@ void start_watcher(const Paths& paths, std::wstring link) {
   if (link.find_first_of(L"\"\\ \t") != std::wstring::npos) link.clear();
   HANDLE self = nullptr;
   if (!DuplicateHandle(GetCurrentProcess(), GetCurrentProcess(), GetCurrentProcess(), &self,
-                       SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, TRUE, 0))
+                       SYNCHRONIZE | query_right(), TRUE, 0))
     return;
   std::wstring command = L"\"" + paths.exe + L"\" --watch " + std::to_wstring(reinterpret_cast<uintptr_t>(self)) +
                          L" \"" + link + L"\"";
@@ -3634,6 +3715,9 @@ void start_watcher(const Paths& paths, std::wstring link) {
       CloseHandle(process.hProcess);
     }
     DeleteProcThreadAttributeList(startup.lpAttributeList);
+  } else if (start_with_only(self, paths.exe.c_str(), command.data(), paths.home.c_str(), &process)) {
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
   }
   CloseHandle(self);
 }
@@ -3674,6 +3758,7 @@ int watch_link(HINSTANCE instance, const wchar_t* process, const wchar_t* link) 
   }
   DWORD code = 0;
   GetExitCodeProcess(g.child.hProcess, &code);
+  tidy_after_game(code);
   const auto someone_shows = [] { return FindWindowW(kMainClass, nullptr) || running_game(); };
   bool refused = code == kAlreadyRunningExit && !someone_shows();
   for (int i = 0; refused && i < 20; i++) {

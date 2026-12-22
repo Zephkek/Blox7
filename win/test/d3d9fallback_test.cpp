@@ -368,6 +368,8 @@ std::wstring session_file(const blox7::Paths& paths, DWORD pid, const char* text
 }
 
 void show_records() {
+  const bool alone = blox7::os_info().xp() && !blox7::opengl_es_known();
+  const std::string too_old = std::string("Direct3D 9 can't run Roblox here: this graphics card is too old.") + (alone ? " Windows XP has no other renderer." : "");
   wchar_t temp[MAX_PATH];
   GetTempPathW(MAX_PATH, temp);
   blox7::Paths paths;
@@ -412,8 +414,7 @@ void show_records() {
                      "reason: the graphics card lacks shader model 3.0\n\nlog:\nDirect3D 9 on adapter 0 of 1\n");
   std::wstring message;
   const Direct3D9Next next = blox7::direct3d9_after_exit(paths, 4322, false, launched, &message);
-  expect(narrow(message) == "Direct3D 9 can't run Roblox here: this graphics card is too old." &&
-             (blox7::no_directx10_card() || next == Direct3D9Next::kOpenGlEs),
+  expect(narrow(message) == too_old && (alone ? next == Direct3D9Next::kMessage : blox7::no_directx10_card() || next == Direct3D9Next::kOpenGlEs),
          std::string("an exit with 0xD3D9 decides as before: ") + name(next));
   expect(read_file(refused_log) == refused_text && !exists(record),
          "its reason is in the session log already, so nothing is added, and the record is read once");
@@ -422,7 +423,7 @@ void show_records() {
   write_file(record, "blox7 direct3d9 failure 1\npid: 4325\nkind: refused\ngpu: \ndriver: \n"
                      "reason: Direct3D 9 refused: the graphics card lacks vertex texture fetch from 32-bit float textures\n\n");
   blox7::direct3d9_after_exit(paths, 4325, false, launched, &message);
-  expect(narrow(message) == "Direct3D 9 can't run Roblox here: this graphics card is too old." &&
+  expect(narrow(message) == too_old &&
              read_file(cap_log).find("the graphics card lacks vertex texture fetch from 32-bit float textures") != std::string::npos,
          "the message says the card is too old, the session log says what it lacks");
 
@@ -534,6 +535,34 @@ struct Remembered {
   }
 };
 
+void other_build() {
+  Remembered run;
+  run.fail("", "");
+  const std::string build = run.saved("d3d9_failed_build"), blox7 = narrow(blox7::payload_id());
+  const auto held = [&run] { return !blox7::direct3d9_held_back(run.paths).empty(); };
+  expect(build == blox7 + " b058394e9f1c8a45" && held(), "a failure is remembered with Blox7's build and Roblox's, and held back with both: " + build);
+  run.save("d3d9_failed_build", "0123456789abcdef b058394e9f1c8a45");
+  expect(!held(), "after an update of Blox7 it is tried again");
+  run.save("d3d9_failed_build", blox7 + " 1f8b6cc6597d6ae4");
+  expect(!held(), "after an update of Roblox too");
+  run.save("d3d9_failed_build", "b058394e9f1c8a45");
+  expect(!held(), "and when only Roblox's build was written down");
+  std::string ini = read_file(run.ini);
+  const size_t at = ini.find("d3d9_failed_build=");
+  ini.erase(at, ini.find('\n', at) + 1 - at);
+  write_file(run.ini, ini);
+  expect(ini.find("d3d9_failed_kind=") != std::string::npos && !held(), "and when no build was written down at all");
+}
+
+void good_run() {
+  Remembered run;
+  run.fail("", "");
+  const bool alone = blox7::without_direct3d9(blox7::launch_settings(blox7::load_settings(run.paths), blox7::vulkan_installed())).backend == L"direct3d9";
+  blox7::direct3d9_worked(run.paths);
+  expect(run.saved("d3d9_failed_kind").empty() == alone && (read_file(run.ini).find("d3d9_failed_") == std::string::npos) == alone,
+         alone ? "nothing else to run on: a run that went well lets go of the failure" : "a run that went well ran on something else, the failure stays remembered");
+}
+
 void held_back() {
   const std::vector<blox7::GraphicsCard> here = blox7::graphics_cards();
   if (here.empty() || blox7::no_directx10_card()) {
@@ -633,6 +662,31 @@ void warp_stays() {
   expect(variable(L"BLOX7_ANGLE") == L"on", "any other start uses what is saved");
   SetEnvironmentVariableW(L"BLOX7_ANGLE", nullptr);
   SetEnvironmentVariableW(L"BLOX7_GRAPHICS_BACKEND", nullptr);
+}
+
+void only_direct3d9() {
+  static const struct {
+    const char *backend, *angle;
+    const wchar_t *forced, *forced_angle;
+  } asks[] = {{"direct-vulkan", "", nullptr, nullptr}, {"opengl", "", nullptr, nullptr}, {"opengl", "on", nullptr, nullptr},
+              {"opengl", "warp", nullptr, nullptr},    {"auto", "", nullptr, nullptr},   {"banana", "", nullptr, nullptr},
+              {"direct3d9", "", L"direct-vulkan", nullptr}, {"direct3d9", "", L"opengl", nullptr},
+              {"direct3d9", "", L"opengl", L"warp"},   {"opengl", "", nullptr, L"on"}};
+  for (const auto& ask : asks) {
+    Remembered run;
+    write_file(run.paths.data + L"\\root\\.config\\blox7\\config.yaml", std::string("graphics:\n  backend: ") + ask.backend + "\n");
+    write_file(run.ini, std::string("angle=") + ask.angle + "\n");
+    SetEnvironmentVariableW(L"BLOX7_GRAPHICS_BACKEND", ask.forced);
+    SetEnvironmentVariableW(L"BLOX7_ANGLE", ask.forced_angle);
+    blox7::apply_launch_settings(run.paths, true);
+    const std::string json = read_file(run.paths.data + L"\\root\\.config\\blox7\\fflags.json");
+    const bool pinned = std::all_of(kDirect3D9Pins.begin(), kDirect3D9Pins.end(), [&](const PinnedFlag& pin) { return value(json, pin.name) == pin.raw; });
+    expect(variable(L"BLOX7_GRAPHICS_BACKEND") == L"direct3d9" && variable(L"BLOX7_ANGLE") == L"off" && pinned,
+           std::string("windows xp stays on Direct3D 9 when asked for ") + ask.backend + (*ask.angle ? std::string(" with angle ") + ask.angle : "") +
+               (ask.forced ? ", variable " + narrow(ask.forced) : "") + (ask.forced_angle ? ", variable angle " + narrow(ask.forced_angle) : ""));
+    SetEnvironmentVariableW(L"BLOX7_GRAPHICS_BACKEND", nullptr);
+    SetEnvironmentVariableW(L"BLOX7_ANGLE", nullptr);
+  }
 }
 
 void second_functions() {
@@ -994,22 +1048,29 @@ int main(int argc, char** argv) {
   table();
   messages();
   forced();
-  own_pins(L"opengl", "OpenGL ES", false);
-  own_pins(L"direct-vulkan", "Vulkan", false);
-  own_pins(L"opengl", "a fallback run forced to OpenGL ES", true);
+  const bool only = kDirect3D9Included && blox7::os_info().xp() && !blox7::opengl_es_known();
+  if (only) {
+    only_direct3d9();
+  } else {
+    own_pins(L"opengl", "OpenGL ES", false);
+    own_pins(L"direct-vulkan", "Vulkan", false);
+    own_pins(L"opengl", "a fallback run forced to OpenGL ES", true);
+  }
   cards();
   log_lines();
   show_records();
   then_and_now();
   if (kDirect3D9Included) {
+    other_build();
+    good_run();
     held_back();
     picked();
   }
-  warp_stays();
+  if (!only) warp_stays();
   second_functions();
   cards_are_remembered();
-  if (kDirect3D9Included) as_on_gles();
-  else not_included();
+  if (!kDirect3D9Included) not_included();
+  else if (!only) as_on_gles();
   picked_card();
   probe();
   std::printf("%s\n", g_failures == 0 ? "ok" : "FAILED");

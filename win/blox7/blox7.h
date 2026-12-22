@@ -31,6 +31,7 @@ struct OsInfo {
   DWORD major = 0, minor = 0, build = 0;
   bool windows7() const { return major == 6 && minor == 1; }
   bool windows8_preview() const { return major == 6 && minor == 2 && build < 9200; }
+  bool xp() const { return major == 5; }
   bool vista() const { return wv2_vista() != 0; }
   bool aero() const { return windows7() || vista(); }
 };
@@ -199,12 +200,19 @@ Direct3D9Next direct3d9_after_exit(const Paths& paths, DWORD pid, bool window_se
 bool direct3d9_crashed(const Paths& paths, DWORD pid);
 bool show_direct3d9_record(const Paths& paths, DWORD pid, const FILETIME& launched, std::wstring* message = nullptr);
 std::wstring direct3d9_held_back(const Paths& paths);
+void direct3d9_worked(const Paths& paths);
 bool no_directx10_card();
 bool runs_direct3d9(const Settings& launch);
 bool direct3d9_chosen(const Paths& paths);
 Settings without_direct3d9(const Settings& launch);
 std::string direct3d9_adapters(IDirect3D9* d3d);
 int direct3d9_check();
+int opengl_check();
+bool opengl_es3_driver(const std::wstring& exe);
+bool opengl_es_asked(const Paths& paths);
+void remember_opengl_es(const Paths& paths, bool runs);
+void ask_opengl_es(const Paths& paths);
+bool opengl_es_known();
 std::vector<Direct3D9Adapter> parse_direct3d9_adapters(const std::string& text);
 Direct3D9Support direct3d9_support(const std::wstring& exe);
 std::wstring direct3d9_trouble(const Direct3D9Support& support, const std::wstring& gpu);
@@ -244,6 +252,10 @@ std::map<std::string, std::string> read_ini(const std::wstring& path);
 OsInfo os_info();
 inline constexpr wchar_t kOldProcessorLine[] = L"This processor is too old for Roblox, it lacks SSE3.";
 bool old_processor();
+void keep_vista_frames();
+void name_local_folder();
+DWORD query_right();
+bool start_with_only(HANDLE inherited, const wchar_t* exe, wchar_t* command, const wchar_t* folder, PROCESS_INFORMATION* process);
 const wchar_t* payload_id();
 HMODULE system_library(const wchar_t* name);
 
@@ -255,6 +267,7 @@ std::string windows_roots(const std::string& saved);
 std::string saved_windows_roots(const Paths& paths);
 void save_windows_roots(const Paths& paths, const std::string& pem);
 void remove_old_runtimes(const Paths& paths);
+void remove_package_links(const Paths& paths);
 void hold_runtime(const Paths& paths);
 void set_runtime_environment(const Paths& paths);
 bool webview2_setup_wanted(const Paths& paths);

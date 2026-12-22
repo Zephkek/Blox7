@@ -77,7 +77,9 @@ int play(int argc, wchar_t** argv) {
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
+  blox7::keep_vista_frames();
   SetErrorMode(GetErrorMode() | SEM_FAILCRITICALERRORS);
+  blox7::name_local_folder();
   int argc = 0;
   wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
   if (argv && argc >= 2 && wcscmp(argv[1], WV2_SETUP_SWITCH) == 0)
@@ -85,6 +87,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
   if (argv && wants_play(argc, argv)) return play(argc, argv);
   if (argv && argc == 4 && wcscmp(argv[1], L"--watch") == 0) return blox7::watch_link(instance, argv[2], argv[3]);
   if (argv && argc == 2 && wcscmp(argv[1], L"--d3d9-check") == 0) return blox7::direct3d9_check();
+  if (argv && argc == 2 && wcscmp(argv[1], L"--opengl-check") == 0) return blox7::opengl_check();
   if (argv && argc == 2 && wcscmp(argv[1], L"--starting") == 0) return blox7::show_start(instance);
   if (argv && argc >= 3 && wcscmp(argv[1], L"--render-ui") == 0) return blox7::render_ui(argv[2], argc == 4 && wcscmp(argv[3], L"gdi") == 0);
   return blox7::run_launcher(instance, show);

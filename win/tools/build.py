@@ -15,6 +15,7 @@ VULKAN_HEADERS = os.path.join(os.path.dirname(WIN), 'third_party', 'Vulkan-Heade
 BIONIC = f'{AOSP}/bionic'
 VISTA = ['-Wl,--major-subsystem-version,6', '-Wl,--minor-subsystem-version,0', '-Wl,--major-os-version,6',
          '-Wl,--minor-os-version,0']
+XP = ['-Wl,--major-subsystem-version,5', '-Wl,--minor-subsystem-version,2', '-Wl,--major-os-version,5', '-Wl,--minor-os-version,2']
 sys.path.insert(0, HERE)
 import bp, direct3d9  # noqa: E402
 
@@ -524,6 +525,9 @@ def build_vista_layer(out, rc):
                                os.path.join(src, name + '.def')] + code + VISTA)
 
 
+BLOX7_LATE = {'crypt32.dll', 'gdi32.dll', 'setupapi.dll', 'shell32.dll', 'user32.dll'}
+
+
 def build_blox7():
     gen = os.path.join(OUT, 'blox7')
     os.makedirs(gen, exist_ok=True)
@@ -556,10 +560,12 @@ def build_blox7():
            os.path.join(src, 'main.cpp'), os.path.join(src, 'runtime.cpp'), os.path.join(src, 'certs.cpp'),
            os.path.join(src, 'settings.cpp'), os.path.join(src, 'ui.cpp'), os.path.join(src, 'update.cpp'),
            os.path.join(src, 'paint_d2d.cpp'), os.path.join(src, 'paint_gdi.cpp'), os.path.join(src, 'picture.cpp'),
+           os.path.join(src, 'opengl_probe.cpp'), os.path.join(src, 'xp.cpp'),
            os.path.join(src, 'platform_update.cpp'), os.path.join(src, 'graphics_card.cpp'),
            os.path.join(src, 'direct3d9.cpp'), os.path.join(src, 'direct3d9_probe.cpp'), f'-I{deps}/bearssl/inc', *boot, res,
            f'@{objects}',
-           '-o', exe, '-static', '-lws2_32', '-lcrypt32', '-lsetupapi', '-luuid', '-Wl,--gc-sections', *VISTA]
+           '-o', exe, '-static', '-lws2_32', '-lcrypt32', '-lsetupapi', '-luuid', '-ldelayimp', '-Wl,--gc-sections',
+           *(f'-Wl,--delayload={name}' for name in sorted(BLOX7_LATE)), *XP]
     subprocess.check_call(cmd)
     print('built', exe, f'{os.path.getsize(exe) / 1048576:.1f} MB')
 

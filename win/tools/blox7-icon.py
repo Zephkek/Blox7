@@ -1,6 +1,8 @@
 """draws the blox7 icon (roblox tilt, win7 flag colors, a bit of gloss) into a multi-size .ico
 usage: blox7-icon.py <out.ico> [<preview.png>] [--studio]
 --studio draws studio7's icon instead, same tile in four blues"""
+import io
+import struct
 import sys
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
@@ -69,10 +71,40 @@ def tile(target):
     return canvas.resize((target, target), Image.LANCZOS)
 
 
+def bitmap(image):
+    w, h = image.size
+    pixels = image.tobytes('raw', 'BGRA', 0, -1)
+    row = (w + 31) // 32 * 4
+    mask = bytearray(row * h)
+    alpha = image.getchannel('A').tobytes()
+    for y in range(h):
+        for x in range(w):
+            if not alpha[(h - 1 - y) * w + x]:
+                mask[y * row + x // 8] |= 0x80 >> x % 8
+    return struct.pack('<IiiHHIIiiII', 40, w, h * 2, 1, 32, 0, len(pixels) + len(mask), 0, 0, 0, 0) + pixels + mask
+
+
+def png(image):
+    data = io.BytesIO()
+    image.save(data, format='PNG')
+    return data.getvalue()
+
+
+def write_ico(out, images):
+    data = [bitmap(image) if image.width <= 64 else png(image) for image in images]
+    at = 6 + 16 * len(images)
+    with open(out, 'wb') as f:
+        f.write(struct.pack('<HHH', 0, 1, len(images)))
+        for image, entry in zip(images, data):
+            f.write(struct.pack('<BBBBHHII', image.width % 256, image.height % 256, 0, 0, 1, 32, len(entry), at))
+            at += len(entry)
+        f.write(b''.join(data))
+
+
 def main():
     out = sys.argv[1]
     images = [tile(size) for size in SIZES]
-    images[-1].save(out, format='ICO', sizes=[(s, s) for s in SIZES], append_images=images[:-1])
+    write_ico(out, images)
     if len(sys.argv) > 2:
         images[-1].save(sys.argv[2])
     print('wrote', out)

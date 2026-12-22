@@ -3,6 +3,7 @@
 #include <cpuid.h>
 #include <fdi.h>
 #include <psapi.h>
+#include <shlobj.h>
 #include <tlhelp32.h>
 
 #include <algorithm>
@@ -334,6 +335,25 @@ bool has_files(const std::wstring& dir, bool exact) {
   return !files.empty();
 }
 
+bool lower_version(const std::wstring& exe, WORD major, WORD minor) {
+  HANDLE file = CreateFileW(exe.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+  if (file == INVALID_HANDLE_VALUE) return false;
+  BYTE head[1024] = {};
+  DWORD done = 0;
+  bool ok = ReadFile(file, head, sizeof head, &done, nullptr) != FALSE;
+  const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(head);
+  const size_t at = static_cast<size_t>(std::max<LONG>(dos->e_lfanew, 0));
+  auto* nt = reinterpret_cast<IMAGE_NT_HEADERS64*>(head + at);
+  if (ok && dos->e_magic == IMAGE_DOS_SIGNATURE && at + sizeof *nt <= done && nt->Signature == IMAGE_NT_SIGNATURE &&
+      MAKELONG(nt->OptionalHeader.MinorSubsystemVersion, nt->OptionalHeader.MajorSubsystemVersion) > MAKELONG(minor, major)) {
+    nt->OptionalHeader.MajorOperatingSystemVersion = nt->OptionalHeader.MajorSubsystemVersion = major;
+    nt->OptionalHeader.MinorOperatingSystemVersion = nt->OptionalHeader.MinorSubsystemVersion = minor;
+    ok = SetFilePointer(file, 0, nullptr, FILE_BEGIN) == 0 && WriteFile(file, head, done, &done, nullptr);
+  }
+  CloseHandle(file);
+  return ok;
+}
+
 bool refused(DWORD error) {
   return error == ERROR_ACCESS_DENIED || error == ERROR_VIRUS_INFECTED || error == ERROR_VIRUS_DELETED;
 }
@@ -383,6 +403,15 @@ std::wstring cannot_write(const Paths& paths, const std::wstring& name, DWORD er
   const uint64_t mb = 1 << 20, need = BLOX7_PAYLOAD_BYTES + BLOX7_PAYLOAD_FILES * cluster;
   return L"not enough space on " + drive + L", unpacking needs " + std::to_wstring((need + mb - 1) / mb) + L" MB and " +
          std::to_wstring(available.QuadPart / mb) + L" MB is free";
+}
+
+std::wstring let_programs_start(const Paths& paths, const std::wstring& dir) {
+  const OsInfo os = os_info();
+  for (const auto& [ignored, name] : file_list(dir))
+    if (name.size() > 4 && _wcsicmp(name.c_str() + name.size() - 4, L".exe") == 0 &&
+        !lower_version(dir + L"\\" + name, static_cast<WORD>(os.major), static_cast<WORD>(os.minor)))
+      return cannot_write(paths, name, GetLastError());
+  return {};
 }
 
 // we used to have another name. moving day, once, so nobody gets signed out
@@ -493,6 +522,14 @@ bool old_processor() {
   return __get_cpuid(1, &a, &b, &c, &d) && !(c & bit_SSE3);
 }
 
+void name_local_folder() {
+  wchar_t folder[MAX_PATH];
+  if (os_info().xp() && SHGetFolderPathW(nullptr, CSIDL_PROFILE, nullptr, SHGFP_TYPE_CURRENT, folder) == S_OK)
+    SetEnvironmentVariableW(L"LOCALAPPDATA", folder);
+}
+
+DWORD query_right() { return os_info().xp() ? PROCESS_QUERY_INFORMATION : PROCESS_QUERY_LIMITED_INFORMATION; }
+
 Paths resolve_paths() {
   Paths paths;
   std::wstring exe(32768, L'\0');
@@ -560,7 +597,7 @@ std::wstring install_runtime(const Paths& paths, const Progress& progress) {
     return x.failed.empty() ? L"the runtime could not be unpacked (cabinet error " + std::to_wstring(erf.erfOper) + L")"
                             : cannot_write(paths, x.failed, x.error);
   }
-  std::wstring problem = has_files(partial, true) ? std::wstring() : kRemoved;
+  std::wstring problem = !has_files(partial, true) ? kRemoved : os_info().xp() ? let_programs_start(paths, partial) : std::wstring();
   if (problem.empty() && exists(paths.runtime)) {
     problem = repair_runtime(partial, paths.runtime);
   } else if (problem.empty()) {
@@ -620,8 +657,27 @@ static bool another_blox7_running() {
   return found;
 }
 
+void remove_package_links(const Paths& paths) {
+  const std::wstring dir = blox7_dir(paths, L".local\\share\\blox7\\rbx_bin\\");
+  WIN32_FIND_DATAW found;
+  HANDLE search = FindFirstFileW((dir + L"*").c_str(), &found);
+  if (search == INVALID_HANDLE_VALUE) return;
+  do {
+    if (found.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) RemoveDirectoryW((dir + found.cFileName).c_str());
+  } while (FindNextFileW(search, &found));
+  FindClose(search);
+}
+
+static bool still_unpacking(const std::wstring& name) {
+  const size_t at = name.find(L".partial-");
+  HANDLE owner = at == std::wstring::npos ? nullptr : OpenProcess(SYNCHRONIZE, FALSE, wcstoul(name.c_str() + at + 9, nullptr, 10));
+  if (owner) CloseHandle(owner);
+  return owner != nullptr;
+}
+
 void remove_old_runtimes(const Paths& paths) {
   if (another_blox7_running()) return;
+  if (os_info().xp()) remove_package_links(paths);
   const std::wstring dir = parent_of(paths.runtime);
   std::vector<std::wstring> old;
   WIN32_FIND_DATAW found;
@@ -630,7 +686,7 @@ void remove_old_runtimes(const Paths& paths) {
   do {
     const std::wstring name = found.cFileName;
     if ((found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && name != L"." && name != L".." && name != payload_id() &&
-        name.find(L".partial-") == std::wstring::npos)
+        !still_unpacking(name))
       old.push_back(dir + L"\\" + name);
   } while (FindNextFileW(search, &found));
   FindClose(search);
@@ -733,7 +789,7 @@ bool vulkan_installed() {
   static const bool found = [] {
     wchar_t dir[MAX_PATH];
     const UINT n = GetSystemDirectoryW(dir, MAX_PATH);
-    if (n == 0 || n >= MAX_PATH || !file_exists((std::wstring(dir, n) + L"\\vulkan-1.dll").c_str())) return false;
+    if (os_info().xp() || n == 0 || n >= MAX_PATH || !file_exists((std::wstring(dir, n) + L"\\vulkan-1.dll").c_str())) return false;
     if (GetEnvironmentVariableW(L"VK_ICD_FILENAMES", nullptr, 0) || GetEnvironmentVariableW(L"VK_DRIVER_FILES", nullptr, 0))
       return true;
     HKEY key;
@@ -893,6 +949,37 @@ static std::vector<std::wstring> event_data(const std::wstring& xml) {
   return values;
 }
 
+static CrashRecord classic_crash_record(const FILETIME& created) {
+  CrashRecord record;
+  const uint64_t ticks = (uint64_t{created.dwHighDateTime} << 32) | created.dwLowDateTime;
+  const DWORD since = static_cast<DWORD>((ticks - 116444736000000000ull) / 10000000);
+  HANDLE log = OpenEventLogW(nullptr, L"Application");
+  std::vector<BYTE> data(64 << 10);
+  DWORD got = 0, needed = 0;
+  bool newer = log != nullptr;
+  while (newer && ReadEventLogW(log, EVENTLOG_SEQUENTIAL_READ | EVENTLOG_BACKWARDS_READ, 0, data.data(), static_cast<DWORD>(data.size()), &got, &needed))
+    for (DWORD at = 0; newer && at < got;) {
+      const auto* event = reinterpret_cast<const EVENTLOGRECORD*>(data.data() + at);
+      const auto* text = reinterpret_cast<const wchar_t*>(data.data() + at + event->StringOffset);
+      at += event->Length;
+      newer = event->TimeGenerated >= since;
+      if (!newer || (event->EventID & 0xFFFF) != 1000 || event->NumStrings < 5 ||
+          wcscmp(reinterpret_cast<const wchar_t*>(event + 1), L"Application Error") != 0)
+        continue;
+      std::vector<std::wstring> d;
+      for (WORD i = 0; i < event->NumStrings; ++i, text += d.back().size() + 1) d.emplace_back(text);
+      if (_wcsicmp(d[0].c_str(), L"blox7.exe") != 0) continue;
+      const bool known = !d[2].empty() && _wcsicmp(d[2].c_str(), L"unknown") != 0;
+      const std::wstring place = L"0x" + d[4].substr(std::min(d[4].find_first_not_of(L'0'), d[4].size() - 1));
+      record.module = known ? d[2] : L"";
+      record.line = known ? L"[crash] Windows: a crash in " + d[2] + L" " + d[3] + L" at offset " + place
+                          : L"[crash] Windows: a crash at " + place + L", outside any Windows module";
+      newer = false;
+    }
+  if (log) CloseEventLog(log);
+  return record;
+}
+
 CrashRecord windows_crash_record(DWORD pid, const FILETIME& created) {
   using Query = HANDLE(WINAPI*)(HANDLE, const wchar_t*, const wchar_t*, DWORD);
   using Next = BOOL(WINAPI*)(HANDLE, DWORD, HANDLE*, DWORD, DWORD, DWORD*);
@@ -900,7 +987,7 @@ CrashRecord windows_crash_record(DWORD pid, const FILETIME& created) {
   using Close = BOOL(WINAPI*)(HANDLE);
   CrashRecord record;
   HMODULE wevt = system_library(L"wevtapi.dll");
-  if (!wevt) return record;
+  if (!wevt) return classic_crash_record(created);
   const auto query = reinterpret_cast<Query>(reinterpret_cast<void*>(GetProcAddress(wevt, "EvtQuery")));
   const auto next = reinterpret_cast<Next>(reinterpret_cast<void*>(GetProcAddress(wevt, "EvtNext")));
   const auto render = reinterpret_cast<Render>(reinterpret_cast<void*>(GetProcAddress(wevt, "EvtRender")));
