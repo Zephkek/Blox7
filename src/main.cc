@@ -743,6 +743,11 @@ int main(int argc, char* argv[]) {
     }
     const blox7::runtime::PayloadUpdatePreflightResult update_preflight =
         blox7::runtime::RunPayloadUpdatePreflight(environment, paths);
+    if (direct3d9 && update_preflight.renderer_rejected) {
+      blox7::runtime::EndDirect3D9(
+          "build", update_preflight.details,
+          blox7::runtime::Direct3D9FailureDetail());
+    }
     if (!update_preflight) {
       std::cerr << "[FATAL] " << update_preflight.error;
       if (!update_preflight.details.empty()) {

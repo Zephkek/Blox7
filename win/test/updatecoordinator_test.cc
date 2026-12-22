@@ -17,6 +17,7 @@
 #include <nlohmann/json.hpp>
 
 #include "compat/guest_abi.h"
+#include "direct3d9/table_file.h"
 #include "update/payload_integrity.h"
 #include "update/update_coordinator.h"
 
@@ -68,6 +69,38 @@ void write(const fs::path& file, const std::string& text) {
   std::ofstream(file, std::ios::binary | std::ios::trunc) << text;
 }
 
+fs::path table_in(const fs::path& cache, const std::string& build) {
+  return cache / B9SH_CACHE_DIR / (build + B9SH_FILE_SUFFIX);
+}
+
+int translator(char** arguments) {
+  const std::string mode = read(self() + ".mode"), build = arguments[3];
+  std::ofstream(self() + ".count", std::ios::app) << "x";
+  for (int done = 0; done <= 3; done++) {
+    std::printf("shaders %d 3\n", done);
+    std::fflush(stdout);
+    usleep(300000);
+  }
+  if (mode == "refuse") {
+    std::printf("error this Roblox build has shaders Blox7 doesn't know\n");
+    return 1;
+  }
+  if (mode == "die") return 3;
+  std::uint64_t words[sizeof(B9ShFile) / 8 + 1] = {};
+  auto* const header = reinterpret_cast<B9ShFile*>(words);
+  header->magic = B9SH_MAGIC;
+  header->version = B9SH_VERSION;
+  header->header_bytes = sizeof(B9ShFile);
+  header->layout = B9SH_LAYOUT;
+  header->file_bytes = sizeof words;
+  header->revision = B9SH_REVISION;
+  build.copy(header->roblox_build_id, sizeof header->roblox_build_id - 1);
+  header->content_hash = b9sh_xxh64(reinterpret_cast<const char*>(words) + B9SH_HASHED_FROM, sizeof words - B9SH_HASHED_FROM, 0);
+  write(table_in(std::getenv("TEST_CACHE"), build), std::string(reinterpret_cast<const char*>(words), sizeof words));
+  std::printf("made 1 of 1 shaders\n");
+  return 0;
+}
+
 int canary() {
   const std::string exe = self();
   std::ofstream(exe + ".count", std::ios::app) << "x";
@@ -77,6 +110,30 @@ int canary() {
     for (int line = 1; line < 30; line++) std::printf("canary line %d\n", line);
     std::printf("canary line 30%s\n", std::string(400, '.').c_str());
     return 5;
+  }
+  if (read(exe + ".mode") == "pass" && fs::exists(exe + ".fault")) {
+    write(fs::path(std::getenv("BLOX7_STATE_ROOT")) / "d3d9-failure.txt",
+          "blox7 direct3d9 failure 1\npid: 7\nkind: crash\ngpu: \ndriver: \n"
+          "reason: exception 0xc0000005 reading 0x0 at nvd3dum.dll+0x1234 on thread 5\n\n");
+    std::printf("[window] creating the window\n");
+    return 139;
+  }
+  if (std::string(std::getenv("BLOX7_GRAPHICS_BACKEND")) == "direct3d9") {
+    const fs::path payload = fs::path(std::getenv("ROBLOX_LIB_PATH")).parent_path();
+    const std::string id = payload.filename().string();
+    std::error_code error;
+    const bool ready = fs::file_size(table_in(std::getenv("BLOX7_CACHE_ROOT"), id.substr(id.find('-') + 1)), error) > 0 && !error;
+    std::printf("[compat] legacy binary patches: disabled\n"
+                "[compat] signal-recovery handler disabled\n"
+                "[compat] native allocator retained; host allocator bridges disabled\n");
+    if (!ready) {
+      std::printf("  [d3d9] Direct3D 9 can't run on this Roblox build: no shader table for it, exiting with code 0xD3D9\n");
+      return 0xD9;
+    }
+    std::printf("[window] first Roblox Direct3D 9 frame presented\n"
+                "[window] Direct3D 9 present #1 window=0x1\n"
+                "[main] Roblox lifecycle shutdown: Stopped\n");
+    return 0;
   }
   std::printf(
       "[compat] legacy binary patches: disabled\n"
@@ -436,9 +493,78 @@ void updated_version_drops_its_install_files(const fs::path& root) {
         "the version before it stays whole without them");
 }
 
+std::size_t translations() { return read(self() + ".dir/b7shaders.exe.count").size(); }
+
+void direct3d9_gets_its_shaders(const fs::path& root) {
+  UpdatePaths paths = store(root, nlohmann::json::array({profile_of(100, 'c'), profile_of(700, 'b')}), {});
+  const fs::path programs = self() + ".dir", tool = programs / "b7shaders.exe";
+  fs::remove_all(programs);
+  fs::create_directories(programs);
+  fs::copy_file(self(), tool);
+  fs::copy_file(self(), programs / "blox7");
+  const auto mode = [&](const char* text) { write(tool.string() + ".mode", text); };
+  write(programs / "blox7.mode", "pass");
+  paths.runtime_binary = paths.runtime_launcher = programs / "blox7";
+  setenv("TEST_CACHE", paths.cache_root.c_str(), 1);
+  const fs::path old = table_in(paths.cache_root, std::string(40, 'c')), next = table_in(paths.cache_root, std::string(40, 'b'));
+  launch(paths);
+  check(translations() == 0 && !fs::exists(old), "other renderers never make a shader table");
+  mode("make");
+  const UpdateResult first = launch(paths, CanaryGraphicsBackend::kDirect3D9);
+  check(first && first.warnings.empty() && translations() == 1 && fs::file_size(old) > 256,
+        "direct3d 9 gets the shaders of the installed Roblox before it starts");
+  launch(paths, CanaryGraphicsBackend::kDirect3D9);
+  check(translations() == 1, "the next launch has them already");
+  std::string bytes = read(old);
+  bytes[100] ^= 1;
+  write(old, bytes);
+  launch(paths, CanaryGraphicsBackend::kDirect3D9);
+  check(translations() == 2 && read(old) != bytes, "a damaged table is made again");
+
+  make_payload(paths.data_root, 700, 'b', kMiB, 2 * kMiB, false);
+  write(paths.data_root / "update.json",
+        nlohmann::json{{"latest_downloaded", {{"payload_id", id_of(700, 'b')}, {"version_name", name_of(700)}, {"version_code", 700}}}}.dump(2));
+  mode("refuse");
+  const UpdateResult refused = launch(paths, CanaryGraphicsBackend::kDirect3D9);
+  check(refused && !refused.changed && !fs::exists(next) &&
+            refused.message.find("was rejected: Direct3D 9 has no shaders for it: this Roblox build has shaders Blox7 doesn't know") !=
+                std::string::npos,
+        "an update whose shaders can't be made waits, the old Roblox stays");
+  check(only_marker_ends_with(paths.data_root / "rejections", "-direct3d9.txt"), "and that holds for direct3d 9 only");
+  const auto held = [&] { return nlohmann::json::parse(read(paths.data_root / "update.json")).value("renderer_rejected", ""); };
+  check(refused.renderer_rejected && held() == name_of(700), "the launcher can say which Roblox waits for direct3d 9");
+  const UpdateResult again = launch(paths, CanaryGraphicsBackend::kDirect3D9);
+  check(again.renderer_rejected && held() == name_of(700) && translations() == 3, "and still can at the next launch, which doesn't try again yet");
+  const fs::path current = paths.data_root / "current.json";
+  fs::rename(current, self() + ".current");
+  const UpdateResult fresh = launch(paths, CanaryGraphicsBackend::kDirect3D9);
+  check(!fresh && fresh.renderer_rejected, "without a Roblox to keep, the updater says that direct3d 9 is the reason");
+  fs::rename(self() + ".current", current);
+  age(paths.data_root / "rejections", ".txt", 61 * 60);
+  mode("die");
+  const UpdateResult died = launch(paths, CanaryGraphicsBackend::kDirect3D9);
+  check(died.message.find("the shader translator ended with code 3") != std::string::npos, "a translator that fails says how");
+  age(paths.data_root / "rejections", ".txt", 61 * 60);
+  mode("make");
+  write(programs / "blox7.fault", "");
+  const UpdateResult faulted = launch(paths, CanaryGraphicsBackend::kDirect3D9);
+  check(faulted && !faulted.changed && faulted.renderer_rejected &&
+            faulted.message.find("was rejected: Direct3D 9: exception 0xc0000005 reading 0x0 at nvd3dum.dll+0x1234") != std::string::npos,
+        "a test start that crashes in the graphics driver says so");
+  fs::remove(programs / "blox7.fault");
+  age(paths.data_root / "rejections", ".txt", 61 * 60);
+  const UpdateResult updated = launch(paths, CanaryGraphicsBackend::kDirect3D9);
+  check(updated && updated.changed && fs::exists(next) && !updated.renderer_rejected && held().empty(),
+        "the update's test start runs on direct3d 9 with the new shaders");
+  const std::string state = read(paths.data_root / "update.json");
+  check(state.find("\"shaders\"") == std::string::npos, "the state file doesn't stay at the shaders");
+  fs::remove_all(programs);
+}
+
 }  // namespace
 
-int main() {
+int main(int, char** arguments) {
+  if (self().find("b7shaders.exe") != std::string::npos) return translator(arguments);
   if (const char* isolated = std::getenv("BLOX7_ISOLATED_CANARY"); isolated && std::strcmp(isolated, "1") == 0)
     return canary();
   for (const char* name : {"https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"})
@@ -459,6 +585,7 @@ int main() {
   shared_apk_is_hashed_once(root / "shared");
   install_files_are_dropped(root / "dropped");
   updated_version_drops_its_install_files(root / "updated");
+  direct3d9_gets_its_shaders(root / "shaders");
   std::printf(g_failed ? "FAILED\n" : "ok\n");
   return g_failed;
 }

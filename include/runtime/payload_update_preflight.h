@@ -16,6 +16,7 @@ namespace runtime {
 struct PayloadUpdatePreflightResult {
   std::string error;
   std::string details;
+  bool renderer_rejected = false;
 
   explicit operator bool() const { return error.empty(); }
 };

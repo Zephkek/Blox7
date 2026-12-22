@@ -260,7 +260,8 @@ int main(int argc, char** argv) {
   }
   if (!updated) {
     std::cerr << "[native-updater] " << updated.error << '\n';
-    return 1;
+    return updated.renderer_rejected ? blox7::update::kRendererRejectedExitCode
+                                     : 1;
   }
   if (!updated.message.empty()) {
     std::cerr << "[native-updater] " << updated.message << '\n';

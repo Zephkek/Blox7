@@ -11,6 +11,7 @@ enum class CanaryGraphicsBackend {
   kDirectVulkan,
   kOpenGlEs,
   kSystemEgl,
+  kDirect3D9,
 };
 
 std::string_view CanaryGraphicsBackendName(CanaryGraphicsBackend backend);
@@ -25,6 +26,7 @@ struct CanaryOptions {
   std::filesystem::path host_abi_profile;
   std::filesystem::path cache_root;
   std::filesystem::path state_root;
+  std::filesystem::path shader_table;
   CanaryGraphicsBackend graphics_backend =
       CanaryGraphicsBackend::kDirectVulkan;
   int timeout_seconds = 150;

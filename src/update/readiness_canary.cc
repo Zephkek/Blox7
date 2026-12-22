@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "blox7/graphics/roblox_renderer_checks.h"
+#include "direct3d9/table_file.h"
 
 extern char** environ;
 
@@ -48,6 +49,10 @@ std::optional<std::string> EnvironmentValue(std::string_view name) {
 constexpr std::string_view kEngineStartLine =
     "[engine] creating startup thread";
 constexpr std::string_view kOutOfMemory = "Windows ran out of memory";
+constexpr std::string_view kDirect3D9End = ", exiting with code 0xD3D9";
+constexpr std::string_view kDirect3D9Tag = "[d3d9] ";
+constexpr std::string_view kDirect3D9Record = "d3d9-failure.txt";
+constexpr std::string_view kRecordedReason = "reason: ";
 constexpr int kSlowStartFactor = 30;
 constexpr int kLongestCanarySeconds = 600;
 constexpr std::size_t kToldLines = 25;
@@ -128,6 +133,25 @@ bool HasPositiveNumberAfter(std::string_view log, std::string_view marker) {
   return false;
 }
 
+std::string Direct3D9Reason(std::string_view log) {
+  const std::size_t end = log.rfind(kDirect3D9End);
+  const std::size_t tag =
+      end == log.npos ? end : log.rfind(kDirect3D9Tag, end);
+  if (tag == log.npos) return {};
+  const std::size_t start = tag + kDirect3D9Tag.size();
+  return std::string(log.substr(start, end - start));
+}
+
+std::string RecordedReason(const std::filesystem::path& record) {
+  std::ifstream input(record, std::ios::binary);
+  for (std::string line; std::getline(input, line);) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    if (line.rfind(kRecordedReason, 0) == 0)
+      return line.substr(kRecordedReason.size());
+  }
+  return {};
+}
+
 bool ValidateAudio(std::string_view log, bool require_clean_shutdown,
                    std::string* error) {
   if (log.find("[blox7][audio] fmod_java init_failed") != log.npos ||
@@ -189,6 +213,13 @@ bool ValidatePresentEvidence(CanaryGraphicsBackend backend,
       *error = "Vulkan readiness marker is missing: real queue present";
       return false;
     }
+  } else if (backend == CanaryGraphicsBackend::kDirect3D9) {
+    if (log.find("[window] first Roblox Direct3D 9 frame presented") ==
+            log.npos ||
+        !HasPositiveNumberAfter(log, "[window] Direct3D 9 present #")) {
+      *error = "Direct3D 9 readiness marker is missing: real present";
+      return false;
+    }
   } else {
     for (const std::string_view marker : {
              std::string_view(
@@ -223,6 +254,8 @@ std::string_view CanaryGraphicsBackendName(CanaryGraphicsBackend backend) {
       return "direct-vulkan";
     case CanaryGraphicsBackend::kOpenGlEs:
       return "opengl";
+    case CanaryGraphicsBackend::kDirect3D9:
+      return "direct3d9";
     case CanaryGraphicsBackend::kSystemEgl:
       return "system";
   }
@@ -239,6 +272,10 @@ bool ParseCanaryGraphicsBackend(std::string_view name,
   }
   if (name == "gles" || name == "opengl") {
     *backend = CanaryGraphicsBackend::kOpenGlEs;
+    return true;
+  }
+  if (name == "direct3d9") {
+    *backend = CanaryGraphicsBackend::kDirect3D9;
     return true;
   }
   if (name == "auto" || name == "system") {
@@ -403,6 +440,13 @@ CanaryResult StartCanary(const CanaryOptions& options) {
   add("BLOX7_ASSET_ROOT", options.payload_directory / "assets");
   add("BLOX7_ASSET_PATH", options.payload_directory / "assets/content");
   add("BLOX7_COMPATIBILITY_MANIFEST", options.compatibility_manifest);
+  if (!options.shader_table.empty()) {
+    const std::filesystem::path folder = isolated / "cache" / B9SH_CACHE_DIR;
+    std::filesystem::create_directories(folder, filesystem_error);
+    std::filesystem::copy_file(options.shader_table,
+                               folder / options.shader_table.filename(),
+                               filesystem_error);
+  }
   if (options.probation_candidate()) {
     add("BLOX7_HOST_ABI_PROFILE_FILE", options.host_abi_profile);
     environment.push_back("BLOX7_HOST_ABI_CANARY=1");
@@ -520,6 +564,10 @@ CanaryResult StartCanary(const CanaryOptions& options) {
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
   }
+  const std::string recorded =
+      options.graphics_backend == CanaryGraphicsBackend::kDirect3D9
+          ? RecordedReason(isolated / "state" / kDirect3D9Record)
+          : std::string();
   std::filesystem::remove_all(isolated, filesystem_error);
   if (!result.error.empty()) return result;
   result.exit_code = WIFEXITED(status)
@@ -531,9 +579,12 @@ CanaryResult StartCanary(const CanaryOptions& options) {
       (WIFSIGNALED(status) && WTERMSIG(status) == SIGSEGV) ||
       (WIFEXITED(status) && WEXITSTATUS(status) == 128);
   if (result.exit_code != 0) {
+    std::string direct3d9 = Direct3D9Reason(log);
+    if (direct3d9.empty()) direct3d9 = recorded;
     result.error =
         log.find(kOutOfMemory) != log.npos
             ? std::string(kOutOfMemory)
+        : !direct3d9.empty() ? "Direct3D 9: " + direct3d9
         : log.find(graphics::kNoGles3Line) != log.npos
             ? std::string(graphics::kNoGles3Reason)
             : "graphics canary exited with status " +

@@ -38,6 +38,7 @@
 #include "update/payload_store.h"
 #include "update/pinned_apk_provider.h"
 #include "update/readiness_canary.h"
+#include "update/shader_table.h"
 #include "update/state_file.h"
 #include "update/unsafe_latest_runner.h"
 #include "update/update_config.h"
@@ -736,6 +737,7 @@ UpdateResult RunUnsafeLatest(
 
 bool RunCandidateCanaries(const UpdatePaths& paths, const Candidate& candidate,
                           CanaryGraphicsBackend graphics_backend,
+                          const std::filesystem::path& shader_table,
                           std::array<std::filesystem::path, 2>* logs,
                           std::string* error) {
   const std::size_t runs = candidate.exact_supported ? 1 : 2;
@@ -751,6 +753,7 @@ bool RunCandidateCanaries(const UpdatePaths& paths, const Candidate& candidate,
     canary.host_abi_profile = candidate.profile;
     canary.cache_root = paths.cache_root;
     canary.state_root = paths.state_root;
+    canary.shader_table = shader_table;
     canary.graphics_backend = graphics_backend;
     const CanaryResult canary_result = [&] {
       StageTimer timer("canary[" + std::to_string(index + 1) + "/" +
@@ -772,10 +775,11 @@ bool RunCandidateCanaries(const UpdatePaths& paths, const Candidate& candidate,
 PayloadStoreResult PromoteCandidate(const UpdatePaths& paths,
                                     const UpdateRequest& request,
                                     const Candidate& candidate,
+                                    const std::filesystem::path& shader_table,
                                     PayloadStore* store, std::string* error) {
   std::array<std::filesystem::path, 2> logs;
-  if (!RunCandidateCanaries(paths, candidate,
-                            request.canary_graphics_backend, &logs, error)) {
+  if (!RunCandidateCanaries(paths, candidate, request.canary_graphics_backend,
+                            shader_table, &logs, error)) {
     return {};
   }
   StageTimer promote_timer("promote");
@@ -872,6 +876,7 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
   auto state = ReadStateFile(paths.data_root / "update.json");
   if (!state.is_object()) state = nlohmann::json::object();
   state.erase("message");
+  state.erase("renderer_rejected");
   state["schema_version"] = 1;
   state["metadata_status"] = "unchecked";
   std::uint64_t supported_version_code = 0;
@@ -883,26 +888,56 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
     (void)WriteStateFile(paths.data_root / "update.json", state);
   };
   std::chrono::steady_clock::time_point progress_saved;
-  const DownloadProgress save_progress = [&](std::size_t done,
-                                             std::size_t total) {
+  const auto save_count = [&](std::string_view phase, std::size_t step,
+                              std::size_t done, std::size_t total) {
     const auto shown = state.find("download_done");
     const bool whole = total != 0 && done >= total;
     if (shown != state.end() && !(whole && *shown != done) &&
-        ((shown->get<std::size_t>() / kMegabyte == done / kMegabyte &&
+        ((shown->get<std::size_t>() / step == done / step &&
           state["download_total"] == total) ||
          std::chrono::steady_clock::now() - progress_saved < kProgressInterval))
       return;
     progress_saved = std::chrono::steady_clock::now();
-    state["phase"] = "downloading";
+    state["phase"] = phase;
     state["download_done"] = done;
     state["download_total"] = total;
     state["updated_at"] = std::time(nullptr);
     (void)WriteStateFile(paths.data_root / "update.json", state);
   };
+  const DownloadProgress save_progress = [&](std::size_t done,
+                                             std::size_t total) {
+    save_count("downloading", kMegabyte, done, total);
+  };
+  const bool direct3d9 =
+      request.canary_graphics_backend == CanaryGraphicsBackend::kDirect3D9;
+  const auto make_shaders = [&](const PayloadStoreResult& payload) {
+    StageTimer timer("shaders");
+    const std::string before = state["phase"].get<std::string>();
+    const ShaderTableResult table = PrepareShaderTable(
+        {paths.runtime_binary.parent_path(), payload.payload_directory,
+         payload.payload_id.substr(payload.payload_id.find('-') + 1),
+         payload.version_name, paths.cache_root},
+        [&](std::size_t done, std::size_t total) {
+          save_count("shaders", 1, done, total);
+        });
+    if (state["phase"] != before) save_phase(before);
+    if (!table.made.empty()) {
+      std::fprintf(stderr, "  [update] Direct3D 9 shaders for Roblox %s: %s\n",
+                   payload.version_name.c_str(), table.made.c_str());
+    }
+    return table;
+  };
   const auto finish = [&]() {
     PayloadStore store(paths.data_root, paths.compatibility_manifest,
                        paths.runtime_binary);
     const auto active = store.InspectCurrent();
+    if (active && result && direct3d9 && !request.download_only) {
+      const ShaderTableResult table = make_shaders(active);
+      if (!table) {
+        result.warnings.push_back("Direct3D 9 has no shaders for Roblox " +
+                                  active.version_name + ": " + table.error);
+      }
+    }
     state["active"] =
         active ? nlohmann::json{{"payload_id", active.payload_id},
                                 {"version_name", active.version_name},
@@ -1075,6 +1110,12 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
   };
 
   std::string blocked;
+  const auto block_renderer = [&](const ExpectedPayloadIdentity& identity,
+                                  std::string_view reason) {
+    if (!direct3d9 || reason.find("Direct3D 9") == reason.npos) return;
+    result.renderer_rejected = true;
+    state["renderer_rejected"] = identity.version_name;
+  };
   std::size_t attempt = 0;
   std::vector<std::string> examined;
   for (const UpdateCandidatePlan& plan : plans) {
@@ -1104,6 +1145,7 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
       if (!candidate.rejected.empty()) {
         examined.push_back(waited_on);
         blocked = description + " was rejected: " + candidate.rejected;
+        block_renderer(plan.identity, candidate.rejected);
         continue;
       }
       const bool accept_voiceless =
@@ -1193,10 +1235,19 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
         }
       }
     }
+    std::filesystem::path shader_table;
+    if (candidate_error.empty() && direct3d9) {
+      const ShaderTableResult table = make_shaders(candidate.staged);
+      shader_table = table.table;
+      if (!table) {
+        candidate_error = "Direct3D 9 has no shaders for it: " + table.error;
+        candidate_rejected = true;
+      }
+    }
     PayloadStoreResult promoted;
     if (candidate_error.empty()) {
-      promoted =
-          PromoteCandidate(paths, request, candidate, &store, &candidate_error);
+      promoted = PromoteCandidate(paths, request, candidate, shader_table,
+                                  &store, &candidate_error);
       candidate_rejected = !candidate_error.empty();
     }
     if (candidate_error.empty() && promoted) {
@@ -1222,6 +1273,7 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request) {
           paths, candidate,
           CanaryGraphicsBackendName(request.canary_graphics_backend),
           candidate_error);
+      block_renderer(plan.identity, candidate_error);
     }
     blocked = description + " was rejected: " + candidate_error;
   }

@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "runtime/game_activity.h"
+#include "update/update_coordinator.h"
 
 extern char** environ;
 
@@ -292,6 +293,9 @@ PayloadUpdatePreflightResult RunPayloadUpdatePreflight(
   if (!WIFEXITED(child_status) || WEXITSTATUS(child_status) != 0) {
     result.error = "Roblox update preflight failed";
     result.details = stderr_relay.failure();
+    result.renderer_rejected =
+        WIFEXITED(child_status) &&
+        WEXITSTATUS(child_status) == update::kRendererRejectedExitCode;
     if (WIFSIGNALED(child_status)) {
       const int signal = WTERMSIG(child_status);
       std::string termination =

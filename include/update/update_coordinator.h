@@ -36,9 +36,12 @@ struct UpdateRequest {
       CanaryGraphicsBackend::kDirectVulkan;
 };
 
+inline constexpr int kRendererRejectedExitCode = 75;
+
 struct UpdateResult {
   bool changed = false;
   bool stale = false;
+  bool renderer_rejected = false;
   std::string payload_id;
   std::string message;
   std::vector<std::string> warnings;

@@ -133,6 +133,7 @@ add_library(blox7_update STATIC
   src/update/payload_store.cc
   src/update/pinned_apk_provider.cc
   src/update/readiness_canary.cc
+  src/update/shader_table.cc
   src/update/state_file.cc
   src/update/unsafe_latest_runner.cc
   src/update/update_config.cc

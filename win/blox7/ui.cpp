@@ -1344,7 +1344,7 @@ std::wstring webview2_line() {
 
 float download_fraction() {
   const UpdateState& u = g.update;
-  if (g.stage != Stage::Launching || u.phase != L"downloading" || u.total == 0) return -1;
+  if (g.stage != Stage::Launching || (u.phase != L"downloading" && u.phase != L"shaders") || u.total == 0) return -1;
   return static_cast<float>(std::min(u.done, u.total)) / static_cast<float>(u.total);
 }
 
@@ -1360,6 +1360,13 @@ std::wstring download_line(const UpdateState& u) {
     return line;
   }
   return L"Downloading Roblox, about 160 MB the first time...";
+}
+
+std::wstring shaders_line(const UpdateState& u) {
+  wchar_t line[64];
+  std::swprintf(line, 64, L"Preparing shaders, %d%% done. Only needed after an update.",
+                u.total ? static_cast<int>(std::min(u.done, u.total) * 100 / u.total) : 0);
+  return line;
 }
 
 std::wstring status_line() {
@@ -3061,6 +3068,7 @@ void watch_child() {
       else if (update.phase == L"checking") g.detail = L"Checking for a newer Roblox...";
       else if (update.phase == L"downloading") g.detail = download_line(update);
       else if (update.phase == L"unpacking") g.detail = L"Unpacking Roblox...";
+      else if (update.phase == L"shaders") g.detail = shaders_line(update);
       else if (update.phase == L"verifying") g.detail = L"Testing the new Roblox before switching to it...";
     }
   } else {
