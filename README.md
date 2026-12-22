@@ -7,7 +7,7 @@
 
 Roblox ended support for Windows 7 and 8.1 in January 2025. Blox7 gets them playing again by running the Android
 version of Roblox as an ordinary Windows process. There is no emulator or virtual machine involved, and it works on
-Windows Vista, 10 and 11 too.
+Windows XP x64, Vista, 10 and 11 too.
 
 <p align="center">
   <img src="docs/windows7.jpg" alt="Roblox running on Windows 7 Ultimate">
@@ -32,14 +32,16 @@ Both are on the [latest release](https://github.com/Zephkek/Blox7/releases/lates
 to download them once, they update themselves.
 
 Run `Blox7.exe` and press Play. The first start downloads Roblox (about 160 MB), then you sign in inside the Roblox
-window. It needs 64-bit Windows Vista SP2 or newer and a Vulkan or OpenGL driver. On Vista the first start offers
-to install Microsoft's Platform Update, and you don't need an extended kernel or VxKex.
+window. It needs 64-bit Windows XP SP2, Vista SP2 or newer, and a graphics card with Vulkan, OpenGL or DirectX 9.
+The oldest cards that work are the GeForce 6, Radeon HD 2000 and Intel GMA X3000. On Vista the first start offers to
+install Microsoft's Platform Update, and you don't need an extended kernel or VxKex.
 
 Run `Studio7.exe` and press Install. It downloads Roblox Studio (about 570 MB). It needs 64-bit Windows Vista SP2, 7 SP1,
 8, 8.1, 10 or 11, and on Vista it offers the Platform Update first, same as Blox7.
 
 Both need the WebView2 Runtime for the sign-in page. On Windows Vista, 7, 8 and 8.1 they set up WebView2 109 by
-themselves. Studio7 also does it on 10 and 11 when WebView2 is missing, like on Tiny10 and other stripped-down copies.
+themselves, and Blox7 does it on XP too. Studio7 also does it on 10 and 11 when WebView2 is missing, like on Tiny10
+and other stripped-down copies.
 
 Studio7 also runs on N editions of Windows, which come without the media features. Videos in Studio don't play
 until those are added, and Studio7 offers to add them.
@@ -79,7 +81,8 @@ python win/tools/build.py blox7
 ```
 
 Run them in that order. The last one writes `win/out/release/Blox7.exe` and needs the BearSSL 0.6 sources in
-`bearssl` and the LZMA SDK 25.01 in `lzma` under `BLOX7_DEPS_SRC`.
+`bearssl` and the LZMA SDK 25.01 in `lzma` under `BLOX7_DEPS_SRC`. The Direct3D 9 renderer isn't in this repository,
+your build works without it.
 
 Studio7 is one step and doesn't need any of the steps above. It only needs llvm-mingw and, under `BLOX7_DEPS_SRC`,
 the zlib sources in `zlib`, BearSSL 0.6 in `bearssl` and the LZMA SDK 25.01 in `lzma`.
