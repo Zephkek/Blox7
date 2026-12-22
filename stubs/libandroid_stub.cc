@@ -278,6 +278,31 @@ bool Blox7UsesDirectVulkan() {
   return backend != nullptr && std::strcmp(backend, "direct-vulkan") == 0;
 }
 
+bool Blox7UsesDirect3D9() {
+  using Fn = bool (*)();
+  static Fn cached_fn = nullptr;
+  Fn fn = ResolveCached(&cached_fn, "blox7_window_uses_direct3d9");
+  if (fn != nullptr) {
+    return fn();
+  }
+  const char* backend = GetEnvNonEmpty("BLOX7_GRAPHICS_BACKEND");
+  return backend != nullptr && std::strcmp(backend, "direct3d9") == 0;
+}
+
+void NoteDirect3D9ShaderPack(const char* filename, const std::string& path) {
+  static std::atomic<bool> noted{false};
+  const std::string_view name = StripAssetUriPrefix(filename);
+  if (name.find("shaders_") == std::string_view::npos ||
+      name.size() < 5 || name.substr(name.size() - 5) != ".pack" ||
+      !Blox7UsesDirect3D9() || noted.exchange(true)) {
+    return;
+  }
+  std::fprintf(stderr,
+               "[asset] Direct3D 9 gets the shader pack the engine asked for, "
+               "%s -> %s\n",
+               filename, path.c_str());
+}
+
 std::string ModFile(const std::string& path) {
   const std::string root = AssetRoot();
   if (path.size() <= root.size() || path.compare(0, root.size(), root) != 0 || path[root.size()] != '/') {
@@ -334,6 +359,7 @@ AAsset* AAssetManager_open(AAssetManager* mgr, const char* filename,
     delete asset;
     return nullptr;
   }
+  NoteDirect3D9ShaderPack(filename, asset->path);
   if (AssetTraceEnabled()) {
     std::fprintf(stderr, "[asset] open %s -> %s\n", filename, path.c_str());
   }

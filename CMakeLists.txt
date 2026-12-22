@@ -431,7 +431,7 @@ target_compile_definitions(blox7_legacy_runtime PRIVATE
   "BLOX7_DEFAULT_COMPATIBILITY_MANIFEST=\"${BLOX7_DEFAULT_COMPATIBILITY_MANIFEST}\""
 )
 
-add_executable(blox7 src/main.cc)
+add_executable(blox7 src/main.cc src/runtime/direct3d9_start.cc)
 target_include_directories(blox7 PRIVATE include src)
 blox7_apply_compile_options(blox7)
 target_compile_definitions(blox7 PRIVATE

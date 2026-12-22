@@ -361,6 +361,9 @@ GraphicsBackend RuntimeConfig::ParseGraphicsBackend(std::string_view name) {
   if (name == "vulkan" || name == "native-vulkan" || name == "direct-vulkan") {
     return GraphicsBackend::kVulkan;
   }
+  if (name == "direct3d9") {
+    return GraphicsBackend::kDirect3D9;
+  }
   return GraphicsBackend::kUnknown;
 }
 

@@ -52,8 +52,10 @@
 #include "blox7/platform/sdl_gamepad_manager.h"
 #include "runtime/album_saver.h"
 #include "runtime/client_settings_patch.h"
+#include "runtime/d3d9_failure.h"
 #include "runtime/reshade_policy.h"
 #include "runtime/device_memory_profile.h"
+#include "runtime/direct3d9_start.h"
 #include "runtime/display_size.h"
 #include "runtime/environment.h"
 #include "runtime/external_launch_broker.h"
@@ -1010,6 +1012,19 @@ extern "C" void blox7_before_soinfo_constructors(const char* realpath,
       !blox7::window::UsesDirect3D9()) {
     blox7::runtime::LetGlUseAnisotropy(
         base, CurrentRuntimePaths().cache_root() / "graphics/anisotropy");
+  }
+  if (blox7::window::UsesDirect3D9()) {
+    std::string error;
+    if (!blox7::runtime::InstallDirect3D9(
+            base, CurrentRuntimePaths().cache_root(), &error)) {
+      blox7::runtime::EndDirect3D9(
+          "build",
+          "Direct3D 9 can't run on this Roblox build: " + error);
+    }
+  }
+  if (!blox7::window::UsesDirectVulkan() &&
+      !blox7::window::UsesDirect3D9()) {
+    blox7::runtime::TraceOpenGl(base, CurrentRuntimePaths().cache_root());
   }
 
   g_libroblox_base = base;

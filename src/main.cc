@@ -33,7 +33,9 @@
 #include "runtime/ca_bundle.h"
 #include "runtime/command_line.h"
 #include "runtime/crash_report_policy.h"
+#include "runtime/d3d9_failure.h"
 #include "runtime/device_memory_profile.h"
+#include "runtime/direct3d9_start.h"
 #include "runtime/environment.h"
 #include "runtime/external_launch_broker.h"
 #include "runtime/fleasion.h"
@@ -78,6 +80,17 @@ void WatchRendererStart(int, const char*, const char* line) {
   if (line == nullptr || blox7::window::HasPresentedFrame()) return;
   const std::string failure = watch->Observe(line, kVulkan);
   if (!failure.empty()) __w32_fatal(failure.c_str());
+}
+
+void WatchDirect3D9Start(int, const char*, const char* line) {
+  static auto* const watch = new blox7::runtime::RendererStartWatch;
+  if (line == nullptr || blox7::window::HasPresentedFrame()) return;
+  const std::string reason = watch->ObserveDirect3D9(line);
+  if (!reason.empty()) {
+    blox7::runtime::EndDirect3D9(
+        "create", "Roblox couldn't start Direct3D 9: " + reason,
+        blox7::runtime::Direct3D9FailureDetail());
+  }
 }
 
 struct AndroidWindowBridgeContext {};
@@ -531,6 +544,9 @@ int main(int argc, char* argv[]) {
         std::async(std::launch::async, &blox7::graphics::CheckVulkanDevice,
                    environment.Get("BLOX7_VULKAN_DEVICE").value_or(""));
   }
+  const bool direct3d9 = runtime_config.config.graphics_backend() ==
+                         blox7::runtime::GraphicsBackend::kDirect3D9;
+  std::future<blox7::runtime::Direct3D9StartResult> direct3d9_start;
   blox7::runtime::MemoryLimitWatchdog memory_limit_watchdog;
   const bool use_memory_limit =
       runtime_config.config.performance().memory_limit_enabled();
@@ -551,6 +567,16 @@ int main(int argc, char* argv[]) {
     }
     blox7::runtime::LogProcessDiagnostics(
         blox7::runtime::ProcessDiagnosticStage::kStartup);
+  }
+  if (direct3d9) {
+    const std::filesystem::path record =
+        paths.state_root() /
+        std::string(blox7::runtime::kDirect3D9FailureFile);
+    const std::string gpu = environment.Get("BLOX7_VULKAN_DEVICE").value_or("");
+    blox7::runtime::ConfigureDirect3D9Failure(record, gpu);
+    direct3d9_start = std::async(
+        std::launch::async, &blox7::runtime::StartDirect3D9, record, gpu,
+        environment.Get("BLOX7_D3D9_TEST_REFUSE").value_or(""));
   }
   if (!isolated_canary) blox7::runtime::AddWindowsRoots();
   if (runtime_config.config.fleasion_enabled()) {
@@ -694,6 +720,18 @@ int main(int argc, char* argv[]) {
     }
     std::cout << "  [runtime] explicit Roblox library uses adjacent assets: "
               << adjacent_assets << '\n';
+  }
+  if (direct3d9_start.valid()) {
+    const blox7::runtime::Direct3D9StartResult started =
+        direct3d9_start.get();
+    std::cerr << started.log << std::flush;
+    if (!started.ok) {
+      blox7::runtime::EndDirect3D9(
+          started.kind, started.reason,
+          started.record.empty() ? std::string() : "log:\n" + started.record);
+    }
+    blox7::runtime::StartDirect3D9LogDrain();
+    blox7::window::SetDirect3D9QuitHook(&blox7::runtime::QuitDirect3D9);
   }
   blox7::runtime::BackgroundPayloadUpdate background_update;
   if (uses_managed_payload) {
@@ -1007,8 +1045,26 @@ int main(int argc, char* argv[]) {
                 << command_line_error << '\n';
       return EXIT_FAILURE;
     }
+    std::string renderer_overrides = game_cache_overrides;
+    if (direct3d9) {
+      std::uint32_t pinned = 0;
+      std::uint32_t replaced = 0;
+      if (!blox7::runtime::MergeDirect3D9ClientSettingsOverrides(
+              game_cache_overrides, &renderer_overrides, &pinned, &replaced,
+              &command_line_error)) {
+        std::cerr << "[FATAL] Cannot apply the Direct3D 9 pins: "
+                  << command_line_error << '\n';
+        return EXIT_FAILURE;
+      }
+      std::cout << "  [d3d9] " << pinned
+                << " client settings pinned for Direct3D 9";
+      if (replaced != 0) {
+        std::cout << ", " << replaced << " of them over your own";
+      }
+      std::cout << '\n';
+    }
     if (setenv("BLOX7_CLIENT_SETTINGS_OVERRIDES_JSON",
-               game_cache_overrides.c_str(), 1) != 0) {
+               renderer_overrides.c_str(), 1) != 0) {
       std::cerr << "[FATAL] Cannot export runtime client-settings policy\n";
       return EXIT_FAILURE;
     }
@@ -1064,7 +1120,8 @@ int main(int argc, char* argv[]) {
   };
 
   blox7_android_log_add_observer(
-      runtime_config.config.graphics_backend() ==
+      direct3d9 ? &WatchDirect3D9Start
+      : runtime_config.config.graphics_backend() ==
               blox7::runtime::GraphicsBackend::kVulkan
           ? &WatchRendererStart<true>
           : &WatchRendererStart<false>);
@@ -1279,6 +1336,7 @@ int main(int argc, char* argv[]) {
       blox7::runtime::ProcessDiagnosticStage::kNativeRuntime);
   int runtime_status =
       blox7::legacy::Run(command_line.options, std::move(dependencies));
+  blox7::runtime::DrainDirect3D9Log();
   __w32_perf_finish();
   background_update.Stop();
   blox7::runtime::LogProcessDiagnostics(
