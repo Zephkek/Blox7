@@ -1,4 +1,4 @@
-#include <windows.h>
+#include "xp.h"
 #include <intrin.h>
 
 typedef BOOLEAN (WINAPI *try_lock_fn)(PSRWLOCK);
@@ -25,7 +25,7 @@ __attribute__((constructor)) static void bind_imports(void) {
     HMODULE kernel32 = GetModuleHandleW(L"kernel32.dll");
     try_lock_fn try_lock = (try_lock_fn)(void *)GetProcAddress(kernel32, "TryAcquireSRWLockExclusive");
     count_fn count = (count_fn)(void *)GetProcAddress(kernel32, "GetActiveProcessorCount");
-    __imp_TryAcquireSRWLockExclusive = try_lock ? try_lock : try_lock_vista;
+    __imp_TryAcquireSRWLockExclusive = try_lock ? try_lock : GetProcAddress(kernel32, "AcquireSRWLockExclusive") ? try_lock_vista : xp_TryAcquireSRWLockExclusive;
     __imp_GetActiveProcessorCount = count ? count : count_vista;
 }
 

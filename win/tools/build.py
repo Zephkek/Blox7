@@ -300,7 +300,7 @@ def build_boot():
     cmd = [f'{MINGW}/bin/clang.exe', '-O2', '-Wall', '-Wextra', isa_scanner(), '-municode', '-mwindows', '-o',
            os.path.join(OUT, 'blox7.exe'),
            os.path.join(WIN, 'boot', 'blox7.c'), os.path.join(WIN, 'boot', 'boot.c'), os.path.join(WIN, 'boot', 'isa.c'),
-           os.path.join(WIN, 'boot', 'vista.c'), *VISTA, '-static']
+           os.path.join(WIN, 'boot', 'vista.c'), os.path.join(WIN, 'boot', 'xp.c'), *VISTA, '-static']
     subprocess.check_call(cmd)
     print('built', os.path.join(OUT, 'blox7.exe'))
     console = [c.replace('blox7.exe', 'blox7-console.exe') if c.endswith('blox7.exe') else c for c in cmd]
@@ -436,7 +436,7 @@ def build_webview():
            '-static', '-o', out,
            os.path.join(WIN, 'webview', 'blox7_webview_helper_win.cc'),
            os.path.join(root, 'src', 'webview', 'webview_helper_policy.cc'),
-           os.path.join(WIN, 'webview2', 'wv2folder.cpp'), *boot_objects(OUT, 'vista'),
+           os.path.join(WIN, 'webview2', 'wv2folder.cpp'), *boot_objects(OUT, 'vista', 'xp'),
            f'-isystem{sdk}/include', f'-I{root}/src', f'-I{root}/include', f'-I{OUT}/deps/include',
            '-Wl,--subsystem,windows', *VISTA,
            '-lole32', '-lws2_32', '-lgdi32', '-luser32', '-luuid', '-lcomctl32', '-lshell32', '-lversion']
@@ -535,7 +535,7 @@ def build_blox7():
     res = os.path.join(gen, 'blox7.res.o')
     subprocess.check_call([f'{MINGW}/bin/llvm-windres.exe', '-I', src, '-I', gen, '-O', 'coff',
                            os.path.join(src, 'blox7.rc'), res])
-    boot = boot_objects(gen, 'boot', 'isa', 'vista', 'x87')
+    boot = boot_objects(gen, 'boot', 'isa', 'vista', 'xp', 'x87')
     # windows can't tell Blox7.exe from the runtime's blox7.exe, so the launcher gets a folder of its own
     release = os.path.join(OUT, 'release')
     os.makedirs(release, exist_ok=True)
