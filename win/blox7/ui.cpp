@@ -3529,6 +3529,11 @@ HWND create_window(Canvas& canvas, const wchar_t* klass, const wchar_t* title, D
     AdjustWindowRectEx(&fix, style, FALSE, ex_style);
     SetWindowPos(hwnd, nullptr, 0, 0, fix.right - fix.left, fix.bottom - fix.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
   }
+  RECT client;
+  if (GetClientRect(hwnd, &client)) {
+    canvas.width = static_cast<float>(client.right) * 96.0f / canvas.dpi;
+    canvas.height = static_cast<float>(client.bottom) * 96.0f / canvas.dpi;
+  }
   return hwnd;
 }
 
