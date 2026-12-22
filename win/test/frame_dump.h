@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 typedef void (BRIDGE_MS* dump_geti_fn)(unsigned int, int*);
 typedef void (BRIDGE_MS* dump_uint_fn)(unsigned int, unsigned int);
@@ -47,9 +48,10 @@ static void dump_write_bmp(const char* path, const unsigned char* rgba, int w, i
 }
 
 static void frame_dump(SDL_Window* window, void* (*gl)(const char*)) {
-  static int state, count, next;
+  static int state, count, next, ask;
   static double start, at[32];
   static char dir[512];
+  char label[16] = "";
   if (state < 0) return;
   if (state == 0) {
     const char* d = getenv("BLOX7_FRAME_DUMP");
@@ -59,6 +61,7 @@ static void frame_dump(SDL_Window* window, void* (*gl)(const char*)) {
       return;
     }
     snprintf(dir, sizeof dir, "%s", d);
+    ask = strcmp(times, "ask") == 0;
     for (const char* p = times; *p && count < 32;) {
       at[count++] = strtod(p, (char**)&p);
       while (*p == ',' || *p == ' ') p++;
@@ -66,7 +69,20 @@ static void frame_dump(SDL_Window* window, void* (*gl)(const char*)) {
     start = dump_now();
     state = 1;
   }
-  if (next >= count || dump_now() - start < at[next]) return;
+  char path[600];
+  if (ask) {
+    snprintf(path, sizeof path, "%s/ask", dir);
+    if (access(path, F_OK) != 0) return;
+    FILE* f = fopen(path, "r");
+    if (!f) return;
+    label[fread(label, 1, sizeof label - 1, f)] = 0;
+    fclose(f);
+    remove(path);
+    if (!label[0]) return;
+  } else {
+    if (next >= count || dump_now() - start < at[next]) return;
+    snprintf(label, sizeof label, "%03d", (int)at[next]);
+  }
   int w = 0, h = 0;
   ((dump_size_fn)real("SDL_GetWindowSizeInPixels"))(window, &w, &h);
   dump_geti_fn geti = (dump_geti_fn)gl("glGetIntegerv");
@@ -103,8 +119,7 @@ static void frame_dump(SDL_Window* window, void* (*gl)(const char*)) {
   bind_buf(0x88EB, (unsigned int)pbo);
   bind_fb(0x8CA8, (unsigned int)fb);
   read_buffer((unsigned int)rb);
-  char path[600];
-  snprintf(path, sizeof path, "%s/frame-%03d.bmp", dir, (int)at[next]);
+  snprintf(path, sizeof path, "%s/frame-%s.bmp", dir, label);
   dump_write_bmp(path, pixels, w, h);
   free(pixels);
   next++;

@@ -65,6 +65,9 @@ static void* lookup_gl(const char* name) {
 #ifdef BLOX7_GL_NO_COPY_IMAGE
 #include "../test/gl_no_copy_image.h"
 #endif
+#ifdef BLOX7_GL_FILTER_COUNT
+#include "../test/gl_filter_count.h"
+#endif
 
 enum { kFormatFromSystem = 0x1000 };
 
@@ -130,6 +133,8 @@ BRIDGE_EXPORT SDL_GLContext SDL_GL_CreateContext(SDL_Window* window) {
       implementation = get_string;
 #ifdef BLOX7_GL_NO_COPY_IMAGE
       gles_bridge_resolve(nocopy_lookup);
+#elif defined(BLOX7_GL_FILTER_COUNT)
+      gles_bridge_resolve(filter_lookup);
 #else
       gles_bridge_resolve(lookup_gl);
 #endif
@@ -188,6 +193,9 @@ BRIDGE_EXPORT bool SDL_GL_SwapWindow(SDL_Window* window) {
 #endif
   if (__builtin_expect(!ok, 0)) gles_end_if_context_lost("the swap");
   __w32_frame_beat();
+#ifdef BLOX7_GL_FILTER_COUNT
+  filter_after_swap();
+#endif
   return ok;
 }
 

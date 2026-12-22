@@ -467,8 +467,9 @@ BRIDGE_EXPORT void glTexImage2D(GLenum a0, GLint a1, GLint a2, GLsizei a3, GLsiz
   gles_tex_image_2d(p_glTexImage2D, a0, a1, a2, a3, a4, a5, a6, a7, a8);
 }
 static void (BRIDGE_MS *p_glTexParameterf)(GLenum, GLenum, GLfloat);
+void gles_tex_parameterf(void (BRIDGE_MS *)(GLenum, GLenum, GLfloat), GLenum a0, GLenum a1, GLfloat a2);
 BRIDGE_EXPORT void glTexParameterf(GLenum a0, GLenum a1, GLfloat a2) {
-  p_glTexParameterf(a0, a1, a2);
+  gles_tex_parameterf(p_glTexParameterf, a0, a1, a2);
 }
 static void (BRIDGE_MS *p_glTexParameterfv)(GLenum, GLenum, const GLfloat *);
 BRIDGE_EXPORT void glTexParameterfv(GLenum a0, GLenum a1, const GLfloat * a2) {

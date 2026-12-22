@@ -363,6 +363,7 @@ def build_bridge_sources():
                                   'glGetString=gles_get_string,glGetStringi=gles_get_stringi,'
                                   'glGetIntegerv=gles_get_integerv,glGetInteger64v=gles_get_integer64v,'
                                   'glGetFloatv=gles_get_floatv,glGetBooleanv=gles_get_booleanv,'
+                                  'glTexParameterf=gles_tex_parameterf,'
                                   'glEnableVertexAttribArray=gles_enable_vertex_attrib_array,'
                                   'glDisableVertexAttribArray=gles_disable_vertex_attrib_array,'
                                   'glBindVertexArray=gles_bind_vertex_array,glBindVertexArrayOES=gles_bind_vertex_array,'

@@ -1495,6 +1495,35 @@ BRIDGE_EXPORT void GL_APIENTRY glPopGroupMarkerEXT(void) {
   if (g_real_pop_marker && marker_state() == kMarkerNative) g_real_pop_marker();
 }
 
+static int g_anisotropy_most = -1;
+
+static int anisotropy_most(void) {
+  if (!g_real_get_string || !g_real_get_integerv) return 0;
+  const char* list = (const char*)g_real_get_string(GL_EXTENSIONS);
+  const char* renderer = (const char*)g_real_get_string(GL_RENDERER);
+  const char* choice = getenv("BLOX7_GL_ANISOTROPY");
+  const char* off = NULL;
+  GLint most = 0;
+  if (choice && strcmp(choice, "0") == 0) off = "BLOX7_GL_ANISOTROPY is 0";
+  else if (!list || !renderer || !has_extension(list, "GL_EXT_texture_filter_anisotropic")) off = "the driver doesn't have it";
+  else if (strstr(renderer, "Basic Render Driver")) off = "the processor draws everything";
+  else if (strstr(renderer, "Intel") && strstr(renderer, " vs_4_")) off = "this card has no Direct3D 11";
+  else g_real_get_integerv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &most);
+  if (off) fprintf(stderr, "  [graphics] anisotropic filtering is off, %s\n", off);
+  else fprintf(stderr, "  [graphics] anisotropic filtering up to %dx, Roblox picks it by graphics quality\n", most);
+  return off ? 0 : most;
+}
+
+void gles_tex_parameterf(void (BRIDGE_MS* real)(GLenum, GLenum, GLfloat), GLenum target, GLenum pname, GLfloat param) {
+  if (pname == GL_TEXTURE_MAX_ANISOTROPY_EXT) {
+    if (g_anisotropy_most < 0) g_anisotropy_most = anisotropy_most();
+    if (g_anisotropy_most < 2) return;
+    if (!(param >= 1.0f)) param = 1.0f;
+    if (param > (GLfloat)g_anisotropy_most) param = (GLfloat)g_anisotropy_most;
+  }
+  real(target, pname, param);
+}
+
 int gles_bridge_always_has(const char* name) {
   if (strncmp(name, "glCopyImageSubData", 18) == 0)
     return (!name[18] || strcmp(name + 18, "EXT") == 0 || strcmp(name + 18, "OES") == 0) && copy_emulating();
@@ -2147,6 +2176,7 @@ void gles_attrib_flush(void) {
 }
 
 void gles_attrib_current(void) {
+  g_anisotropy_most = -1;
   g_attrib_limit = 0;
   g_attrib_driver = 0;
   g_attrib_wanted = 0;

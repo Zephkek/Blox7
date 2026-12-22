@@ -70,6 +70,7 @@
 #include "runtime/roblox_cloud_assets.h"
 #include "runtime/roblox_preview_buffers.h"
 #include "runtime/roblox_start_input.h"
+#include "runtime/roblox_texture_filter.h"
 #include "runtime/roblox_experience_composition.h"
 #include "runtime/roblox_game_session_native_adapter.h"
 #include "runtime/roblox_window_input_runtime.h"
@@ -1003,6 +1004,8 @@ extern "C" void blox7_before_soinfo_constructors(const char* realpath,
   if (!blox7::window::UsesDirectVulkan()) {
     blox7::runtime::LetGlCaptureSourceRun(
         base, CurrentRuntimePaths().cache_root() / "graphics/capture-source");
+    blox7::runtime::LetGlUseAnisotropy(
+        base, CurrentRuntimePaths().cache_root() / "graphics/anisotropy");
   }
 
   g_libroblox_base = base;
