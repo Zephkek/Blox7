@@ -26,6 +26,7 @@
 
 #include "../webview2/wv2setup.h"
 #include "blox7.h"
+#include "forced_flags.h"
 
 namespace blox7 {
 namespace {
@@ -39,6 +40,7 @@ constexpr UINT kSelfUpdated = WM_APP + 3;
 constexpr UINT kCrashRecord = WM_APP + 4;
 constexpr UINT kCacheCounted = WM_APP + 5;
 constexpr UINT kCacheCleared = WM_APP + 6;
+constexpr UINT kDirect3D9Checked = WM_APP + 7;
 constexpr UINT_PTR kAnimTimer = 1;
 constexpr UINT_PTR kWatchTimer = 2;
 constexpr UINT_PTR kCaretTimer = 3;
@@ -51,7 +53,9 @@ constexpr float kMargin = 11, kMainWidth = 460, kCommandHeight = 45;
 constexpr float kDialogWidth = 490, kDialogHeight = 380, kTabHeight = 21;
 constexpr float kButtonWidth = 75, kButtonHeight = 23, kGap = 7;
 constexpr float kAdvancedWidth = 520, kAdvancedHeight = 288;
+constexpr float kStatusWidth = kMainWidth - 62 - kMargin;
 constexpr int kSlowestRate = 10, kFastestRate = 1000;
+constexpr int kVulkanItem = 0, kGlesItem = 1, kAngleItem = 2, kDirect3D9Item = kDirect3D9Included ? 3 : 4, kWarpItem = kDirect3D9Included ? 4 : 3;
 
 constexpr uint32_t kWhite = 0xFFFFFF, kBlack = 0x000000;
 
@@ -277,8 +281,10 @@ struct App {
   Stage stage = Stage::Ready;
   std::atomic<double> unpacked{0};
   bool repairing = false;
-  std::wstring version, backend, detail;
+  std::wstring version, backend, detail, waiting_version, fallback_reason;
   bool vulkan_driver = true;
+  bool direct3d9_held = false;
+  Direct3D9Support direct3d9;
   std::vector<std::wstring> error_lines;
   std::wstring wrong_date, unpack_error, removed;
   bool gpu_too_old = false;
@@ -309,10 +315,12 @@ struct App {
 
   PROCESS_INFORMATION child{};
   bool window_seen = false;
+  bool fallback_run = false;
+  const wchar_t* fallback_name = L"";
   bool followed = false;
   bool visiting = false;
   bool minimized_by_us = false;
-  FILETIME launched{};
+  FILETIME launched{}, ended{};
   UpdateState update;
   unsigned runs = 0;
   bool crashed = false;
@@ -939,6 +947,7 @@ void step_animation() {
 void refresh_info() {
   g.version = roblox_version(g.paths);
   g.vulkan_driver = vulkan_installed();
+  g.direct3d9_held = !direct3d9_held_back(g.paths).empty();
   g.backend = graphics_backend(g.paths);
   if (g.backend == L"Vulkan" && !g.vulkan_driver) g.backend = L"OpenGL ES (no Vulkan driver)";
   else if (g.backend == L"Vulkan" && vulkan_held_back(load_settings(g.paths))) g.backend = L"OpenGL ES (modded driver)";
@@ -946,6 +955,15 @@ void refresh_info() {
     const Settings saved = load_settings(g.paths);
     if (saved.angle) g.backend = saved.warp ? kWarpLabel : L"ANGLE (OpenGL ES on Direct3D 11)";
   }
+  if (g.backend != L"Direct3D 9" && direct3d9_chosen(g.paths)) g.backend = L"Direct3D 9 (no DirectX 10 card)";
+  if (g.backend.rfind(L"Direct3D 9", 0) == 0 && g.direct3d9_held) {
+    const Settings next = without_direct3d9(load_settings(g.paths));
+    g.backend = next.backend == L"direct3d9" ? L"Direct3D 9 (failed last time)"
+                : next.warp                  ? L"WARP (Direct3D 9 failed last time)"
+                : next.angle                 ? L"ANGLE (Direct3D 9 failed last time)"
+                                             : L"OpenGL ES (Direct3D 9 failed last time)";
+  }
+  g.waiting_version = g.backend.rfind(L"Direct3D 9", 0) == 0 ? update_state(g.paths).renderer_rejected : std::wstring();
 }
 
 size_t index_of(const std::vector<std::wstring>& values, const std::wstring& value) {
@@ -1267,7 +1285,7 @@ bool crash_exit(DWORD code) {
 bool quiet_exit(DWORD code) { return code == 0 || code == kAlreadyRunningExit || code == kMadeRoomExit; }
 
 bool ended_well(DWORD code) {
-  return quiet_exit(code) || (g.window_seen && !crash_exit(code) && !nvidia_ended(code));
+  return quiet_exit(code) || (g.window_seen && !crash_exit(code) && !nvidia_ended(code) && code != kDirect3D9Exit);
 }
 
 const wchar_t* nvidia_ended_line() {
@@ -1397,7 +1415,11 @@ std::wstring status_line() {
       if (g.backend != L"Vulkan") std::swprintf(line, 160, L"It exited with code %lu.", g.exit_code);
       else std::swprintf(line, 160, L"It exited with code %lu. Try OpenGL ES in Settings if it keeps happening.", g.exit_code);
       return line;
-    default: return webview2_row() ? webview2_line() : g.detail;
+    default:
+      if (webview2_row()) return webview2_line();
+      if (g.detail.empty() && !g.waiting_version.empty() && !g.version.empty())
+        return L"Roblox " + g.waiting_version + L" doesn't run on Direct3D 9 yet, " + g.version + L" stays for now.";
+      return g.detail;
   }
 }
 
@@ -1405,9 +1427,22 @@ bool driver_row() { return g.stage == Stage::Failed && g.gpu_too_old && g.wrong_
 
 bool page_file_row() { return g.stage == Stage::Failed && g.low_memory && g.wrong_date.empty(); }
 
+std::wstring shown_status() { return fitted(status_line(), g.fonts.body, kStatusWidth * 3.5f); }
+
+float status_height(const std::wstring& status) {
+  IDWriteTextLayout* layout = nullptr;
+  DWRITE_TEXT_METRICS metrics{};
+  if (g.fonts.paragraph && SUCCEEDED(g.dw->CreateTextLayout(status.c_str(), static_cast<UINT32>(status.size()),
+                                                            g.fonts.paragraph, kStatusWidth, 200, &layout))) {
+    layout->GetMetrics(&metrics);
+    layout->Release();
+  }
+  return 15.0f * static_cast<float>(std::max<UINT32>(1, metrics.lineCount));
+}
+
 float main_content_height() {
   float h = 101;
-  if (!status_line().empty()) h += 20;
+  if (const std::wstring status = shown_status(); !status.empty()) h += status_height(status) + 5;
   if ((g.stage == Stage::Failed && !g.wrong_date.empty()) || driver_row() || page_file_row()) h += 20;
   if (webview2_retry()) h += 20;
   if (busy() || webview2_bar()) h += 22;
@@ -1450,11 +1485,12 @@ void draw_main() {
     y += 17;
   }
   y += 9;
-  const std::wstring status = status_line();
+  const std::wstring status = shown_status();
   if (!status.empty()) {
-    text(status, g.fonts.body, rect(x, y, tw, 15),
+    const float rows = status_height(status);
+    text(status, rows > 15 ? g.fonts.paragraph : g.fonts.body, rect(x, y, tw, rows),
          g.stage == Stage::Failed || webview2_failed() ? theme.error : theme.text);
-    y += 20;
+    y += rows + 5;
   }
   if (g.stage == Stage::Failed && !g.wrong_date.empty()) {
     link(kDateLink, x, y, L"Open the Date and Time settings", [] {
@@ -1552,24 +1588,48 @@ float combo_row(const std::wstring& label, float x, float y, float label_width, 
   return y + kButtonHeight;
 }
 
+bool old_cards_only() { return !g.vulkan_driver && no_directx10_card(); }
+
+size_t shown_renderer(const Settings& s) {
+  Settings next = launch_settings(s, g.vulkan_driver);
+  if (runs_direct3d9(next)) {
+    if (s.renderer_picked || !g.direct3d9_held) return kDirect3D9Item;
+    next = without_direct3d9(next);
+    if (next.backend == L"direct3d9") return kDirect3D9Item;
+  } else if (uses_vulkan(s.backend) && !vulkan_held_back(s)) {
+    return kVulkanItem;
+  }
+  return !next.angle ? kGlesItem : next.warp ? kWarpItem : kAngleItem;
+}
+
+bool shows_direct3d9(const Settings& s) { return shown_renderer(s) == kDirect3D9Item; }
+
+std::vector<std::wstring> renderer_labels() {
+  const bool old = old_cards_only();
+  std::wstring trouble = direct3d9_trouble(g.direct3d9, g.pending.gpu);
+  if (trouble.empty() && g.direct3d9_held && !g.pending.renderer_picked) trouble = L"failed last time";
+  std::vector<std::wstring> labels = {!g.vulkan_driver                 ? L"Vulkan (no Vulkan driver found)"
+                                      : modded_driver(g.pending.gpu) ? L"Vulkan (modded driver, may not work)"
+                                                                     : L"Vulkan (recommended, fastest)",
+                                      old ? L"OpenGL ES (no DirectX 10 card)" : L"OpenGL ES",
+                                      old ? L"ANGLE (no DirectX 10 card)" : L"ANGLE (OpenGL ES on Direct3D 11)", kWarpLabel};
+  if (kDirect3D9Included) labels.insert(labels.end() - 1, trouble.empty() ? L"Direct3D 9" : L"Direct3D 9 (" + trouble + L")");
+  return labels;
+}
+
 void page_graphics(const D2D1_RECT_F& page) {
   const float x = page.left + kMargin, w = page.right - page.left - kMargin * 2, ix = x + 9, iw = w - 18;
   float y = page.top + kMargin;
-  const bool vulkan = uses_vulkan(g.pending.backend);
-  const bool held_back = vulkan_held_back(g.pending);
   group(rect(x, y, w, 50), L"Renderer");
-  const wchar_t* vulkan_label = !g.vulkan_driver ? L"Vulkan (no Vulkan driver found)"
-                                : modded_driver(g.pending.gpu) ? L"Vulkan (modded driver, may not work)"
-                                : L"Vulkan (recommended, fastest)";
-  const size_t renderer = vulkan && !held_back ? 0 : !g.pending.angle ? 1 : g.pending.warp ? 3 : 2;
-  combo_row(L"Use:", ix, y + 16, 64, iw - 64, kRenderer,
-            {vulkan_label, L"OpenGL ES", L"ANGLE (OpenGL ES on Direct3D 11)", kWarpLabel}, renderer, true, [](size_t i) {
-              g.pending.backend = i == 0 ? L"direct-vulkan" : L"opengl";
-              g.pending.vulkan_on_modded_driver = i == 0 && modded_driver(g.pending.gpu);
-              g.pending.angle = i >= 2;
-              g.pending.warp = i == 3;
-              mark_dirty();
-            });
+  const size_t renderer = shown_renderer(g.pending);
+  combo_row(L"Use:", ix, y + 16, 64, iw - 64, kRenderer, renderer_labels(), renderer, true, [](size_t i) {
+    g.pending.backend = i == kVulkanItem ? L"direct-vulkan" : i == kDirect3D9Item ? L"direct3d9" : L"opengl";
+    g.pending.vulkan_on_modded_driver = i == kVulkanItem && modded_driver(g.pending.gpu);
+    g.pending.renderer_picked = true;
+    g.pending.angle = i == kAngleItem || i == kWarpItem;
+    g.pending.warp = i == kWarpItem;
+    mark_dirty();
+  });
   y += 50 + kMargin;
 
   const std::vector<PresetChoice> presets = preset_choices();
@@ -1609,7 +1669,7 @@ void page_graphics(const D2D1_RECT_F& page) {
   }
   static const std::vector<std::wstring> texture_modes = {L"auto", L"uncompressed", L"compressed"};
   combo_row(L"Textures:", ix, y + 68, 64, 120, kTextures, {L"Automatic", L"Uncompressed", L"Compressed"},
-            index_of(texture_modes, g.pending.textures), runs_vulkan(g.pending), [](size_t i) {
+            index_of(texture_modes, g.pending.textures), runs_vulkan(g.pending) || shows_direct3d9(g.pending), [](size_t i) {
               g.pending.textures = texture_modes[i];
               mark_dirty();
             });
@@ -1632,7 +1692,7 @@ void page_graphics(const D2D1_RECT_F& page) {
     note = L"The card picked earlier is gone, so Roblox picks one.";
   }
   group(rect(x, y, w, note.empty() ? 50 : 72), L"Graphics card");
-  combo_row(L"Use:", ix, y + 16, 64, iw - 64, kGpu, labels, selected, choice && renderer != 3, [](size_t i) {
+  combo_row(L"Use:", ix, y + 16, 64, iw - 64, kGpu, labels, selected, choice && renderer != kWarpItem, [](size_t i) {
     g.pending.gpu = i == 0 ? std::wstring() : g.gpus[i - 1].id;
     mark_dirty();
   });
@@ -2594,6 +2654,14 @@ void repaint(Canvas& canvas) {
   if (canvas.hwnd) InvalidateRect(canvas.hwnd, nullptr, FALSE);
 }
 
+void check_direct3d9() {
+  if (!kDirect3D9Included) return;
+  std::thread([exe = g.paths.exe, hwnd = g.main.hwnd] {
+    auto* support = new Direct3D9Support(direct3d9_support(exe));
+    if (!PostMessageW(hwnd, kDirect3D9Checked, 0, reinterpret_cast<LPARAM>(support))) delete support;
+  }).detach();
+}
+
 bool windows_dark() {
   DWORD light = 1, size = sizeof light;
   return RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
@@ -2633,6 +2701,8 @@ void apply_settings() {
     MessageBoxW(g.dialog.hwnd, (L"Blox7 couldn't save the settings: " + error).c_str(), L"Blox7", MB_ICONERROR);
     return;
   }
+  if (g.pending.gpu != g.settings.gpu) check_direct3d9();
+  g.pending.renderer_picked = false;
   g.settings = g.pending;
   g.fullscreen_before = g.pending.fullscreen;
   follow_theme();
@@ -2905,6 +2975,7 @@ void watch_shader() {
   } else {
     return;
   }
+  fit_main_window();
   repaint(g.main);
 }
 
@@ -3007,7 +3078,7 @@ void watch_child() {
   watch_shader();
   if (!g.window_seen && child_has_window()) {
     g.window_seen = true;
-    g.detail.clear();
+    g.detail = g.fallback_run ? g.fallback_reason + L" It runs on " + g.fallback_name + L"." : std::wstring();
     g.stage = Stage::Running;
     if (end_visit()) return;
     if (!g.followed && !IsIconic(g.main.hwnd)) {
@@ -3028,7 +3099,20 @@ void watch_child() {
     g.child = {};
     KillTimer(g.main.hwnd, kWatchTimer);
     g.exit_code = code;
-    if (code == kMadeRoomExit || (code == 0 && g.followed && !g.window_seen)) {
+    g.ended = created;
+    const bool fallback_run = std::exchange(g.fallback_run, false);
+    const bool d3d9_exit =
+        !fallback_run && (code == kDirect3D9Exit || (code != 0 && !g.window_seen && direct3d9_crashed(g.paths, pid)));
+    std::wstring d3d9_message;
+    const Direct3D9Next d3d9_next =
+        d3d9_exit ? direct3d9_after_exit(g.paths, pid, g.window_seen, g.launched, &d3d9_message) : Direct3D9Next::kMessage;
+    if (!d3d9_exit && code != 0) show_direct3d9_record(g.paths, pid, g.launched, &d3d9_message);
+    if (d3d9_exit && d3d9_next == Direct3D9Next::kMessage) {
+      g.stage = Stage::Failed;
+      g.crashed = g.window_seen;
+      read_error_lines(false);
+      g.fatal = d3d9_message;
+    } else if (code == kMadeRoomExit || (code == 0 && g.followed && !g.window_seen)) {
       g.stage = Stage::Ready;
       g.detail.clear();
       g.minimized_by_us = false;
@@ -3043,11 +3127,13 @@ void watch_child() {
       g.crashed = true;
       read_error_lines(false);
       if (exception_exit(code) && !g.low_memory && note_memory_limit()) read_error_lines(false);
+      if (g.fatal.empty()) g.fatal = d3d9_message;
       if (exception_exit(code)) find_crash_record(pid, created);
     } else {
       g.stage = Stage::Ready;
       g.detail = !g.window_seen       ? L"Roblox closed before it opened a window."
                  : nvidia_ended(code) ? nvidia_ended_line()
+                 : fallback_run       ? g.fallback_reason + L" It ran on " + g.fallback_name + L"."
                                       : L"Roblox closed. See you next time.";
     }
     if (end_visit()) return;
@@ -3059,17 +3145,42 @@ void watch_child() {
     refresh_info();
     g.settings = load_settings(g.paths);
     fit_main_window();
-    if (g.followed && !ended_well(code)) bring_up(g.main.hwnd);
+    if (d3d9_exit && d3d9_next != Direct3D9Next::kMessage) {
+      const bool warp = d3d9_next == Direct3D9Next::kWarp;
+      wchar_t backend[32] = L"", angle[32] = L"";
+      const DWORD kept_backend = GetEnvironmentVariableW(L"BLOX7_GRAPHICS_BACKEND", backend, 32);
+      const DWORD kept_angle = GetEnvironmentVariableW(L"BLOX7_ANGLE", angle, 32);
+      SetEnvironmentVariableW(L"BLOX7_GRAPHICS_BACKEND", L"opengl");
+      if (warp) SetEnvironmentVariableW(L"BLOX7_ANGLE", L"warp");
+      g.stage = Stage::Failed;
+      launch();
+      SetEnvironmentVariableW(L"BLOX7_GRAPHICS_BACKEND", kept_backend && kept_backend < 32 ? backend : nullptr);
+      SetEnvironmentVariableW(L"BLOX7_ANGLE", kept_angle && kept_angle < 32 ? angle : nullptr);
+      g.fallback_run = g.stage == Stage::Launching;
+      if (g.fallback_run) {
+        g.fallback_reason = d3d9_message;
+        g.fallback_name = warp ? L"WARP" : L"OpenGL ES";
+        g.detail = g.fallback_reason + L" Starting it on " + g.fallback_name + L"...";
+        if (g.backend.rfind(L"Direct3D 9", 0) == 0) g.backend = warp ? kWarpLabel : L"OpenGL ES";
+      }
+      fit_main_window();
+      repaint(g.main);
+    } else if (g.followed && !ended_well(code)) {
+      bring_up(g.main.hwnd);
+    }
   } else if (g.stage == Stage::Launching) {
     const UpdateState update = update_state(g.paths);
     if (CompareFileTime(&update.written, &g.launched) > 0) {
       g.update = update;
+      const bool idle = !update.message.empty() || update.phase == L"checking";
+      if (g.fallback_run && idle) return;
       if (!update.message.empty()) g.detail = update.message;
       else if (update.phase == L"checking") g.detail = L"Checking for a newer Roblox...";
       else if (update.phase == L"downloading") g.detail = download_line(update);
       else if (update.phase == L"unpacking") g.detail = L"Unpacking Roblox...";
       else if (update.phase == L"shaders") g.detail = shaders_line(update);
       else if (update.phase == L"verifying") g.detail = L"Testing the new Roblox before switching to it...";
+      fit_main_window();
     }
   } else {
     return;
@@ -3081,7 +3192,7 @@ bool follow(DWORD pid, const std::wstring& link) {
   HANDLE game = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
   FILETIME created, exited, kernel, user;
   if (!GetProcessTimes(game, &created, &exited, &kernel, &user)) return false;
-  const bool known = CompareFileTime(&created, &g.launched) == 0;
+  const bool known = CompareFileTime(&created, &g.launched) == 0 || CompareFileTime(&created, &g.ended) == 0;
   if (known || !can_play()) {
     CloseHandle(game);
     return known;
@@ -3431,6 +3542,12 @@ LRESULT handle(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
         MessageBoxW(g.dialog.hwnd ? g.dialog.hwnd : hwnd, L"Close Roblox first, it's using the game cache.", L"Blox7",
                     MB_ICONINFORMATION);
       return 0;
+    case kDirect3D9Checked: {
+      const std::unique_ptr<Direct3D9Support> support(reinterpret_cast<Direct3D9Support*>(lp));
+      g.direct3d9 = *support;
+      repaint(g.dialog);
+      return 0;
+    }
     case kCrashRecord: {
       std::unique_ptr<CrashRecord> record(reinterpret_cast<CrashRecord*>(lp));
       if (static_cast<unsigned>(wp) == g.runs && g.stage == Stage::Failed && (g.crashed || g.test_start_died)) {
@@ -3577,6 +3694,7 @@ void open_settings(Tab tab) {
   EnableWindow(g.main.hwnd, FALSE);
   ShowWindow(hwnd, SW_SHOW);
   count_cache();
+  check_direct3d9();
 }
 
 bool init_graphics() {
@@ -3738,7 +3856,9 @@ int render_ui(const std::wstring& dir) {
                  {L"settings-graphics-low", Tab::Graphics, kAdvancedButton, -1},
                  {L"settings-graphics-ultra", Tab::Graphics, 0, -1},
                  {L"settings-graphics-res-open", Tab::Graphics, kPopupFirst + 6, kRenderScale},
-                 {L"settings-graphics-renderer-open", Tab::Graphics, kPopupFirst + 3, kRenderer},
+                 {L"settings-graphics-renderer-open", Tab::Graphics, kPopupFirst + kDirect3D9Item, kRenderer},
+                 {L"settings-graphics-direct3d9", Tab::Graphics, 0, -1},
+                 {L"settings-graphics-direct3d9-missing", Tab::Graphics, kPopupFirst + kGlesItem, kRenderer},
                  {L"settings-graphics-warp", Tab::Graphics, 0, -1},
                  {L"settings-graphics-gles", Tab::Graphics, 0, -1},
                  {L"settings-display", Tab::Display, option_id(kFullscreen, 0), -1},
@@ -3807,7 +3927,7 @@ int render_ui(const std::wstring& dir) {
       for (const auto& [name, status] : setups)
         if (wcscmp(shot.name, name) == 0) g.webview2 = status;
       g.update = {};
-      if (wcscmp(shot.name, L"main-roblox-downloading") == 0) g.update = {L"downloading", L"", 61200000, 159240833, {}};
+      if (wcscmp(shot.name, L"main-roblox-downloading") == 0) g.update = {L"downloading", L"", 61200000, 159240833, {}, {}};
       g.detail = shot.stage == Stage::Launching ? L"Checking for a newer Roblox..." : L"";
       if (!g.update.phase.empty()) g.detail = download_line(g.update);
       g.main.springs.clear();
@@ -3822,6 +3942,7 @@ int render_ui(const std::wstring& dir) {
     g.stage = Stage::Ready;
     const OsInfo machine = g.os;
     for (const DialogShot& shot : dialogs) {
+      if (!kDirect3D9Included && wcsstr(shot.name, L"direct3d9")) continue;
       const bool seven = wcscmp(shot.name, L"settings-performance-win7") == 0;
       g.os = seven ? OsInfo{6, 1, 7601} : machine;
       g.pending = g.settings;
@@ -3832,6 +3953,8 @@ int render_ui(const std::wstring& dir) {
       } else if (wcscmp(shot.name, L"settings-graphics-ultra") == 0) {
         g.pending.quality = L"ultra";
         g.pending.resolution = 0;
+      } else if (wcscmp(shot.name, L"settings-graphics-direct3d9") == 0) {
+        g.pending.backend = L"direct3d9";
       } else if (wcscmp(shot.name, L"settings-graphics-gles") == 0) {
         g.pending.backend = L"opengl";
       } else if (wcscmp(shot.name, L"settings-graphics-warp") == 0) {
@@ -3841,6 +3964,9 @@ int render_ui(const std::wstring& dir) {
       } else if (wcscmp(shot.name, L"settings-performance-custom") == 0) {
         g.pending.frame_rate_limit = L"90";
       }
+      g.direct3d9 = {true, true, parse_direct3d9_adapters(wcscmp(shot.name, L"settings-graphics-direct3d9-missing") == 0
+                                                              ? "1002:71c5 000003bb\n"
+                                                              : "10de:2c59 000003bf\n")};
       g.tab = shot.tab;
       g.dialog.springs.clear();
       g.dialog.hot = shot.hot;
@@ -3906,6 +4032,9 @@ int run_launcher(HINSTANCE instance, int show) {
     if (g.child.hProcess) {
       g.paths = resolve_paths();
       watch_child();
+      const bool started_again = g.child.hProcess != nullptr;
+      for (; g.child.hProcess; Sleep(250)) watch_child();
+      if (started_again && g.stage != Stage::Failed && !nvidia_ended(g.exit_code)) return 0;
       MessageBoxW(nullptr, (headline() + L".\n\n" + status_line()).c_str(), L"Blox7",
                   MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST);
     } else if (HWND other = FindWindowW(kMainClass, nullptr)) {

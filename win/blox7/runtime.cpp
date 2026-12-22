@@ -11,6 +11,7 @@
 #include <map>
 
 #include "../webview2/wv2setup.h"
+#include "forced_flags.h"
 #include "payload_id.h"
 
 namespace blox7 {
@@ -665,6 +666,11 @@ std::wstring roblox_version(const Paths& paths) {
   return version;
 }
 
+std::string roblox_build(const Paths& paths) {
+  const std::string current = read_file(blox7_dir(paths, L".local\\share\\blox7\\current.json"), 1 << 20);
+  return narrow(payload_id()) + " " + narrow(json_string(current, "elf_build_id"));
+}
+
 std::wstring graphics_backend(const Paths& paths) {
   std::wstring section, backend;
   for (std::wstring line : lines_of(widen(read_file(blox7_dir(paths, L".config\\blox7\\config.yaml"), 1 << 20)))) {
@@ -681,8 +687,9 @@ std::wstring graphics_backend(const Paths& paths) {
     }
   }
   if (backend.size() >= 2 && (backend.front() == L'"' || backend.front() == L'\'')) backend = backend.substr(1, backend.size() - 2);
-  if (backend.empty() || uses_vulkan(backend)) return L"Vulkan";
+  if (backend.empty() || uses_vulkan(backend) || (!kDirect3D9Included && backend == L"direct3d9")) return L"Vulkan";
   if (backend == L"opengl" || backend == L"gles" || backend == L"system") return L"OpenGL ES";
+  if (backend == L"direct3d9") return L"Direct3D 9";
   if (backend == L"auto") return L"Auto renderer";
   return backend;
 }
@@ -749,6 +756,7 @@ UpdateState update_state(const Paths& paths) {
   const std::string json = read_file(path, 1 << 20);
   state.phase = json_string(json, "phase");
   state.message = json_string(json, "message");
+  state.renderer_rejected = json_string(json, "renderer_rejected");
   state.done = json_count(json, "download_done");
   state.total = json_count(json, "download_total");
   return state;

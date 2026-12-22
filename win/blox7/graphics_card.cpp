@@ -4,9 +4,11 @@
 #include <setupapi.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cwchar>
 
 #include "blox7.h"
+#include "forced_flags.h"
 
 namespace blox7 {
 namespace {
@@ -18,6 +20,11 @@ std::wstring device_text(HDEVINFO set, SP_DEVINFO_DATA* device, DWORD property) 
                                          sizeof text - 2 * sizeof(wchar_t), &size))
     return {};
   return std::wstring(text, size / sizeof(wchar_t));
+}
+
+DWORD device_number(HDEVINFO set, SP_DEVINFO_DATA* device, DWORD property) {
+  DWORD value = 0, size = 0;
+  return SetupDiGetDeviceRegistryPropertyW(set, device, property, nullptr, reinterpret_cast<BYTE*>(&value), sizeof value, &size) ? value : 0;
 }
 
 std::wstring driver_text(const std::wstring& driver, const wchar_t* name) {
@@ -32,24 +39,6 @@ std::wstring driver_text(const std::wstring& driver, const wchar_t* name) {
 bool windows_own_driver(const std::wstring& service) {
   return std::ranges::any_of(std::initializer_list<const wchar_t*>{L"vga", L"VgaSave", L"BasicDisplay"},
                              [&](const wchar_t* own) { return _wcsicmp(service.c_str(), own) == 0; });
-}
-
-void mark_cards_without_directx10(std::vector<GraphicsCard>* cards) {
-  HMODULE dxgi = system_library(L"dxgi.dll");
-  using CreateFactory = HRESULT(WINAPI*)(REFIID, void**);
-  const auto create = dxgi ? reinterpret_cast<CreateFactory>(GetProcAddress(dxgi, "CreateDXGIFactory")) : nullptr;
-  IDXGIFactory* factory = nullptr;
-  if (!create || FAILED(create(__uuidof(IDXGIFactory), reinterpret_cast<void**>(&factory)))) return;
-  IDXGIAdapter* adapter = nullptr;
-  for (UINT i = 0; SUCCEEDED(factory->EnumAdapters(i, &adapter)); ++i) {
-    DXGI_ADAPTER_DESC desc{};
-    LARGE_INTEGER version{};
-    if (SUCCEEDED(adapter->GetDesc(&desc)) && FAILED(adapter->CheckInterfaceSupport(__uuidof(ID3D10Device), &version)))
-      for (GraphicsCard& card : *cards)
-        if (card.vendor == desc.VendorId && card.device == desc.DeviceId) card.too_old = true;
-    adapter->Release();
-  }
-  factory->Release();
 }
 
 std::wstring maker(unsigned vendor) {
@@ -69,9 +58,53 @@ const GraphicsCard* bare_card(const std::vector<GraphicsCard>& cards) {
   return bare == cards.end() ? nullptr : &*bare;
 }
 
+std::string card_id(const GraphicsCard& card) {
+  char id[16];
+  std::snprintf(id, sizeof id, "%04x:%04x", card.vendor, card.device);
+  return id;
+}
+
 }  // namespace
 
-std::vector<GraphicsCard> graphics_cards() {
+void mark_cards_without_directx10(std::vector<GraphicsCard>* cards) {
+  HMODULE dxgi = system_library(L"dxgi.dll");
+  using CreateFactory = HRESULT(WINAPI*)(REFIID, void**);
+  const auto create = dxgi ? reinterpret_cast<CreateFactory>(GetProcAddress(dxgi, "CreateDXGIFactory")) : nullptr;
+  IDXGIFactory* factory = nullptr;
+  if (!create || FAILED(create(__uuidof(IDXGIFactory), reinterpret_cast<void**>(&factory)))) return;
+  IDXGIAdapter* adapter = nullptr;
+  for (UINT i = 0; SUCCEEDED(factory->EnumAdapters(i, &adapter)); ++i) {
+    DXGI_ADAPTER_DESC desc{};
+    LARGE_INTEGER version{};
+    if (SUCCEEDED(adapter->GetDesc(&desc)) && FAILED(adapter->CheckInterfaceSupport(__uuidof(ID3D10Device), &version)))
+      for (GraphicsCard& card : *cards)
+        if (card.vendor == desc.VendorId && card.device == desc.DeviceId) card.too_old = true;
+    adapter->Release();
+  }
+  factory->Release();
+}
+
+std::string cards_without_directx10(const std::vector<GraphicsCard>& cards) {
+  std::string ids;
+  for (const GraphicsCard& card : cards)
+    if (card.too_old && ids.find(card_id(card)) == std::string::npos) ids += (ids.empty() ? "" : ",") + card_id(card);
+  return ids;
+}
+
+void recall_cards_without_directx10(std::vector<GraphicsCard>* cards, const std::string& ids) {
+  for (GraphicsCard& card : *cards) card.too_old = ids.find(card_id(card)) != std::string::npos;
+}
+
+void drop_second_functions(std::vector<GraphicsCard>* cards) {
+  const std::vector<GraphicsCard> all = *cards;
+  std::erase_if(*cards, [&](const GraphicsCard& card) {
+    return LOWORD(card.address) != 0 && std::ranges::any_of(all, [&](const GraphicsCard& first) {
+             return first.vendor == card.vendor && first.bus == card.bus && first.address == (card.address & 0xFFFF0000u);
+           });
+  });
+}
+
+std::vector<GraphicsCard> listed_cards() {
   std::vector<GraphicsCard> cards;
   HDEVINFO set = SetupDiGetClassDevsW(nullptr, L"PCI", nullptr, DIGCF_ALLCLASSES | DIGCF_PRESENT);
   if (set == INVALID_HANDLE_VALUE) return cards;
@@ -83,6 +116,8 @@ std::vector<GraphicsCard> graphics_cards() {
     if ((ids + device_text(set, &device, SPDRP_COMPATIBLEIDS)).find(L"CC_03") == std::wstring::npos ||
         std::swscanf(ids.c_str(), L"PCI\\VEN_%4x&DEV_%4x", &card.vendor, &card.device) != 2)
       continue;
+    card.bus = device_number(set, &device, SPDRP_BUSNUMBER);
+    card.address = device_number(set, &device, SPDRP_ADDRESS);
     ULONG status = 0;
     CM_Get_DevNode_Status(&status, &card.problem, device.DevInst, 0);
     const std::wstring driver = device_text(set, &device, SPDRP_DRIVER).c_str();
@@ -94,6 +129,12 @@ std::vector<GraphicsCard> graphics_cards() {
     cards.push_back(card);
   }
   SetupDiDestroyDeviceInfoList(set);
+  drop_second_functions(&cards);
+  return cards;
+}
+
+std::vector<GraphicsCard> graphics_cards() {
+  std::vector<GraphicsCard> cards = listed_cards();
   mark_cards_without_directx10(&cards);
   return cards;
 }
@@ -106,7 +147,7 @@ std::wstring graphics_trouble(const std::vector<GraphicsCard>& cards) {
   std::wstring name = cards.front().name;
   for (const wchar_t* brand : {L"NVIDIA ", L"AMD ", L"ATI "})
     if (name.rfind(brand, 0) == 0) name.erase(0, std::wcslen(brand));
-  return name + L" has no DirectX 10, try WARP in Settings.";
+  return name + (kDirect3D9Included ? L" has no DirectX 10, Blox7 starts it on Direct3D 9." : L" has no DirectX 10, try WARP in Settings.");
 }
 
 std::wstring driver_search(const std::vector<GraphicsCard>& cards) {

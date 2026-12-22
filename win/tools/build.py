@@ -556,7 +556,8 @@ def build_blox7():
            os.path.join(src, 'main.cpp'), os.path.join(src, 'runtime.cpp'), os.path.join(src, 'certs.cpp'),
            os.path.join(src, 'settings.cpp'), os.path.join(src, 'ui.cpp'), os.path.join(src, 'update.cpp'),
            os.path.join(src, 'platform_update.cpp'), os.path.join(src, 'graphics_card.cpp'),
-           f'-I{deps}/bearssl/inc', boot, isa, vista, res, f'@{objects}',
+           os.path.join(src, 'direct3d9.cpp'), os.path.join(src, 'direct3d9_probe.cpp'), f'-I{deps}/bearssl/inc', boot, isa,
+           vista, res, f'@{objects}',
            '-o', exe, '-static', '-lws2_32', '-lcrypt32', '-lsetupapi', '-luuid', '-Wl,--gc-sections', *VISTA]
     subprocess.check_call(cmd)
     print('built', exe, f'{os.path.getsize(exe) / 1048576:.1f} MB')

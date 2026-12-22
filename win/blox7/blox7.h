@@ -10,6 +10,8 @@
 
 #include "../webview2/wv2setup.h"
 
+struct IDirect3D9;
+
 extern "C" {
 __declspec(dllexport) extern DWORD NvOptimusEnablement;
 __declspec(dllexport) extern int AmdPowerXpressRequestHighPerformance;
@@ -38,11 +40,13 @@ struct UpdateState {
   std::wstring message;
   uint64_t done = 0, total = 0;
   FILETIME written{};
+  std::wstring renderer_rejected;
 };
 
 struct Settings {
   std::wstring backend = L"direct-vulkan";
   bool vulkan_on_modded_driver = false;
+  bool renderer_picked = false;
   bool angle = false;
   bool warp = false;
   std::wstring textures = L"auto";
@@ -99,10 +103,33 @@ struct GpuChoice {
 
 struct GraphicsCard {
   unsigned vendor = 0, device = 0;
+  DWORD bus = 0, address = 0;
   std::wstring name, service, provider, version;
   ULONG problem = 0;
   bool has_driver = false, too_old = false;
 };
+
+struct Direct3D9Failure {
+  DWORD pid = 0;
+  std::string kind, gpu, driver, reason, detail;
+};
+
+enum class Direct3D9Next { kOpenGlEs, kWarp, kMessage };
+
+struct Direct3D9Adapter {
+  unsigned vendor = 0, device = 0;
+  bool driver = false;
+  uint32_t features = 0;
+};
+
+struct Direct3D9Support {
+  bool asked = false, answered = false;
+  std::vector<Direct3D9Adapter> adapters;
+};
+
+inline constexpr DWORD kDirect3D9Exit = 0xD3D9;
+inline constexpr char kCardTooOld[] = "this graphics card is too old";
+inline constexpr char kDriverHasNo3d[] = "the graphics driver has no 3D";
 
 struct FastFlag {
   std::wstring name;
@@ -147,10 +174,40 @@ void refresh_join_links(const Paths& paths);
 void refresh_roblox_shortcut(const Paths& paths);
 std::vector<DeviceChoice> device_choices();
 std::vector<GpuChoice> gpu_choices();
+std::vector<GraphicsCard> listed_cards();
+void drop_second_functions(std::vector<GraphicsCard>* cards);
+void mark_cards_without_directx10(std::vector<GraphicsCard>* cards);
 std::vector<GraphicsCard> graphics_cards();
+std::string cards_without_directx10(const std::vector<GraphicsCard>& cards);
+void recall_cards_without_directx10(std::vector<GraphicsCard>* cards, const std::string& ids);
+std::vector<GraphicsCard> remembered_cards(const Paths& paths);
 std::wstring graphics_trouble(const std::vector<GraphicsCard>& cards);
 std::wstring driver_search(const std::vector<GraphicsCard>& cards);
 std::wstring graphics_line(const std::vector<GraphicsCard>& cards);
+bool every_card_lacks_directx10(const std::vector<GraphicsCard>& cards, bool dxgi_present);
+bool forced_flag(const std::string& name);
+bool parse_direct3d9_failure(const std::string& text, Direct3D9Failure* failure);
+Direct3D9Next direct3d9_next(const std::string& kind, bool directx10_card, bool direct3d11_runtime);
+bool direct3d9_failure_lasts(const std::string& kind, bool window_seen);
+std::string direct3d9_cards(const std::vector<GraphicsCard>& cards, const std::string& gpu);
+bool direct3d9_same_cards(const std::string& remembered, const std::string& gpu, const std::vector<GraphicsCard>& cards);
+std::string direct3d9_plain_reason(std::string said);
+std::wstring direct3d9_message(const Direct3D9Failure& failure, bool windows_xp);
+std::vector<std::string> direct3d9_log_lines(const Direct3D9Failure& failure, const std::vector<std::string>& session_lines);
+Direct3D9Next direct3d9_after_exit(const Paths& paths, DWORD pid, bool window_seen, const FILETIME& launched,
+                                   std::wstring* message);
+bool direct3d9_crashed(const Paths& paths, DWORD pid);
+bool show_direct3d9_record(const Paths& paths, DWORD pid, const FILETIME& launched, std::wstring* message = nullptr);
+std::wstring direct3d9_held_back(const Paths& paths);
+bool no_directx10_card();
+bool runs_direct3d9(const Settings& launch);
+bool direct3d9_chosen(const Paths& paths);
+Settings without_direct3d9(const Settings& launch);
+std::string direct3d9_adapters(IDirect3D9* d3d);
+int direct3d9_check();
+std::vector<Direct3D9Adapter> parse_direct3d9_adapters(const std::string& text);
+Direct3D9Support direct3d9_support(const std::wstring& exe);
+std::wstring direct3d9_trouble(const Direct3D9Support& support, const std::wstring& gpu);
 std::vector<int> refresh_rates();
 std::vector<FastFlag> load_fast_flags(const Paths& paths);
 std::wstring check_fast_flag(const std::wstring& name, std::wstring* value, const Settings& pending);
@@ -203,6 +260,7 @@ std::string posix_path(const std::wstring& path);
 
 std::wstring roblox_version(const Paths& paths);
 std::wstring graphics_backend(const Paths& paths);
+std::string roblox_build(const Paths& paths);
 UpdateState update_state(const Paths& paths);
 std::vector<std::wstring> session_log_lines(const Paths& paths, FILETIME* written = nullptr);
 std::wstring newest_session_log(const Paths& paths, FILETIME* written = nullptr);

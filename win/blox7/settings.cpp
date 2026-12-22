@@ -264,6 +264,10 @@ bool write_ini(const std::wstring& path, const std::map<std::string, std::string
   return write_all(path, text);
 }
 
+void forget_direct3d9_failure(std::map<std::string, std::string>* ini) {
+  std::erase_if(*ini, [](const auto& entry) { return entry.first.rfind("d3d9_failed_", 0) == 0; });
+}
+
 // hand-rolled json so untouched flags come back byte for byte
 std::string without_comments(const std::string& text) {
   std::string out;
@@ -587,6 +591,8 @@ std::vector<Wanted> wanted_flags(const Settings& s, SIZE client) {
     for (const FlagValue& flag : option ? option->flags : crisp_upscaling()) put(flag.name, flag.raw, chosen ? "advanced" : owner);
   }
   for (const auto& [name, raw] : capture_flags(s)) put(name, raw, "captures");
+  if (runs_direct3d9(s))
+    for (const PinnedFlag& pin : kDirect3D9Pins) put(pin.name, pin.raw, "direct3d9");
   return out;
 }
 
@@ -594,6 +600,7 @@ std::wstring owner_label(const std::string& owner) {
   if (owner == "resolution") return L"Resolution";
   if (owner == "advanced") return L"Advanced";
   if (owner == "captures") return L"Captures";
+  if (owner == "direct3d9") return L"Direct3D 9";
   for (const Preset& p : presets())
     if (owner == p.id) return p.label;
   return widen(owner);
@@ -637,12 +644,7 @@ void own_flags_now(const Paths& paths, const Settings& launch, SIZE client) {
   const auto entry = [&flags](const std::string& name) {
     return std::find_if(flags.begin(), flags.end(), [&name](const auto& flag) { return flag.first == name; });
   };
-  flags.erase(std::remove_if(flags.begin(), flags.end(),
-                             [](const auto& f) {
-                               return std::find(std::begin(kForcedFlags), std::end(kForcedFlags), f.first) !=
-                                      std::end(kForcedFlags);
-                             }),
-              flags.end());
+  flags.erase(std::remove_if(flags.begin(), flags.end(), [](const auto& f) { return forced_flag(f.first); }), flags.end());
   const struct {
     const char* marker;
     const char* owner;
@@ -1255,6 +1257,7 @@ Settings load_settings(const Paths& paths) {
     return fallback;
   };
   s.backend = pick("graphics", "backend", s.backend);
+  if (!kDirect3D9Included && s.backend == L"direct3d9") s.backend = Settings().backend;
   s.frame_rate_limit = pick("graphics", "frame_rate_limit", s.frame_rate_limit);
   s.vsync = pick("graphics", "vsync", s.vsync);
   s.worker_mode = pick("performance", "physics_worker_mode", s.worker_mode);
@@ -1406,6 +1409,7 @@ std::wstring save_settings(const Paths& paths, const Settings& s) {
   ini["quality"] = s.quality == L"auto" ? "" : narrow(s.quality);
   ini["gpu"] = narrow(s.gpu);
   ini["vulkan_on_modded_driver"] = s.vulkan_on_modded_driver ? "on" : "";
+  if (s.renderer_picked) forget_direct3d9_failure(&ini);
   ini["angle"] = !s.angle ? "" : s.warp ? "warp" : "on";
   ini["textures"] = s.textures == L"auto" ? "" : narrow(s.textures);
   ini["refresh_rate"] = s.refresh_rate > 0 ? std::to_string(s.refresh_rate) : "";
@@ -1484,7 +1488,153 @@ void request_gpu(const std::wstring& gpu) {
   AmdPowerXpressRequestHighPerformance = gpu.empty() || gpu.rfind(L"1002:", 0) == 0;
 }
 
+std::wstring direct3d9_failure_path(const Paths& paths) {
+  return paths.data + L"\\root\\.local\\state\\blox7\\d3d9-failure.txt";
+}
+
+bool in_system32(const wchar_t* name) {
+  wchar_t dir[MAX_PATH];
+  const UINT n = GetSystemDirectoryW(dir, MAX_PATH);
+  return n && n < MAX_PATH && GetFileAttributesW((std::wstring(dir, n) + L"\\" + name).c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
+std::wstring forced_backend() {
+  wchar_t value[32] = L"";
+  const DWORD n = GetEnvironmentVariableW(L"BLOX7_GRAPHICS_BACKEND", value, 32);
+  return n > 0 && n < 32 ? std::wstring(value, n) : std::wstring();
+}
+
+bool backend_forced() { return !forced_backend().empty(); }
+
+const std::vector<GraphicsCard>& known_cards() {
+  static const std::vector<GraphicsCard> cards = remembered_cards(resolve_paths());
+  return cards;
+}
+
+bool directx10_card() {
+  return in_system32(L"dxgi.dll") &&
+         std::any_of(known_cards().begin(), known_cards().end(),
+                     [](const GraphicsCard& card) { return card.has_driver && !card.too_old; });
+}
+
+bool append_direct3d9_record(const Paths& paths, const Direct3D9Failure& failure, const FILETIME& launched) {
+  FILETIME written{};
+  const std::wstring log = newest_session_log(paths, &written);
+  if (log.empty()) return false;
+  std::vector<std::string> said;
+  for (const std::wstring& line : session_log_lines(paths)) said.push_back(narrow(line));
+  const std::string pid = " pid=" + std::to_string(failure.pid);
+  const auto head = said.begin() + static_cast<long>(std::min<size_t>(10, said.size()));
+  const bool same_run = std::any_of(said.begin(), head, [&pid](const std::string& line) {
+    return line.size() >= pid.size() && line.compare(line.size() - pid.size(), pid.size(), pid) == 0;
+  });
+  if (!same_run && CompareFileTime(&written, &launched) < 0) return false;
+  for (const std::string& line : direct3d9_log_lines(failure, said)) append_line(log, widen(line));
+  refresh_log_sizes(paths);
+  return true;
+}
+
+void remember_direct3d9_failure(const Paths& paths, const Direct3D9Failure& failure) {
+  const std::string gpu = failure.driver.empty() ? std::string() : failure.gpu;
+  auto ini = read_ini(ini_path(paths));
+  forget_direct3d9_failure(&ini);
+  ini["d3d9_failed_gpu"] = gpu;
+  ini["d3d9_failed_cards"] = direct3d9_cards(listed_cards(), gpu);
+  ini["d3d9_failed_build"] = roblox_build(paths);
+  ini["d3d9_failed_kind"] = failure.kind;
+  ini["d3d9_failed_reason"] = failure.reason;
+  write_ini(ini_path(paths), ini);
+}
+
 }  // namespace
+
+std::vector<GraphicsCard> remembered_cards(const Paths& paths) {
+  std::vector<GraphicsCard> cards = listed_cards();
+  const std::string now = direct3d9_cards(cards, "");
+  auto ini = read_ini(ini_path(paths));
+  if (!now.empty() && ini["directx10_cards"] == now) {
+    recall_cards_without_directx10(&cards, ini["directx10_missing"]);
+    return cards;
+  }
+  ini["directx10_cards"] = now;
+  ini["directx10_missing"] = "";
+  write_ini(ini_path(paths), ini);
+  mark_cards_without_directx10(&cards);
+  if (const std::string missing = cards_without_directx10(cards); !missing.empty()) {
+    ini = read_ini(ini_path(paths));
+    ini["directx10_missing"] = missing;
+    write_ini(ini_path(paths), ini);
+  }
+  return cards;
+}
+
+bool no_directx10_card() {
+  static const bool none = every_card_lacks_directx10(known_cards(), in_system32(L"dxgi.dll"));
+  return none;
+}
+
+std::wstring direct3d9_held_back(const Paths& paths) {
+  auto ini = read_ini(ini_path(paths));
+  if (ini["d3d9_failed_kind"].empty() || ini["d3d9_failed_build"] != roblox_build(paths) ||
+      !direct3d9_same_cards(ini["d3d9_failed_cards"], ini["d3d9_failed_gpu"], listed_cards()))
+    return {};
+  const std::string reason = ini["d3d9_failed_reason"];
+  return reason.empty() ? L"Direct3D 9 failed" : widen(reason);
+}
+
+bool runs_direct3d9(const Settings& launch) {
+  if (!kDirect3D9Included) return false;
+  const std::wstring forced = forced_backend();
+  if (!forced.empty()) return forced == L"direct3d9";
+  return launch.backend == L"direct3d9" ||
+         (!uses_vulkan(launch.backend) && !(launch.angle && launch.warp) && no_directx10_card());
+}
+
+bool direct3d9_chosen(const Paths& paths) {
+  return !backend_forced() && runs_direct3d9(launch_settings(load_settings(paths), vulkan_installed()));
+}
+
+Settings without_direct3d9(const Settings& launch) {
+  Settings s = launch;
+  const bool warp = !directx10_card() && in_system32(L"d3d11.dll");
+  if (directx10_card() || warp) s.backend = L"opengl";
+  if (warp) s.angle = s.warp = true;
+  return s;
+}
+
+Direct3D9Next direct3d9_after_exit(const Paths& paths, DWORD pid, bool window_seen, const FILETIME& launched,
+                                   std::wstring* message) {
+  const std::wstring path = direct3d9_failure_path(paths);
+  Direct3D9Failure failure;
+  const bool found = parse_direct3d9_failure(read_all(path), &failure) && failure.pid == pid;
+  if (found) {
+    append_direct3d9_record(paths, failure, launched);
+    DeleteFileW(path.c_str());
+  }
+  if (!found) {
+    failure = {};
+    failure.kind = "unknown";
+    failure.reason = "it stopped without a failure record";
+  }
+  if (found && direct3d9_failure_lasts(failure.kind, window_seen)) remember_direct3d9_failure(paths, failure);
+  *message = direct3d9_message(failure, os_info().major == 5);
+  return direct3d9_next(failure.kind, directx10_card(), in_system32(L"d3d11.dll"));
+}
+
+bool direct3d9_crashed(const Paths& paths, DWORD pid) {
+  Direct3D9Failure failure;
+  return parse_direct3d9_failure(read_all(direct3d9_failure_path(paths)), &failure) && failure.pid == pid && failure.kind == "crash";
+}
+
+bool show_direct3d9_record(const Paths& paths, DWORD pid, const FILETIME& launched, std::wstring* message) {
+  const std::wstring path = direct3d9_failure_path(paths);
+  Direct3D9Failure failure;
+  if (!parse_direct3d9_failure(read_all(path), &failure) || failure.pid != pid) return false;
+  if (message) *message = direct3d9_message(failure, false);
+  if (!append_direct3d9_record(paths, failure, launched)) return false;
+  DeleteFileW(path.c_str());
+  return true;
+}
 
 void apply_launch_settings(const Paths& paths, bool vulkan_driver) {
   const Settings saved = load_settings(paths);
@@ -1498,10 +1648,14 @@ void apply_launch_settings(const Paths& paths, bool vulkan_driver) {
   }
   Settings s = launch_settings(saved, vulkan_driver);
   request_gpu(s.gpu);
-  if (s.backend != saved.backend) SetEnvironmentVariableW(L"BLOX7_GRAPHICS_BACKEND", L"opengl");
-  if (s.angle && (s.backend == L"opengl" || s.backend == L"gles"))
+  const bool forced = backend_forced();
+  if (!forced && runs_direct3d9(s)) s.backend = L"direct3d9";
+  if (!forced && s.backend == L"direct3d9" && !direct3d9_held_back(paths).empty()) s = without_direct3d9(s);
+  if (!forced && (s.backend != saved.backend || !kDirect3D9Included)) SetEnvironmentVariableW(L"BLOX7_GRAPHICS_BACKEND", s.backend.c_str());
+  const bool angle_forced = GetEnvironmentVariableW(L"BLOX7_ANGLE", nullptr, 0) > 1;
+  if (s.angle && !angle_forced && (s.backend == L"opengl" || s.backend == L"gles"))
     SetEnvironmentVariableW(L"BLOX7_ANGLE", s.warp ? L"warp" : L"on");
-  if (s.textures != L"uncompressed") SetEnvironmentVariableW(L"BLOX7_ETC2_STORAGE", s.textures == L"compressed" ? L"bc" : L"auto");
+  SetEnvironmentVariableW(L"BLOX7_ETC2_STORAGE", s.textures == L"uncompressed" ? L"decoded" : s.textures == L"compressed" ? L"bc" : L"auto");
   own_flags(paths, s);
   apply_quality(paths, s);
   bool chosen = false;
@@ -1883,6 +2037,7 @@ std::wstring owner_message(const std::wstring& owner) {
   if (owner == L"Resolution") return L"Resolution sets this flag. Change it under Graphics.";
   if (owner == L"Advanced") return L"Advanced graphics sets this flag. Set it to Auto first.";
   if (owner == L"Captures") return L"Captures sets this flag. Change it on the Captures tab.";
+  if (owner == L"Direct3D 9") return L"Direct3D 9 sets this flag while it runs Roblox.";
   return owner + L" sets this flag. Change the preset first.";
 }
 
@@ -1890,9 +2045,9 @@ std::wstring check_fast_flag(const std::wstring& name, std::wstring* value, cons
   const FlagKind kind = flag_kind(name);
   if (kind == FlagKind::kNone) return L"Flag names start with FFlag, FInt, FString or FLog.";
   const std::string plain = narrow(name);
-  for (const char* forced : kForcedFlags)
-    if (plain == forced) return L"Blox7 sets this flag itself, so it can't be added.";
-  for (const Wanted& wanted : wanted_flags(launch_settings(pending, vulkan_installed()), {1920, 1080}))
+  const Settings launch = launch_settings(pending, vulkan_installed());
+  if (forced_flag(plain)) return L"Blox7 sets this flag itself, so it can't be added.";
+  for (const Wanted& wanted : wanted_flags(launch, {1920, 1080}))
     if (wanted.name == plain) return owner_message(owner_label(wanted.owner));
   std::wstring v = trimmed_wide(*value);
   if (kind == FlagKind::kFlag) {
