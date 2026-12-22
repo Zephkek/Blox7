@@ -1647,7 +1647,7 @@ void WaitForSwapTimer(bool hidden) {
              : static_cast<uint64_t>(interval) * (refresh_ns != 0 ? refresh_ns : kSixtyHzNs);
   const uint64_t next = g_timer_next_ns.load(std::memory_order_relaxed);
   const uint64_t now = SDL_GetTicksNS();
-  if (next > now && next - now <= period) {
+  if (next > now && next - now <= 2 * period) {
     __w32_present_pacing(1);
     SDL_DelayNS(next - now);
     __w32_present_pacing(0);
