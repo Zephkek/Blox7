@@ -267,7 +267,8 @@ static void check_steady(void) {
   expect(count_of("[perf] one present call held the render thread 30") == 1, "the blocked present line");
   expect(line_with("[perf] verdict: ") != NULL, "the verdict line");
   const double each = number_after(line_with("[perf] sampler: "), " samples, ");
-  expect(each > 0 && each < 2000, "a sample takes microseconds");
+  const int coarse = in_line(system, "Windows 5.");
+  expect((coarse ? each >= 0 : each > 0) && each < 2000, "a sample takes microseconds");
   expect(!line_with("[perf] sampler off"), "the sampler stays on");
 }
 
@@ -1001,6 +1002,22 @@ static void check_home(void) {
   expect(number_after(render, " waiting on roblox ") < 45, "the idle seconds are not in the render thread's split");
 }
 
+static void run_games(void) {
+  frames_for(2400);
+  in_game(1);
+  frames_for(11000);
+  in_game(0);
+  frames_for(11000);
+  in_game(1);
+  frames_for(2000);
+}
+
+static void check_games(void) {
+  expect(line_with("[perf] 0:00-0:13 fps ") != NULL, "a game that ends gets its own report");
+  expect(line_with("[perf] 0:13-0:24 fps ") != NULL, "so does the time until the next one begins");
+  expect(count_of(" frame ms p50 ") == 3, "the few seconds after that are only in the session's report");
+}
+
 extern char** environ;
 
 static void run_children(void) {
@@ -1102,6 +1119,7 @@ int main(int argc, char** argv) {
   else if (strcmp(mode, "busy-children") == 0) run_busy_children();
   else if (strcmp(mode, "wakes") == 0) run_wakes();
   else if (strcmp(mode, "home") == 0) run_home();
+  else if (strcmp(mode, "games") == 0) run_games();
   else run_steady(argc > 2 ? atof(argv[2]) : 8);
   __w32_perf_finish();
 
@@ -1138,6 +1156,7 @@ int main(int argc, char** argv) {
   else if (strcmp(mode, "busy-children") == 0) check_busy_children();
   else if (strcmp(mode, "wakes") == 0) check_wakes();
   else if (strcmp(mode, "home") == 0) check_home();
+  else if (strcmp(mode, "games") == 0) check_games();
   else check_steady();
   printf(g_failed ? "FAILED\n" : "ok\n");
   return g_failed;

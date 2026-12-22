@@ -1557,7 +1557,7 @@ DWORD WINAPI reporter(void*) {
   const int64_t period = g_usable_cpus < 3 ? 0 : kMs;
   int64_t next_sample = now + next_tick(false), next_probe = now + kProbeNs, next_report = now + kFirstReportNs;
   int64_t hidden_since = 0, next_list = now + kListNs;
-  bool was_fast = false;
+  bool was_fast = false, was_in_game = get(&g_in_game);
   for (;;) {
     const int64_t beat = __atomic_load_n(&g_last_ns, __ATOMIC_ACQUIRE);
     const int64_t average = get(&g_average_ns);
@@ -1617,7 +1617,9 @@ DWORD WINAPI reporter(void*) {
       list_others();
       next_list = now + kListNs;
     }
-    if (now < next_report) continue;
+    const bool in_game = get(&g_in_game), changed = in_game != was_in_game;
+    was_in_game = in_game;
+    if (now < next_report && !(changed && now - g_interval.begin_ns >= kShortestTailNs)) continue;
     if (hidden_since) {
       both([&](Totals& t) { t.hidden_ns += now - hidden_since; });
       hidden_since = now;
