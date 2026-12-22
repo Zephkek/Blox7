@@ -511,6 +511,98 @@ static int differential(int iterations, const char *mode) {
     return bad;
 }
 
+static struct {
+    uint64_t code, write, addr, rip;
+} g_caught;
+static uint64_t g_after;
+
+static LONG CALLBACK catch_fault(EXCEPTION_POINTERS *e) {
+    CONTEXT *c = e->ContextRecord;
+    const EXCEPTION_RECORD *rec = e->ExceptionRecord;
+    if (!g_after || rec->NumberParameters < 2) return EXCEPTION_CONTINUE_SEARCH;
+    g_caught.code = rec->ExceptionCode;
+    g_caught.write = rec->ExceptionInformation[0];
+    g_caught.addr = rec->ExceptionInformation[1];
+    g_caught.rip = c->Rip - (uint64_t)(uintptr_t)g_site;
+    c->Rip = g_after;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+static int reads_nothing(const insn *in) {
+    switch (in->kind) {
+    case K_PALIGNR: return in->imm >= 16;
+    case K_BLENDPS: return !(in->imm & 15);
+    case K_BLENDPD: return !(in->imm & 3);
+    case K_PBLENDW: return !in->imm;
+    case K_INSERTPS: return in->imm >> (in->imm >> 4 & 3) & 1;
+    default: return 0;
+    }
+}
+
+static int faults(int iterations) {
+    void *last = AddVectoredExceptionHandler(0, catch_fault);
+    int s, it, a, total = 0, bad = 0, shown = 0;
+    DWORD old;
+    for (s = 0; s < g_nspecs; s++) {
+        for (it = 0; it < iterations; it++) {
+            tins t;
+            cpu c, start, want;
+            uint8_t code[16];
+            uint64_t real[4], at;
+            size_t used0[64], nrec0[64];
+            int len, narenas0 = g_narenas, ok = 1, i;
+            insn in;
+            gen(&t, &c, &g_specs[s]);
+            if (!t.mem || t.base == 4) continue;
+            len = tencode(&t, code, (uint64_t)(uintptr_t)g_site);
+            if (len < 5 || !decode(code, (uint64_t)(uintptr_t)g_site, &in) || reads_nothing(&in)) continue;
+            at = ea(&in, c.g);
+            if (at - (uint64_t)(uintptr_t)g_data >= DATA_SIZE) continue;
+            for (a = 0; a < g_narenas; a++) {
+                used0[a] = g_arenas[a].used;
+                nrec0[a] = g_arenas[a].nrec;
+            }
+            memcpy(g_site, code, (size_t)len);
+            build_exit(g_site + len);
+            FlushInstructionCache(GetCurrentProcess(), g_region, 65536);
+            start = c;
+            VirtualProtect(g_data, DATA_SIZE, PAGE_NOACCESS, &old);
+            g_after = (uint64_t)(uintptr_t)g_site + (uint64_t)len;
+            memset(&g_caught, 0, sizeof g_caught);
+            run_native(&c);
+            memcpy(real, &g_caught, sizeof real);
+            want = c;
+            c = start;
+            memset(&g_caught, 0, sizeof g_caught);
+            if (patch((uint64_t)(uintptr_t)g_site, &in, rnd() % 2 ? (int)(c.g[4] & 15) : -1)) {
+                FlushInstructionCache(GetCurrentProcess(), g_region, 65536);
+                run_native(&c);
+            } else {
+                ok = 0;
+            }
+            g_after = 0;
+            VirtualProtect(g_data, DATA_SIZE, PAGE_EXECUTE_READWRITE, &old);
+            reset_patching(used0, nrec0, narenas0);
+            for (i = 0; i < 16; i++) ok &= !memcmp(&c.x[i], &want.x[i], 16) && c.g[i] == want.g[i];
+            ok &= real[0] == STATUS_ACCESS_VIOLATION && real[2] == at && g_caught.code == real[0] &&
+                  g_caught.write == real[1] && g_caught.addr - at < in.msize && g_caught.rip == real[3] &&
+                  (c.flags & 0x8D5) == (want.flags & 0x8D5);
+            total++;
+            if (ok) continue;
+            bad++;
+            g_failures[t.kind]++;
+            if (shown++ < 12)
+                printf("FAULT %s: %llx %llu at %llx, rip +%llx; the processor %llx %llu at %llx, rip +%llx\n", k_kind_names[t.kind],
+                       (unsigned long long)g_caught.code, (unsigned long long)g_caught.write,
+                       (unsigned long long)g_caught.addr, (unsigned long long)g_caught.rip, (unsigned long long)real[0],
+                       (unsigned long long)real[1], (unsigned long long)real[2], (unsigned long long)real[3]);
+        }
+    }
+    RemoveVectoredExceptionHandler(last);
+    printf("fault: %d runs, %d bad\n", total, bad);
+    return bad;
+}
+
 static uint8_t *map_elf(const char *path, uintptr_t *lo, uintptr_t *hi) {
     FILE *f = fopen(path, "rb");
     uint8_t *file, *base;
@@ -887,7 +979,12 @@ int main(int argc, char **argv) {
         mode = "veh";
     }
 #endif
-    bad = differential(iterations, mode);
+    if (!strcmp(mode, "fault")) {
+        g_veh = AddVectoredExceptionHandler(1, veh);
+        bad = faults(iterations);
+    } else {
+        bad = differential(iterations, mode);
+    }
     if (!strcmp(mode, "veh") && !g_ud_traps) {
         printf("no trap was counted\n");
         bad++;

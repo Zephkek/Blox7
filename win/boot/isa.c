@@ -2271,7 +2271,7 @@ static int t_generic(tpl *t) {
     rel = (int64_t)(t->resume ? t->resume : t->in->next) - (int64_t)((uintptr_t)t->p + 4);
     if (rel != (int32_t)rel) t->bad = 1;
     put32(t, (uint32_t)rel);
-    t->refault = t->p;
+    t->refault = t->p + sizeof k_gen_refault - 2;
     raw(t, k_gen_refault, sizeof k_gen_refault);
     t->body = t->p;
     t->desc = c;
