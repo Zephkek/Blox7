@@ -29,6 +29,30 @@ GamepadFamily Family(SDL_Gamepad* gamepad) {
   }
 }
 
+std::uint8_t ButtonByLetter(SDL_Gamepad* gamepad, int button) {
+  const auto index = static_cast<std::uint8_t>(button);
+  switch (SDL_GetGamepadType(gamepad)) {
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
+      return index;
+    default:
+      break;
+  }
+  switch (SDL_GetGamepadButtonLabel(gamepad,
+                                    static_cast<SDL_GamepadButton>(button))) {
+    case SDL_GAMEPAD_BUTTON_LABEL_A:
+      return SDL_GAMEPAD_BUTTON_SOUTH;
+    case SDL_GAMEPAD_BUTTON_LABEL_B:
+      return SDL_GAMEPAD_BUTTON_EAST;
+    case SDL_GAMEPAD_BUTTON_LABEL_X:
+      return SDL_GAMEPAD_BUTTON_WEST;
+    case SDL_GAMEPAD_BUTTON_LABEL_Y:
+      return SDL_GAMEPAD_BUTTON_NORTH;
+    default:
+      return index;
+  }
+}
+
 bool ValidId(std::int64_t id) {
   return id > 0 && id <= std::numeric_limits<SDL_JoystickID>::max();
 }
@@ -93,7 +117,8 @@ void SdlGamepadManager::Describe(SDL_JoystickID id, SDL_Gamepad* gamepad,
   descriptor.name = name != nullptr ? name : "Unknown gamepad";
   for (int button = 0; button < SDL_GAMEPAD_BUTTON_COUNT; ++button) {
     if (SDL_GamepadHasButton(gamepad, static_cast<SDL_GamepadButton>(button))) {
-      descriptor.buttons |= std::uint32_t{1} << button;
+      descriptor.buttons |= std::uint32_t{1}
+                            << ButtonByLetter(gamepad, button);
     }
   }
   for (int axis = 0; axis < SDL_GAMEPAD_AXIS_COUNT; ++axis) {
@@ -145,7 +170,7 @@ void SdlGamepadManager::EmitState(SDL_JoystickID id, SDL_Gamepad* gamepad) {
   for (int button = 0; button < SDL_GAMEPAD_BUTTON_COUNT; ++button) {
     const auto sdl_button = static_cast<SDL_GamepadButton>(button);
     if (SDL_GamepadHasButton(gamepad, sdl_button)) {
-      Emit(GamepadButtonEvent{id, static_cast<std::uint8_t>(button),
+      Emit(GamepadButtonEvent{id, ButtonByLetter(gamepad, button),
                               SDL_GetGamepadButton(gamepad, sdl_button)});
     }
   }
@@ -178,15 +203,25 @@ bool SdlGamepadManager::HandleEvent(const PlatformEvent& event) {
     return true;
   }
   std::int64_t id = 0;
+  const auto* button = std::get_if<GamepadButtonEvent>(&event.payload);
   if (const auto* axis = std::get_if<GamepadAxisEvent>(&event.payload)) {
     id = axis->instance_id;
-  } else if (const auto* button =
-                 std::get_if<GamepadButtonEvent>(&event.payload)) {
+  } else if (button != nullptr) {
     id = button->instance_id;
   } else {
     return false;
   }
-  if (ValidId(id) && Open(static_cast<SDL_JoystickID>(id)) != nullptr) {
+  SDL_Gamepad* gamepad =
+      ValidId(id) ? Open(static_cast<SDL_JoystickID>(id)) : nullptr;
+  if (gamepad == nullptr) {
+    return true;
+  }
+  if (button != nullptr) {
+    emit_(context_, {event.timestamp_ns,
+                     GamepadButtonEvent{
+                         id, ButtonByLetter(gamepad, button->button),
+                         button->pressed}});
+  } else {
     emit_(context_, event);
   }
   return true;
