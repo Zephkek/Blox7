@@ -20,6 +20,7 @@
 #include "blox7/graphics/present_mode_policy.h"
 #include "blox7/graphics/vulkan_capture_swapchain.h"
 #include "blox7/graphics/vulkan_etc2_emulation.h"
+#include "blox7/graphics/vulkan_reshade_depth.h"
 #include "blox7/graphics/vulkan_text_overlay_compositor.h"
 #include "blox7/platform/platform_runtime.h"
 
@@ -284,6 +285,7 @@ struct AdapterState {
   blox7::graphics::VulkanTextOverlayCompositor text_overlay;
   blox7::graphics::VulkanCaptureSwapchains capture;
   blox7::graphics::VulkanEtc2Emulation etc2;
+  blox7::graphics::VulkanReShadeDepth reshade_depth;
   std::atomic<NotePresentFn> note_present{nullptr};
   std::atomic<NoteHostPresentBeginFn> note_host_present_begin{nullptr};
   std::atomic<NoteHostPresentEndFn> note_host_present_end{nullptr};
@@ -1649,8 +1651,8 @@ bool EmulatedEtc2ImageSupported(VkImageType type, VkImageTiling tiling,
          (usage & ~kUsage) == 0 && (flags & ~kFlags) == 0;
 }
 
-void ReleaseEtc2PoolCommandBuffers(VkDevice device,
-                                   VkCommandPool command_pool) {
+void ReleasePoolCommandBuffers(VkDevice device, VkCommandPool command_pool,
+                               bool freed) {
   std::vector<VkCommandBuffer> command_buffers;
   {
     AdapterState& state = State();
@@ -1663,6 +1665,11 @@ void ReleaseEtc2PoolCommandBuffers(VkDevice device,
   }
   for (VkCommandBuffer command_buffer : command_buffers) {
     State().etc2.ReleaseCommandBuffer(command_buffer);
+    if (freed) {
+      State().reshade_depth.CommandBufferFreed(command_buffer);
+    } else {
+      State().reshade_depth.CommandBufferReset(command_buffer);
+    }
   }
 }
 
@@ -1681,6 +1688,29 @@ void PrepareEtc2Submit2(VkQueue queue, std::uint32_t submit_count,
   }
   State().etc2.PrepareSubmit(queue, command_buffers.data(),
                              static_cast<std::uint32_t>(command_buffers.size()));
+}
+
+void NoteReShadeSubmit(std::uint32_t submit_count,
+                       const VkSubmitInfo* submits) {
+  for (std::uint32_t index = 0; submits != nullptr && index < submit_count;
+       ++index) {
+    for (std::uint32_t buffer = 0; buffer < submits[index].commandBufferCount;
+         ++buffer) {
+      State().reshade_depth.Submitting(submits[index].pCommandBuffers[buffer]);
+    }
+  }
+}
+
+void NoteReShadeSubmit(std::uint32_t submit_count,
+                       const VkSubmitInfo2* submits) {
+  for (std::uint32_t index = 0; submits != nullptr && index < submit_count;
+       ++index) {
+    for (std::uint32_t info = 0; info < submits[index].commandBufferInfoCount;
+         ++info) {
+      State().reshade_depth.Submitting(
+          submits[index].pCommandBufferInfos[info].commandBuffer);
+    }
+  }
 }
 
 bool KeepVulkanObjects() {
@@ -1883,6 +1913,14 @@ std::uint32_t ReShadeApiVersion() {
 
 bool ReShadeLoaded() { return ReShadeApiVersion() != 0; }
 
+PFN_vkVoidFunction WithReShadeDepth(const char* name, PFN_vkVoidFunction host) {
+  const PFN_vkVoidFunction depth =
+      host != nullptr && ReShadeLoaded()
+          ? blox7::graphics::VulkanReShadeDepth::DeviceProc(name)
+          : nullptr;
+  return depth != nullptr ? depth : host;
+}
+
 std::uint32_t InstanceApiVersion(VkInstance instance) {
   AdapterState& state = State();
   std::lock_guard<std::mutex> lock(state.mutex);
@@ -1974,6 +2012,7 @@ void ReleaseKeptDevice() {
   }
   DestroyRetiredSwapchain(device);
   State().etc2.ForgetDevice(device);
+  State().reshade_depth.DestroyDevice(device);
   if (const auto destroy = reinterpret_cast<PFN_vkDestroyDevice>(
           HostDeviceProc(device, "vkDestroyDevice"))) {
     destroy(device, nullptr);
@@ -2371,7 +2410,7 @@ vkGetInstanceProcAddr(VkInstance instance, const char* name) {
     }
     return adapter;
   }
-  return HostInstanceProc(instance, name);
+  return WithReShadeDepth(name, HostInstanceProc(instance, name));
 }
 
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice device,
@@ -2390,7 +2429,7 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice device,
                : nullptr;
   }
   if (!IsDeviceAdapterProc(name)) {
-    return host;
+    return WithReShadeDepth(name, host);
   }
   return host != nullptr ? AdapterProc(name) : nullptr;
 }
@@ -2707,6 +2746,11 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(
   if (properties.vendorID == 0x8086) {
     State().etc2.PadCompressedCopies(*device);
   }
+  if (ReShadeLoaded()) {
+    State().reshade_depth.RegisterDevice(
+        *device, std::min(properties.apiVersion, InstanceApiVersion(instance)),
+        memory_properties, host_get_device_proc_addr);
+  }
   std::uint32_t graphics_family = UINT32_MAX;
   for (std::uint32_t index = 0; index < create_info->queueCreateInfoCount;
        ++index) {
@@ -2741,6 +2785,7 @@ vkDestroyDevice(VkDevice device, const VkAllocationCallbacks* allocator) {
   State().text_overlay.DestroyDevice(device);
   State().capture.DestroyDevice(device);
   State().etc2.DestroyDevice(device);
+  State().reshade_depth.ReleaseDevice(device);
   std::string key;
   std::int64_t allocations = 0;
   bool lost = false;
@@ -2789,6 +2834,7 @@ vkDestroyDevice(VkDevice device, const VkAllocationCallbacks* allocator) {
   if (!keep) {
     DestroyRetiredSwapchain(device);
     State().etc2.ForgetDevice(device);
+    State().reshade_depth.DestroyDevice(device);
     if (host_destroy != nullptr) {
       host_destroy(device, allocator);
     }
@@ -3023,6 +3069,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateSwapchainKHR(
       state.swapchain_added_usage_count.fetch_sub(1, std::memory_order_release);
     }
   }
+  State().reshade_depth.SwapchainCreated(device, host_info.imageExtent);
   const auto host_get_images = reinterpret_cast<PFN_vkGetSwapchainImagesKHR>(
       HostDeviceProc(device, "vkGetSwapchainImagesKHR"));
   std::uint32_t image_count = 0;
@@ -3201,7 +3248,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkResetCommandPool(
     observation.SetResult(VK_ERROR_INITIALIZATION_FAILED);
     return VK_ERROR_INITIALIZATION_FAILED;
   }
-  ReleaseEtc2PoolCommandBuffers(device, command_pool);
+  ReleasePoolCommandBuffers(device, command_pool, false);
   const VkResult result = host_reset(device, command_pool, flags);
   observation.SetResult(result);
   return result;
@@ -3242,6 +3289,8 @@ VKAPI_ATTR VkResult VKAPI_CALL vkAllocateCommandBuffers(
     RegisterHostCommandBuffers(device, allocate_info->commandPool,
                                allocate_info->commandBufferCount,
                                command_buffers);
+    State().reshade_depth.CommandBuffersAllocated(device, *allocate_info,
+                                                  command_buffers);
   }
   observation.SetResult(result);
   return result;
@@ -3261,6 +3310,7 @@ VKAPI_ATTR void VKAPI_CALL vkFreeCommandBuffers(
   if (command_buffers != nullptr) {
     for (std::uint32_t index = 0; index < command_buffer_count; ++index) {
       State().etc2.ReleaseCommandBuffer(command_buffers[index]);
+      State().reshade_depth.CommandBufferFreed(command_buffers[index]);
     }
   }
   host_free(device, command_pool, command_buffer_count, command_buffers);
@@ -3279,7 +3329,7 @@ VKAPI_ATTR void VKAPI_CALL vkDestroyCommandPool(
     observation.SetResult(VK_ERROR_INITIALIZATION_FAILED);
     return;
   }
-  ReleaseEtc2PoolCommandBuffers(device, command_pool);
+  ReleasePoolCommandBuffers(device, command_pool, true);
   host_destroy(device, command_pool, allocator);
   RemoveHostCommandPoolBindings(device, command_pool);
   observation.SetResult(VK_SUCCESS);
@@ -3296,6 +3346,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkBeginCommandBuffer(
     return VK_ERROR_INITIALIZATION_FAILED;
   }
   State().etc2.ReleaseCommandBuffer(command_buffer);
+  State().reshade_depth.CommandBufferReset(command_buffer);
   const VkResult result = host_begin(command_buffer, begin_info);
   observation.SetResult(result);
   return result;
@@ -3310,6 +3361,7 @@ vkEndCommandBuffer(VkCommandBuffer command_buffer) {
     observation.SetResult(VK_ERROR_INITIALIZATION_FAILED);
     return VK_ERROR_INITIALIZATION_FAILED;
   }
+  State().reshade_depth.CommandBufferEnding(command_buffer);
   const VkResult result = host_end(command_buffer);
   observation.SetResult(result);
   return result;
@@ -3325,6 +3377,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkResetCommandBuffer(
     return VK_ERROR_INITIALIZATION_FAILED;
   }
   State().etc2.ReleaseCommandBuffer(command_buffer);
+  State().reshade_depth.CommandBufferReset(command_buffer);
   const VkResult result = host_reset(command_buffer, flags);
   observation.SetResult(result);
   return result;
@@ -3386,6 +3439,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit(
           static_cast<std::uint32_t>(command_buffers.size()));
     }
   }
+  NoteReShadeSubmit(submit_count, submits);
   const VkResult result = NoteQueueResult(
       queue, host_submit(queue, submit_count, submits, fence), true);
   observation.SetResult(result);
@@ -3409,6 +3463,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit2(
     return signaled;
   }
   PrepareEtc2Submit2(queue, submit_count, submits);
+  NoteReShadeSubmit(submit_count, submits);
   const VkResult result = NoteQueueResult(
       queue, host_submit(queue, submit_count, submits, fence), true);
   observation.SetResult(result);
@@ -3432,6 +3487,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit2KHR(
     return signaled;
   }
   PrepareEtc2Submit2(queue, submit_count, submits);
+  NoteReShadeSubmit(submit_count, submits);
   const VkResult result = NoteQueueResult(
       queue, host_submit(queue, submit_count, submits, fence), true);
   observation.SetResult(result);
@@ -3776,6 +3832,9 @@ vkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* present_info) {
   if (host_present == nullptr) {
     observation.SetResult(VK_ERROR_INITIALIZATION_FAILED);
     return VK_ERROR_INITIALIZATION_FAILED;
+  }
+  if (present_info != nullptr) {
+    state.reshade_depth.Presenting(*present_info);
   }
   const VkResult result = state.text_overlay.QueuePresent(
       queue, present_info, ObservedHostQueuePresent);
@@ -4156,18 +4215,29 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateImage(
       return state.etc2.CreateImage(device, &host_info, allocator, image);
     }
   }
-  return state.etc2.CreateImage(device, create_info, allocator, image);
+  const VkResult result =
+      state.etc2.CreateImage(device, create_info, allocator, image);
+  if (result == VK_SUCCESS && create_info != nullptr) {
+    state.reshade_depth.ImageCreated(device, *image, *create_info);
+  }
+  return result;
 }
 
 VKAPI_ATTR void VKAPI_CALL vkDestroyImage(
     VkDevice device, VkImage image, const VkAllocationCallbacks* allocator) {
+  State().reshade_depth.ImageDestroyed(device, image);
   State().etc2.DestroyImage(device, image, allocator);
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateImageView(
     VkDevice device, const VkImageViewCreateInfo* create_info,
     const VkAllocationCallbacks* allocator, VkImageView* view) {
-  return State().etc2.CreateImageView(device, create_info, allocator, view);
+  const VkResult result =
+      State().etc2.CreateImageView(device, create_info, allocator, view);
+  if (result == VK_SUCCESS && create_info != nullptr) {
+    State().reshade_depth.ImageViewCreated(device, *view, create_info->image);
+  }
+  return result;
 }
 
 namespace {
@@ -4241,12 +4311,15 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateRenderPass(
   std::vector<VkAttachmentDescription> attachments(
       create_info->pAttachments,
       create_info->pAttachments + create_info->attachmentCount);
-  if (!KeepDepth(&attachments)) {
-    return host(device, create_info, allocator, render_pass);
-  }
   VkRenderPassCreateInfo info = *create_info;
-  info.pAttachments = attachments.data();
-  return host(device, &info, allocator, render_pass);
+  if (KeepDepth(&attachments)) {
+    info.pAttachments = attachments.data();
+  }
+  const VkResult result = host(device, &info, allocator, render_pass);
+  if (result == VK_SUCCESS) {
+    State().reshade_depth.RenderPassCreated(device, *render_pass, info);
+  }
+  return result;
 }
 
 namespace {
@@ -4264,12 +4337,15 @@ VkResult CreateRenderPass2(PFN_vkCreateRenderPass2 host, VkDevice device,
   std::vector<VkAttachmentDescription2> attachments(
       create_info->pAttachments,
       create_info->pAttachments + create_info->attachmentCount);
-  if (!KeepDepth(&attachments)) {
-    return host(device, create_info, allocator, render_pass);
-  }
   VkRenderPassCreateInfo2 info = *create_info;
-  info.pAttachments = attachments.data();
-  return host(device, &info, allocator, render_pass);
+  if (KeepDepth(&attachments)) {
+    info.pAttachments = attachments.data();
+  }
+  const VkResult result = host(device, &info, allocator, render_pass);
+  if (result == VK_SUCCESS) {
+    State().reshade_depth.RenderPassCreated(device, *render_pass, info);
+  }
+  return result;
 }
 
 }  // namespace

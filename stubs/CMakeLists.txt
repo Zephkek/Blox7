@@ -94,6 +94,8 @@ add_library(stub_vulkan SHARED
   ${CMAKE_SOURCE_DIR}/src/graphics/etc2_decoder.cc
   ${CMAKE_SOURCE_DIR}/src/graphics/etc2_bc_encoder.cc
   ${CMAKE_SOURCE_DIR}/src/graphics/texture_override.cc
+  ${CMAKE_SOURCE_DIR}/src/graphics/vulkan_reshade_depth.cc
+  ${CMAKE_SOURCE_DIR}/win/runtime/reshade_addon_win.cc
 )
 configure_stub(stub_vulkan "libvulkan.so")
 set_property(SOURCE ${CMAKE_SOURCE_DIR}/src/graphics/vulkan_capture_swapchain.cc APPEND PROPERTY COMPILE_OPTIONS

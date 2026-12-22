@@ -997,8 +997,7 @@ int main(int argc, char* argv[]) {
                         ? "  [runtime] ReShade is loaded: the 3D renders at "
                           "full resolution so its depth effects line up\n"
                         : "  [runtime] ReShade is loaded: the 3D keeps the "
-                          "picked resolution, depth effects line up only at "
-                          "Native\n");
+                          "picked resolution\n");
     }
     std::string game_cache_overrides;
     if (!blox7::runtime::MergeGameCacheClientSettingsOverrides(
