@@ -15,9 +15,12 @@ VULKAN_HEADERS = os.path.join(os.path.dirname(WIN), 'third_party', 'Vulkan-Heade
 BIONIC = f'{AOSP}/bionic'
 VISTA = ['-Wl,--major-subsystem-version,6', '-Wl,--minor-subsystem-version,0', '-Wl,--major-os-version,6',
          '-Wl,--minor-os-version,0']
+READOBJ = f'{MINGW}/bin/llvm-readobj.exe'
+XP_IMPORTS = os.path.join(HERE, 'xp_imports.txt')
 XP = ['-Wl,--major-subsystem-version,5', '-Wl,--minor-subsystem-version,2', '-Wl,--major-os-version,5', '-Wl,--minor-os-version,2']
 sys.path.insert(0, HERE)
 import bp, direct3d9  # noqa: E402
+from xpcheck import check_xp, pe_imports  # noqa: E402
 
 
 _RESOURCE_DIR = []
@@ -310,6 +313,7 @@ def build_boot():
     console = [c for c in console if c != '-mwindows'] + ['-mconsole']
     subprocess.check_call(console)
     print('built', os.path.join(OUT, 'blox7-console.exe'))
+    check_xp(READOBJ, XP_IMPORTS, os.path.join(OUT, 'blox7.exe'), os.path.join(OUT, 'blox7-console.exe'))
 
 
 def build_bridge_sources():
@@ -444,6 +448,7 @@ def build_webview():
            '-Wl,--subsystem,windows', *VISTA,
            '-lole32', '-lws2_32', '-lgdi32', '-luser32', '-luuid', '-lcomctl32', '-lshell32', '-lversion']
     subprocess.check_call(cmd)
+    check_xp(READOBJ, XP_IMPORTS, out)
     shutil.copyfile(f'{sdk}/x64/WebView2Loader.dll', os.path.join(OUT, 'WebView2Loader.dll'))
     print('built', out)
 
@@ -536,9 +541,18 @@ def build_xp_layer(out):
     dll = os.path.join(out, 'b7xp.dll')
     subprocess.check_call([cc, '-shared', '-static', '-s', '-Wl,--no-insert-timestamp', '-Wl,--gc-sections', '-Wl,--image-base,0x1f0000000',
                            '-o', dll, os.path.join(src, 'b7xp.def'), *obj, *boot_objects(out, 'xp'), res, '-luuid', *XP])
+    check_xp(READOBJ, XP_IMPORTS, dll)
 
 
+BLOX7_EARLY = {'advapi32.dll', 'kernel32.dll', 'msvcrt.dll', 'ws2_32.dll'}
 BLOX7_LATE = {'crypt32.dll', 'gdi32.dll', 'setupapi.dll', 'shell32.dll', 'user32.dll'}
+
+
+def check_blox7_imports(exe):
+    early = {name.lower() for name in pe_imports(READOBJ, exe)} - BLOX7_LATE
+    if early != BLOX7_EARLY:
+        sys.exit(f'{exe} loads {sorted(early - BLOX7_EARLY)} at its start: nothing that brings user32.dll in may come before keep_vista_frames()')
+    check_xp(READOBJ, XP_IMPORTS, exe)
 
 
 def build_blox7():
@@ -581,6 +595,7 @@ def build_blox7():
            '-o', exe, '-static', '-lws2_32', '-lcrypt32', '-lsetupapi', '-luuid', '-ldelayimp', '-Wl,--gc-sections',
            *(f'-Wl,--delayload={name}' for name in sorted(BLOX7_LATE)), *XP]
     subprocess.check_call(cmd)
+    check_blox7_imports(exe)
     print('built', exe, f'{os.path.getsize(exe) / 1048576:.1f} MB')
 
 
