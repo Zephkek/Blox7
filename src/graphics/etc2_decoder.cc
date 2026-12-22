@@ -226,6 +226,13 @@ void StoreBlock(const Texel* texels, std::uint8_t* target, std::size_t stride,
   }
 }
 
+void SwapRedBlue(std::uint32_t* texels) {
+  for (int i = 0; i < 16; ++i) {
+    const std::uint32_t texel = texels[i];
+    texels[i] = (texel & 0xFF00FF00u) | ((texel >> 16) & 0xFFu) | ((texel & 0xFFu) << 16);
+  }
+}
+
 struct alignas(16) Bytes16 {
   std::uint8_t at[16];
 };
@@ -434,6 +441,7 @@ constexpr Bytes16 kAlphaToRow[4] = {
     Bytes([](int p) { return (p & 3) == 3 ? 4 + (p >> 2) : kNone; }),
     Bytes([](int p) { return (p & 3) == 3 ? 8 + (p >> 2) : kNone; }),
     Bytes([](int p) { return (p & 3) == 3 ? 12 + (p >> 2) : kNone; })};
+constexpr Bytes16 kRedBlueSwap = Bytes([](int p) { return (p & 1) != 0 ? p : p ^ 2; });
 
 constexpr Bytes16 kEacLowWindows = Bytes(EacLowWindow);
 constexpr Bytes16 kEacHighWindows = Bytes(EacHighWindow);
@@ -758,7 +766,7 @@ inline __m128i ExpandPlanar(__m128i fields) {
                       _mm_mulhi_epu16(fields, Load(kPlanarLowBits)));
 }
 
-template <bool kAlpha>
+template <bool kAlpha, bool kBgra>
 void StorePlanar(const std::uint8_t* b, __m128i alpha, std::uint8_t* out,
                  std::size_t stride) {
   const __m128i block = LoadBlock(b);
@@ -782,18 +790,24 @@ void StorePlanar(const std::uint8_t* b, __m128i alpha, std::uint8_t* out,
     if (kAlpha) {
       row = _mm_or_si128(row, _mm_shuffle_epi8(alpha, Load(kAlphaToRow[y])));
     }
+    if (kBgra) {
+      row = _mm_shuffle_epi8(row, Load(kRedBlueSwap));
+    }
     _mm_storeu_si128(reinterpret_cast<__m128i*>(out + y * stride), row);
     left = _mm_add_epi16(left, down2);
     right = _mm_add_epi16(right, down2);
   }
 }
 
+template <bool kBgra>
 inline void StoreColor(const Color& color, std::uint8_t* target,
                        std::size_t stride) {
-  const __m128i rg_low = _mm_unpacklo_epi8(color.r, color.g);
-  const __m128i rg_high = _mm_unpackhi_epi8(color.r, color.g);
-  const __m128i ba_low = _mm_unpacklo_epi8(color.b, color.a);
-  const __m128i ba_high = _mm_unpackhi_epi8(color.b, color.a);
+  const __m128i first = kBgra ? color.b : color.r;
+  const __m128i third = kBgra ? color.r : color.b;
+  const __m128i rg_low = _mm_unpacklo_epi8(first, color.g);
+  const __m128i rg_high = _mm_unpackhi_epi8(first, color.g);
+  const __m128i ba_low = _mm_unpacklo_epi8(third, color.a);
+  const __m128i ba_high = _mm_unpackhi_epi8(third, color.a);
   _mm_storeu_si128(reinterpret_cast<__m128i*>(target),
                    _mm_unpacklo_epi16(rg_low, ba_low));
   _mm_storeu_si128(reinterpret_cast<__m128i*>(target + stride),
@@ -886,11 +900,12 @@ inline void StoreWide(const Halves& red, const Halves& green,
                    _mm_unpackhi_epi16(red.high, green.high));
 }
 
-template <bool kIsPunchthrough, bool kHasAlpha>
+template <bool kIsPunchthrough, bool kHasAlpha, bool kIsBgra = false>
 struct ColorBlock {
   static constexpr bool kColor = true;
   static constexpr bool kPunchthrough = kIsPunchthrough;
   static constexpr bool kAlpha = kHasAlpha;
+  static constexpr bool kBgra = kIsBgra;
   static constexpr std::size_t kBlockBytes = kAlpha ? 16 : 8;
   static constexpr std::size_t kTexelBytes = 4;
   static constexpr std::size_t kColorOffset = kAlpha ? 8 : 0;
@@ -902,7 +917,7 @@ struct ColorBlock {
                      std::size_t stride) {
     const std::uint8_t* b = in + kColorOffset;
     if constexpr (kKind == kPlanar) {
-      StorePlanar<kAlpha>(b, Alpha(in), out, stride);
+      StorePlanar<kAlpha, kBgra>(b, Alpha(in), out, stride);
     } else {
       Color color;
       if constexpr (kKind == kUsual) {
@@ -915,7 +930,7 @@ struct ColorBlock {
       if (!kPunchthrough) {
         color.a = Alpha(in);
       }
-      StoreColor(color, out, stride);
+      StoreColor<kBgra>(color, out, stride);
     }
   }
 };
@@ -923,6 +938,9 @@ struct ColorBlock {
 using Rgb8Block = ColorBlock<false, false>;
 using Rgb8A1Block = ColorBlock<true, false>;
 using Rgba8Block = ColorBlock<false, true>;
+using Rgb8BgraBlock = ColorBlock<false, false, true>;
+using Rgb8A1BgraBlock = ColorBlock<true, false, true>;
+using Rgba8BgraBlock = ColorBlock<false, true, true>;
 
 template <bool kSigned>
 struct R11Block {
@@ -1188,6 +1206,18 @@ void DecodeFormat(EtcFormat format, const std::uint8_t* source,
       DecodeBlocks<Rg11Block<true>, Steps<Rg11Block<true>>>(
           source, destination, width, height, first_block_row, end_block_row);
       break;
+    case EtcFormat::kEtc2Rgb8Bgra:
+      DecodeBlocks<Rgb8BgraBlock, Steps<Rgb8BgraBlock>>(
+          source, destination, width, height, first_block_row, end_block_row);
+      break;
+    case EtcFormat::kEtc2Rgb8A1Bgra:
+      DecodeBlocks<Rgb8A1BgraBlock, Steps<Rgb8A1BgraBlock>>(
+          source, destination, width, height, first_block_row, end_block_row);
+      break;
+    case EtcFormat::kEtc2Rgba8Bgra:
+      DecodeBlocks<Rgba8BgraBlock, Steps<Rgba8BgraBlock>>(
+          source, destination, width, height, first_block_row, end_block_row);
+      break;
   }
 }
 
@@ -1351,11 +1381,14 @@ inline PlanesPair HPlanesPair(const std::uint8_t* first,
                          Join(first_paint.distance, second_paint.distance));
 }
 
+template <bool kBgra>
 inline void StoreColorPair(const ColorPair& color, const Targets& targets) {
-  const __m256i rg_low = _mm256_unpacklo_epi8(color.r, color.g);
-  const __m256i rg_high = _mm256_unpackhi_epi8(color.r, color.g);
-  const __m256i ba_low = _mm256_unpacklo_epi8(color.b, color.a);
-  const __m256i ba_high = _mm256_unpackhi_epi8(color.b, color.a);
+  const __m256i first = kBgra ? color.b : color.r;
+  const __m256i third = kBgra ? color.r : color.b;
+  const __m256i rg_low = _mm256_unpacklo_epi8(first, color.g);
+  const __m256i rg_high = _mm256_unpackhi_epi8(first, color.g);
+  const __m256i ba_low = _mm256_unpacklo_epi8(third, color.a);
+  const __m256i ba_high = _mm256_unpackhi_epi8(third, color.a);
   StoreRows(targets, 0, _mm256_unpacklo_epi16(rg_low, ba_low));
   StoreRows(targets, 1, _mm256_unpackhi_epi16(rg_low, ba_low));
   StoreRows(targets, 2, _mm256_unpacklo_epi16(rg_high, ba_high));
@@ -1439,7 +1472,7 @@ inline __m256i ExpandPlanarPair(__m256i fields) {
                          _mm256_mulhi_epu16(fields, Wide(kPlanarLowBits)));
 }
 
-template <bool kAlpha>
+template <bool kAlpha, bool kBgra>
 __attribute__((always_inline)) inline void StorePlanarPair(
     const std::uint8_t* first_in, const std::uint8_t* second_in,
     const Targets& targets) {
@@ -1470,6 +1503,9 @@ __attribute__((always_inline)) inline void StorePlanarPair(
     if (kAlpha) {
       row = _mm256_or_si256(row,
                             _mm256_shuffle_epi8(alpha, Wide(kAlphaToRow[y])));
+    }
+    if (kBgra) {
+      row = _mm256_shuffle_epi8(row, Wide(kRedBlueSwap));
     }
     StoreRows(targets, y, row);
     left = _mm256_add_epi16(left, down2);
@@ -1643,7 +1679,7 @@ struct PairSteps {
     EachPair<Block>(in, out, stride, kinds.planar,
                     [](const std::uint8_t* first, const std::uint8_t* second,
                        const Targets& targets) {
-                      StorePlanarPair<Block::kAlpha>(first, second, targets);
+                      StorePlanarPair<Block::kAlpha, Block::kBgra>(first, second, targets);
                     });
     EachPair<Block>(in, out, stride, kinds.t,
                     [](const std::uint8_t* first, const std::uint8_t* second,
@@ -1679,7 +1715,7 @@ struct PairSteps {
     if (Block::kAlpha) {
       color.a = AlphaPair(first, second);
     }
-    StoreColorPair(color, targets);
+    StoreColorPair<Block::kBgra>(color, targets);
   }
 
   __attribute__((noinline)) static void Run(const std::uint8_t* in,
@@ -1706,6 +1742,7 @@ struct PairSteps {
 std::size_t EtcBlockBytes(EtcFormat format) {
   switch (format) {
     case EtcFormat::kEtc2Rgba8:
+    case EtcFormat::kEtc2Rgba8Bgra:
     case EtcFormat::kEacRg11:
     case EtcFormat::kEacRg11Signed:
       return 16;
@@ -2075,6 +2112,18 @@ bool DecodeEtcImageBlockRows(EtcCpuPath path, EtcFormat format,
         case EtcFormat::kEtc2Rgba8:
           DecodeRgbBlock(block + 8, false, wide);
           DecodeAlphaBlock(block, wide);
+          StoreBlock(wide, target, stride, columns, rows);
+          break;
+        case EtcFormat::kEtc2Rgb8Bgra:
+        case EtcFormat::kEtc2Rgb8A1Bgra:
+          DecodeRgbBlock(block, format == EtcFormat::kEtc2Rgb8A1Bgra, wide);
+          SwapRedBlue(wide);
+          StoreBlock(wide, target, stride, columns, rows);
+          break;
+        case EtcFormat::kEtc2Rgba8Bgra:
+          DecodeRgbBlock(block + 8, false, wide);
+          DecodeAlphaBlock(block, wide);
+          SwapRedBlue(wide);
           StoreBlock(wide, target, stride, columns, rows);
           break;
         case EtcFormat::kEacR11:

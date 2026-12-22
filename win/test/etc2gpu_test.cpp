@@ -157,6 +157,10 @@ const char* Name(EtcFormat format) {
       return "EAC_RG11";
     case EtcFormat::kEacRg11Signed:
       return "EAC_RG11_SNORM";
+    case EtcFormat::kEtc2Rgb8Bgra:
+    case EtcFormat::kEtc2Rgb8A1Bgra:
+    case EtcFormat::kEtc2Rgba8Bgra:
+      break;
   }
   return "?";
 }

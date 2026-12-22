@@ -14,6 +14,9 @@ enum class EtcFormat {
   kEacR11Signed,
   kEacRg11,
   kEacRg11Signed,
+  kEtc2Rgb8Bgra,
+  kEtc2Rgb8A1Bgra,
+  kEtc2Rgba8Bgra,
 };
 
 enum class EtcCpuPath {

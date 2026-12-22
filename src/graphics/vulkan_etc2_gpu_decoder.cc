@@ -175,6 +175,10 @@ std::uint32_t ShaderFormat(EtcFormat format) {
       return 5;
     case EtcFormat::kEacRg11Signed:
       return 6;
+    case EtcFormat::kEtc2Rgb8Bgra:
+    case EtcFormat::kEtc2Rgb8A1Bgra:
+    case EtcFormat::kEtc2Rgba8Bgra:
+      break;
   }
   return 0;
 }

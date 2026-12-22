@@ -201,6 +201,78 @@ int main() {
     }
   }
 
+  struct BgraPair {
+    EtcFormat rgba;
+    EtcFormat bgra;
+    const char* name;
+  };
+  constexpr BgraPair kBgraPairs[] = {
+      {EtcFormat::kEtc2Rgb8, EtcFormat::kEtc2Rgb8Bgra, "bgrx8"},
+      {EtcFormat::kEtc2Rgb8A1, EtcFormat::kEtc2Rgb8A1Bgra, "bgr8a1"},
+      {EtcFormat::kEtc2Rgba8, EtcFormat::kEtc2Rgba8Bgra, "bgra8"},
+  };
+  for (const BgraPair& pair : kBgraPairs) {
+    for (int path_index = 0; path_index <= best_path; ++path_index) {
+      const EtcCpuPath path = static_cast<EtcCpuPath>(path_index);
+      const std::size_t block = EtcBlockBytes(pair.rgba);
+      bool ok = EtcBlockBytes(pair.bgra) == block &&
+                EtcDecodedTexelBytes(pair.bgra) == 4;
+      g_state = 0x9E3779B97F4A7C15ull + static_cast<std::uint64_t>(pair.bgra);
+      constexpr std::uint32_t kSizes[][2] = {
+          {1, 1}, {3, 5}, {4, 4}, {7, 9}, {13, 21}, {21, 13}, {512, 64}};
+      std::uint64_t texels = 0;
+      for (const auto& size : kSizes) {
+        const std::uint32_t width = size[0];
+        const std::uint32_t height = size[1];
+        const std::uint32_t rows = (height + 3) / 4;
+        const std::size_t bytes = std::size_t{width} * height * 4;
+        std::vector<std::uint8_t> blocks_in((width + 3) / 4 * rows * block);
+        std::vector<std::uint8_t> rgba(bytes, 0xC3);
+        std::vector<std::uint8_t> bgra(bytes, 0x3C);
+        std::vector<std::uint8_t> banded(bytes, 0x5A);
+        std::vector<std::uint8_t> threaded(bytes, 0xA5);
+        Fill(&blocks_in, block);
+        ok = DecodeEtcImageBlockRows(path, pair.rgba, blocks_in.data(),
+                                     blocks_in.size(), width, height, 0, rows,
+                                     rgba.data(), bytes) &&
+             ok;
+        ok = DecodeEtcImageBlockRows(path, pair.bgra, blocks_in.data(),
+                                     blocks_in.size(), width, height, 0, rows,
+                                     bgra.data(), bytes) &&
+             ok;
+        for (std::uint32_t row = 0; row < rows; ++row) {
+          ok = DecodeEtcImageBlockRows(path, pair.bgra, blocks_in.data(),
+                                       blocks_in.size(), width, height, row, 1,
+                                       banded.data(), bytes) &&
+               ok;
+        }
+        EtcDecodeJob job;
+        job.format = pair.bgra;
+        job.source = blocks_in.data();
+        job.source_bytes = blocks_in.size();
+        job.width = width;
+        job.height = height;
+        job.destination = threaded.data();
+        job.destination_bytes = threaded.size();
+        DecodeEtcJobs(&job, 1, 4);
+        ok = ok && job.ok && banded == bgra &&
+             (path_index != best_path || threaded == bgra);
+        for (std::size_t at = 0; at < bytes; at += 4) {
+          ok = ok && bgra[at] == rgba[at + 2] && bgra[at + 1] == rgba[at + 1] &&
+               bgra[at + 2] == rgba[at] && bgra[at + 3] == rgba[at + 3];
+        }
+        texels += std::uint64_t{width} * height;
+      }
+      std::printf("%-6s %-6s %s  %llu texels equal rgba with red and blue "
+                  "swapped\n",
+                  pair.name, kPathNames[path_index], ok ? "ok" : "FAILED",
+                  static_cast<unsigned long long>(texels));
+      if (!ok) {
+        ++failed;
+      }
+    }
+  }
+
   std::vector<std::uint8_t> few_blocks(4096);
   std::vector<std::uint8_t> few_texels(4096);
   const bool huge_refused =
