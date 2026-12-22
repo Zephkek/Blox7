@@ -286,6 +286,15 @@ def isa_scanner(name='BLOX7_ISA_SCANNER', extra=()):
     return f'-D{name}=0x{digest.hexdigest()[:16]}ull'
 
 
+def boot_objects(folder, *names):
+    objects = []
+    for name in names:
+        objects.append(os.path.join(folder, name + '.o'))
+        subprocess.check_call([f'{MINGW}/bin/clang.exe', '-O2', '-Wall', '-Wextra', *([isa_scanner()] if name == 'isa' else []), '-c',
+                               os.path.join(WIN, 'boot', name + '.c'), '-o', objects[-1]])
+    return objects
+
+
 def build_boot():
     os.makedirs(OUT, exist_ok=True)
     cmd = [f'{MINGW}/bin/clang.exe', '-O2', '-Wall', '-Wextra', isa_scanner(), '-municode', '-mwindows', '-o',
@@ -423,14 +432,11 @@ def build_webview():
     sdk = os.environ.get('BLOX7_WEBVIEW2_SDK', 'D:/toolchains/src/webview2-sdk/pkg/build/native')
     root = os.path.dirname(WIN)
     out = os.path.join(OUT, 'blox7_webview_helper.exe')
-    vista = os.path.join(OUT, 'vista.o')
-    subprocess.check_call([f'{MINGW}/bin/clang.exe', '-O2', '-Wall', '-Wextra', '-c', os.path.join(WIN, 'boot', 'vista.c'),
-                           '-o', vista])
     cmd = [f'{MINGW}/bin/clang++.exe', '-std=c++20', '-O2', '-Wall', '-Wextra', '-Wno-missing-field-initializers', '-municode',
            '-static', '-o', out,
            os.path.join(WIN, 'webview', 'blox7_webview_helper_win.cc'),
            os.path.join(root, 'src', 'webview', 'webview_helper_policy.cc'),
-           os.path.join(WIN, 'webview2', 'wv2folder.cpp'), vista,
+           os.path.join(WIN, 'webview2', 'wv2folder.cpp'), *boot_objects(OUT, 'vista'),
            f'-isystem{sdk}/include', f'-I{root}/src', f'-I{root}/include', f'-I{OUT}/deps/include',
            '-Wl,--subsystem,windows', *VISTA,
            '-lole32', '-lws2_32', '-lgdi32', '-luser32', '-luuid', '-lcomctl32', '-lshell32', '-lversion']
@@ -529,15 +535,7 @@ def build_blox7():
     res = os.path.join(gen, 'blox7.res.o')
     subprocess.check_call([f'{MINGW}/bin/llvm-windres.exe', '-I', src, '-I', gen, '-O', 'coff',
                            os.path.join(src, 'blox7.rc'), res])
-    boot = os.path.join(gen, 'boot.o')
-    subprocess.check_call([f'{MINGW}/bin/clang.exe', '-O2', '-Wall', '-Wextra', '-c', os.path.join(WIN, 'boot', 'boot.c'),
-                           '-o', boot])
-    isa = os.path.join(gen, 'isa.o')
-    subprocess.check_call([f'{MINGW}/bin/clang.exe', '-O2', '-Wall', '-Wextra', isa_scanner(), '-c',
-                           os.path.join(WIN, 'boot', 'isa.c'), '-o', isa])
-    vista = os.path.join(gen, 'vista.o')
-    subprocess.check_call([f'{MINGW}/bin/clang.exe', '-O2', '-Wall', '-Wextra', '-c', os.path.join(WIN, 'boot', 'vista.c'),
-                           '-o', vista])
+    boot = boot_objects(gen, 'boot', 'isa', 'vista', 'x87')
     # windows can't tell Blox7.exe from the runtime's blox7.exe, so the launcher gets a folder of its own
     release = os.path.join(OUT, 'release')
     os.makedirs(release, exist_ok=True)
@@ -557,8 +555,8 @@ def build_blox7():
            os.path.join(src, 'settings.cpp'), os.path.join(src, 'ui.cpp'), os.path.join(src, 'update.cpp'),
            os.path.join(src, 'paint_d2d.cpp'), os.path.join(src, 'paint_gdi.cpp'), os.path.join(src, 'picture.cpp'),
            os.path.join(src, 'platform_update.cpp'), os.path.join(src, 'graphics_card.cpp'),
-           os.path.join(src, 'direct3d9.cpp'), os.path.join(src, 'direct3d9_probe.cpp'), f'-I{deps}/bearssl/inc', boot, isa,
-           vista, res, f'@{objects}',
+           os.path.join(src, 'direct3d9.cpp'), os.path.join(src, 'direct3d9_probe.cpp'), f'-I{deps}/bearssl/inc', *boot, res,
+           f'@{objects}',
            '-o', exe, '-static', '-lws2_32', '-lcrypt32', '-lsetupapi', '-luuid', '-Wl,--gc-sections', *VISTA]
     subprocess.check_call(cmd)
     print('built', exe, f'{os.path.getsize(exe) / 1048576:.1f} MB')
