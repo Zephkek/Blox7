@@ -1915,7 +1915,8 @@ long sys_symlinkat(long target_l, long newdirfd, long linkpath_l, long, long, lo
       if (*c == '/') *c = '\\';
   }
   if (w32.CreateSymbolicLinkW(link_w, text, directory ? SYMBOLIC_LINK_FLAG_DIRECTORY : 0)) return 0;
-  return directory ? make_junction(link_w, target_w) : make_link_file(link_w, target);
+  const bool no_junction = ta == INVALID_FILE_ATTRIBUTES && w32_before_vista();
+  return directory && !no_junction ? make_junction(link_w, target_w) : make_link_file(link_w, target);
 }
 
 long sys_readlinkat(long dirfd, long path_l, long buf_l, long size, long, long) {

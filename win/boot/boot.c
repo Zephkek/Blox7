@@ -7,6 +7,7 @@
 #include "../include/w32boot.h"
 #include "boot.h"
 #include "isa.h"
+#include "xp.h"
 
 #define MAIN_STACK_SIZE (16u << 20)
 
@@ -279,6 +280,11 @@ static void pick_fs_mode(void) {
     g_boot.fs_guard_slot = guard_slot;
 }
 
+static void *WINAPI address_of(HMODULE module, const char *name) {
+    void *found = (void *)GetProcAddress(module, name);
+    return found ? found : xp_call(name);
+}
+
 typedef BOOL (WINAPI *set_process_information_fn)(HANDLE, int, void *, DWORD);
 
 static void opt_out_of_power_throttling(void) {
@@ -326,8 +332,8 @@ int boot_run(const wchar_t *bin_dir, int argc, wchar_t **argv) {
     g_boot.version = W32BOOT_VERSION;
     g_boot.size = sizeof g_boot;
     g_boot.GetModuleHandleW = (void *)GetModuleHandleW;
-    g_boot.LoadLibraryW = (void *)LoadLibraryW;
-    g_boot.GetProcAddress = (void *)GetProcAddress;
+    g_boot.LoadLibraryW = xp_loads() ? (void *)xp_load : (void *)LoadLibraryW;
+    g_boot.GetProcAddress = (void *)address_of;
     g_boot.exe_dir = utf8(bin_dir);
     g_boot.argc = argc;
     g_boot.argv = HeapAlloc(GetProcessHeap(), 0, sizeof(char *) * ((size_t)argc + 1));

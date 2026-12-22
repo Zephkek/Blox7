@@ -15,11 +15,13 @@ struct ApiEntry {
   const WCHAR* module;
   const char* name;
   size_t offset;
+  bool optional;
 };
 
 const ApiEntry kApi[] = {
-#define W32_MODULE(dll) {reinterpret_cast<const WCHAR*>(dll), nullptr, 0},
-#define W32_FN(ret, name, ...) {nullptr, #name, offsetof(W32Api, name)},
+#define W32_MODULE(dll) {reinterpret_cast<const WCHAR*>(dll), nullptr, 0, false},
+#define W32_FN(ret, name, ...) {nullptr, #name, offsetof(W32Api, name), false},
+#define W32_MAY(ret, name, ...) {nullptr, #name, offsetof(W32Api, name), true},
 #include "w32_api.inc"
 #undef W32_FN
 };
@@ -46,7 +48,7 @@ void w32_init_api() {
       continue;
     }
     void* fn = module ? w32_boot->GetProcAddress(module, e.name) : nullptr;
-    if (fn == nullptr) {
+    if (fn == nullptr && !e.optional) {
       void* user32 = w32_boot->LoadLibraryW(reinterpret_cast<const uint16_t*>(u"user32.dll"));
       auto box = reinterpret_cast<int(WINAPI*)(HANDLE, const char*, const char*, DWORD)>(
           w32_boot->GetProcAddress(user32, "MessageBoxA"));

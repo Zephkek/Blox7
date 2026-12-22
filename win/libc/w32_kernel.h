@@ -102,6 +102,8 @@ struct W32Api {
 };
 extern W32Api w32;
 
+inline bool w32_before_vista() { return !w32.CancelIoEx; }
+
 extern struct w32boot* w32_boot;
 extern char w32_program[];
 extern uintptr_t w32_program_start;

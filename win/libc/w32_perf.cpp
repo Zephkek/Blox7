@@ -379,7 +379,8 @@ void init_api() {
   unsigned top = 0, unused = 0, power = 0;
   __cpuid(0x80000000, top, unused, unused, unused);
   if (top >= 0x80000007) __cpuid(0x80000007, unused, unused, unused, power);
-  g_invariant_tsc = power >> 8 & 1;
+  uint64_t cycles = 0;
+  g_invariant_tsc = (power >> 8 & 1) && w32.QueryThreadCycleTime(w32.GetCurrentThread(), &cycles);
   for (const char* name : kNtWaits) add_wait_stub(ntdll, name);
   for (const char* name : kWin32uWaits) add_wait_stub(win32u, name);
   for (const char* name : kGdiWaits) add_wait_stub(gdi32, name);

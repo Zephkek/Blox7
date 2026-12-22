@@ -18,5 +18,7 @@ BOOL WINAPI xp_InitOnceComplete(PINIT_ONCE once, DWORD flags, LPVOID context);
 BOOL WINAPI xp_InitOnceExecuteOnce(PINIT_ONCE once, PINIT_ONCE_FN start, PVOID parameter, LPVOID *context);
 ULONGLONG WINAPI xp_GetTickCount64(void);
 void *xp_call(const char *name);
+BOOL xp_loads(void);
+HMODULE WINAPI xp_load(const WCHAR *path);
 
 #endif

@@ -2,6 +2,9 @@
 #ifndef W32_MODULE
 #define W32_MODULE(dll)
 #endif
+#ifndef W32_MAY
+#define W32_MAY W32_FN
+#endif
 
 W32_MODULE(u"kernel32.dll")
 W32_FN(DWORD, GetLastError, void)
@@ -66,7 +69,7 @@ W32_FN(BOOL, GetThreadTimes, HANDLE, W32_FILETIME*, W32_FILETIME*, W32_FILETIME*
 W32_FN(HANDLE, GetCurrentThread, void)
 W32_FN(void, Sleep, DWORD)
 W32_FN(BOOL, SwitchToThread, void)
-W32_FN(BOOL, CancelIoEx, HANDLE, W32_OVERLAPPED*)
+W32_MAY(BOOL, CancelIoEx, HANDLE, W32_OVERLAPPED*)
 W32_FN(BOOL, QueryPerformanceCounter, int64_t*)
 W32_FN(BOOL, QueryPerformanceFrequency, int64_t*)
 W32_FN(void, GetSystemTimeAsFileTime, W32_FILETIME*)
@@ -167,3 +170,4 @@ W32_FN(int, GetAddrInfoW, const WCHAR*, const WCHAR*, const W32_ADDRINFOW*, W32_
 W32_FN(void, FreeAddrInfoW, W32_ADDRINFOW*)
 
 #undef W32_MODULE
+#undef W32_MAY
