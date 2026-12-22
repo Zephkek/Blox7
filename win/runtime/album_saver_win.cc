@@ -30,13 +30,18 @@ struct Guid {
   std::uint8_t d[8];
 };
 
-constexpr Guid kPicturesFolder = {
-    0x33E28130, 0x4E1E, 0x4676, {0x83, 0x5A, 0x98, 0x39, 0x5C, 0x3B, 0xC3, 0xBB}};
-constexpr Guid kVideosFolder = {
-    0x18989B1D, 0x99B5, 0x455B, {0x84, 0x1C, 0xAB, 0x7C, 0x74, 0xE4, 0xDD, 0xFC}};
-constexpr Guid kDownloadsFolder = {
-    0x374DE290, 0x123F, 0x4565, {0x91, 0x64, 0x39, 0xC4, 0x92, 0x5E, 0x46, 0x7B}};
-constexpr std::uint32_t kKnownFolderCreate = 0x00008000;
+struct Folder {
+  Guid known;
+  std::uint32_t before_vista;
+};
+
+constexpr Folder kPicturesFolder = {
+    {0x33E28130, 0x4E1E, 0x4676, {0x83, 0x5A, 0x98, 0x39, 0x5C, 0x3B, 0xC3, 0xBB}}, 0x27};
+constexpr Folder kVideosFolder = {
+    {0x18989B1D, 0x99B5, 0x455B, {0x84, 0x1C, 0xAB, 0x7C, 0x74, 0xE4, 0xDD, 0xFC}}, 0x0E};
+constexpr Folder kDownloadsFolder = {
+    {0x374DE290, 0x123F, 0x4565, {0x91, 0x64, 0x39, 0xC4, 0x92, 0x5E, 0x46, 0x7B}}, 0x05};
+constexpr std::uint32_t kFolderCreate = 0x00008000;
 constexpr std::uint32_t kUtf8 = 65001;
 constexpr std::uint32_t kGenericWrite = 0x40000000;
 constexpr std::uint32_t kCreateNew = 1;
@@ -59,6 +64,8 @@ constexpr char kFailure[] = "saveImageToAlbum: Failed to save image with excepti
 struct Win32 {
   std::int32_t(BLOX7_MS* get_known_folder)(const Guid*, std::uint32_t, void*,
                                            char16_t**) = nullptr;
+  std::int32_t(BLOX7_MS* get_folder)(void*, std::uint32_t, void*, std::uint32_t,
+                                     char16_t*) = nullptr;
   void(BLOX7_MS* free_task_memory)(void*) = nullptr;
   std::int32_t(BLOX7_MS* to_wide)(std::uint32_t, std::uint32_t, const char*,
                                   std::int32_t, char16_t*, std::int32_t) =
@@ -116,8 +123,9 @@ const Win32* Api() {
     void* shell32 = __w32_pe_open("shell32.dll");
     void* ole32 = __w32_pe_open("ole32.dll");
     void* kernel32 = __w32_pe_open("kernel32.dll");
+    Bind(shell32, "SHGetKnownFolderPath", &loaded->get_known_folder);
     const bool ok =
-        Bind(shell32, "SHGetKnownFolderPath", &loaded->get_known_folder) &&
+        Bind(shell32, "SHGetFolderPathW", &loaded->get_folder) &&
         Bind(ole32, "CoTaskMemFree", &loaded->free_task_memory) &&
         Bind(kernel32, "MultiByteToWideChar", &loaded->to_wide) &&
         Bind(kernel32, "WideCharToMultiByte", &loaded->to_utf8) &&
@@ -167,6 +175,20 @@ std::string Utf8(const Win32& w, const std::u16string& wide) {
   return text;
 }
 
+std::u16string FolderPath(const Win32& w, const Folder& folder) {
+  if (w.get_known_folder == nullptr) {
+    char16_t path[260] = {};
+    return w.get_folder(nullptr, folder.before_vista | kFolderCreate, nullptr, 0, path) == 0 ? path : u"";
+  }
+  char16_t* known = nullptr;
+  std::u16string path;
+  if (w.get_known_folder(&folder.known, kFolderCreate, nullptr, &known) >= 0 && known != nullptr) {
+    path = known;
+  }
+  w.free_task_memory(known);
+  return path;
+}
+
 std::string MimeType(const std::string& name) {
   const std::size_t dot = name.find_last_of('.');
   std::string extension = dot == std::string::npos ? "" : name.substr(dot + 1);
@@ -213,17 +235,11 @@ bool SaveToWindowsMediaFolder(const std::string& path, const std::string& name, 
       directory.pop_back();
     }
   } else {
-    char16_t* known = nullptr;
-    const Guid* folder = image ? &kPicturesFolder : video ? &kVideosFolder : &kDownloadsFolder;
-    if (w->get_known_folder(folder, kKnownFolderCreate, nullptr, &known) < 0 || known == nullptr) {
-      if (known != nullptr) {
-        w->free_task_memory(known);
-      }
+    directory = FolderPath(*w, image ? kPicturesFolder : video ? kVideosFolder : kDownloadsFolder);
+    if (directory.empty()) {
       *message = std::string(kFailure) + "the media folder is unavailable";
       return false;
     }
-    directory = known;
-    w->free_task_memory(known);
     if (image || video) {
       directory += u"\\Roblox";
     }
