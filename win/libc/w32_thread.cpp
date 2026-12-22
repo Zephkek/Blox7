@@ -30,6 +30,7 @@ struct W32Thread {
   int* child_tid;
   void* stack_base;
   void* stack_limit;
+  void* stack_end;
   char comm[16];
 };
 
@@ -55,6 +56,8 @@ inline void** teb() {
 }
 
 constexpr size_t kTlsSlots = 0x1480 / sizeof(void*);
+constexpr size_t kStackEnd = 0x1478 / sizeof(void*);
+constexpr size_t kStackGuarantee = 0x1748;
 constexpr size_t kFsBlock = 256;
 constexpr size_t kFsChunk = 64 * 1024;
 
@@ -250,6 +253,18 @@ __attribute__((no_stack_protector)) void w32_thread_attach_fs() {
   }
 }
 
+static void guard_stack(char* low, const char* high) {
+  constexpr size_t kPage = 4096, kLeft = 8 * kPage, kSmallest = 32 * kPage;
+  W32_MEMORY_BASIC_INFORMATION m;
+  if (!w32.VirtualQuery(low, &m, sizeof m)) return;
+  if (m.state != 0x1000 || m.protect != PAGE_READWRITE) low = static_cast<char*>(m.base) + m.region_size;
+  if (low >= high || static_cast<size_t>(high - low) < kSmallest) return;
+  DWORD old;
+  if (!w32.VirtualProtect(low + kLeft + kPage, kPage, PAGE_READWRITE | 0x100, &old)) return;
+  teb()[kStackEnd] = low;
+  memcpy(reinterpret_cast<char*>(teb()) + kStackGuarantee, &kLeft, sizeof(uint32_t));
+}
+
 __attribute__((no_stack_protector)) void w32_init_threads() {
   g_thread_slot = w32.TlsAlloc();
   g_main_thread_id = w32.GetCurrentThreadId();
@@ -262,6 +277,7 @@ __attribute__((no_stack_protector)) void w32_init_threads() {
   __asm__ volatile("fldcw %0" : : "m"(cw));
   g_w32_fs_modern = init_fs_modern();
   if (memory_calls_check_stack()) cover_memory_calls();
+  if (w32_before_vista()) guard_stack(static_cast<char*>(teb()[kStackEnd]), static_cast<char*>(teb()[1]));
 }
 
 long sys_gettid(long, long, long, long, long, long) {
@@ -425,10 +441,12 @@ __attribute__((no_stack_protector)) static DWORD WINAPI thread_entry(void* param
   void** t = teb();
   self.stack_base = t[1];
   self.stack_limit = t[2];
+  self.stack_end = t[kStackEnd];
   pthread_internal_t* thread = static_cast<pthread_internal_t*>(__get_tls()[TLS_SLOT_THREAD_ID]);
   if ((start->flags & CLONE_SETTLS) && thread && thread->attr.stack_base) {
     t[2] = thread->attr.stack_base;
     t[1] = static_cast<char*>(thread->attr.stack_base) + thread->attr.stack_size;
+    if (w32_before_vista()) guard_stack(static_cast<char*>(t[2]), static_cast<char*>(t[1]));
   }
   w32_run_on_stack(start, run_thread, start, nullptr, &self.windows_rsp);
   return 0;
@@ -518,6 +536,7 @@ static __noreturn void end_thread(void* unmap_base, size_t unmap_size) {
   void** t = teb();
   t[1] = self->stack_base;
   t[2] = self->stack_limit;
+  t[kStackEnd] = self->stack_end;
   w32_leave_stack(self->windows_rsp, finish_thread, self, unmap_base, unmap_size);
 }
 

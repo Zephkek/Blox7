@@ -23,7 +23,7 @@ namespace {
 
 constexpr DWORD kAccessViolation = 0xc0000005, kIllegalInstruction = 0xc000001d, kPrivileged = 0xc0000096;
 constexpr DWORD kIntDivide = 0xc0000094, kIntOverflow = 0xc0000095, kBreakpoint = 0x80000003, kSingleStep = 0x80000004;
-constexpr DWORD kStackOverflow = 0xc00000fd, kInPageError = 0xc0000006;
+constexpr DWORD kStackOverflow = 0xc00000fd, kInPageError = 0xc0000006, kGuardPage = 0x80000001;
 constexpr long kContinueExecution = -1, kContinueSearch = 0;
 
 struct Action {
@@ -552,11 +552,31 @@ int crash_note(char* out, size_t capacity) {
   return n > 0 && static_cast<size_t>(n) < capacity ? n : 0;
 }
 
-bool crash_line(const WinExceptionRecord* r, const WinContext* c) {
+const char* windows_name(uintptr_t addr, char* out, size_t capacity, uintptr_t* offset) {
+  constexpr unsigned kMemoryMappedFilenameInformation = 2;
+  constexpr DWORD kImage = 0x1000000;
+  struct {
+    uint16_t length, maximum_length;
+    WCHAR* buffer;
+    WCHAR text[300];
+  } path;
+  W32_MEMORY_BASIC_INFORMATION m;
+  void* const at = reinterpret_cast<void*>(addr);
+  if (!w32.VirtualQuery(at, &m, sizeof m) || m.type != kImage ||
+      w32.NtQueryVirtualMemory(w32.GetCurrentProcess(), at, kMemoryMappedFilenameInformation, &path, sizeof path - sizeof(WCHAR), nullptr) < 0)
+    return nullptr;
+  path.buffer[path.length / sizeof(WCHAR)] = 0;
+  const WCHAR* name = path.buffer;
+  for (const WCHAR* p = name; *p; p++)
+    if (*p == '\\') name = p + 1;
+  *offset = addr - reinterpret_cast<uintptr_t>(m.allocation_base);
+  return w32_utf16_to_utf8(name, out, capacity) < 0 ? nullptr : out;
+}
+
+bool crash_line(const WinExceptionRecord* r, const WinContext* c, DWORD self) {
   static DWORD teller;
   static int told;
   DWORD first = 0;
-  const DWORD self = w32.GetCurrentThreadId();
   if (!__atomic_compare_exchange_n(&teller, &first, self, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
     for (int i = 0; first != self && i < 100 && !__atomic_load_n(&told, __ATOMIC_ACQUIRE); i++) w32.Sleep(10);
     return first != self;
@@ -569,7 +589,9 @@ bool crash_line(const WinExceptionRecord* r, const WinContext* c) {
                   r->information[0] == 1 ? "writing" : r->information[0] == 8 ? "running" : "reading",
                   reinterpret_cast<void*>(r->information[1]));
   uintptr_t offset = 0;
+  char module[64];
   const char* name = elf_name(c->rip, &offset);
+  if (!name) name = windows_name(c->rip, module, sizeof module, &offset);
   const char* how = "at";
   if (!name && r->code == kAccessViolation && r->information[1] == c->rip && readable(c->rsp, sizeof offset)) {
     name = elf_name(*reinterpret_cast<const uintptr_t*>(c->rsp), &offset);
@@ -584,10 +606,10 @@ bool crash_line(const WinExceptionRecord* r, const WinContext* c) {
   return true;
 }
 
-void crash_report(const WinExceptionRecord* r, const WinContext* c, int sig) {
-  if (!crash_line(r, c)) return;
+void crash_report(const WinExceptionRecord* r, const WinContext* c, int sig, DWORD thread) {
+  if (!crash_line(r, c, thread)) return;
   w32_debug("crash: signal %d (exception 0x%08x), fault address %p, thread %lu", sig, r->code,
-            reinterpret_cast<void*>(r->information[1]), static_cast<unsigned long>(w32.GetCurrentThreadId()));
+            reinterpret_cast<void*>(r->information[1]), static_cast<unsigned long>(thread));
   describe("at", c->rip);
   w32_debug("  rax %016lx rbx %016lx rcx %016lx rdx %016lx", c->rax, c->rbx, c->rcx, c->rdx);
   w32_debug("  rsi %016lx rdi %016lx rbp %016lx rsp %016lx", c->rsi, c->rdi, c->rbp, c->rsp);
@@ -677,6 +699,7 @@ long WINAPI on_exception(WinExceptionPointers* ep) {
     case kIntDivide: sig = SIGFPE; code = FPE_INTDIV; break;
     case kIntOverflow: sig = SIGFPE; code = FPE_INTOVF; break;
     case kBreakpoint: case kSingleStep: sig = SIGTRAP; code = TRAP_BRKPT; break;
+    case kGuardPage: return w32_before_vista() ? kContinueExecution : kContinueSearch;
     case kStackOverflow: return kContinueSearch;
     default: fit_stack(c->rsp); return kContinueSearch;
   }
@@ -695,12 +718,35 @@ long WINAPI on_exception(WinExceptionPointers* ep) {
   uc.uc_mcontext.gregs[REG_ERR] = sig == SIGSEGV ? static_cast<greg_t>(4 | (r->information[0] == 1 ? 2 : 0)) : 0;
   uc.uc_mcontext.gregs[REG_CR2] = reinterpret_cast<greg_t>(info.si_addr);
   if (!deliver(sig, &info, &uc, true)) {
-    crash_report(r, c, sig);
-    if (handling()) w32.TerminateProcess(w32.GetCurrentProcess(), r->code);
+    crash_report(r, c, sig, w32.GetCurrentThreadId());
+    if (handling() || w32_before_vista()) w32.TerminateProcess(w32.GetCurrentProcess(), r->code);
     return kContinueSearch;
   }
   from_ucontext(&uc, c);
   return kContinueExecution;
+}
+
+struct Unhandled {
+  const WinExceptionPointers* what;
+  DWORD thread;
+};
+
+DWORD WINAPI tell_unhandled(void* arg) {
+  const auto* one = static_cast<const Unhandled*>(arg);
+  if (__get_tls() == nullptr) __w32_attach_thread();
+  crash_report(one->what->record, one->what->context, 0, one->thread);
+  return 0;
+}
+
+void WINAPI on_unhandled(WinExceptionPointers* ep) {
+  constexpr DWORD kLongest = 5000;
+  Unhandled one{ep, w32.GetCurrentThreadId()};
+  if (ep->record->code == kStackOverflow) {
+    if (HANDLE helper = w32.CreateThread(nullptr, 0, tell_unhandled, &one, 0, nullptr)) w32.WaitForSingleObject(helper, kLongest);
+  } else {
+    tell_unhandled(&one);
+  }
+  w32.TerminateProcess(w32.GetCurrentProcess(), ep->record->code);
 }
 
 long WINAPI on_resume(WinExceptionPointers* ep) {
@@ -768,6 +814,11 @@ void w32_init_signals() {
   g_handling_slot = w32.TlsAlloc();
   w32.AddVectoredExceptionHandler(1, reinterpret_cast<void*>(on_exception));
   if (stack_is_checked()) w32.AddVectoredContinueHandler(1, reinterpret_cast<void*>(on_resume));
+  if (w32_before_vista()) {
+    void* kernel32 = w32_boot->GetModuleHandleW(reinterpret_cast<const uint16_t*>(u"kernel32.dll"));
+    using Watch = void(WINAPI*)(void(WINAPI*)(WinExceptionPointers*));
+    if (const auto watch = reinterpret_cast<Watch>(w32_boot->GetProcAddress(kernel32, "xp_watch_crashes"))) watch(on_unhandled);
+  }
   if (const char* after = getenv("BLOX7_W32_STACKDUMP_AFTER")) {
     uintptr_t seconds = static_cast<uintptr_t>(atoi(after));
     if (seconds > 0) w32.CloseHandle(w32.CreateThread(nullptr, 0, stack_dumper, reinterpret_cast<void*>(seconds), 0, nullptr));

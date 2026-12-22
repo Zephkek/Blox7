@@ -20,6 +20,7 @@ ULONGLONG WINAPI xp_GetTickCount64(void);
 void *xp_call(const char *name);
 BOOL xp_loads(void);
 HMODULE WINAPI xp_load(const WCHAR *path);
+void WINAPI xp_watch_crashes(void (WINAPI *report)(EXCEPTION_POINTERS *));
 
 typedef void (*xp_cpuid_fn)(unsigned leaf, unsigned part, unsigned out[4]);
 struct xp_place { unsigned apic; int core_shift, package_shift; };

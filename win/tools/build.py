@@ -301,7 +301,7 @@ def build_boot():
            os.path.join(OUT, 'blox7.exe'),
            os.path.join(WIN, 'boot', 'blox7.c'), os.path.join(WIN, 'boot', 'boot.c'), os.path.join(WIN, 'boot', 'isa.c'),
            os.path.join(WIN, 'boot', 'vista.c'), os.path.join(WIN, 'boot', 'xp.c'), os.path.join(WIN, 'boot', 'xp_calls.c'),
-           os.path.join(WIN, 'boot', 'xp_load.c'),
+           os.path.join(WIN, 'boot', 'xp_load.c'), os.path.join(WIN, 'boot', 'xp_crash.c'),
            os.path.join(WIN, 'boot', 'xp_cores.c'), *VISTA, '-static']
     subprocess.check_call(cmd)
     print('built', os.path.join(OUT, 'blox7.exe'))
@@ -537,7 +537,7 @@ def build_blox7():
     res = os.path.join(gen, 'blox7.res.o')
     subprocess.check_call([f'{MINGW}/bin/llvm-windres.exe', '-I', src, '-I', gen, '-O', 'coff',
                            os.path.join(src, 'blox7.rc'), res])
-    boot = boot_objects(gen, 'boot', 'isa', 'vista', 'xp', 'xp_calls', 'xp_load', 'xp_cores', 'x87')
+    boot = boot_objects(gen, 'boot', 'isa', 'vista', 'xp', 'xp_calls', 'xp_load', 'xp_crash', 'xp_cores', 'x87')
     # windows can't tell Blox7.exe from the runtime's blox7.exe, so the launcher gets a folder of its own
     release = os.path.join(OUT, 'release')
     os.makedirs(release, exist_ok=True)

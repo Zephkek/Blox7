@@ -113,7 +113,7 @@ static int start_guarded(uint32_t* ended) {
   memset(&startup, 0, sizeof startup);
   startup.size = sizeof startup;
   startup.attributes = attributes;
-  if (!list(attributes, 1, 0, &size)) return 0;
+  if (!list || !update || !list(attributes, 1, 0, &size)) return 0;
   if (!update(attributes, 0, 0x20007, &guard_on, sizeof guard_on, NULL, NULL)) return 0;
   if (!create(NULL, command, NULL, NULL, 1, 0x80000, NULL, NULL, &startup, &child)) return 0;
   return wait(child.process, 60000) == 0 && exit_code(child.process, ended);

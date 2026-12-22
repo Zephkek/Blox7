@@ -129,6 +129,7 @@ void *xp_call(const char *name) {
         {"SleepConditionVariableSRW", (void *)xp_SleepConditionVariableSRW},
         {"WakeConditionVariable", (void *)xp_WakeConditionVariable},
         {"WakeAllConditionVariable", (void *)xp_WakeAllConditionVariable},
+        {"xp_watch_crashes", (void *)xp_watch_crashes},
     };
     size_t i;
     for (i = 0; i < sizeof calls / sizeof calls[0]; i++)
