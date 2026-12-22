@@ -1,4 +1,4 @@
-"""build.py libc | boot | bridges | bridge-sources | webview | blox7 | studio7 [--clean]"""
+"""build.py libc | boot | bridges | bridge-sources | webview | blox7 | studio7 | d3d9 [--clean]"""
 import glob, hashlib, json, os, re, shlex, shutil, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 
@@ -16,7 +16,7 @@ BIONIC = f'{AOSP}/bionic'
 VISTA = ['-Wl,--major-subsystem-version,6', '-Wl,--minor-subsystem-version,0', '-Wl,--major-os-version,6',
          '-Wl,--minor-os-version,0']
 sys.path.insert(0, HERE)
-import bp  # noqa: E402
+import bp, direct3d9  # noqa: E402
 
 
 _RESOURCE_DIR = []
@@ -448,16 +448,31 @@ def write_default_config(gen):
         f.write('#pragma once\ninline constexpr char kDefaultConfig[] = R"blox7(' + yaml + ')blox7";\n')
 
 
-def write_forced_flags(gen):
+def policy_flags(*policies):
     names = set()
-    for policy in ('performance', 'frame_rate', 'http_client', 'texture_memory', 'crash_report', 'graphics_launch',
-                   'roblox_desktop_app'):
+    for policy in policies:
         with open(os.path.join(os.path.dirname(WIN), 'src', 'runtime', f'{policy}_policy.cc'), encoding='utf-8') as f:
             names |= set(re.findall(r'"((?:D|S)?F(?:Flag|Int|String|Log)[A-Za-z0-9_]+)"', f.read()))
+    return names
+
+
+def write_forced_flags(gen):
+    names = policy_flags('performance', 'frame_rate', 'http_client', 'texture_memory', 'crash_report', 'graphics_launch',
+                         'roblox_desktop_app')
+    pins = direct3d9.pins()
+    if any(name in names for name, _ in pins):
+        sys.exit('Direct3D 9 pins a flag that another policy forces')
+    included = os.path.exists(os.path.join(OUT, 'dist', 'bin', 'b7d3d9.dll'))
     with open(os.path.join(gen, 'forced_flags.h'), 'w', encoding='utf-8', newline='\n') as f:
-        f.write('#pragma once\ninline constexpr const char* kForcedFlags[] = {\n')
+        f.write('#pragma once\n#include <array>\n\ninline constexpr const char* kForcedFlags[] = {\n')
         f.write(''.join(f'    "{name}",\n' for name in sorted(names)))
-        f.write('};\n')
+        f.write('};\n\nstruct PinnedFlag {\n  const char* name;\n  const char* raw;\n};\n\n'
+                f'inline constexpr bool kDirect3D9Included = {"true" if included else "false"};\n'
+                f'inline constexpr std::array<PinnedFlag, {len(pins)}> kDirect3D9Pins = {{{{\n')
+        for name, value in pins:
+            raw = value if re.fullmatch(r'-?[0-9]+', value) and re.match(r'(?:D|S)?F(?:Int|Log)', name) else f'\\"{value}\\"'
+            f.write(f'    {{"{name}", "{raw}"}},\n')
+        f.write('}};\n')
 
 
 def write_roots():
@@ -759,9 +774,17 @@ def build_studio7():
     print('built', os.path.join(gen, 's7tool.exe'), 'and the layer tests in', test, 'and', vista_test)
 
 
+def build_d3d9():
+    script = os.path.join(WIN, 'd3d9', 'build.py')
+    if not os.path.exists(script):
+        print('the source of the Direct3D 9 renderer is not here, nothing to build')
+        return
+    subprocess.check_call([sys.executable, '-I', script])
+
+
 if __name__ == '__main__':
     what = sys.argv[1] if len(sys.argv) > 1 else 'libc'
     if '--clean' in sys.argv:
         shutil.rmtree(os.path.join(OUT, 'obj'), ignore_errors=True)
     {'libc': build_libc, 'boot': build_boot, 'bridges': build_bridges, 'bridge-sources': build_bridge_sources, 'webview': build_webview,
-     'blox7': build_blox7, 'studio7': build_studio7}[what]()
+     'blox7': build_blox7, 'studio7': build_studio7, 'd3d9': build_d3d9}[what]()
