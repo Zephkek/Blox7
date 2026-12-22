@@ -505,7 +505,7 @@ def webview2_jobs(deps):
     flags = ['-std=c++20', '-municode', '-O2', '-Wall', '-Wextra', '-ffunction-sections', '-fdata-sections',
              f'-I{deps}/bearssl/inc', f'-I{lzma}']
     return jobs + [(norm(os.path.join(WIN, 'webview2', name + '.cpp')), obj_path(name, 'wv2'), flags)
-                   for name in ('wv2folder', 'wv2setup', 'wv2unpack', 'wv2vista')]
+                   for name in ('wv2adapt', 'wv2folder', 'wv2setup', 'wv2unpack', 'wv2vista', 'wv2xp')]
 
 
 def build_vista_layer(out, rc):

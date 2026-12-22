@@ -180,6 +180,8 @@ std::string windows_version() {
   return text;
 }
 
+const char* old_windows() { return wv2_xp() ? "Windows XP" : wv2_vista() ? "Windows Vista" : nullptr; }
+
 int write_failure(DWORD error) {
   return error == ERROR_DISK_FULL || error == ERROR_HANDLE_DISK_FULL ? WV2_ERROR_DISK_SPACE : WV2_ERROR_BLOCKED_FILE;
 }
@@ -521,14 +523,12 @@ int fetch(Job& job, const std::wstring& part, const std::wstring& pkg) {
   if (!load(net)) {
     job.win32 = GetLastError();
     note(job, "wininet.dll didn't load, error %lu", job.win32);
-    if (net.dll != nullptr) FreeLibrary(net.dll);
     return WV2_ERROR_NETWORK;
   }
   Download d;
   d.file = open_part(part);
   if (d.file == INVALID_HANDLE_VALUE) {
     job.win32 = GetLastError();
-    FreeLibrary(net.dll);
     return write_failure(job.win32);
   }
   int result = WV2_OK;
@@ -570,7 +570,6 @@ int fetch(Job& job, const std::wstring& part, const std::wstring& pkg) {
     }
   }
   CloseHandle(d.file);
-  FreeLibrary(net.dll);
   if (result != WV2_OK) return result;
   if (!got) return verdict(last);
   if (!MoveFileExW(part.c_str(), pkg.c_str(), MOVEFILE_REPLACE_EXISTING)) {
@@ -618,9 +617,9 @@ int install(Job& job, const std::wstring& pkg, const std::wstring& folder) {
   const ULONGLONG started = GetTickCount64();
   DWORD win32 = 0;
   int result = wv2_unpack(pkg.c_str(), partial.c_str(), kAllFiles, unpacked, &job, &win32);
-  if (result == WV2_OK && wv2_vista()) {
-    result = wv2_vista_adapt(partial.c_str(), &win32);
-    note(job, result == WV2_OK ? "made ready for Windows Vista" : "couldn't be made ready for Windows Vista");
+  if (result == WV2_OK && !wv2_adapted(partial.c_str())) {
+    result = wv2_adapt(partial.c_str(), &win32);
+    note(job, result == WV2_OK ? "made ready for %s" : "couldn't be made ready for %s", old_windows());
   }
   if (result == WV2_OK) result = mark(partial, &win32);
   if (result == WV2_OK) result = move_in(partial, folder, &win32);
@@ -642,9 +641,9 @@ int setup(Job& job) {
     note(job, "already set up");
     return WV2_OK;
   }
-  if (wv2_vista() && exists(folder + L"\\" + WV2_MARKER) && wv2_folder_usable(folder.c_str())) {
-    const int adapted = wv2_vista_adapt(folder.c_str(), &job.win32);
-    note(job, "set up before, made ready for Windows Vista: %s, error %lu", narrow(wv2_error_text(adapted)).c_str(),
+  if (old_windows() != nullptr && exists(folder + L"\\" + WV2_MARKER) && wv2_folder_usable(folder.c_str())) {
+    const int adapted = wv2_adapt(folder.c_str(), &job.win32);
+    note(job, "set up before, made ready for %s: %s, error %lu", old_windows(), narrow(wv2_error_text(adapted)).c_str(),
          job.win32);
     if (adapted != WV2_ERROR_MISMATCH) return adapted;
     job.win32 = 0;
@@ -711,7 +710,8 @@ int run_locked(const std::wstring& home, int now) {
     InterlockedExchange(reinterpret_cast<volatile LONG*>(&job.status->win32), 0);
     InterlockedExchange(reinterpret_cast<volatile LONG*>(&job.status->pid), static_cast<LONG>(GetCurrentProcessId()));
   }
-  job.background = !now && SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+  job.background = !now;
+  if (job.background) SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
   show(job, WV2_STATE_PREPARING, 0, 0);
   note(job, "start, Windows %s, %s", windows_version().c_str(), now ? "now" : "in the background");
   const ULONGLONG started = GetTickCount64();

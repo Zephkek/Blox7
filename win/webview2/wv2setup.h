@@ -11,6 +11,7 @@ extern "C" {
 #define WV2_FOLDER L"Microsoft.WebView2.FixedVersionRuntime.109.0.1518.140.x64"
 #define WV2_MARKER L".blox7-complete"
 #define WV2_VISTA_MARKER L".blox7-vista"
+#define WV2_XP_MARKER L".blox7-xp"
 #define WV2_MUTEX L"Local\\Blox7.WebView2Setup"
 #define WV2_STATUS L"Local\\Blox7.WebView2Setup.Status"
 #define WV2_HURRY L"Local\\Blox7.WebView2Setup.Hurry"
@@ -51,6 +52,7 @@ typedef struct wv2_status {
 
 int wv2_windows_major(void);
 int wv2_vista(void);
+int wv2_xp(void);
 int wv2_runs_here(void);
 int wv2_home(wchar_t* out, DWORD capacity);
 int wv2_folder(wchar_t* out, DWORD capacity);
@@ -68,8 +70,13 @@ int wv2_last_error(DWORD* win32);
 const wchar_t* wv2_error_text(int error);
 int wv2_setup_spawn(const wchar_t* exe, int now);
 int wv2_setup_run(int now);
+int wv2_adapt(const wchar_t* folder, DWORD* win32);
+int wv2_adapted(const wchar_t* folder);
+int wv2_refresh(void);
 int wv2_vista_adapt(const wchar_t* folder, DWORD* win32);
 int wv2_vista_refresh(void);
+int wv2_xp_adapt(const wchar_t* folder, DWORD* win32);
+int wv2_xp_refresh(void);
 
 #ifdef __cplusplus
 }

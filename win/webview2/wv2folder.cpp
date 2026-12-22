@@ -96,6 +96,8 @@ int wv2_vista(void) {
   return nt[0] == 6 && nt[1] == 0;
 }
 
+int wv2_xp(void) { return wv2_windows_major() == 5; }
+
 int wv2_runs_here(void) {
   if (!wv2_vista()) return 1;
   wchar_t system[MAX_PATH];
@@ -126,12 +128,16 @@ int wv2_folder_complete(void) {
   const std::wstring base = home();
   if (base.empty()) return 0;
   const std::wstring folder = base + L"\\" + WV2_FOLDER;
-  return exists(folder + L"\\" + WV2_MARKER) && wv2_folder_usable(folder.c_str()) &&
-         (wv2_vista() != 0) == exists(folder + L"\\" + WV2_VISTA_MARKER);
+  return exists(folder + L"\\" + WV2_MARKER) && wv2_folder_usable(folder.c_str()) && wv2_adapted(folder.c_str());
+}
+
+int wv2_adapted(const wchar_t* folder) {
+  const std::wstring base = std::wstring(folder) + L"\\";
+  return (wv2_vista() != 0) == exists(base + WV2_VISTA_MARKER) && (wv2_xp() != 0) == exists(base + WV2_XP_MARKER);
 }
 
 int wv2_system_usable(void) {
-  if (wv2_vista()) return 0;
+  if (wv2_vista() || wv2_xp()) return 0;
   struct Place {
     HKEY root;
     const wchar_t* software;

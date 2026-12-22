@@ -41,7 +41,7 @@ int play(int argc, wchar_t** argv) {
   std::future<std::string> roots =
       std::async(std::launch::async, blox7::windows_roots, blox7::saved_windows_roots(paths));
   if (wcscmp(argv[1], L"--w32-run") != 0) {
-    wv2_vista_refresh();
+    wv2_refresh();
     if (blox7::webview2_setup_wanted(paths)) wv2_setup_spawn(paths.exe.c_str(), 0);
   }
   const std::wstring error = blox7::install_runtime(paths, nullptr);

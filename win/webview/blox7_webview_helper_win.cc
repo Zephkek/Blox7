@@ -1167,8 +1167,8 @@ void TraceStart() {
   TIME_ZONE_INFORMATION zone{};
   const DWORD zone_id = GetTimeZoneInformation(&zone);
   wchar_t locale[LOCALE_NAME_MAX_LENGTH] = {}, system_locale[LOCALE_NAME_MAX_LENGTH] = {};
-  GetUserDefaultLocaleName(locale, LOCALE_NAME_MAX_LENGTH);
-  GetSystemDefaultLocaleName(system_locale, LOCALE_NAME_MAX_LENGTH);
+  GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SNAME, locale, LOCALE_NAME_MAX_LENGTH);
+  GetLocaleInfoW(LOCALE_SYSTEM_DEFAULT, LOCALE_SNAME, system_locale, LOCALE_NAME_MAX_LENGTH);
   MEMORYSTATUSEX memory{sizeof memory};
   GlobalMemoryStatusEx(&memory);
   SYSTEM_INFO system{};
@@ -1666,7 +1666,7 @@ void PaintSetup(HDC dc, const RECT& client) {
   FillRect(dc, &client, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
   HFONT font = CreateFontW(-MulDiv(12, GetDeviceCaps(dc, LOGPIXELSY), 72), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                           DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+                           DEFAULT_PITCH | FF_SWISS, wv2_xp() ? L"Tahoma" : L"Segoe UI");
   HGDIOBJ previous = SelectObject(dc, font);
   SetBkMode(dc, TRANSPARENT);
   SetTextColor(dc, RGB(255, 255, 255));
@@ -2244,7 +2244,7 @@ bool RuntimeSetting() {
 
 bool RuntimeInstalled() {
   if (!g_app.runtime_folder.empty()) return wv2_folder_usable(g_app.runtime_folder.c_str()) != 0;
-  if (wv2_vista()) return false;
+  if (wv2_vista() || wv2_xp()) return false;
   if (g_browser_version == nullptr) return true;
   LPWSTR version = nullptr;
   const HRESULT result = g_browser_version(nullptr, &version);
@@ -2695,6 +2695,12 @@ LRESULT CALLBACK MessageProc(HWND window, UINT message, WPARAM wparam, LPARAM lp
   }
 }
 
+void UseRealPixels() {
+  const HMODULE user32 = GetModuleHandleW(L"user32.dll");
+  if (const auto aware = reinterpret_cast<BOOL(WINAPI*)()>(reinterpret_cast<void*>(GetProcAddress(user32, "SetProcessDPIAware"))))
+    aware();
+}
+
 std::string DropForeignVariables() {
   std::string dropped;
   for (const wchar_t* name : {L"WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", L"WEBVIEW2_USER_DATA_FOLDER",
@@ -2706,7 +2712,23 @@ std::string DropForeignVariables() {
   return dropped;
 }
 
+HRESULT STDAPICALLTYPE CreateEnvironmentWithClient(PCWSTR folder, PCWSTR data, ICoreWebView2EnvironmentOptions* options,
+                                                   ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler* done) {
+  using CreateFn = HRESULT(STDAPICALLTYPE*)(bool, int, PCWSTR, IUnknown*,
+                                            ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler*);
+  constexpr int kFixedVersionRuntime = 1;
+  const HMODULE client = LoadLibraryW((std::wstring(folder) + L"\\EBWebView\\x64\\EmbeddedBrowserWebView.dll").c_str());
+  const auto create = client != nullptr ? reinterpret_cast<CreateFn>(reinterpret_cast<void*>(
+                                              GetProcAddress(client, "CreateWebViewEnvironmentWithOptionsInternal")))
+                                        : nullptr;
+  return create != nullptr ? create(true, kFixedVersionRuntime, data, options, done) : HRESULT_FROM_WIN32(GetLastError());
+}
+
 HRESULT LoadWebView2() {
+  if (wv2_xp()) {
+    g_create_environment = CreateEnvironmentWithClient;
+    return S_OK;
+  }
   wchar_t path[MAX_PATH];
   GetModuleFileNameW(nullptr, path, MAX_PATH);
   if (wchar_t* slash = wcsrchr(path, L'\\')) wcscpy(slash + 1, L"WebView2Loader.dll");
@@ -2762,13 +2784,17 @@ std::wstring FindRuntimeFolder() {
   return best.empty() ? OwnRuntimeFolder() : best;
 }
 
-void LoadVistaShims() {
-  if (!wv2_vista() || g_app.runtime_folder.empty()) return;
-  for (const wv2_vista_shim& shim : wv2_vista_shims) {
-    if (std::wstring_view(shim.folder) != L"EBWebView\\x64") continue;
-    const std::wstring path = g_app.runtime_folder + L"\\" + shim.folder + L"\\" + shim.name;
-    if (LoadLibraryW(path.c_str()) == nullptr) Log("%s didn't load: %lu", Utf8(shim.name).c_str(), GetLastError());
-  }
+void LoadShim(const std::wstring& folder, const wchar_t* name) {
+  if (LoadLibraryW((folder + L"\\" + name).c_str()) == nullptr) Log("%s didn't load: %lu", Utf8(name).c_str(), GetLastError());
+}
+
+void LoadShims() {
+  if (g_app.runtime_folder.empty()) return;
+  if (wv2_xp()) LoadShim(g_app.runtime_folder, L"b7xp.dll");
+  if (!wv2_vista()) return;
+  for (const wv2_vista_shim& shim : wv2_vista_shims)
+    if (std::wstring_view(shim.folder) == L"EBWebView\\x64")
+      LoadShim(g_app.runtime_folder + L"\\" + shim.folder, shim.name);
 }
 
 // chromium's blocklist turns the gpu off on every vmware adapter (entry 68), 109's didn't
@@ -2846,7 +2872,7 @@ void PollSetup() {
     return;
   }
   g_app.runtime_folder = folder;
-  LoadVistaShims();
+  LoadShims();
   if (DisplayAdapterIsVmware()) {
     g_app.browser_arguments += g_app.browser_arguments.empty() ? L"--ignore-gpu-blocklist" : L" --ignore-gpu-blocklist";
   }
@@ -2894,7 +2920,8 @@ bool FirstTimeTold(const char* reason) {
     CloseHandle(snapshot);
   }
   FILETIME created{}, exited{}, kernel{}, user{};
-  if (HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, parent)) {
+  const DWORD query = wv2_xp() ? PROCESS_QUERY_INFORMATION : PROCESS_QUERY_LIMITED_INFORMATION;
+  if (HANDLE process = OpenProcess(query, FALSE, parent)) {
     GetProcessTimes(process, &created, &exited, &kernel, &user);
     CloseHandle(process);
   }
@@ -3006,7 +3033,7 @@ std::wstring ExplanationText(const Explanation& explanation, bool* ask) {
 }
 
 int Explain(const Explanation& explanation) {
-  SetProcessDPIAware();
+  UseRealPixels();
   bool ask = false;
   const std::wstring text = ExplanationText(explanation, &ask);
   const UINT style = (ask ? MB_YESNO : MB_OK) | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND;
@@ -3083,7 +3110,7 @@ int wmain(int argc, wchar_t** argv) {
   }
   ClearSensitive(&token);
   Log("connected to Blox7");
-  SetProcessDPIAware();
+  UseRealPixels();
   if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return EXIT_FAILURE;
 
   HINSTANCE instance = GetModuleHandleW(nullptr);
@@ -3129,7 +3156,7 @@ int wmain(int argc, wchar_t** argv) {
     g_app.browser_arguments += g_app.browser_arguments.empty() ? L"--disable-gpu" : L" --disable-gpu";
   }
   g_app.runtime_folder = FindRuntimeFolder();
-  LoadVistaShims();
+  LoadShims();
   if (!g_app.runtime_folder.empty() && DisplayAdapterIsVmware()) {
     g_app.browser_arguments += g_app.browser_arguments.empty() ? L"--ignore-gpu-blocklist" : L" --ignore-gpu-blocklist";
   }
