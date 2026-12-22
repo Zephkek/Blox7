@@ -587,7 +587,7 @@ EXPORTS
     GetPrivateProfileStringW = kernel32.GetPrivateProfileStringW @585
     GetPrivateProfileStructA = kernel32.GetPrivateProfileStructA @586
     GetPrivateProfileStructW = kernel32.GetPrivateProfileStructW @587
-    GetProcAddress = kernel32.GetProcAddress @588
+    GetProcAddress = s7_GetProcAddress @588
     GetProcessAffinityMask = kernel32.GetProcessAffinityMask @589
     GetProcessDEPPolicy = kernel32.GetProcessDEPPolicy @590
     GetProcessGroupAffinity = kernel32.GetProcessGroupAffinity @591
@@ -832,7 +832,7 @@ EXPORTS
     LeaveCriticalSection = kernel32.LeaveCriticalSection @830
     LeaveCriticalSectionWhenCallbackReturns = kernel32.LeaveCriticalSectionWhenCallbackReturns @831
     LoadAppInitDlls = kernel32.LoadAppInitDlls @832
-    LoadLibraryA = kernel32.LoadLibraryA @833
+    LoadLibraryA = s7_LoadLibraryA @833
     LoadLibraryExA = kernel32.LoadLibraryExA @834
     LoadLibraryExW = s7_LoadLibraryExW @835
     LoadLibraryW = kernel32.LoadLibraryW @836
@@ -1402,3 +1402,6 @@ EXPORTS
     PrefetchVirtualMemory = s7_PrefetchVirtualMemory @2400
     VerifyVersionInfoW = s7_VerifyVersionInfoW @2401
     S7Anchor @2402
+    DCompositionCreateDevice @2403
+    DCompositionCreateDevice2 @2404
+    DCompositionCreateDevice3 @2405

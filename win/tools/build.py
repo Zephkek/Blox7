@@ -548,7 +548,8 @@ def build_blox7():
 
 WIN7 = ['-Wl,--major-subsystem-version,6', '-Wl,--minor-subsystem-version,1', '-Wl,--major-os-version,6',
         '-Wl,--minor-os-version,1']
-S7_LAYER = (('s7kernel', ('kernel', 'sync', 'time', 'file', 'version', 'crt'), ('kernel32', 'bcrypt', 'ntdll'), 'DllMain'),
+S7_LAYER = (('s7kernel', ('kernel', 'sync', 'time', 'file', 'version', 'compose', 'crt'),
+             ('kernel32', 'bcrypt', 'ntdll'), 'DllMain'),
             ('s7user', ('user',), ('user32', 'gdi32', 'kernel32'), ''),
             ('s7ws2', ('net', 'crt'), ('ws2_32', 'kernel32'), ''),
             ('s7mf', ('media',), ('mfplat', 'kernel32'), ''),
@@ -556,7 +557,8 @@ S7_LAYER = (('s7kernel', ('kernel', 'sync', 'time', 'file', 'version', 'crt'), (
             ('s7bcp', ('rng',), ('bcrypt',), ''),
             ('s7rt', ('winrt', 'crt'), ('ole32', 'kernel32'), ''),
             ('s7adv', ('adv',), ('kernel32',), ''))
-S7_VISTA_LAYER = (('s7kernel', ('kernel', 'sync', 'time', 'file', 'version', 'crt', 'vista'), ('kernel32', 'bcrypt', 'ntdll'),
+S7_VISTA_LAYER = (('s7kernel', ('kernel', 'sync', 'time', 'file', 'version', 'compose', 'crt', 'vista'),
+                   ('kernel32', 'bcrypt', 'ntdll'),
                    'DllMain'),
                   ('s7user', ('user', 'touch'), ('user32', 'gdi32', 'kernel32'), ''),
                   ('s7ws2', ('net', 'crt'), ('ws2_32', 'kernel32'), ''),
@@ -605,11 +607,15 @@ Studio7.exe contains the software below, each under its own license.
 """
 
 
+S7_LAYER_FLAGS = ['-O2', '-Wall', '-Wextra', '-Werror', '-ffreestanding', '-fno-builtin', '-fno-stack-protector',
+                  '-fasynchronous-unwind-tables']
+
+
 def build_studio7_layer(out):
     src = os.path.join(WIN, 'studio7', 'layer')
     os.makedirs(out, exist_ok=True)
     cc = f'{MINGW}/bin/clang.exe'
-    flags = ['-O2', '-Wall', '-Wextra', '-Werror', '-ffreestanding', '-fno-builtin', '-fno-stack-protector']
+    flags = S7_LAYER_FLAGS
     names = sorted({name for _, parts, _, _ in S7_LAYER for name in parts})
     objs = dict(zip(names, compile_all([(norm(os.path.join(src, name + '.c')), obj_path(name, 's7layer'), flags)
                                         for name in names], cc)))
@@ -626,7 +632,7 @@ def build_studio7_vista_layer(out):
     src = os.path.join(WIN, 'studio7', 'layer')
     os.makedirs(out, exist_ok=True)
     cc = f'{MINGW}/bin/clang.exe'
-    flags = ['-O2', '-Wall', '-Wextra', '-Werror', '-ffreestanding', '-fno-builtin', '-fno-stack-protector', '-DS7_VISTA']
+    flags = S7_LAYER_FLAGS + ['-DS7_VISTA']
     names = sorted({name for _, parts, _, _ in S7_VISTA_LAYER for name in parts})
     objs = dict(zip(names, compile_all([(norm(os.path.join(src, name + '.c')), obj_path(name, 's7layer-vista'), flags)
                                         for name in names], cc)))
