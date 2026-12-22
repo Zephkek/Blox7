@@ -8,6 +8,7 @@
 
 namespace {
 
+using blox7::runtime::KeepIdlePagesSmooth;
 using blox7::runtime::MergeReShadeClientSettingsOverrides;
 
 int g_failures = 0;
@@ -85,6 +86,15 @@ int main() {
   std::string error;
   Expect(!MergeReShadeClientSettingsOverrides(true, base, &json, nullptr, &error) && !error.empty(),
          "a missing output is refused");
+
+  nlohmann::json idle = Parse(KeepIdlePagesSmooth(base));
+  Expect(idle.size() == 3 && idle.value("DFIntRenderingThrottleDelayInMS", "") == "600000" &&
+             idle.value("FFlagFoo", "") == "True",
+         "without vulkan only the start page's frame rate changes");
+  Expect(Parse(KeepIdlePagesSmooth(R"({"DFIntRenderingThrottleDelayInMS":5})"))["DFIntRenderingThrottleDelayInMS"] == 5,
+         "the player's own delay is kept there too");
+  Expect(Parse(KeepIdlePagesSmooth("")).size() == 1, "no overrides at all get the one row");
+  Expect(KeepIdlePagesSmooth("[1,2]") == "[1,2]", "overrides that are not an object stay as they are");
 
   std::printf("%d failure(s)\n", g_failures);
   return g_failures == 0 ? 0 : 1;
