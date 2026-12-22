@@ -16,7 +16,7 @@ std::optional<std::size_t> CaptureSourceStateOffset(const std::uint8_t* render_b
                                                     std::size_t render_buffer_size, const std::uint8_t* poll,
                                                     std::size_t poll_size);
 void* CaptureBufferFilter(void* render_buffer, std::size_t state_offset);
-bool LetGlCaptureSourceRun(std::uintptr_t base, const std::filesystem::path& cache_file);
+bool LetCaptureSourceRun(std::uintptr_t base, const std::filesystem::path& cache_file, const char* renderer);
 
 }  // namespace runtime
 }  // namespace blox7

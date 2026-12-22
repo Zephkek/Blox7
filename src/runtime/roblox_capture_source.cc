@@ -172,7 +172,7 @@ void* CaptureBufferFilter(void* render_buffer, std::size_t state_offset) {
   return reinterpret_cast<void*>(&RenderBufferOrNone);
 }
 
-bool LetGlCaptureSourceRun(std::uintptr_t base, const std::filesystem::path& cache_file) {
+bool LetCaptureSourceRun(std::uintptr_t base, const std::filesystem::path& cache_file, const char* renderer) {
   const std::optional<RobloxImage> image = ReadRobloxImage(base);
   if (!image) return false;
   const std::string build_id = RobloxBuildId(*image);
@@ -185,7 +185,7 @@ bool LetGlCaptureSourceRun(std::uintptr_t base, const std::filesystem::path& cac
     if (!build_id.empty()) WriteCodeSiteCache(cache_file, build_id, vtable);
   }
   if (!vtable) {
-    std::fprintf(stderr, "  [graphics] F12 on OpenGL ES: this Roblox build has no capture source to adjust\n");
+    std::fprintf(stderr, "  [graphics] F12 on %s: this Roblox build has no capture source to adjust\n", renderer);
     return false;
   }
   const std::optional<std::uintptr_t> render_buffer = Slot(*image, *vtable, kRenderBufferSlot);
@@ -200,20 +200,20 @@ bool LetGlCaptureSourceRun(std::uintptr_t base, const std::filesystem::path& cac
   }
   if (!state) {
     std::fprintf(stderr,
-                 "  [graphics] F12 on OpenGL ES: the capture source at +0x%zx looks different in this Roblox "
+                 "  [graphics] F12 on %s: the capture source at +0x%zx looks different in this Roblox "
                  "build, left as is\n",
-                 static_cast<std::size_t>(*vtable));
+                 renderer, static_cast<std::size_t>(*vtable));
     return false;
   }
   const std::uintptr_t slot = *vtable + kRenderBufferSlot * 8;
   void* const filter = CaptureBufferFilter(reinterpret_cast<void*>(base + *render_buffer), *state);
   if (!InRelro(*image, slot, sizeof filter) ||
       !WriteData(reinterpret_cast<void*>(base + slot), &filter, sizeof filter)) {
-    std::fprintf(stderr, "  [graphics] F12 on OpenGL ES: the capture source at +0x%zx cannot be written\n",
+    std::fprintf(stderr, "  [graphics] F12 on %s: the capture source at +0x%zx cannot be written\n", renderer,
                  static_cast<std::size_t>(*vtable));
     return false;
   }
-  std::fprintf(stderr, "  [graphics] F12 records from the OpenGL ES window (capture source +0x%zx)\n",
+  std::fprintf(stderr, "  [graphics] F12 records from the %s window (capture source +0x%zx)\n", renderer,
                static_cast<std::size_t>(*vtable));
   return true;
 }

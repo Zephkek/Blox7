@@ -89,6 +89,21 @@ void* GetBackendWindow();
 
 bool UsesDirectVulkan();
 
+bool UsesDirect3D9();
+
+void* Direct3D9Window();
+
+bool Direct3D9WindowClosing();
+
+void NoteDirect3D9Present();
+int Direct3D9SwapInterval();
+bool Direct3D9ModeChangedLately();
+void BeginDirect3D9Present();
+void EndDirect3D9Frame(bool presented);
+
+using Direct3D9QuitHook = void (*)();
+void SetDirect3D9QuitHook(Direct3D9QuitHook hook);
+
 void* GetGLProcAddress(const char* name);
 
 bool SwapBuffers();

@@ -325,6 +325,7 @@ endforeach()
 
 add_library(blox7_window STATIC
   src/window/capture_feed.cc
+  src/window/direct3d9_capture_feed.cc
   src/window/gl_capture_feed.cc
   src/window/hardware_cursor.cc
   src/window/roblox_fullscreen_menu_request_gate.cc

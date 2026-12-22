@@ -366,7 +366,7 @@ blox7_media_encoder_acquire_target(Blox7EncoderTarget* target) {
     const auto found =
         blox7::media::Registry().find(blox7::media::Active().window);
     if (found == blox7::media::Registry().end() ||
-        found->second.surface == nullptr) {
+        found->second.surface == nullptr || found->second.surface->ended()) {
       return 0;
     }
     ++found->second.refs;

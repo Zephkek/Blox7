@@ -43,6 +43,8 @@ class InputSurface final {
   const PictureLayout& layout() const { return layout_; }
   std::int32_t frame_rate() const { return frame_rate_.load(); }
   void set_frame_rate(std::int32_t frame_rate) { frame_rate_.store(frame_rate); }
+  bool ended() const { return ended_.load(); }
+  void set_ended(bool ended) { ended_.store(ended); }
 
   void Attach(FrameSink* sink);
   void Detach(FrameSink* sink);
@@ -63,6 +65,7 @@ class InputSurface final {
   const std::int32_t height_;
   const PictureLayout layout_;
   std::atomic<std::int32_t> frame_rate_{30};
+  std::atomic<bool> ended_{false};
   std::mutex sink_mutex_;
   FrameSink* sink_ = nullptr;
   std::mutex convert_mutex_;

@@ -422,6 +422,7 @@ media_status_t MediaCodec::SignalEndOfInputStream() {
     return AMEDIA_ERROR_INVALID_OPERATION;
   }
   surface_ended_ = true;
+  surface_->set_ended(true);
   end_time_us_ = MonotonicUs();
   std::fprintf(stderr, "  [mediacodec] %s: end of input after %lld ms and %llu frames\n", name_.c_str(),
                static_cast<long long>((end_time_us_ - start_time_us_) / 1000),
@@ -532,6 +533,9 @@ void MediaCodec::ResetBuffersLocked() {
   }
   in_flight_.clear();
   surface_ended_ = false;
+  if (surface_ != nullptr) {
+    surface_->set_ended(false);
+  }
   end_sent_ = false;
   have_frame_time_ = false;
 }

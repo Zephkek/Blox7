@@ -53,7 +53,9 @@ extern "C" void* __w32_pe_open(const char* utf8_path);
 extern "C" void* __w32_pe_symbol(void* module, const char* name);
 extern "C" const char* __w32_exe_dir(void);
 extern "C" void __w32_present_priority_hold(int reason, int on);
+extern "C" void __w32_present_begin();
 extern "C" void __w32_present_pacing(int on);
+extern "C" void __w32_frame_beat();
 extern "C" void __w32_perf_shown(int shown);
 extern "C" void __w32_perf_refresh(uint64_t period_ns, uint64_t primary_ns);
 extern "C" void __w32_minimized(int on);
@@ -104,6 +106,7 @@ struct WindowState {
   bool quit_requested = false;
   bool visible = false;
   bool direct_vulkan = false;
+  bool direct3d9 = false;
   bool fullscreen_readiness_requested = false;
   bool fullscreen_readiness_return_requested = false;
   bool restored_fullscreen_sync_pending = false;
@@ -116,6 +119,12 @@ struct WindowState {
 };
 
 static WindowState g_state;
+static std::atomic<Direct3D9QuitHook> g_direct3d9_quit_hook{nullptr};
+static std::atomic<bool> g_direct3d9_closing{false};
+static bool g_direct3d9_presenting = false;
+static constexpr uint64_t kModeChangeSettlesNs = 5000000000ULL;
+static std::atomic<bool> g_own_display_mode{false};
+static std::atomic<uint64_t> g_mode_change_ns{0};
 static std::atomic<int> g_real_swap_count{0};
 static std::atomic<uint64_t> g_first_present_ticks_ns{0};
 static std::atomic<bool> g_fullscreen_switching{false};
@@ -273,6 +282,33 @@ void ApplyFullscreenRefreshMode(SDL_Window* window) {
   }
   std::fprintf(stderr, "  [fullscreen] exclusive mode %dx%d at %.2f Hz\n",
                mode.w, mode.h, mode.refresh_rate);
+}
+
+void NoteOwnModeChange() {
+  if (g_own_display_mode.load(std::memory_order_relaxed)) {
+    g_mode_change_ns.store(SDL_GetTicksNS(), std::memory_order_relaxed);
+  }
+}
+
+bool SDLCALL OwnModeChangeWatch(void*, SDL_Event* event) {
+  if ((event->type == SDL_EVENT_WINDOW_SHOWN ||
+       event->type == SDL_EVENT_WINDOW_HIDDEN ||
+       event->type == SDL_EVENT_WINDOW_MINIMIZED ||
+       event->type == SDL_EVENT_WINDOW_RESTORED ||
+       event->type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED) &&
+      (SDL_GetWindowFlags(g_state.sdl_window) & SDL_WINDOW_FULLSCREEN) != 0) {
+    NoteOwnModeChange();
+  }
+  return true;
+}
+
+void WatchOwnModeChanges(SDL_Window* window) {
+  if (SDL_GetWindowFullscreenMode(window) == nullptr) {
+    return;
+  }
+  g_own_display_mode.store(true, std::memory_order_relaxed);
+  NoteOwnModeChange();
+  SDL_AddEventWatch(OwnModeChangeWatch, nullptr);
 }
 
 const char* GetEnvNonEmpty(const char* name) {
@@ -1118,6 +1154,59 @@ bool Init(int width, int height, const char* title) {
   g_fullscreen_menu_request_gate.Reset();
   g_real_swap_count.store(0, std::memory_order_relaxed);
 
+  if (StringEquals(GetEnvNonEmpty("BLOX7_GRAPHICS_BACKEND"), "direct3d9")) {
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
+      fprintf(stderr, "  [window] SDL_Init failed: %s\n", SDL_GetError());
+      return false;
+    }
+    const WindowStartupPresentationPlan presentation =
+        RestoredWindowPresentationPlan();
+    SDL_WindowFlags window_flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN;
+    if (presentation.fullscreen_at_creation) {
+      window_flags |= SDL_WINDOW_FULLSCREEN;
+    }
+    SDL_SetHint(SDL_HINT_WINDOWS_ERASE_BACKGROUND_MODE, "0");
+    g_state.sdl_window = SDL_CreateWindow(title ? title : "Roblox",
+                                          width, height, window_flags);
+    if (g_state.sdl_window == nullptr) {
+      fprintf(stderr, "  [window] SDL Direct3D 9 window failed: %s\n",
+              SDL_GetError());
+      SDL_QuitSubSystem(SDL_INIT_VIDEO);
+      return false;
+    }
+    ApplyWindowIcon(g_state.sdl_window);
+    ApplyMinimumWindowSize(g_state.sdl_window);
+    ApplyRestoredWindowPosition();
+    ApplyRestoredWindowMaximization(g_state.sdl_window, presentation);
+    ApplyFullscreenRefreshMode(g_state.sdl_window);
+    WatchOwnModeChanges(g_state.sdl_window);
+    g_state.direct3d9 = true;
+    g_state.initialised = true;
+    g_direct3d9_closing.store(false, std::memory_order_release);
+    ResolveNativeWindowHandle();
+    RedrawWholeClientOnResize(g_state.sdl_window);
+    ShowWindowAccordingToStartupMode();
+    fprintf(stderr, "  [window] SDL3 Direct3D 9 window created (%dx%d)\n",
+            width, height);
+    if (g_state.native_window == nullptr || !g_present_lifecycle.Activate() ||
+        !g_present_progress_gate.Activate() ||
+        !ActivateWindowEventLifecycles()) {
+      fprintf(stderr,
+              "  [window] the Direct3D 9 window can't take frames (native=%p)\n",
+              g_state.native_window);
+      g_present_progress_gate.Deactivate();
+      g_present_lifecycle.Deactivate();
+      SDL_DestroyWindow(g_state.sdl_window);
+      g_state.sdl_window = nullptr;
+      SDL_QuitSubSystem(SDL_INIT_VIDEO);
+      g_state.native_window = nullptr;
+      g_state.direct3d9 = false;
+      g_state.initialised = false;
+      return false;
+    }
+    return true;
+  }
+
   StartOnRememberedAngle();
   if (!ConfigureGraphicsBackendBeforeSDL()) {
     return false;
@@ -1479,6 +1568,28 @@ void* GetEGLConfig() { return g_state.egl_config; }
 void* GetNativeWindow() { return g_state.native_window; }
 void* GetBackendWindow() { return g_state.sdl_window; }
 bool UsesDirectVulkan() { return g_state.direct_vulkan; }
+bool UsesDirect3D9() { return g_state.direct3d9; }
+void* Direct3D9Window() {
+  return g_state.initialised && g_state.direct3d9 ? g_state.native_window
+                                                  : nullptr;
+}
+bool Direct3D9WindowClosing() {
+  return g_direct3d9_closing.load(std::memory_order_acquire);
+}
+void SetDirect3D9QuitHook(Direct3D9QuitHook hook) {
+  g_direct3d9_quit_hook.store(hook, std::memory_order_release);
+}
+void NoteDirect3D9Closing() {
+  if (!g_state.direct3d9 ||
+      g_direct3d9_closing.exchange(true, std::memory_order_acq_rel)) {
+    return;
+  }
+  if (const Direct3D9QuitHook hook =
+          g_direct3d9_quit_hook.load(std::memory_order_acquire)) {
+    hook();
+  }
+  fprintf(stderr, "  [window] the Direct3D 9 window is closing\n");
+}
 bool PollWindowSurfaceEvent(WindowSurfaceEvent* event) {
   return g_window_surface_lifecycle.Poll(event);
 }
@@ -1954,27 +2065,48 @@ bool FrameLimitAboveRefreshRate(double hz) {
   return fps > hz + 1.0;
 }
 
+struct SwapIntervalChoice {
+  graphics::PresentModePolicy policy;
+  double hz;
+  bool composited;
+  bool unpaced_host;
+  bool mailbox;
+  int wanted;
+};
+
+SwapIntervalChoice ChooseSwapInterval(int interval) {
+  const uint64_t period_ns = g_refresh_period_ns.load(std::memory_order_relaxed);
+  g_paced_period_ns.store(period_ns, std::memory_order_relaxed);
+  SwapIntervalChoice choice;
+  choice.hz = RefreshHz(period_ns);
+  choice.composited = CompositorClock().Composited();
+  choice.policy = graphics::CachedPresentModePolicy();
+  const int requested = graphics::ResolveSwapInterval(choice.policy, interval,
+                                                      choice.composited);
+  choice.unpaced_host =
+      choice.policy == graphics::PresentModePolicy::kHostDefault &&
+      interval >= 1 && requested == 0;
+  choice.mailbox =
+      !WindowsBefore8() && requested >= 1 && choice.composited &&
+      (choice.policy == graphics::PresentModePolicy::kMailbox ||
+       (choice.policy == graphics::PresentModePolicy::kVsync &&
+        FrameLimitAboveRefreshRate(choice.hz)));
+  choice.wanted = choice.mailbox ? 0 : std::clamp(requested, 0, 1);
+  return choice;
+}
+
 bool SetSwapInterval(int interval) {
   if (g_state.egl_display == nullptr || g_state.egl_context == nullptr) {
     return false;
   }
   g_requested_interval.store(interval, std::memory_order_relaxed);
-  const uint64_t period_ns = g_refresh_period_ns.load(std::memory_order_relaxed);
-  g_paced_period_ns.store(period_ns, std::memory_order_relaxed);
-  const double hz = RefreshHz(period_ns);
-  const bool composited = CompositorClock().Composited();
-  const bool driver = DriverPacing() && hz > 0.0 && composited;
-  const auto policy = graphics::CachedPresentModePolicy();
-  const int requested =
-      graphics::ResolveSwapInterval(policy, interval, composited);
-  const bool unpaced_host = policy == graphics::PresentModePolicy::kHostDefault &&
-                            interval >= 1 && requested == 0;
-  const bool mailbox =
-      !WindowsBefore8() && requested >= 1 && composited &&
-      (policy == graphics::PresentModePolicy::kMailbox ||
-       (policy == graphics::PresentModePolicy::kVsync &&
-        FrameLimitAboveRefreshRate(hz)));
-  const int wanted = mailbox ? 0 : std::clamp(requested, 0, 1);
+  const SwapIntervalChoice choice = ChooseSwapInterval(interval);
+  const auto policy = choice.policy;
+  const double hz = choice.hz;
+  const bool driver = DriverPacing() && hz > 0.0 && choice.composited;
+  const bool unpaced_host = choice.unpaced_host;
+  const bool mailbox = choice.mailbox;
+  const int wanted = choice.wanted;
   int applied = wanted;
   if (!SetWindowsSwapInterval(applied, driver)) {
     if (applied != 0 || !SetWindowsSwapInterval(1, driver)) {
@@ -2006,6 +2138,25 @@ bool SetSwapInterval(int interval) {
                                      : "");
   }
   return true;
+}
+
+int Direct3D9SwapInterval() {
+  static std::atomic<int> applied{-1};
+  const int before = applied.load(std::memory_order_relaxed);
+  if (before >= 0 && g_refresh_period_ns.load(std::memory_order_relaxed) ==
+                         g_paced_period_ns.load(std::memory_order_relaxed)) {
+    return before;
+  }
+  const SwapIntervalChoice choice = ChooseSwapInterval(1);
+  if (applied.exchange(choice.wanted, std::memory_order_relaxed) !=
+      choice.wanted) {
+    std::fprintf(stderr,
+                 "  [window] present_mode=%s swap_interval=%d refresh=%.2f Hz "
+                 "(Direct3D 9)\n",
+                 graphics::PresentModePolicyName(choice.policy), choice.wanted,
+                 choice.hz);
+  }
+  return choice.wanted;
 }
 
 uint64_t CurrentThreadId() {
@@ -2122,6 +2273,55 @@ void NoteVulkanPresent() {
   }
 }
 
+void NoteDirect3D9Present() {
+  auto present_scope = g_present_lifecycle.EnterPresent();
+  if (!present_scope) {
+    return;
+  }
+  if (!g_state.initialised || !g_state.direct3d9 ||
+      g_state.sdl_window == nullptr) {
+    return;
+  }
+  const int present_count =
+      g_real_swap_count.fetch_add(1, std::memory_order_relaxed) + 1;
+  g_present_progress_gate.NotifyFramePresented(CurrentThreadId());
+  RecordFirstPresentTime(present_count);
+  present_scope.NotifyObserver(static_cast<uint64_t>(present_count));
+  ShowIfHidden();
+  if (present_count == 1) {
+    fprintf(stderr, "  [window] first Roblox Direct3D 9 frame presented\n");
+  }
+  if (WindowTraceEnabled() &&
+      (present_count <= 20 || present_count % 60 == 0)) {
+    fprintf(stderr, "  [window] Direct3D 9 present #%d window=%p\n",
+            present_count, static_cast<void*>(g_state.sdl_window));
+  }
+}
+
+bool Direct3D9ModeChangedLately() {
+  const uint64_t changed = g_mode_change_ns.load(std::memory_order_relaxed);
+  return changed != 0 && SDL_GetTicksNS() - changed < kModeChangeSettlesNs;
+}
+
+void BeginDirect3D9Present() {
+  g_direct3d9_presenting = true;
+  g_present_progress_gate.NotifyHostPresentBegin();
+  __w32_present_begin();
+}
+
+void EndDirect3D9Frame(bool presented) {
+  if (g_direct3d9_presenting) {
+    g_direct3d9_presenting = false;
+    __w32_frame_beat();
+    g_present_progress_gate.NotifyHostPresentEnd();
+  }
+  if (presented) {
+    NoteDirect3D9Present();
+  } else if (PresentWindowHidden()) {
+    WaitForSwapTimer(true);
+  }
+}
+
 void NoteVulkanSurfaceOutOfDate() {
   g_vulkan_surface_recovery_gate.NotifyOutOfDate();
 }
@@ -2155,6 +2355,8 @@ extern "C" void* blox7_window_backend_window() { return GetBackendWindow(); }
 extern "C" bool blox7_window_uses_direct_vulkan() {
   return UsesDirectVulkan();
 }
+
+extern "C" bool blox7_window_uses_direct3d9() { return UsesDirect3D9(); }
 
 extern "C" void blox7_window_note_vulkan_present() { NoteVulkanPresent(); }
 
@@ -2198,8 +2400,10 @@ bool RequestFullscreenState(bool fullscreen, const char* reason) {
   if (current_fullscreen != fullscreen) {
     CaptureWindowState();
     g_fullscreen_switching.store(true, std::memory_order_release);
+    NoteOwnModeChange();
     const bool switched =
         SDL_SetWindowFullscreen(g_state.sdl_window, fullscreen);
+    NoteOwnModeChange();
     g_fullscreen_switching.store(false, std::memory_order_release);
     if (!switched) {
       fprintf(stderr, "  [fullscreen] SDL request failed: %s\n",
@@ -2888,6 +3092,9 @@ bool PumpEvents() {
     }
   }
   PublishPresentWindow(now_ns);
+  if (g_state.quit_requested) {
+    NoteDirect3D9Closing();
+  }
   if (g_live_resize_ticks == live_resize_ticks) {
     spent[3] = g_turn_delivery_tsc;
     spent[0] = static_cast<int64_t>(__rdtsc() - turn_tsc) - spent[1] -
@@ -2923,6 +3130,7 @@ uint64_t PaceInputPump() {
 }
 
 void Shutdown() {
+  NoteDirect3D9Closing();
   g_input_pump_pacer.Reset();
   g_pre_text_input_pump_gate.Deactivate();
   g_platform_event_observer.Deactivate();
@@ -2986,6 +3194,7 @@ void Shutdown() {
   g_state.initialised = false;
   g_state.native_window = nullptr;
   g_state.direct_vulkan = false;
+  g_state.direct3d9 = false;
   g_state.display_refresh = {};
   g_refresh_period_ns.store(0, std::memory_order_relaxed);
   g_paced_period_ns.store(0, std::memory_order_relaxed);

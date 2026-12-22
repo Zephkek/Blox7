@@ -1002,8 +1002,12 @@ extern "C" void blox7_before_soinfo_constructors(const char* realpath,
   g_preview_buffers_apart = blox7::runtime::KeepPreviewBuffersApart(
       base, CurrentRuntimePaths().cache_root() / "graphics/preview-buffers");
   if (!blox7::window::UsesDirectVulkan()) {
-    blox7::runtime::LetGlCaptureSourceRun(
-        base, CurrentRuntimePaths().cache_root() / "graphics/capture-source");
+    blox7::runtime::LetCaptureSourceRun(
+        base, CurrentRuntimePaths().cache_root() / "graphics/capture-source",
+        blox7::window::UsesDirect3D9() ? "Direct3D 9" : "OpenGL ES");
+  }
+  if (!blox7::window::UsesDirectVulkan() &&
+      !blox7::window::UsesDirect3D9()) {
     blox7::runtime::LetGlUseAnisotropy(
         base, CurrentRuntimePaths().cache_root() / "graphics/anisotropy");
   }
