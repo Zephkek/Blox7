@@ -11,6 +11,8 @@ namespace {
 
 constexpr char kAreaScale[] = "DFIntDebugAutomaticDRSAreaScaleOverrideTenths";
 constexpr char kDpiScale[] = "DFFlagDisableDPIScale";
+constexpr char kIdlePageDelay[] = "DFIntRenderingThrottleDelayInMS";
+constexpr char kTenMinutes[] = "600000";
 
 }  // namespace
 
@@ -34,20 +36,25 @@ bool MergeReShadeClientSettingsOverrides(bool reshade_loaded,
     }
     return false;
   }
-  const auto picked = overrides.find(kAreaScale);
-  if (!reshade_loaded || picked != overrides.end()) {
-    *full_resolution =
-        reshade_loaded &&
-        ((picked->is_number_integer() && picked->get<int>() >= 10) ||
-         (picked->is_string() && picked->get<std::string>() == "10"));
+  if (!reshade_loaded) {
     merged_json->assign(base_json);
     return true;
   }
-  overrides[kAreaScale] = "10";
-  if (!overrides.contains(kDpiScale)) {
-    overrides[kDpiScale] = "True";
+  const auto picked = overrides.find(kAreaScale);
+  if (picked != overrides.end()) {
+    *full_resolution =
+        (picked->is_number_integer() && picked->get<int>() >= 10) ||
+        (picked->is_string() && picked->get<std::string>() == "10");
+  } else {
+    overrides[kAreaScale] = "10";
+    if (!overrides.contains(kDpiScale)) {
+      overrides[kDpiScale] = "True";
+    }
+    *full_resolution = true;
   }
-  *full_resolution = true;
+  if (!overrides.contains(kIdlePageDelay)) {
+    overrides[kIdlePageDelay] = kTenMinutes;
+  }
   *merged_json = overrides.dump();
   return true;
 }
