@@ -539,6 +539,19 @@ const char* elf_name(uintptr_t addr, uintptr_t* offset) {
   return slash ? slash + 1 : w32_program;
 }
 
+void (*g_crash_note)(char* out, size_t capacity);
+
+int crash_note(char* out, size_t capacity) {
+  void (*note)(char*, size_t) = __atomic_load_n(&g_crash_note, __ATOMIC_ACQUIRE);
+  if (!note || capacity < 32) return 0;
+  char text[224] = "";
+  note(text, sizeof text);
+  text[sizeof text - 1] = 0;
+  if (!text[0]) return 0;
+  const int n = snprintf(out, capacity, "[crash] %s\n", text);
+  return n > 0 && static_cast<size_t>(n) < capacity ? n : 0;
+}
+
 bool crash_line(const WinExceptionRecord* r, const WinContext* c) {
   static DWORD teller;
   static int told;
@@ -549,7 +562,7 @@ bool crash_line(const WinExceptionRecord* r, const WinContext* c) {
     return first != self;
   }
   w32_mem_report();
-  char line[320];
+  char line[640];
   int n = snprintf(line, sizeof line, "[crash] exception 0x%08x", r->code);
   if (r->code == kAccessViolation || r->code == kInPageError)
     n += snprintf(line + n, sizeof line - n, " %s %p",
@@ -565,6 +578,7 @@ bool crash_line(const WinExceptionRecord* r, const WinContext* c) {
   if (name) n += snprintf(line + n, sizeof line - n, " %s %.64s+0x%lx", how, name, static_cast<unsigned long>(offset));
   else n += snprintf(line + n, sizeof line - n, " at %p", reinterpret_cast<void*>(c->rip));
   n += snprintf(line + n, sizeof line - n, " on thread %lu\n", static_cast<unsigned long>(self));
+  n += crash_note(line + n, sizeof line - n);
   if (write(2, line, static_cast<size_t>(n)) > 0) w32_before_exit(500);
   __atomic_store_n(&told, 1, __ATOMIC_RELEASE);
   return true;
@@ -709,9 +723,10 @@ bool stack_is_checked() {
       __builtin_unreachable();
     default: {
       w32_mem_report();
-      char line[64];
-      const int n = snprintf(line, sizeof line, "[crash] signal %d raised by thread %lu\n", sig,
-                             static_cast<unsigned long>(w32.GetCurrentThreadId()));
+      char line[320];
+      int n = snprintf(line, sizeof line, "[crash] signal %d raised by thread %lu\n", sig,
+                       static_cast<unsigned long>(w32.GetCurrentThreadId()));
+      n += crash_note(line + n, sizeof line - n);
       if (write(2, line, static_cast<size_t>(n)) > 0) w32_before_exit(500);
       w32_debug("terminated by signal %d", sig);
       w32.ExitProcess(128 + static_cast<DWORD>(sig));
@@ -744,6 +759,10 @@ bool is_self(long pid) {
 }
 
 }  // namespace
+
+extern "C" __attribute__((visibility("default"))) void __w32_crash_note(void (*note)(char* out, size_t capacity)) {
+  __atomic_store_n(&g_crash_note, note, __ATOMIC_RELEASE);
+}
 
 void w32_init_signals() {
   g_handling_slot = w32.TlsAlloc();

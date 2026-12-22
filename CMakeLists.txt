@@ -184,6 +184,8 @@ add_library(blox7_runtime STATIC
   src/runtime/client_settings_patch.cc
   src/runtime/command_line.cc
   src/runtime/crash_report_policy.cc
+  src/runtime/d3d9_checks.cc
+  src/runtime/d3d9_failure.cc
   src/runtime/device_memory_profile.cc
   src/runtime/device_profile.cc
   src/runtime/environment.cc
