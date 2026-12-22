@@ -2193,6 +2193,8 @@ void ConfigureWebView(Surface* surface) {
               Log("page reload requested");
               surface->web_view->Reload();
               args->put_Handled(TRUE);
+            } else if (control && !alt && key == 'U' && GetKeyState(VK_SHIFT) >= 0) {
+              args->put_Handled(TRUE);
             } else if (g_app.back_navigation_disabled && (key == VK_BROWSER_BACK || (alt && key == VK_LEFT))) {
               args->put_Handled(TRUE);
             }
