@@ -3,28 +3,20 @@
 #include <GLES3/gl3.h>
 #include <SDL3/SDL.h>
 #include <dlfcn.h>
-#include <pthread.h>
-#include <time.h>
 
-#include <algorithm>
 #include <array>
-#include <atomic>
-#include <cmath>
-#include <condition_variable>
 #include <cstdint>
-#include <cstdio>
 #include <cstring>
 #include <mutex>
 
-#include "blox7/media/encoder_surface.h"
+#include "window/capture_feed.h"
 
 namespace blox7::window {
 namespace {
 
+constexpr int kCaptureSlots = 4;
 constexpr GLenum kFramebufferSrgb = 0x8DB9;
 constexpr GLenum kCompletionStatus = 0x91B1;
-constexpr int kRing = 4;
-constexpr int kQueue = 16;
 
 constexpr char kVertexShader[] = R"(#version 300 es
 void main() {
@@ -206,134 +198,25 @@ GLenum ResolveFormat(const int* window) {
   return 0;
 }
 
-std::int64_t MonotonicUs() {
-  timespec now{};
-  clock_gettime(CLOCK_MONOTONIC, &now);
-  return static_cast<std::int64_t>(now.tv_sec) * 1000000 + now.tv_nsec / 1000;
-}
-
-Blox7EncoderState StateFunction() {
-  static std::atomic<Blox7EncoderState> state{nullptr};
-  static std::atomic<unsigned> tries{0};
-  Blox7EncoderState found = state.load(std::memory_order_acquire);
-  if (found == nullptr && (tries.fetch_add(1, std::memory_order_relaxed) & 255) == 0) {
-    found = reinterpret_cast<Blox7EncoderState>(dlsym(RTLD_DEFAULT, BLOX7_ENCODER_STATE_SYMBOL));
-    if (found != nullptr) state.store(found, std::memory_order_release);
-  }
-  return found;
-}
-
-class Copier {
- public:
-  void Push(const Blox7EncoderSurface* ops, const void* window, const void* data, std::int64_t time_us, int slot) {
-    std::unique_lock<std::mutex> lock(mutex_);
-    if (!started_ && !Start()) {
-      space_.wait(lock, [this] { return count_ == 0 && !busy_; });
-      lock.unlock();
-      ops->submit_planes(window, data, time_us);
-      if (slot >= 0) done_.fetch_or(1u << slot, std::memory_order_release);
-      return;
-    }
-    space_.wait(lock, [this] { return count_ < kQueue; });
-    jobs_[(head_ + count_) % kQueue] = {ops, window, data, time_us, slot};
-    ++count_;
-    lock.unlock();
-    wake_.notify_one();
-  }
-
-  unsigned TakeDone() { return done_.exchange(0, std::memory_order_acquire); }
-
-  void Drain() {
-    std::unique_lock<std::mutex> lock(mutex_);
-    space_.wait(lock, [this] { return count_ == 0 && !busy_; });
-  }
-
-  void Quit() {
-    std::unique_lock<std::mutex> lock(mutex_);
-    if (!started_) return;
-    quit_ = true;
-    lock.unlock();
-    wake_.notify_one();
-    pthread_join(thread_, nullptr);
-    lock.lock();
-    started_ = false;
-    quit_ = false;
-  }
-
- private:
-  bool Start() {
-    started_ = pthread_create(&thread_, nullptr, &Copier::Entry, this) == 0;
-    return started_;
-  }
-
-  static void* Entry(void* copier) {
-    static_cast<Copier*>(copier)->Loop();
-    return nullptr;
-  }
-
-  struct Job {
-    const Blox7EncoderSurface* ops;
-    const void* window;
-    const void* data;
-    std::int64_t time_us;
-    int slot;
-  };
-
-  void Loop() {
-    std::unique_lock<std::mutex> lock(mutex_);
-    for (;;) {
-      wake_.wait(lock, [this] { return count_ > 0 || quit_; });
-      if (count_ == 0) return;
-      const Job job = jobs_[head_];
-      head_ = (head_ + 1) % kQueue;
-      --count_;
-      busy_ = true;
-      lock.unlock();
-      job.ops->submit_planes(job.window, job.data, job.time_us);
-      if (job.slot >= 0) done_.fetch_or(1u << job.slot, std::memory_order_release);
-      lock.lock();
-      busy_ = false;
-      space_.notify_all();
-    }
-  }
-
-  std::mutex mutex_;
-  std::condition_variable wake_;
-  std::condition_variable space_;
-  std::array<Job, kQueue> jobs_{};
-  int head_ = 0;
-  int count_ = 0;
-  bool busy_ = false;
-  bool quit_ = false;
-  std::atomic<unsigned> done_{0};
-  pthread_t thread_{};
-  bool started_ = false;
-};
-
-enum class SlotState { kFree, kPending, kCopying };
-
 struct Slot {
   GLuint buffer = 0;
   GLsync fence = nullptr;
-  std::int64_t time_us = 0;
-  SlotState state = SlotState::kFree;
 };
 
-enum class Build { kNone, kBuilding, kReady, kFailed };
-
-enum class Shot { kQueued, kBusy, kFailed, kBroken };
+enum class Program { kNone, kBuilding, kReady, kFailed };
 
 class PackBinding {
  public:
   explicit PackBinding(const Gl& gl) : gl_(gl) {}
   PackBinding(const PackBinding&) = delete;
   PackBinding& operator=(const PackBinding&) = delete;
-  ~PackBinding() {
-    if (saved_ >= 0) gl_.BindBuffer(GL_PIXEL_PACK_BUFFER, static_cast<GLuint>(saved_));
-  }
   void Bind(GLuint buffer) {
     if (saved_ < 0) gl_.GetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &saved_);
     gl_.BindBuffer(GL_PIXEL_PACK_BUFFER, buffer);
+  }
+  void Restore() {
+    if (saved_ >= 0) gl_.BindBuffer(GL_PIXEL_PACK_BUFFER, static_cast<GLuint>(saved_));
+    saved_ = -1;
   }
 
  private:
@@ -350,51 +233,49 @@ struct Saved {
   GLboolean scissor = GL_FALSE, blend = GL_FALSE, cull = GL_FALSE, discard = GL_FALSE, srgb = GL_FALSE;
 };
 
-class Feed {
+class GlCaptureRenderer final : public CaptureRenderer {
  public:
-  void Run(const void* context, SDL_Window* window);
-  void Stop();
+  const void* context() const { return context_; }
+  void Use(const void* context, SDL_Window* window) {
+    current_ = context;
+    sdl_window_ = window;
+  }
+  void RestorePack() { pack_.Restore(); }
+  void ForgetContext();
 
-  std::atomic<std::uint64_t> seen{0};
-  std::atomic<bool> recording{false};
-  std::mutex mutex;
+  const char* Name() const override { return "OpenGL ES"; }
+  CaptureBuild Build() override;
+  const char* Open(const Blox7EncoderPlanes& planes) override;
+  bool Size(int* width, int* height) override { return SDL_GetWindowSizeInPixels(sdl_window_, width, height); }
+  CaptureShot Take(int slot, int width, int height, const CaptureArea& area, const char** problem) override;
+  CaptureFetch Fetch(int slot, const void** data) override;
+  void Done(int slot) override;
+  void Close(bool alive) override;
 
  private:
-  bool LoadContext(const void* context);
+  bool LoadContext();
   GLuint Shader(GLenum kind, const char* source);
   void StartBuild();
-  bool Built();
-  bool Start();
-  void DropWaiting();
-  bool Begin(const Blox7EncoderTarget& target);
-  bool Prepare();
-  bool MakeBuffer(Slot* slot, PackBinding* pack);
-  void Finish(bool context_alive);
-  void Unmap(unsigned copied, PackBinding* pack);
-  void Collect(PackBinding* pack);
-  Shot Capture(int width, int height, std::int64_t now_us, PackBinding* pack);
-  Shot Render(Slot* slot, int width, int height, GLsizei content_width, GLsizei content_height, const Saved& saved,
-              PackBinding* pack);
+  bool Prepare(const char** problem);
+  bool MakeBuffer(Slot* slot, const char** problem);
+  CaptureShot Render(Slot* slot, int width, int height, const CaptureArea& area, const Saved& saved,
+                     const char** problem);
   bool Ready(GLuint* texture, GLuint* framebuffer, GLsizei width, GLsizei height, GLenum format);
   bool Save(Saved* saved);
   void Restore(const Saved& saved);
   void Release(GLuint* texture, GLuint* framebuffer);
-  void Forget(bool delete_objects);
-  void ForgetContext();
-  void Warn(const char* problem);
-  int FreeSlot() const;
   bool WindowSrgb() const { return window_srgb_ != nullptr && window_srgb_() != 0; }
 
   Gl gl_;
+  PackBinding pack_{gl_};
   bool gl_loaded_ = false;
   bool gl_ok_ = false;
-  bool resolved_ = false;
-  Blox7EncoderTargetAcquire target_ = nullptr;
-  Blox7EncoderSurfaceLookup surfaces_ = nullptr;
   int (*window_srgb_)() = nullptr;
   const int* (*window_format_)() = nullptr;
   const void* context_ = nullptr;
-  Build build_ = Build::kNone;
+  const void* current_ = nullptr;
+  SDL_Window* sdl_window_ = nullptr;
+  Program build_ = Program::kNone;
   bool parallel_ = false;
   GLuint program_ = 0;
   GLuint vertex_array_ = 0;
@@ -403,10 +284,6 @@ class Feed {
   GLint shape_uniform_ = -1;
   GLint pass_uniform_ = -1;
   GLint image_unit_ = -1;
-  Copier copier_;
-  Blox7EncoderTarget waiting_{};
-  const Blox7EncoderSurface* ops_ = nullptr;
-  const void* window_ = nullptr;
   Blox7EncoderPlanes planes_{};
   std::size_t frame_bytes_ = 0;
   GLint largest_ = 0;
@@ -426,29 +303,10 @@ class Feed {
   GLenum resolve_format_ = 0;
   int chroma_pass_ = 1;
   std::array<GLint, 4> content_{-1, -1, -1, -1};
-  std::array<Slot, kRing> ring_{};
-  std::array<int, kRing> pending_{};
-  int pending_count_ = 0;
-  int frame_rate_ = 30;
-  std::int64_t next_due_us_ = 0;
-  std::uint64_t frames_ = 0;
-  std::uint64_t dropped_ = 0;
-  std::uint64_t skipped_ = 0;
-  bool warned_ = false;
+  std::array<Slot, kCaptureSlots> ring_{};
 };
 
-Feed& TheFeed() {
-  static Feed* feed = new Feed;
-  return *feed;
-}
-
-void Feed::Warn(const char* problem) {
-  if (warned_) return;
-  warned_ = true;
-  std::fprintf(stderr, "  [window] cannot record from the OpenGL ES window: %s\n", problem);
-}
-
-bool Feed::Save(Saved* saved) {
+bool GlCaptureRenderer::Save(Saved* saved) {
   gl_.GetIntegerv(GL_CURRENT_PROGRAM, &saved->program);
   if (saved->program != 0) {
     GLint deleted = GL_FALSE;
@@ -482,7 +340,7 @@ bool Feed::Save(Saved* saved) {
   return true;
 }
 
-void Feed::Restore(const Saved& saved) {
+void GlCaptureRenderer::Restore(const Saved& saved) {
   if (saved.row_length != 0) gl_.PixelStorei(GL_PACK_ROW_LENGTH, saved.row_length);
   if (saved.skip_rows != 0) gl_.PixelStorei(GL_PACK_SKIP_ROWS, saved.skip_rows);
   if (saved.skip_pixels != 0) gl_.PixelStorei(GL_PACK_SKIP_PIXELS, saved.skip_pixels);
@@ -504,7 +362,7 @@ void Feed::Restore(const Saved& saved) {
   if (saved.discard) gl_.Enable(GL_RASTERIZER_DISCARD);
 }
 
-GLuint Feed::Shader(GLenum kind, const char* source) {
+GLuint GlCaptureRenderer::Shader(GLenum kind, const char* source) {
   const GLuint shader = gl_.CreateShader(kind);
   if (shader == 0) return 0;
   gl_.ShaderSource(shader, 1, &source, nullptr);
@@ -512,7 +370,7 @@ GLuint Feed::Shader(GLenum kind, const char* source) {
   return shader;
 }
 
-void Feed::StartBuild() {
+void GlCaptureRenderer::StartBuild() {
   const auto* extensions = reinterpret_cast<const char*>(gl_.GetString(GL_EXTENSIONS));
   parallel_ = HasExtension(extensions, "GL_KHR_parallel_shader_compile");
   const GLuint vertex = Shader(GL_VERTEX_SHADER, kVertexShader);
@@ -525,15 +383,16 @@ void Feed::StartBuild() {
   }
   if (vertex != 0) gl_.DeleteShader(vertex);
   if (fragment != 0) gl_.DeleteShader(fragment);
-  build_ = program_ != 0 ? Build::kBuilding : Build::kFailed;
+  build_ = program_ != 0 ? Program::kBuilding : Program::kFailed;
 }
 
-bool Feed::Built() {
-  if (build_ != Build::kBuilding) return build_ == Build::kReady;
+CaptureBuild GlCaptureRenderer::Build() {
+  if (!LoadContext()) return CaptureBuild::kFailed;
+  if (build_ != Program::kBuilding) return build_ == Program::kReady ? CaptureBuild::kReady : CaptureBuild::kFailed;
   if (parallel_) {
     GLint done = GL_FALSE;
     gl_.GetProgramiv(program_, kCompletionStatus, &done);
-    if (done != GL_TRUE) return false;
+    if (done != GL_TRUE) return CaptureBuild::kBuilding;
   }
   GLint linked = GL_FALSE;
   gl_.GetProgramiv(program_, GL_LINK_STATUS, &linked);
@@ -552,37 +411,40 @@ bool Feed::Built() {
     program_ = vertex_array_ = 0;
   }
   image_unit_ = -1;
-  build_ = ready ? Build::kReady : Build::kFailed;
-  return ready;
+  build_ = ready ? Program::kReady : Program::kFailed;
+  return ready ? CaptureBuild::kReady : CaptureBuild::kFailed;
 }
 
-bool Feed::LoadContext(const void* context) {
-  if (context_ != context) ForgetContext();
-  context_ = context;
+bool GlCaptureRenderer::LoadContext() {
+  if (context_ != current_) ForgetContext();
+  context_ = current_;
   if (!gl_loaded_) {
     gl_ok_ = LoadGl(&gl_);
+    window_srgb_ = reinterpret_cast<int (*)()>(dlsym(RTLD_DEFAULT, "blox7_gl_window_srgb"));
+    window_format_ = reinterpret_cast<const int* (*)()>(dlsym(RTLD_DEFAULT, "blox7_gl_window_format"));
     gl_loaded_ = true;
   }
   if (!gl_ok_) return false;
-  if (build_ == Build::kNone) StartBuild();
-  return build_ != Build::kFailed;
+  if (build_ == Program::kNone) StartBuild();
+  return build_ != Program::kFailed;
 }
 
-void Feed::ForgetContext() {
+void GlCaptureRenderer::ForgetContext() {
+  context_ = nullptr;
   program_ = 0;
   vertex_array_ = 0;
-  build_ = Build::kNone;
+  build_ = Program::kNone;
   image_unit_ = -1;
   content_ = {-1, -1, -1, -1};
 }
 
-void Feed::Release(GLuint* texture, GLuint* framebuffer) {
+void GlCaptureRenderer::Release(GLuint* texture, GLuint* framebuffer) {
   if (*framebuffer != 0) gl_.DeleteFramebuffers(1, framebuffer);
   if (*texture != 0) gl_.DeleteTextures(1, texture);
   *texture = *framebuffer = 0;
 }
 
-bool Feed::Ready(GLuint* texture, GLuint* framebuffer, GLsizei width, GLsizei height, GLenum format) {
+bool GlCaptureRenderer::Ready(GLuint* texture, GLuint* framebuffer, GLsizei width, GLsizei height, GLenum format) {
   Release(texture, framebuffer);
   gl_.GenTextures(1, texture);
   gl_.BindTexture(GL_TEXTURE_2D, *texture);
@@ -595,61 +457,30 @@ bool Feed::Ready(GLuint* texture, GLuint* framebuffer, GLsizei width, GLsizei he
   return gl_.CheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
 }
 
-int Feed::FreeSlot() const {
-  for (int i = 0; i < kRing; ++i)
-    if (ring_[i].state == SlotState::kFree) return i;
-  return -1;
-}
-
-bool Feed::Begin(const Blox7EncoderTarget& target) {
-  const char* problem = nullptr;
-  const Blox7EncoderSurface* ops = surfaces_(target.window);
-  Blox7EncoderPlanes planes{};
-  if (ops != nullptr) ops->planes(target.window, &planes);
+const char* GlCaptureRenderer::Open(const Blox7EncoderPlanes& planes) {
   const bool interleaved = planes.interleaved != 0;
-  if (ops == nullptr) {
-    problem = "the encoder has no surface";
-  } else if (planes.width < 2 || planes.height < 2 || planes.luma_stride < planes.width ||
-             planes.luma_stride % 16 != 0 || planes.chroma_stride % 4 != 0 ||
-             (interleaved ? planes.chroma_stride != planes.luma_stride : planes.chroma_stride < planes.width / 2)) {
-    problem = "the encoder layout does not fit";
-  }
-  if (problem == nullptr) {
-    const std::size_t luma = static_cast<std::size_t>(planes.luma_stride) * planes.height;
-    const std::size_t chroma = static_cast<std::size_t>(planes.chroma_stride) * (planes.height / 2);
-    const std::size_t chroma_bytes = (interleaved ? 1 : 2) * chroma;
-    frame_bytes_ = luma + chroma_bytes;
-    target_width_ = planes.luma_stride / 4;
-    target_height_ = planes.height + static_cast<GLsizei>((chroma_bytes + planes.luma_stride - 1) / planes.luma_stride);
-    largest_ = 0;
-    gl_.GetIntegerv(GL_MAX_TEXTURE_SIZE, &largest_);
-    if (target_width_ > largest_ || target_height_ > largest_ || planes.width > largest_)
-      problem = "the recording is larger than the driver allows";
-  }
-  if (problem != nullptr) {
-    Warn(problem);
-    return false;
-  }
-  ops_ = ops;
-  window_ = target.window;
+  const std::size_t luma = static_cast<std::size_t>(planes.luma_stride) * planes.height;
+  const std::size_t chroma = static_cast<std::size_t>(planes.chroma_stride) * (planes.height / 2);
+  const std::size_t chroma_bytes = (interleaved ? 1 : 2) * chroma;
+  frame_bytes_ = luma + chroma_bytes;
+  target_width_ = planes.luma_stride / 4;
+  target_height_ = planes.height + static_cast<GLsizei>((chroma_bytes + planes.luma_stride - 1) / planes.luma_stride);
+  largest_ = 0;
+  gl_.GetIntegerv(GL_MAX_TEXTURE_SIZE, &largest_);
+  if (target_width_ > largest_ || target_height_ > largest_ || planes.width > largest_)
+    return "the recording is larger than the driver allows";
   planes_ = planes;
   chroma_pass_ = interleaved ? 1 : 2;
   prepared_ = false;
   shape_set_ = false;
   content_ = {-1, -1, -1, -1};
-  frame_rate_ = std::clamp(target.frame_rate, 1, 240);
-  next_due_us_ = 0;
-  frames_ = dropped_ = skipped_ = 0;
-  pending_count_ = 0;
-  std::fprintf(stderr, "  [window] recording %dx%d %s at %d fps from the OpenGL ES window\n", planes.width,
-               planes.height, interleaved ? "nv12" : "i420", frame_rate_);
-  return true;
+  return nullptr;
 }
 
-bool Feed::Prepare() {
+bool GlCaptureRenderer::Prepare(const char** problem) {
   prepared_ = true;
   if (!Ready(&target_texture_, &target_framebuffer_, target_width_, target_height_, GL_RGBA8)) {
-    Warn("the capture targets could not be made");
+    *problem = "the capture targets could not be made";
     return false;
   }
   GLint samples = 0;
@@ -658,17 +489,17 @@ bool Feed::Prepare() {
   multisampled_ = samples > 0;
   resolve_format_ = multisampled_ ? ResolveFormat(window_format_ != nullptr ? window_format_() : nullptr) : 0;
   if (multisampled_ && resolve_format_ == 0) {
-    Warn("the multisampled window cannot be resolved");
+    *problem = "the multisampled window cannot be resolved";
     return false;
   }
   return true;
 }
 
-bool Feed::MakeBuffer(Slot* slot, PackBinding* pack) {
+bool GlCaptureRenderer::MakeBuffer(Slot* slot, const char** problem) {
   const GLsizeiptr bytes = static_cast<GLsizeiptr>(target_width_) * 4 * target_height_;
   gl_.GenBuffers(1, &slot->buffer);
   if (slot->buffer != 0) {
-    pack->Bind(slot->buffer);
+    pack_.Bind(slot->buffer);
     gl_.BufferData(GL_PIXEL_PACK_BUFFER, bytes, nullptr, GL_STREAM_READ);
     GLint size = 0;
     gl_.GetBufferParameteriv(GL_PIXEL_PACK_BUFFER, GL_BUFFER_SIZE, &size);
@@ -676,20 +507,19 @@ bool Feed::MakeBuffer(Slot* slot, PackBinding* pack) {
     gl_.DeleteBuffers(1, &slot->buffer);
     slot->buffer = 0;
   }
-  Warn("the capture buffers could not be made");
+  *problem = "the capture buffers could not be made";
   return false;
 }
 
-void Feed::Forget(bool delete_objects) {
+void GlCaptureRenderer::Close(bool alive) {
   for (Slot& slot : ring_) {
-    if (delete_objects) {
+    if (alive) {
       if (slot.fence != nullptr) gl_.DeleteSync(slot.fence);
       if (slot.buffer != 0) gl_.DeleteBuffers(1, &slot.buffer);
     }
     slot = {};
   }
-  pending_count_ = 0;
-  if (delete_objects) {
+  if (alive) {
     Release(&target_texture_, &target_framebuffer_);
     Release(&image_texture_, &image_framebuffer_);
     Release(&half_texture_, &half_framebuffer_);
@@ -706,77 +536,57 @@ void Feed::Forget(bool delete_objects) {
   prepared_ = false;
 }
 
-void Feed::Unmap(unsigned copied, PackBinding* pack) {
-  for (int i = 0; i < kRing; ++i) {
-    if ((copied & (1u << i)) == 0 || ring_[i].state != SlotState::kCopying) continue;
-    pack->Bind(ring_[i].buffer);
-    gl_.UnmapBuffer(GL_PIXEL_PACK_BUFFER);
-    ring_[i].state = SlotState::kFree;
-  }
+void GlCaptureRenderer::Done(int slot) {
+  pack_.Bind(ring_[slot].buffer);
+  gl_.UnmapBuffer(GL_PIXEL_PACK_BUFFER);
 }
 
-void Feed::Collect(PackBinding* pack) {
-  while (pending_count_ > 0) {
-    const int index = pending_[0];
-    Slot& slot = ring_[index];
-    const GLenum state = gl_.ClientWaitSync(slot.fence, 0, 0);
-    if (state == GL_TIMEOUT_EXPIRED) return;
-    gl_.DeleteSync(slot.fence);
-    slot.fence = nullptr;
-    const void* mapped = nullptr;
-    if (state == GL_ALREADY_SIGNALED || state == GL_CONDITION_SATISFIED) {
-      pack->Bind(slot.buffer);
-      mapped = gl_.MapBufferRange(GL_PIXEL_PACK_BUFFER, 0, static_cast<GLsizeiptr>(frame_bytes_), GL_MAP_READ_BIT);
-    }
-    if (mapped != nullptr) {
-      slot.state = SlotState::kCopying;
-      copier_.Push(ops_, window_, mapped, slot.time_us, index);
-    } else {
-      slot.state = SlotState::kFree;
-      copier_.Push(ops_, window_, nullptr, slot.time_us, -1);
-      ++dropped_;
-    }
-    for (int i = 1; i < pending_count_; ++i) pending_[i - 1] = pending_[i];
-    --pending_count_;
-  }
+CaptureFetch GlCaptureRenderer::Fetch(int index, const void** data) {
+  Slot& slot = ring_[index];
+  const GLenum state = gl_.ClientWaitSync(slot.fence, 0, 0);
+  if (state == GL_TIMEOUT_EXPIRED) return CaptureFetch::kLater;
+  gl_.DeleteSync(slot.fence);
+  slot.fence = nullptr;
+  if (state != GL_ALREADY_SIGNALED && state != GL_CONDITION_SATISFIED) return CaptureFetch::kLost;
+  pack_.Bind(slot.buffer);
+  *data = gl_.MapBufferRange(GL_PIXEL_PACK_BUFFER, 0, static_cast<GLsizeiptr>(frame_bytes_), GL_MAP_READ_BIT);
+  return *data != nullptr ? CaptureFetch::kHere : CaptureFetch::kLost;
 }
 
-Shot Feed::Render(Slot* slot, int width, int height, GLsizei content_width, GLsizei content_height,
-                  const Saved& saved, PackBinding* pack) {
+CaptureShot GlCaptureRenderer::Render(Slot* slot, int width, int height, const CaptureArea& area, const Saved& saved,
+                                      const char** problem) {
   const bool srgb = WindowSrgb();
-  if (image_width_ != content_width || image_height_ != content_height) {
-    image_ok_ = Ready(&image_texture_, &image_framebuffer_, content_width, content_height, GL_RGBA8) &&
-                Ready(&half_texture_, &half_framebuffer_, content_width / 2, content_height / 2, GL_RGBA8);
-    image_width_ = content_width;
-    image_height_ = content_height;
+  if (image_width_ != area.width || image_height_ != area.height) {
+    image_ok_ = Ready(&image_texture_, &image_framebuffer_, area.width, area.height, GL_RGBA8) &&
+                Ready(&half_texture_, &half_framebuffer_, area.width / 2, area.height / 2, GL_RGBA8);
+    image_width_ = area.width;
+    image_height_ = area.height;
   }
-  if (!image_ok_) return Shot::kFailed;
+  if (!image_ok_) return CaptureShot::kFailed;
   GLuint source = 0;
   if (multisampled_) {
-    if (width > largest_ || height > largest_) return Shot::kFailed;
+    if (width > largest_ || height > largest_) return CaptureShot::kFailed;
     if (resolve_width_ != width || resolve_height_ != height) {
       resolve_ok_ = Ready(&resolve_texture_, &resolve_framebuffer_, width, height, resolve_format_);
       resolve_width_ = width;
       resolve_height_ = height;
     }
-    if (!resolve_ok_) return Shot::kFailed;
+    if (!resolve_ok_) return CaptureShot::kFailed;
     gl_.BindFramebuffer(GL_READ_FRAMEBUFFER, 0);
     gl_.BindFramebuffer(GL_DRAW_FRAMEBUFFER, resolve_framebuffer_);
     if (srgb) gl_.Disable(kFramebufferSrgb);
     gl_.BlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     source = resolve_framebuffer_;
   }
-  if (slot->buffer == 0 && !MakeBuffer(slot, pack)) return Shot::kBroken;
-  const GLint left = ((planes_.width - content_width) / 2) & ~1;
-  const GLint top = ((planes_.height - content_height) / 2) & ~1;
+  if (slot->buffer == 0 && !MakeBuffer(slot, problem)) return CaptureShot::kBroken;
   gl_.BindFramebuffer(GL_READ_FRAMEBUFFER, source);
   gl_.BindFramebuffer(GL_DRAW_FRAMEBUFFER, image_framebuffer_);
   if (srgb) gl_.Disable(kFramebufferSrgb);
-  gl_.BlitFramebuffer(0, 0, width, height, 0, 0, content_width, content_height, GL_COLOR_BUFFER_BIT,
-                      content_width == width && content_height == height ? GL_NEAREST : GL_LINEAR);
+  gl_.BlitFramebuffer(0, 0, width, height, 0, 0, area.width, area.height, GL_COLOR_BUFFER_BIT,
+                      area.width == width && area.height == height ? GL_NEAREST : GL_LINEAR);
   gl_.BindFramebuffer(GL_READ_FRAMEBUFFER, image_framebuffer_);
   gl_.BindFramebuffer(GL_DRAW_FRAMEBUFFER, half_framebuffer_);
-  gl_.BlitFramebuffer(0, 0, content_width, content_height, 0, 0, content_width / 2, content_height / 2,
+  gl_.BlitFramebuffer(0, 0, area.width, area.height, 0, 0, area.width / 2, area.height / 2,
                       GL_COLOR_BUFFER_BIT, GL_LINEAR);
   gl_.BindFramebuffer(GL_DRAW_FRAMEBUFFER, target_framebuffer_);
   gl_.BindFramebuffer(GL_READ_FRAMEBUFFER, target_framebuffer_);
@@ -790,9 +600,9 @@ Shot Feed::Render(Slot* slot, int width, int height, GLsizei content_width, GLsi
     gl_.Uniform1i(image_uniform_, unit);
     image_unit_ = unit;
   }
-  const std::array<GLint, 4> content = {left, top, content_width, content_height};
+  const std::array<GLint, 4> content = {area.left, area.top, area.width, area.height};
   if (content != content_) {
-    gl_.Uniform4i(content_uniform_, left, top, content_width, content_height);
+    gl_.Uniform4i(content_uniform_, area.left, area.top, area.width, area.height);
     content_ = content;
   }
   gl_.BindVertexArray(vertex_array_);
@@ -804,183 +614,54 @@ Shot Feed::Render(Slot* slot, int width, int height, GLsizei content_width, GLsi
   gl_.Uniform1i(pass_uniform_, chroma_pass_);
   gl_.Viewport(0, planes_.height, target_width_, target_height_ - planes_.height);
   gl_.DrawArrays(GL_TRIANGLES, 0, 3);
-  pack->Bind(slot->buffer);
+  pack_.Bind(slot->buffer);
   gl_.ReadPixels(0, 0, target_width_, target_height_, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
   slot->fence = gl_.FenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
-  return slot->fence != nullptr ? Shot::kQueued : Shot::kFailed;
+  return slot->fence != nullptr ? CaptureShot::kQueued : CaptureShot::kFailed;
 }
 
-Shot Feed::Capture(int width, int height, std::int64_t now_us, PackBinding* pack) {
-  const int index = FreeSlot();
-  if (index < 0) {
-    ++skipped_;
-    return Shot::kBusy;
-  }
-  const double scale =
-      std::min(static_cast<double>(planes_.width) / width, static_cast<double>(planes_.height) / height);
-  const GLsizei content_width = std::clamp(static_cast<GLsizei>(std::lround(width * scale)), 2, planes_.width) & ~1;
-  const GLsizei content_height =
-      std::clamp(static_cast<GLsizei>(std::lround(height * scale)), 2, planes_.height) & ~1;
-  const bool image_failed = image_width_ == content_width && image_height_ == content_height && !image_ok_;
+CaptureShot GlCaptureRenderer::Take(int slot, int width, int height, const CaptureArea& area, const char** problem) {
+  const bool image_failed = image_width_ == area.width && image_height_ == area.height && !image_ok_;
   const bool resolve_failed = multisampled_ && (width > largest_ || height > largest_ ||
                                                 (resolve_width_ == width && resolve_height_ == height && !resolve_ok_));
-  if (image_failed || resolve_failed) return Shot::kFailed;
+  if (image_failed || resolve_failed) return CaptureShot::kFailed;
   Saved saved;
-  if (!Save(&saved)) {
-    ++skipped_;
-    return Shot::kBusy;
-  }
-  Slot& slot = ring_[index];
-  const Shot shot = prepared_ || Prepare() ? Render(&slot, width, height, content_width, content_height, saved, pack)
-                                           : Shot::kBroken;
+  if (!Save(&saved)) return CaptureShot::kBusy;
+  const CaptureShot shot = prepared_ || Prepare(problem)
+                               ? Render(&ring_[slot], width, height, area, saved, problem)
+                               : CaptureShot::kBroken;
   Restore(saved);
-  if (shot != Shot::kQueued) {
-    if (shot == Shot::kFailed && !warned_) {
-      warned_ = true;
-      std::fprintf(stderr, "  [window] a %dx%d frame could not be recorded\n", width, height);
-    }
-    return shot;
-  }
-  slot.time_us = now_us;
-  slot.state = SlotState::kPending;
-  pending_[pending_count_++] = index;
-  ops_->queue(window_, now_us);
-  ++frames_;
-  return Shot::kQueued;
+  return shot;
 }
 
-void Feed::DropWaiting() {
-  if (waiting_.window == nullptr) return;
-  if (const Blox7EncoderSurface* ops = surfaces_(waiting_.window)) ops->release(waiting_.window);
-  waiting_ = {};
-}
+struct GlCapture {
+  std::mutex mutex;
+  GlCaptureRenderer renderer;
+  CaptureFeed feed{&renderer, kCaptureSlots};
+};
 
-bool Feed::Start() {
-  if (!Built()) {
-    if (build_ == Build::kFailed) {
-      Warn("the converter could not be built");
-      DropWaiting();
-    }
-    return false;
-  }
-  const Blox7EncoderTarget target = waiting_;
-  waiting_ = {};
-  if (Begin(target)) return true;
-  if (const Blox7EncoderSurface* ops = surfaces_(target.window)) ops->release(target.window);
-  return false;
-}
-
-void Feed::Finish(bool context_alive) {
-  if (window_ == nullptr) return;
-  {
-    PackBinding pack(gl_);
-    if (context_alive) Collect(&pack);
-    for (int i = 0; i < pending_count_; ++i) {
-      Slot& slot = ring_[pending_[i]];
-      if (context_alive && slot.fence != nullptr) gl_.DeleteSync(slot.fence);
-      slot.fence = nullptr;
-      slot.state = SlotState::kFree;
-      copier_.Push(ops_, window_, nullptr, slot.time_us, -1);
-      ++dropped_;
-    }
-    pending_count_ = 0;
-    copier_.Drain();
-    copier_.TakeDone();
-    if (context_alive) {
-      for (Slot& slot : ring_) {
-        if (slot.state != SlotState::kCopying) continue;
-        pack.Bind(slot.buffer);
-        gl_.UnmapBuffer(GL_PIXEL_PACK_BUFFER);
-        slot.state = SlotState::kFree;
-      }
-    }
-  }
-  std::fprintf(stderr,
-               "  [window] recording from the OpenGL ES window ended: %llu frames, %llu dropped, %llu skipped\n",
-               static_cast<unsigned long long>(frames_), static_cast<unsigned long long>(dropped_),
-               static_cast<unsigned long long>(skipped_));
-  ops_->release(window_);
-  ops_ = nullptr;
-  window_ = nullptr;
-  Forget(context_alive);
-}
-
-void Feed::Run(const void* context, SDL_Window* window) {
-  if (!resolved_) {
-    target_ = reinterpret_cast<Blox7EncoderTargetAcquire>(dlsym(RTLD_DEFAULT, BLOX7_ENCODER_TARGET_SYMBOL));
-    surfaces_ = reinterpret_cast<Blox7EncoderSurfaceLookup>(dlsym(RTLD_DEFAULT, BLOX7_ENCODER_SURFACE_SYMBOL));
-    window_srgb_ = reinterpret_cast<int (*)()>(dlsym(RTLD_DEFAULT, "blox7_gl_window_srgb"));
-    window_format_ = reinterpret_cast<const int* (*)()>(dlsym(RTLD_DEFAULT, "blox7_gl_window_format"));
-    resolved_ = true;
-  }
-  if (target_ == nullptr || surfaces_ == nullptr) return;
-  if (context_ != context && (window_ != nullptr || waiting_.window != nullptr)) {
-    Finish(false);
-    DropWaiting();
-    seen.store(~std::uint64_t{0}, std::memory_order_relaxed);
-  }
-  const std::uint64_t state = StateFunction()();
-  if (state != seen.load(std::memory_order_relaxed)) {
-    seen.store(state, std::memory_order_relaxed);
-    Finish(true);
-    DropWaiting();
-    Blox7EncoderTarget target{};
-    if ((state & 1) != 0 && target_(&target) != 0) {
-      warned_ = false;
-      if (LoadContext(context)) {
-        waiting_ = target;
-      } else {
-        Warn("the converter could not be built");
-        if (const Blox7EncoderSurface* ops = surfaces_(target.window)) ops->release(target.window);
-      }
-    }
-  }
-  if (waiting_.window != nullptr) Start();
-  recording.store(window_ != nullptr || waiting_.window != nullptr, std::memory_order_relaxed);
-  if (window_ == nullptr) return;
-  const std::int64_t now_us = MonotonicUs();
-  const std::int64_t interval_us = 1000000 / frame_rate_;
-  if (next_due_us_ != 0 && now_us < next_due_us_ - interval_us / 8) return;
-  int width = 0, height = 0;
-  if (!SDL_GetWindowSizeInPixels(window, &width, &height) || width <= 0 || height <= 0) return;
-  PackBinding pack(gl_);
-  Unmap(copier_.TakeDone(), &pack);
-  Collect(&pack);
-  const Shot shot = Capture(width, height, now_us, &pack);
-  if (shot == Shot::kQueued) {
-    next_due_us_ = std::max((next_due_us_ != 0 ? next_due_us_ : now_us) + interval_us, now_us + interval_us / 2);
-  } else if (shot == Shot::kFailed) {
-    next_due_us_ = now_us + interval_us;
-  } else if (shot == Shot::kBroken) {
-    Finish(true);
-    recording.store(false, std::memory_order_relaxed);
-  }
-}
-
-void Feed::Stop() {
-  Finish(false);
-  DropWaiting();
-  recording.store(false, std::memory_order_relaxed);
-  copier_.Quit();
-  ForgetContext();
-  context_ = nullptr;
+GlCapture& TheCapture() {
+  static GlCapture* capture = new GlCapture;
+  return *capture;
 }
 
 }  // namespace
 
 void FeedGlCapture(const void* context, SDL_Window* window) {
-  const Blox7EncoderState state = StateFunction();
-  if (state == nullptr) return;
-  Feed& feed = TheFeed();
-  if (!feed.recording.load(std::memory_order_relaxed) && state() == feed.seen.load(std::memory_order_relaxed)) return;
-  std::lock_guard<std::mutex> lock(feed.mutex);
-  feed.Run(context, window);
+  GlCapture& gl = TheCapture();
+  if (gl.feed.Idle()) return;
+  std::lock_guard<std::mutex> lock(gl.mutex);
+  if (gl.renderer.context() != context && gl.feed.Busy()) gl.feed.Lose();
+  gl.renderer.Use(context, window);
+  gl.feed.Step();
+  gl.renderer.RestorePack();
 }
 
 void StopGlCapture() {
-  Feed& feed = TheFeed();
-  std::lock_guard<std::mutex> lock(feed.mutex);
-  feed.Stop();
+  GlCapture& gl = TheCapture();
+  std::lock_guard<std::mutex> lock(gl.mutex);
+  gl.feed.Stop();
+  gl.renderer.ForgetContext();
 }
 
 }  // namespace blox7::window
