@@ -1871,13 +1871,17 @@ std::string DeviceKey(VkPhysicalDevice physical_device,
   return key;
 }
 
-bool ReShadeLoaded() {
-  static const bool loaded = [] {
+std::uint32_t ReShadeApiVersion() {
+  static const std::uint32_t version = [] {
     const char* value = std::getenv("BLOX7_RESHADE");
-    return value != nullptr && std::strcmp(value, "1") == 0;
+    return value != nullptr
+               ? static_cast<std::uint32_t>(std::strtoul(value, nullptr, 10))
+               : 0U;
   }();
-  return loaded;
+  return version;
 }
+
+bool ReShadeLoaded() { return ReShadeApiVersion() != 0; }
 
 std::uint32_t InstanceApiVersion(VkInstance instance) {
   AdapterState& state = State();
@@ -2126,6 +2130,13 @@ vkCreateInstance(const VkInstanceCreateInfo* create_info,
     host_application_info.apiVersion = VK_API_VERSION_1_2;
     host_info.pApplicationInfo = &host_application_info;
   }
+  if (ReShadeLoaded() &&
+      host_application_info.apiVersion -
+              VK_API_VERSION_PATCH(host_application_info.apiVersion) >
+          ReShadeApiVersion()) {
+    host_application_info.apiVersion = ReShadeApiVersion();
+    host_info.pApplicationInfo = &host_application_info;
+  }
   const bool full_screen_exclusive =
       surface_capabilities2 &&
       (host_application_info.apiVersion >= VK_API_VERSION_1_1 ||
@@ -2176,10 +2187,16 @@ vkCreateInstance(const VkInstanceCreateInfo* create_info,
             state.host_get_instance_proc_addr(*instance, "vkGetDeviceProcAddr")),
         std::memory_order_release);
     std::fprintf(stderr, "  [vulkan] host VkInstance created\n");
-    if (host_application_info.apiVersion != requested_api) {
+    if (host_application_info.apiVersion > requested_api) {
       std::fprintf(stderr,
                    "  [vulkan] instance API raised to 1.2 for imported "
                    "libplacebo device interop\n");
+    } else if (host_application_info.apiVersion < requested_api) {
+      std::fprintf(stderr,
+                   "  [vulkan] instance API lowered to the GPU's %u.%u for "
+                   "ReShade\n",
+                   VK_API_VERSION_MAJOR(host_application_info.apiVersion),
+                   VK_API_VERSION_MINOR(host_application_info.apiVersion));
     }
   }
   return result;

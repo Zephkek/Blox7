@@ -545,6 +545,12 @@ BRIDGE_EXPORT PFN_vkGetInstanceProcAddr blox7_vulkan_loader(void) {
   return loader ? (PFN_vkGetInstanceProcAddr)vkb_install(loader) : NULL;
 }
 
+BRIDGE_EXPORT void blox7_vulkan_without_reshade(void) {
+  int (BRIDGE_MS *set)(const char*, const char*) = (int (BRIDGE_MS*)(const char*, const char*))__w32_pe_symbol(
+      __w32_pe_open("kernel32.dll"), "SetEnvironmentVariableA");
+  if (set) set("DISABLE_VK_LAYER_reshade_1", "1");
+}
+
 BRIDGE_EXPORT bool SDL_Vulkan_CreateSurface(SDL_Window* window, VkInstance instance,
                                             const struct VkAllocationCallbacks* allocator, VkSurfaceKHR* surface) {
   static bool (BRIDGE_MS *create)(SDL_Window*, VkInstance, const struct VkAllocationCallbacks*, VkSurfaceKHR*);

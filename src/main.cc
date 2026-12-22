@@ -631,9 +631,9 @@ int main(int argc, char* argv[]) {
   const blox7::graphics::VulkanDeviceCheck vulkan =
       vulkan_check.valid()
           ? vulkan_check.get()
-          : blox7::graphics::VulkanDeviceCheck{true, false, ""};
+          : blox7::graphics::VulkanDeviceCheck{true, 0, ""};
   std::cerr << vulkan.log;
-  const bool reshade_loaded = vulkan.reshade_loaded;
+  const bool reshade_loaded = vulkan.reshade_api_version != 0;
   if (!vulkan.found) {
     std::cout << "  [runtime] Roblox finds no Vulkan device to draw with "
                  "here, running OpenGL ES instead\n";
@@ -660,8 +660,10 @@ int main(int argc, char* argv[]) {
                     ? " (EGL/OpenGL ES)"
                     : "")
             << '\n';
-  if ((reshade_loaded ? setenv("BLOX7_RESHADE", "1", 1)
-                      : unsetenv("BLOX7_RESHADE")) != 0) {
+  if ((reshade_loaded
+           ? setenv("BLOX7_RESHADE",
+                    std::to_string(vulkan.reshade_api_version).c_str(), 1)
+           : unsetenv("BLOX7_RESHADE")) != 0) {
     std::cerr << "[FATAL] Cannot export the ReShade state\n";
     return EXIT_FAILURE;
   }

@@ -1,6 +1,7 @@
 #ifndef BLOX7_GRAPHICS_ROBLOX_RENDERER_CHECKS_H_
 #define BLOX7_GRAPHICS_ROBLOX_RENDERER_CHECKS_H_
 
+#include <cstdint>
 #include <string>
 
 namespace blox7 {
@@ -16,7 +17,7 @@ inline constexpr char kNoGles3Reason[] =
 
 struct VulkanDeviceCheck {
   bool found = false;
-  bool reshade_loaded = false;
+  std::uint32_t reshade_api_version = 0;
   std::string log;
 };
 
