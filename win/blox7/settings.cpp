@@ -15,6 +15,7 @@
 #include <map>
 #include <optional>
 
+#include "../../include/direct3d9/effect_file.h"
 #include "blox7.h"
 #include "default_config.h"
 #include "forced_flags.h"
@@ -1546,6 +1547,17 @@ void remember_direct3d9_failure(const Paths& paths, const Direct3D9Failure& fail
   write_ini(ini_path(paths), ini);
 }
 
+std::wstring built_shader(const Paths& paths, bool direct3d9) {
+  return paths.home + (direct3d9 ? L"\\shader.b9fx" : L"\\shader.spv");
+}
+
+std::wstring built_shader_note(const Paths& paths) { return paths.home + L"\\shader.txt"; }
+
+std::string built_shader_from(const std::wstring& source, const FILETIME& saved, bool direct3d9) {
+  return (direct3d9 ? "b9fx " + std::to_string(B9FX_VERSION) : "spv") + " " + std::to_string(saved.dwHighDateTime) + "." +
+         std::to_string(saved.dwLowDateTime) + " " + narrow(source);
+}
+
 }  // namespace
 
 std::vector<GraphicsCard> remembered_cards(const Paths& paths) {
@@ -1676,11 +1688,11 @@ void apply_launch_settings(const Paths& paths, bool vulkan_driver) {
   const Phone* phone = find_phone(s.device);
   SetEnvironmentVariableW(L"BLOX7_USER_AGENT", phone ? widen(phone_user_agent(*phone)).c_str() : nullptr);
 
-  const bool vulkan = uses_vulkan(s.backend);
+  const bool direct3d9 = runs_direct3d9(s), effects = direct3d9 || uses_vulkan(s.backend);
   Settings fx = s;
   if (fx.effects != L"custom") effects_preset(&fx, fx.effects);
   const bool tuned = fx.sharpen > 0 || fx.vibrance != 0 || fx.contrast != 1 || fx.brightness != 0 || fx.fxaa;
-  if (vulkan && (tuned || !fx.shader.empty())) {
+  if (effects && (tuned || !fx.shader.empty())) {
     wchar_t value[160];
     std::swprintf(value, 160, L"sharpen=%.2f,vibrance=%.2f,contrast=%.2f,brightness=%.2f,fxaa=%d", fx.sharpen, fx.vibrance,
                   fx.contrast, fx.brightness, fx.fxaa ? 1 : 0);
@@ -1689,9 +1701,9 @@ void apply_launch_settings(const Paths& paths, bool vulkan_driver) {
     SetEnvironmentVariableW(L"BLOX7_POST_FX", nullptr);
   }
   std::wstring compiled;
-  if (vulkan && !fx.shader.empty()) {
+  if (effects && !fx.shader.empty()) {
     bool rebuilt = false;
-    if (refresh_shader(paths, fx.shader, &rebuilt).empty()) compiled = widen(posix_path(paths.home + L"\\shader.spv"));
+    if (refresh_shader(paths, fx.shader, direct3d9, &rebuilt).empty()) compiled = widen(posix_path(built_shader(paths, direct3d9)));
   }
   SetEnvironmentVariableW(L"BLOX7_POST_SHADER", compiled.empty() ? nullptr : compiled.c_str());
 
@@ -1715,28 +1727,31 @@ void apply_launch_settings(const Paths& paths, bool vulkan_driver) {
   }
 }
 
-std::wstring refresh_shader(const Paths& paths, const std::wstring& source, bool* rebuilt) {
+std::wstring refresh_shader(const Paths& paths, const std::wstring& source, bool direct3d9, bool* rebuilt) {
   *rebuilt = false;
-  const std::wstring spv = paths.home + L"\\shader.spv";
-  WIN32_FILE_ATTRIBUTE_DATA from{}, built{};
+  WIN32_FILE_ATTRIBUTE_DATA from{};
   if (!GetFileAttributesExW(source.c_str(), GetFileExInfoStandard, &from)) return L"The shader file is gone.";
-  if (GetFileAttributesExW(spv.c_str(), GetFileExInfoStandard, &built) &&
-      CompareFileTime(&built.ftLastWriteTime, &from.ftLastWriteTime) >= 0)
+  if (GetFileAttributesW(built_shader(paths, direct3d9).c_str()) != INVALID_FILE_ATTRIBUTES &&
+      read_all(built_shader_note(paths)) == built_shader_from(source, from.ftLastWriteTime, direct3d9))
     return {};
-  const std::wstring error = compile_shader(paths, source);
+  const std::wstring error = compile_shader(paths, source, direct3d9);
   *rebuilt = error.empty();
   return error;
 }
 
-std::wstring compile_shader(const Paths& paths, const std::wstring& source) {
-  const std::wstring compiler = paths.runtime + L"\\bin\\glslc.exe";
-  if (GetFileAttributesW(compiler.c_str()) == INVALID_FILE_ATTRIBUTES) return L"glslc.exe is missing from the Blox7 runtime.";
-  if (GetFileAttributesW(source.c_str()) == INVALID_FILE_ATTRIBUTES) return L"The shader file is gone.";
-  const std::wstring spv = paths.home + L"\\shader.spv", fresh = spv + L".new";
-  std::wstring command = L"\"" + compiler + L"\" -O --target-env=vulkan1.0 -fshader-stage=frag \"" + source + L"\" -o \"" + fresh + L"\"";
+std::wstring compile_shader(const Paths& paths, const std::wstring& source, bool direct3d9) {
+  const std::wstring name = direct3d9 ? L"b7shaders" : L"glslc", folder = paths.runtime + L"\\bin\\", compiler = folder + name + L".exe";
+  if (GetFileAttributesW(compiler.c_str()) == INVALID_FILE_ATTRIBUTES) return name + L".exe is missing from the Blox7 runtime.";
+  WIN32_FILE_ATTRIBUTE_DATA from{};
+  if (!GetFileAttributesExW(source.c_str(), GetFileExInfoStandard, &from)) return L"The shader file is gone.";
+  const std::wstring built = built_shader(paths, direct3d9), fresh = built + L".new", note = built_shader_note(paths);
+  DeleteFileW(note.c_str());
+  std::wstring command = L"\"" + compiler + L"\" ";
+  command += direct3d9 ? L"effect \"" + source + L"\" \"" + fresh + L"\" \"" + folder + L"d3dcompiler_47.dll\""
+                       : L"-O --target-env=vulkan1.0 -fshader-stage=frag \"" + source + L"\" -o \"" + fresh + L"\"";
   SECURITY_ATTRIBUTES inherit{sizeof inherit, nullptr, TRUE};
   HANDLE reader = nullptr, writer = nullptr;
-  if (!CreatePipe(&reader, &writer, &inherit, 0)) return L"Blox7 couldn't start glslc.";
+  if (!CreatePipe(&reader, &writer, &inherit, 0)) return L"Blox7 couldn't start " + name + L".";
   SetHandleInformation(reader, HANDLE_FLAG_INHERIT, 0);
   STARTUPINFOW startup{};
   startup.cb = sizeof startup;
@@ -1749,7 +1764,7 @@ std::wstring compile_shader(const Paths& paths, const std::wstring& source) {
   CloseHandle(writer);
   if (!started) {
     CloseHandle(reader);
-    return L"Blox7 couldn't start glslc.";
+    return L"Blox7 couldn't start " + name + L".";
   }
   std::string output;
   char buffer[4096];
@@ -1762,17 +1777,19 @@ std::wstring compile_shader(const Paths& paths, const std::wstring& source) {
   CloseHandle(process.hProcess);
   CloseHandle(process.hThread);
   if (code == 0)
-    return MoveFileExW(fresh.c_str(), spv.c_str(), MOVEFILE_REPLACE_EXISTING) ? std::wstring()
-                                                                              : L"Blox7 couldn't save the compiled shader.";
+    return MoveFileExW(fresh.c_str(), built.c_str(), MOVEFILE_REPLACE_EXISTING) &&
+                   write_all(note, built_shader_from(source, from.ftLastWriteTime, direct3d9))
+               ? std::wstring()
+               : L"Blox7 couldn't save the compiled shader.";
   DeleteFileW(fresh.c_str());
-  if (code == 0xC0000135) return L"glslc needs the Universal C Runtime (Windows Update KB2999226).";
+  if (code == 0xC0000135) return name + L" needs the Universal C Runtime (Windows Update KB2999226).";
   std::string first;
   for (const std::string& line : split_lines(output))
     if (line.find("error") != std::string::npos) {
       first = line;
       break;
     }
-  if (first.empty()) first = output.empty() ? "glslc failed." : split_lines(output).front();
+  if (first.empty()) first = output.empty() ? narrow(name) + " failed." : split_lines(output).front();
   const std::string file = narrow(source);
   if (first.rfind(file + ":", 0) == 0) first = "line " + first.substr(file.size() + 1);
   return widen(first);

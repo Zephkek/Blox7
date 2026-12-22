@@ -1604,6 +1604,8 @@ size_t shown_renderer(const Settings& s) {
 
 bool shows_direct3d9(const Settings& s) { return shown_renderer(s) == kDirect3D9Item; }
 
+bool runs_effects(const Settings& s) { return runs_vulkan(s) || shows_direct3d9(s); }
+
 std::vector<std::wstring> renderer_labels() {
   const bool old = old_cards_only();
   std::wstring trouble = direct3d9_trouble(g.direct3d9, g.pending.gpu);
@@ -2225,26 +2227,26 @@ void browse_shader() {
   dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_EXPLORER;
   if (!run_file_dialog(dialog, false)) return;
   g.pending.shader = file;
-  g.shader_error = compile_shader(g.paths, file);
+  g.shader_error = compile_shader(g.paths, file, shows_direct3d9(g.pending));
   mark_dirty();
 }
 
 void page_effects(const D2D1_RECT_F& page) {
   const float x = page.left + kMargin, w = page.right - page.left - kMargin * 2, ix = x + 9, iw = w - 18;
   float y = page.top + kMargin;
-  const bool vulkan = runs_vulkan(g.pending);
+  const bool works = runs_effects(g.pending);
   static const std::vector<std::wstring> presets = {L"off", L"crisp", L"vivid", L"cinematic", L"custom"};
-  const float look = vulkan ? 158 : 177;
+  const float look = works ? 158 : 177;
   group(rect(x, y, w, look), L"Look");
   combo_row(L"Preset:", ix, y + 16, 80, 120, kEffects, {L"Off", L"Crisp", L"Vivid", L"Cinematic", L"Custom"},
-            index_of(presets, g.pending.effects), vulkan, [](size_t i) {
+            index_of(presets, g.pending.effects), works, [](size_t i) {
               effects_preset(&g.pending, presets[i]);
               mark_dirty();
             });
   checkbox(kFxaa, ix + 214, y + 19, iw - 214, g.pending.fxaa, L"Smooth edges (FXAA)", [] {
     g.pending.fxaa = !g.pending.fxaa;
     mark_dirty();
-  }, vulkan);
+  }, works);
   struct Row {
     const wchar_t* label;
     Control control;
@@ -2257,8 +2259,8 @@ void page_effects(const D2D1_RECT_F& page) {
                       {L"Brightness:", kBrightness, &g.pending.brightness, -0.25f, 0.25f, 400}};
   float ry = y + 46;
   for (const Row& row : rows) {
-    text(row.label, g.fonts.body, rect(ix, ry + 3, 80, 15), vulkan ? theme.text : theme.disabled);
-    slider(row.control, ix + 80, ry, iw - 80 - 48, *row.value, row.lo, row.hi, vulkan, [value = row.value](float v) {
+    text(row.label, g.fonts.body, rect(ix, ry + 3, 80, 15), works ? theme.text : theme.disabled);
+    slider(row.control, ix + 80, ry, iw - 80 - 48, *row.value, row.lo, row.hi, works, [value = row.value](float v) {
       *value = std::round(v * 100) / 100;
       g.pending.effects = L"custom";
       mark_dirty();
@@ -2266,16 +2268,17 @@ void page_effects(const D2D1_RECT_F& page) {
     wchar_t shown[16];
     const int number = static_cast<int>(std::lround(*row.value * row.scale));
     std::swprintf(shown, 16, row.lo < 0 && number > 0 ? L"+%d%%" : L"%d%%", number);
-    text(shown, g.fonts.body, rect(ix + iw - 42, ry + 3, 42, 15), vulkan ? theme.text : theme.disabled);
+    text(shown, g.fonts.body, rect(ix + iw - 42, ry + 3, 42, 15), works ? theme.text : theme.disabled);
     ry += 26;
   }
-  if (!vulkan)
-    text(L"Effects need the Vulkan renderer (Graphics tab).", g.fonts.body, rect(ix, ry + 2, iw, 15), theme.secondary);
+  if (!works)
+    text(kDirect3D9Included ? L"Effects need the Vulkan or Direct3D 9 renderer (Graphics tab)." : L"Effects need the Vulkan renderer (Graphics tab).",
+         g.fonts.body, rect(ix, ry + 2, iw, 15), theme.secondary);
   y += look + kMargin;
 
   group(rect(x, y, w, g.shader_error.empty() ? 50 : 72), L"Custom shader");
   const D2D1_RECT_F box = rect(ix, y + 16, iw - kButtonWidth * 2 - kGap * 2, kButtonHeight);
-  fill_rect(box, ink(vulkan ? theme.window : tone(0xF4F4F4, 0x262626)));
+  fill_rect(box, ink(works ? theme.window : tone(0xF4F4F4, 0x262626)));
   stroke_rect(box, theme.box_edge);
   const size_t slash = g.pending.shader.find_last_of(L"\\/");
   const std::wstring name = g.pending.shader.empty() ? L"(none)"
@@ -2283,9 +2286,9 @@ void page_effects(const D2D1_RECT_F& page) {
                                                           : g.pending.shader.substr(slash + 1);
   text(name, g.fonts.field, D2D1::RectF(box.left + 5, box.top, box.right - 5, box.bottom),
        g.pending.shader.empty() ? theme.disabled : theme.text);
-  push_button(kBrowseShader, rect(box.right + kGap, y + 16, kButtonWidth, kButtonHeight), L"Browse...", vulkan, browse_shader);
+  push_button(kBrowseShader, rect(box.right + kGap, y + 16, kButtonWidth, kButtonHeight), L"Browse...", works, browse_shader);
   push_button(kRemoveShader, rect(box.right + kGap * 2 + kButtonWidth, y + 16, kButtonWidth, kButtonHeight), L"Remove",
-              vulkan && !g.pending.shader.empty(), [] {
+              works && !g.pending.shader.empty(), [] {
                 g.pending.shader.clear();
                 g.shader_error.clear();
                 mark_dirty();
@@ -2960,13 +2963,13 @@ void launch() {
 void watch_shader() {
   static int tick = 0;
   static FILETIME failed{};
-  if (g.stage != Stage::Running || ++tick % 4 || g.settings.shader.empty() || !runs_vulkan(g.settings)) return;
+  if (g.stage != Stage::Running || ++tick % 4 || g.settings.shader.empty() || !runs_effects(g.settings)) return;
   WIN32_FILE_ATTRIBUTE_DATA source{};
   if (!GetFileAttributesExW(g.settings.shader.c_str(), GetFileExInfoStandard, &source) ||
       CompareFileTime(&source.ftLastWriteTime, &failed) == 0)
     return;
   bool rebuilt = false;
-  const std::wstring error = refresh_shader(g.paths, g.settings.shader, &rebuilt);
+  const std::wstring error = refresh_shader(g.paths, g.settings.shader, shows_direct3d9(g.settings), &rebuilt);
   if (!error.empty()) {
     failed = source.ftLastWriteTime;
     g.detail = L"Shader: " + error;
@@ -3863,6 +3866,8 @@ int render_ui(const std::wstring& dir) {
                  {L"settings-graphics-gles", Tab::Graphics, 0, -1},
                  {L"settings-display", Tab::Display, option_id(kFullscreen, 0), -1},
                  {L"settings-effects", Tab::Effects, option_id(kVibrance, 0), -1},
+                 {L"settings-effects-direct3d9", Tab::Effects, 0, -1},
+                 {L"settings-effects-gles", Tab::Effects, 0, -1},
                  {L"settings-mods", Tab::Mods, kModsLink, -1},
                  {L"settings-captures", Tab::Captures, kVideosFolder, -1},
                  {L"settings-captures-open", Tab::Captures, kPopupFirst + 1, kCaptureSize},
@@ -3953,9 +3958,9 @@ int render_ui(const std::wstring& dir) {
       } else if (wcscmp(shot.name, L"settings-graphics-ultra") == 0) {
         g.pending.quality = L"ultra";
         g.pending.resolution = 0;
-      } else if (wcscmp(shot.name, L"settings-graphics-direct3d9") == 0) {
+      } else if (wcscmp(shot.name, L"settings-graphics-direct3d9") == 0 || wcscmp(shot.name, L"settings-effects-direct3d9") == 0) {
         g.pending.backend = L"direct3d9";
-      } else if (wcscmp(shot.name, L"settings-graphics-gles") == 0) {
+      } else if (wcscmp(shot.name, L"settings-graphics-gles") == 0 || wcscmp(shot.name, L"settings-effects-gles") == 0) {
         g.pending.backend = L"opengl";
       } else if (wcscmp(shot.name, L"settings-graphics-warp") == 0) {
         g.pending.backend = L"opengl";
