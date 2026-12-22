@@ -19,6 +19,7 @@
 #include "blox7.h"
 #include "default_config.h"
 #include "forced_flags.h"
+#include "picture.h"
 
 namespace blox7 {
 namespace {
@@ -1074,8 +1075,11 @@ const GUID kIcoContainer = {0xa3a860c4, 0x338f, 0x4c17, {0x91, 0x9a, 0xfb, 0xa4,
 const GUID kBgra = {0x6fddc324, 0x4e03, 0x4bfe, {0xb1, 0x85, 0x3d, 0x77, 0x76, 0x8d, 0xc9, 0x0f}};
 const UINT kIconSizes[] = {16, 20, 24, 32, 40, 48, 64, 256};
 
+constexpr wchar_t kUnreadable[] = L"Windows can't read this image.";
+
 std::wstring with_image(const std::wstring& file,
-                        const std::function<std::wstring(IWICImagingFactory*, IWICBitmapDecoder*)>& use) {
+                        const std::function<std::wstring(IWICImagingFactory*, IWICBitmapDecoder*)>& use,
+                        const std::function<std::wstring(const Picture&)>& use_picture) {
   HMODULE ole = system_library(L"ole32.dll");
   using InitFn = HRESULT(WINAPI*)(LPVOID, DWORD);
   using UninitFn = void(WINAPI*)();
@@ -1087,10 +1091,13 @@ std::wstring with_image(const std::wstring& file,
   const HRESULT com = init(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
   IWICImagingFactory* wic = nullptr;
   IWICBitmapDecoder* decoder = nullptr;
-  std::wstring error = L"Windows can't read this image.";
-  if (SUCCEEDED(create(kWicFactory, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IWICImagingFactory), reinterpret_cast<void**>(&wic))) &&
-      SUCCEEDED(wic->CreateDecoderFromFilename(file.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &decoder)))
+  std::wstring error = kUnreadable;
+  Picture picture;
+  if (FAILED(create(kWicFactory, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IWICImagingFactory), reinterpret_cast<void**>(&wic)))) {
+    if (read_picture(file, &picture)) error = use_picture(picture);
+  } else if (SUCCEEDED(wic->CreateDecoderFromFilename(file.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &decoder))) {
     error = use(wic, decoder);
+  }
   release(decoder);
   release(wic);
   if (SUCCEEDED(com)) uninit();
@@ -1130,7 +1137,7 @@ bool square(IWICImagingFactory* wic, IWICBitmapSource* picture, UINT size, std::
 void put16(std::string* out, uint16_t value) { out->append(reinterpret_cast<const char*>(&value), 2); }
 void put32(std::string* out, uint32_t value) { out->append(reinterpret_cast<const char*>(&value), 4); }
 
-std::string icon_file(IWICImagingFactory* wic, IWICBitmapSource* picture) {
+std::string icon_file(const std::function<bool(UINT size, std::vector<uint8_t>* pixels)>& square_of) {
   const size_t count = std::size(kIconSizes);
   std::string directory, images;
   put16(&directory, 0);
@@ -1138,7 +1145,7 @@ std::string icon_file(IWICImagingFactory* wic, IWICBitmapSource* picture) {
   put16(&directory, static_cast<uint16_t>(count));
   for (const UINT size : kIconSizes) {
     std::vector<uint8_t> pixels;
-    if (!square(wic, picture, size, &pixels)) return {};
+    if (!square_of(size, &pixels)) return {};
     const uint32_t mask_row = ((size + 31) / 32) * 4;
     std::string image;
     put32(&image, 40);
@@ -1161,6 +1168,33 @@ std::string icon_file(IWICImagingFactory* wic, IWICBitmapSource* picture) {
   return directory + images;
 }
 
+constexpr wchar_t kIconNotSaved[] = L"Blox7 couldn't save the window icon.";
+
+SIZE fitting(int width, int height, UINT side) {
+  const double fit = static_cast<double>(side) / std::max(width, height);
+  return {std::clamp<LONG>(std::lround(width * fit), 1, static_cast<LONG>(side)), std::clamp<LONG>(std::lround(height * fit), 1, static_cast<LONG>(side))};
+}
+
+std::wstring save_picture_as_icon(const Picture& picture, const std::wstring& source, const std::wstring& stem) {
+  const std::wstring png = stem + L".png", fresh = png + L".new";
+  const SIZE size = fitting(picture.width, picture.height, static_cast<UINT>(std::min(256, std::max(picture.width, picture.height))));
+  const bool saved = write_png(fresh, scaled(picture, size.cx, size.cy).pixels.data(), size.cx, size.cy, true);
+  std::string ico = saved ? read_all(source) : std::string();
+  if (saved && ico.rfind(std::string("\0\0\1\0", 4), 0) != 0)
+    ico = icon_file([&](UINT side, std::vector<uint8_t>* pixels) {
+      const SIZE inside = fitting(picture.width, picture.height, side);
+      const Picture small = scaled(picture, inside.cx, inside.cy);
+      pixels->assign(static_cast<size_t>(side) * side * 4, 0);
+      const size_t left = (side - inside.cx) / 2, top = (side - inside.cy) / 2;
+      for (size_t y = 0; y < static_cast<size_t>(inside.cy); ++y)
+        std::memcpy(pixels->data() + ((top + y) * side + left) * 4, &small.pixels[y * static_cast<size_t>(inside.cx)], static_cast<size_t>(inside.cx) * 4);
+      return true;
+    });
+  if (!ico.empty() && MoveFileExW(fresh.c_str(), png.c_str(), MOVEFILE_REPLACE_EXISTING) && write_all(stem + L".ico", ico)) return {};
+  DeleteFileW(fresh.c_str());
+  return kIconNotSaved;
+}
+
 std::wstring save_window_icon(const std::wstring& source, const std::wstring& stem) {
   return with_image(source, [&](IWICImagingFactory* wic, IWICBitmapDecoder* decoder) -> std::wstring {
     UINT frames = 0, best = 0, best_area = 0;
@@ -1174,7 +1208,7 @@ std::wstring save_window_icon(const std::wstring& source, const std::wstring& st
       }
       release(frame);
     }
-    if (best_area == 0) return L"Windows can't read this image.";
+    if (best_area == 0) return kUnreadable;
     IWICBitmapFrameDecode* frame = nullptr;
     IWICBitmapScaler* scaler = nullptr;
     IWICFormatConverter* converter = nullptr;
@@ -1202,12 +1236,14 @@ std::wstring save_window_icon(const std::wstring& source, const std::wstring& st
     release(scaler);
     GUID format{};
     std::string ico;
-    if (ok) ico = SUCCEEDED(decoder->GetContainerFormat(&format)) && format == kIcoContainer ? read_all(source) : icon_file(wic, frame);
+    if (ok) ico = SUCCEEDED(decoder->GetContainerFormat(&format)) && format == kIcoContainer
+                       ? read_all(source)
+                       : icon_file([&](UINT size, std::vector<uint8_t>* pixels) { return square(wic, frame, size, pixels); });
     release(frame);
     if (!ico.empty() && MoveFileExW(fresh.c_str(), png.c_str(), MOVEFILE_REPLACE_EXISTING) && write_all(stem + L".ico", ico)) return {};
     DeleteFileW(fresh.c_str());
-    return L"Blox7 couldn't save the window icon.";
-  });
+    return kIconNotSaved;
+  }, [&](const Picture& picture) { return save_picture_as_icon(picture, source, stem); });
 }
 
 }  // namespace
@@ -1857,11 +1893,12 @@ double capture_megabytes(SIZE game, const Settings& s) {
 std::wstring mods_folder(const Paths& paths) { return paths.home + L"\\mods"; }
 
 std::wstring check_cursor(const std::wstring& file) {
+  static constexpr wchar_t kPngOnly[] = L"Roblox only reads PNG cursors.";
   return with_image(file, [](IWICImagingFactory*, IWICBitmapDecoder* decoder) -> std::wstring {
     GUID format{};
-    if (FAILED(decoder->GetContainerFormat(&format)) || format != kPngContainer) return L"Roblox only reads PNG cursors.";
+    if (FAILED(decoder->GetContainerFormat(&format)) || format != kPngContainer) return kPngOnly;
     return {};
-  });
+  }, [](const Picture& picture) -> std::wstring { return picture.png ? L"" : kPngOnly; });
 }
 
 std::wstring check_font(const std::wstring& file) {
@@ -1879,8 +1916,8 @@ std::wstring check_font(const std::wstring& file) {
 std::wstring check_icon(const std::wstring& file) {
   return with_image(file, [](IWICImagingFactory*, IWICBitmapDecoder* decoder) -> std::wstring {
     UINT frames = 0;
-    return SUCCEEDED(decoder->GetFrameCount(&frames)) && frames > 0 ? std::wstring() : L"Windows can't read this image.";
-  });
+    return SUCCEEDED(decoder->GetFrameCount(&frames)) && frames > 0 ? std::wstring() : kUnreadable;
+  }, [](const Picture&) { return std::wstring(); });
 }
 
 std::wstring hardware_video_encoder() {

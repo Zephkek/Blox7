@@ -3264,8 +3264,8 @@ bool render_canvas(Canvas& canvas, float scale, const std::wstring& file) {
 
 }  // namespace
 
-int render_ui(const std::wstring& dir) {
-  if (!init_graphics()) return 1;
+int render_ui(const std::wstring& dir, bool gdi) {
+  if (gdi || !init_graphics()) g.drawing = gdi_drawing();
   g.paths = resolve_paths();
   read_machine();
   g.settings = Settings{};
@@ -3364,9 +3364,12 @@ int render_ui(const std::wstring& dir) {
       L"[gles] out of graphics memory: glTexSubImage2D failed and the context is lost (reset status 0x8253)",
       L"blox7: Roblox ran out of memory for its graphics and can't draw anymore. Close other programs or pick Low in "
       L"Settings, then start it again."};
-  const std::pair<const Palette*, float> passes[] = {{&kLight, 1.0f}, {&kLight, 1.5f}, {&kDark, 1.0f}, {&kDark, 1.5f}};
+  std::vector<std::pair<const Palette*, float>> passes = {{&kLight, 1.0f}, {&kLight, 1.5f}, {&kDark, 1.0f}, {&kDark, 1.5f}};
+  if (g.drawing == gdi_drawing()) passes.push_back({&kLight, 1.25f});
   for (const auto& [look, scale] : passes) {
     theme = *look;
+    g_fitted.clear();
+    g.drawing->measure_at(96 * scale);
     const wchar_t* const suffix = theme.dark ? L"-dark" : L"";
     for (const MainShot& shot : mains) {
       g.stage = shot.stage;
@@ -3523,12 +3526,8 @@ int run_launcher(HINSTANCE instance, int show) {
     return 0;
   }
   if (!init_graphics()) {
-    if (os_info().vista()) {
-      if (!offer_platform_update(init_graphics)) return 1;
-    } else {
-      MessageBoxW(nullptr, L"Blox7 needs Direct2D (Windows 7 SP1 or newer).", L"Blox7", MB_ICONERROR);
-      return 1;
-    }
+    if (!os_info().vista()) g.drawing = gdi_drawing();
+    else if (!offer_platform_update(init_graphics)) return 1;
   }
   g.paths = resolve_paths();
   tidy_update(g.paths);

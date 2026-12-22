@@ -71,6 +71,7 @@ class Drawing {
 };
 
 Drawing* direct2d_drawing();
+Drawing* gdi_drawing();
 
 inline constexpr float kLogoHalf = 50, kLogoGap = 3.4f, kLogoCounter = 14, kLogoCorner = 7;
 inline constexpr char kDiscordMark[] =
