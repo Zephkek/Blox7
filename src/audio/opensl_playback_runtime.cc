@@ -9,7 +9,6 @@
 #include <memory>
 #include <mutex>
 #include <new>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -22,7 +21,6 @@ namespace {
 
 namespace abi = opensl_abi;
 
-constexpr std::uint64_t kRuntimeObjectMagic = 0x4d4f434b534c4553ULL;
 constexpr abi::Millibel kMaxVolumeLevel = 0;
 constexpr abi::Millibel kMinVolumeLevel =
     std::numeric_limits<abi::Millibel>::min();
@@ -88,9 +86,6 @@ extern const abi::PlayTable kPlayTable;
 extern const abi::VolumeTable kVolumeTable;
 extern const abi::AndroidConfigurationTable kConfigurationTable;
 
-std::mutex g_active_objects_mutex;
-std::unordered_set<RuntimeObject*> g_active_objects;
-
 struct RuntimeObject {
   explicit RuntimeObject(RuntimeObjectKind object_kind) : kind(object_kind) {
     object_handle = ObjectHandle{&kObjectTable, this};
@@ -98,13 +93,6 @@ struct RuntimeObject {
     play_handle = PlayHandle{&kPlayTable, this};
     volume_handle = VolumeHandle{&kVolumeTable, this};
     configuration_handle = ConfigurationHandle{&kConfigurationTable, this};
-    std::lock_guard<std::mutex> lock(g_active_objects_mutex);
-    g_active_objects.insert(this);
-  }
-
-  ~RuntimeObject() {
-    std::lock_guard<std::mutex> lock(g_active_objects_mutex);
-    g_active_objects.erase(this);
   }
 
   abi::Object ObjectInterface() {
@@ -128,7 +116,7 @@ struct RuntimeObject {
         &configuration_handle.table);
   }
 
-  std::uint64_t magic = kRuntimeObjectMagic;
+  std::atomic<bool> destroyed{false};
   RuntimeObjectKind kind;
   ObjectHandle object_handle;
   EngineHandle engine_handle;
@@ -163,11 +151,7 @@ struct RuntimeObject {
 };
 
 RuntimeObject* ResolveActiveObject(RuntimeObject* object) {
-  if (object == nullptr || object->magic != kRuntimeObjectMagic) {
-    return nullptr;
-  }
-  std::lock_guard<std::mutex> lock(g_active_objects_mutex);
-  return g_active_objects.find(object) != g_active_objects.end() ? object : nullptr;
+  return object->destroyed.load(std::memory_order_acquire) ? nullptr : object;
 }
 
 RuntimeObject* FromObject(abi::Object self) {
@@ -368,7 +352,7 @@ abi::Result ValidateOutputMixSink(const abi::DataSink* sink) {
 void OnQueueEvent(void* context, OpenSlBufferQueueEvent event,
                   std::size_t) {
   auto* player = static_cast<RuntimeObject*>(context);
-  if (player == nullptr || player->magic != kRuntimeObjectMagic) {
+  if (player == nullptr) {
     return;
   }
   switch (event) {
@@ -555,22 +539,9 @@ abi::Result ObjectRegisterCallback(abi::Object self,
 void ObjectAbortAsyncOperation(abi::Object) {}
 
 void ObjectDestroy(abi::Object self) {
-  if (self == nullptr) {
+  RuntimeObject* object = FromObject(self);
+  if (object == nullptr || object->destroyed.exchange(true)) {
     return;
-  }
-  RuntimeObject* object = nullptr;
-  {
-    std::lock_guard<std::mutex> lock(g_active_objects_mutex);
-    const auto* handle = reinterpret_cast<const ObjectHandle*>(self);
-    object = handle->object;
-    if (object == nullptr ||
-        g_active_objects.find(object) == g_active_objects.end()) {
-      return;
-    }
-    if (object->magic != kRuntimeObjectMagic) {
-      return;
-    }
-    g_active_objects.erase(object);
   }
 
   if (object->parent_engine != nullptr) {
@@ -614,8 +585,6 @@ void ObjectDestroy(abi::Object self) {
     std::fprintf(stderr,
                  "[blox7][audio] OpenSL unrealized player destroyed\n");
   }
-  object->magic = 0;
-  delete object;
 }
 
 abi::Result ObjectSetPriority(abi::Object self, abi::Int32 priority,

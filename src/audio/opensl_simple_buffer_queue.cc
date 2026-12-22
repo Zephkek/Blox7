@@ -51,7 +51,7 @@ struct OpenSlSimpleBufferQueueAdapter::State
           OpenSlSimpleBufferQueueAdapter::State> {
   struct Handle {
     const AndroidSimpleBufferQueueTable* table = nullptr;
-    State* state = nullptr;
+    std::weak_ptr<State> state;
   };
 
   struct ReleaseTicket {
@@ -82,25 +82,24 @@ struct OpenSlSimpleBufferQueueAdapter::State
   static const AndroidSimpleBufferQueueTable kQueueTable;
 
   AndroidSimpleBufferQueue Interface() {
-    return reinterpret_cast<AndroidSimpleBufferQueue>(&handle.table);
+    return reinterpret_cast<AndroidSimpleBufferQueue>(&handle->table);
   }
 
-  static State* FromInterface(AndroidSimpleBufferQueue self) {
+  static std::shared_ptr<State> FromInterface(AndroidSimpleBufferQueue self) {
     if (self == nullptr) {
       return nullptr;
     }
     auto* handle = reinterpret_cast<Handle*>(
         const_cast<AndroidSimpleBufferQueueTable**>(self));
-    return handle->state;
+    return handle->state.lock();
   }
 
   static Result BLOX7_OPENSL_API_ENTRY
   AbiEnqueue(AndroidSimpleBufferQueue self, const void* buffer, Uint32 size) {
-    State* raw_state = FromInterface(self);
-    if (raw_state == nullptr || buffer == nullptr || size == 0) {
+    const std::shared_ptr<State> state = FromInterface(self);
+    if (state == nullptr || buffer == nullptr || size == 0) {
       return opensl_abi::kResultParameterInvalid;
     }
-    const std::shared_ptr<State> state = raw_state->shared_from_this();
 
     std::lock_guard<std::mutex> operation_lock(state->sink_operation_mutex);
     std::uint64_t id = 0;
@@ -158,11 +157,10 @@ struct OpenSlSimpleBufferQueueAdapter::State
 
   static Result BLOX7_OPENSL_API_ENTRY
   AbiClear(AndroidSimpleBufferQueue self) {
-    State* raw_state = FromInterface(self);
-    if (raw_state == nullptr) {
+    const std::shared_ptr<State> state = FromInterface(self);
+    if (state == nullptr) {
       return opensl_abi::kResultParameterInvalid;
     }
-    const std::shared_ptr<State> state = raw_state->shared_from_this();
     std::lock_guard<std::mutex> operation_lock(state->sink_operation_mutex);
     std::size_t discarded_count = 0;
     {
@@ -195,7 +193,7 @@ struct OpenSlSimpleBufferQueueAdapter::State
 
   static Result BLOX7_OPENSL_API_ENTRY AbiGetState(
       AndroidSimpleBufferQueue self, AndroidSimpleBufferQueueState* output) {
-    State* state = FromInterface(self);
+    const std::shared_ptr<State> state = FromInterface(self);
     if (state == nullptr || output == nullptr) {
       return opensl_abi::kResultParameterInvalid;
     }
@@ -211,7 +209,7 @@ struct OpenSlSimpleBufferQueueAdapter::State
   static Result BLOX7_OPENSL_API_ENTRY AbiRegisterCallback(
       AndroidSimpleBufferQueue self,
       AndroidSimpleBufferQueueCallback registered_callback, void* context) {
-    State* state = FromInterface(self);
+    const std::shared_ptr<State> state = FromInterface(self);
     if (state == nullptr) {
       return opensl_abi::kResultParameterInvalid;
     }
@@ -372,7 +370,7 @@ struct OpenSlSimpleBufferQueueAdapter::State
   const std::uint32_t max_buffers;
   const OpenSlBufferQueueEventCallback event_callback;
   void* const event_context;
-  Handle handle;
+  Handle* handle = nullptr;
   pthread_t callback_thread{};
   std::vector<ReleaseTicket> ticket_pool;
   std::vector<std::size_t> free_tickets;
@@ -430,12 +428,14 @@ Status OpenSlSimpleBufferQueueAdapter::Create(
 
   auto state = std::shared_ptr<State>(
       new (std::nothrow) State(std::move(sink), options));
-  if (state == nullptr) {
+  if (state != nullptr) {
+    state->handle =
+        new (std::nothrow) State::Handle{&State::kQueueTable, state};
+  }
+  if (state == nullptr || state->handle == nullptr) {
     return Status::Error(StatusCode::kUnavailable,
                          "unable to allocate OpenSL queue state");
   }
-  state->handle.table = &State::kQueueTable;
-  state->handle.state = state.get();
   Status status = state->StartCallbackThread();
   if (!status.ok()) {
     state->sink->Shutdown();
