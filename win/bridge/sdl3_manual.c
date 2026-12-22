@@ -551,6 +551,19 @@ BRIDGE_EXPORT void blox7_vulkan_without_reshade(void) {
   if (set) set("DISABLE_VK_LAYER_reshade_1", "1");
 }
 
+BRIDGE_EXPORT int blox7_reshade_loaded(void) {
+  typedef int (BRIDGE_MS *enum_modules)(void*, void**, unsigned, unsigned*);
+  enum_modules list = (enum_modules)__w32_pe_symbol(__w32_pe_open("kernel32.dll"), "K32EnumProcessModules");
+  if (!list) list = (enum_modules)__w32_pe_symbol(__w32_pe_open("psapi.dll"), "EnumProcessModules");
+  void* modules[1024];
+  unsigned bytes = 0;
+  if (!list || !list((void*)-1, modules, sizeof modules, &bytes)) return 0;
+  if (bytes > sizeof modules) bytes = sizeof modules;
+  for (unsigned i = 0; i < bytes / sizeof *modules; ++i)
+    if (__w32_pe_symbol(modules[i], "ReShadeVersion")) return 1;
+  return 0;
+}
+
 BRIDGE_EXPORT bool SDL_Vulkan_CreateSurface(SDL_Window* window, VkInstance instance,
                                             const struct VkAllocationCallbacks* allocator, VkSurfaceKHR* surface) {
   static bool (BRIDGE_MS *create)(SDL_Window*, VkInstance, const struct VkAllocationCallbacks*, VkSurfaceKHR*);

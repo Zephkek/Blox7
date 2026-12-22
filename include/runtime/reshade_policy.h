@@ -12,6 +12,7 @@ bool MergeReShadeClientSettingsOverrides(bool reshade_loaded,
                                          std::string* merged_json,
                                          bool* full_resolution,
                                          std::string* error);
+std::string KeepIdlePagesSmooth(std::string_view overrides_json);
 
 }  // namespace runtime
 }  // namespace blox7

@@ -14,6 +14,12 @@ constexpr char kDpiScale[] = "DFFlagDisableDPIScale";
 constexpr char kIdlePageDelay[] = "DFIntRenderingThrottleDelayInMS";
 constexpr char kTenMinutes[] = "600000";
 
+void SetIdlePageDelay(nlohmann::json* overrides) {
+  if (!overrides->contains(kIdlePageDelay)) {
+    (*overrides)[kIdlePageDelay] = kTenMinutes;
+  }
+}
+
 }  // namespace
 
 bool MergeReShadeClientSettingsOverrides(bool reshade_loaded,
@@ -52,11 +58,19 @@ bool MergeReShadeClientSettingsOverrides(bool reshade_loaded,
     }
     *full_resolution = true;
   }
-  if (!overrides.contains(kIdlePageDelay)) {
-    overrides[kIdlePageDelay] = kTenMinutes;
-  }
+  SetIdlePageDelay(&overrides);
   *merged_json = overrides.dump();
   return true;
+}
+
+std::string KeepIdlePagesSmooth(std::string_view overrides_json) {
+  nlohmann::json overrides = nlohmann::json::parse(
+      overrides_json.empty() ? "{}" : overrides_json, nullptr, false, true);
+  if (overrides.is_discarded() || !overrides.is_object()) {
+    return std::string(overrides_json);
+  }
+  SetIdlePageDelay(&overrides);
+  return overrides.dump();
 }
 
 }  // namespace runtime

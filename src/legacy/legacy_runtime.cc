@@ -52,6 +52,7 @@
 #include "blox7/platform/sdl_gamepad_manager.h"
 #include "runtime/album_saver.h"
 #include "runtime/client_settings_patch.h"
+#include "runtime/reshade_policy.h"
 #include "runtime/device_memory_profile.h"
 #include "runtime/display_size.h"
 #include "runtime/environment.h"
@@ -86,6 +87,8 @@
 #define BLOX7_DEFAULT_COMPATIBILITY_MANIFEST \
   "config/roblox_compatibility.json"
 #endif
+
+extern "C" int blox7_reshade_loaded(void);
 
 std::atomic<bool> g_allow_host_abi_bridges{false};
 std::atomic<bool> g_allow_host_constructor_replay{false};
@@ -1896,6 +1899,11 @@ void* EngineStartupThread(void* arg) {
   }
   if (!g_preview_buffers_apart) {
     overrides = blox7::runtime::LimitForcedSamples(overrides, 4);
+  }
+  if (blox7_reshade_loaded() != 0) {
+    overrides = blox7::runtime::KeepIdlePagesSmooth(overrides);
+    std::cout << "  [settings] ReShade is loaded, Roblox's home page keeps "
+                 "its frame rate\n";
   }
   jstring client_settings_overrides = env->NewStringUTF(overrides.c_str());
   jstring client_settings_group =
