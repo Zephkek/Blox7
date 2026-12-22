@@ -175,6 +175,7 @@ struct BuiltCursor {
   SDL_Cursor* cursor = nullptr;
 };
 static constexpr int kLargestKeptCursor = 128;
+static constexpr int kLargestXpCursor = 48;
 static constexpr int64_t kNamedPumpTurnNs = 1000000;
 static BuiltCursor g_built_cursors[4];
 static SDL_Cursor* g_large_cursor = nullptr;
@@ -1631,6 +1632,10 @@ bool WindowsBefore8() {
   return before;
 }
 
+bool WindowsBeforeVista() {
+  return *reinterpret_cast<const volatile uint32_t*>(0x7FFE026C) < 6;
+}
+
 bool DriverPacing() {
   return !WindowsBefore8() && !g_vmware_gl.load(std::memory_order_relaxed);
 }
@@ -2719,12 +2724,12 @@ static void NotifyPointerWarp() {
 }
 
 static SDL_Cursor* BuildHardwareCursor(const HardwareCursorPicture& source, float scale) {
-  HardwareCursorPicture picture = ScaleHardwareCursor(source, scale);
+  HardwareCursorCut cut = CutHardwareCursor(ScaleHardwareCursor(source, scale));
   SDL_Surface* surface =
-      SDL_CreateSurfaceFrom(picture.width, picture.height, SDL_PIXELFORMAT_RGBA32,
-                            picture.rgba.data(), picture.width * 4);
+      SDL_CreateSurfaceFrom(cut.picture.width, cut.picture.height, SDL_PIXELFORMAT_RGBA32,
+                            cut.picture.rgba.data(), cut.picture.width * 4);
   if (surface == nullptr) return nullptr;
-  SDL_Cursor* cursor = SDL_CreateColorCursor(surface, picture.width / 2, picture.height / 2);
+  SDL_Cursor* cursor = SDL_CreateColorCursor(surface, cut.hot_x, cut.hot_y);
   SDL_DestroySurface(surface);
   return cursor;
 }
@@ -2748,8 +2753,11 @@ static SDL_Cursor* HardwareCursorFor(const HardwareCursorPicture& picture, float
 static void ApplyHardwareCursor() {
   if (g_pointer_capture_owner == nullptr || !HardwareCursorHooked()) return;
   const float scale = SDL_GetWindowDisplayScale(g_state.sdl_window);
-  if (!TakeHardwareCursor(&g_hardware_cursor_seen, &g_hardware_picture) &&
-      scale == g_hardware_cursor_scale) {
+  const bool rescaled = scale != g_hardware_cursor_scale;
+  if (rescaled && WindowsBeforeVista()) {
+    LimitHardwareCursor(static_cast<int>(kLargestXpCursor / std::max(scale, 1.0f)));
+  }
+  if (!TakeHardwareCursor(&g_hardware_cursor_seen, &g_hardware_picture) && !rescaled) {
     return;
   }
   g_hardware_cursor_scale = scale;

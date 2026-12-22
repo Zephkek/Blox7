@@ -413,6 +413,25 @@ void Hooked(const std::string& dir) {
   Expect(blox7::window::TakeHardwareCursor(&seen, &picture) && picture.rgba.empty(),
          "Roblox hides its cursor: no Windows cursor");
 
+  Picture small = make(4);
+  for (int i = 0; i < 16 * 8; ++i) small.pixels[static_cast<std::size_t>(i) * 4 + 3] = i % 16 >= 5 && i % 16 < 15 ? 200 : 0;
+  blox7::window::LimitHardwareCursor(12);
+  point(&rgb);
+  Expect(frame(service.data(), nullptr) == 0x41, "picture over the limit: Roblox draws it");
+  Expect(blox7::window::TakeHardwareCursor(&seen, &picture) && picture.rgba.empty(),
+         "picture over the limit: no Windows cursor");
+  Expect(frame(service.data(), nullptr) == 0x41 && !blox7::window::TakeHardwareCursor(&seen, &picture),
+         "picture over the limit: the next frame stays with Roblox");
+  point(&small);
+  Expect(frame(service.data(), nullptr) == 0x43 && blox7::window::TakeHardwareCursor(&seen, &picture) &&
+             picture.rgba == small.pixels,
+         "same size with a visible part under the limit: Windows draws it again");
+  blox7::window::LimitHardwareCursor(0);
+  point(&rgb);
+  Expect(frame(service.data(), nullptr) == 0x43 && blox7::window::TakeHardwareCursor(&seen, &picture) &&
+             picture.width == 16,
+         "no limit: Windows draws every picture");
+
   point(&odd);
   Expect(frame(service.data(), nullptr) == 0x41, "picture in an unknown layout: Roblox draws this frame already");
   Expect(blox7::window::TakeHardwareCursor(&seen, &picture) && picture.rgba.empty(),
@@ -468,11 +487,84 @@ void Scaling() {
   blox7::window::HardwareCursorPicture none;
   Expect(blox7::window::ScaleHardwareCursor(none, 1.5f).rgba.empty(), "no picture stays no picture");
 }
+
+blox7::window::HardwareCursorPicture Drawn(int size, int left, int top, int right, int bottom) {
+  blox7::window::HardwareCursorPicture picture;
+  picture.width = size;
+  picture.height = size;
+  picture.rgba.assign(static_cast<std::size_t>(size) * size * 4, 0);
+  for (int y = top; y < bottom; ++y) {
+    for (int x = left; x < right; ++x) {
+      std::uint8_t* p = picture.rgba.data() + (static_cast<std::size_t>(y) * size + x) * 4;
+      p[0] = static_cast<std::uint8_t>(x);
+      p[1] = static_cast<std::uint8_t>(y);
+      p[2] = static_cast<std::uint8_t>(x * y);
+      p[3] = static_cast<std::uint8_t>(1 + (x + y) % 255);
+    }
+  }
+  return picture;
+}
+
+void Cutting() {
+  using blox7::window::HardwareCursorCut;
+  using blox7::window::HardwareCursorPicture;
+  const struct {
+    int size;
+    int box[4];
+    int width;
+    int height;
+    int hot_x;
+    int hot_y;
+    const char* what;
+  } cases[] = {{64, {27, 32, 48, 60}, 32, 32, 5, 0, "stock arrow"},
+               {64, {22, 32, 47, 62}, 32, 32, 10, 0, "stock hand"},
+               {64, {28, 22, 36, 42}, 32, 32, 4, 10, "text cursor around its middle"},
+               {64, {0, 0, 64, 64}, 64, 64, 32, 32, "full picture"},
+               {64, {0, 0, 10, 10}, 33, 33, 32, 32, "picture far from its middle"},
+               {64, {60, 60, 64, 64}, 32, 32, 0, 0, "picture in the last corner"},
+               {64, {0, 0, 0, 0}, 32, 32, 0, 0, "picture without a visible pixel"},
+               {16, {4, 4, 6, 6}, 16, 16, 8, 8, "picture smaller than a Windows cursor"},
+               {96, {33, 48, 72, 90}, 39, 42, 15, 0, "arrow at 150 percent"},
+               {1, {0, 0, 1, 1}, 1, 1, 0, 0, "single pixel"}};
+  for (const auto& c : cases) {
+    const HardwareCursorPicture source = Drawn(c.size, c.box[0], c.box[1], c.box[2], c.box[3]);
+    const HardwareCursorCut cut = blox7::window::CutHardwareCursor(source);
+    const std::string what = c.what;
+    Expect(cut.picture.width == c.width && cut.picture.height == c.height && cut.hot_x == c.hot_x && cut.hot_y == c.hot_y,
+           what + ": cut to " + std::to_string(cut.picture.width) + "x" + std::to_string(cut.picture.height) + ", hot spot " +
+               std::to_string(cut.hot_x) + "," + std::to_string(cut.hot_y));
+    bool same = cut.picture.rgba.size() == static_cast<std::size_t>(cut.picture.width) * cut.picture.height * 4 &&
+                cut.hot_x >= 0 && cut.hot_x < cut.picture.width && cut.hot_y >= 0 && cut.hot_y < cut.picture.height;
+    for (int y = 0; same && y < c.size; ++y) {
+      for (int x = 0; same && x < c.size; ++x) {
+        const std::uint8_t* from = source.rgba.data() + (static_cast<std::size_t>(y) * c.size + x) * 4;
+        const int to_x = x - c.size / 2 + cut.hot_x;
+        const int to_y = y - c.size / 2 + cut.hot_y;
+        const bool inside = to_x >= 0 && to_y >= 0 && to_x < cut.picture.width && to_y < cut.picture.height;
+        same = inside ? std::memcmp(from, cut.picture.rgba.data() + (static_cast<std::size_t>(to_y) * cut.picture.width + to_x) * 4, 4) == 0
+                      : from[3] == 0;
+      }
+    }
+    Expect(same, what + ": every visible pixel stays where it was on the screen");
+  }
+  Expect(blox7::window::CutHardwareCursor({}).picture.rgba.empty(), "no picture stays no picture when cut");
+
+  blox7::window::LimitHardwareCursor(48);
+  Expect(blox7::window::HardwareCursorFits(Drawn(64, 27, 32, 48, 60)), "limit 48: the arrow fits, its empty border does not count");
+  Expect(blox7::window::HardwareCursorFits(Drawn(64, 10, 10, 58, 58)), "limit 48: 48x48 visible fits");
+  Expect(!blox7::window::HardwareCursorFits(Drawn(64, 10, 10, 59, 58)), "limit 48: 49 wide does not");
+  Expect(!blox7::window::HardwareCursorFits(Drawn(64, 10, 10, 58, 59)), "limit 48: 49 high does not");
+  Expect(!blox7::window::HardwareCursorFits(Drawn(128, 0, 0, 10, 10)), "limit 48: the way to the hot spot counts");
+  Expect(blox7::window::HardwareCursorFits({}), "limit 48: no picture fits");
+  blox7::window::LimitHardwareCursor(0);
+  Expect(blox7::window::HardwareCursorFits(Drawn(256, 0, 0, 256, 256)), "no limit: everything fits");
+}
 }  // namespace
 
 int main(int argc, char** argv) {
   Synthetic();
   Scaling();
+  Cutting();
   std::string cache_dir;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];

@@ -198,6 +198,7 @@ const std::uint8_t* g_last_service = nullptr;
 const void* g_last_cursor = nullptr;
 bool g_last_allowed = false;
 bool g_unreadable = false;
+bool g_too_large = false;
 
 bool ReadPicture(const void* cursor, window::HardwareCursorPicture* picture) {
   const auto* image = static_cast<const std::uint8_t*>(cursor) + kPicture;
@@ -340,29 +341,32 @@ extern "C" void blox7_cursor_frame_seen(std::uint8_t* mouse_service) {
   using blox7::runtime::g_frame;
   const bool allowed =
       !blox7::runtime::g_unreadable && blox7::window::HardwareCursorAllowed();
-  std::uint8_t& flags = mouse_service[g_frame.flags];
-  const auto wanted = static_cast<std::uint8_t>(
-      allowed ? flags | g_frame.hardware_bit : flags & ~g_frame.hardware_bit);
-  if (flags != wanted) {
-    flags = wanted;
-  }
   const void* cursor = nullptr;
   if (allowed) {
     std::memcpy(&cursor, mouse_service + g_frame.cursor, sizeof cursor);
   }
-  if (mouse_service == blox7::runtime::g_last_service &&
-      cursor == blox7::runtime::g_last_cursor &&
-      allowed == blox7::runtime::g_last_allowed) {
-    return;
+  if (mouse_service != blox7::runtime::g_last_service ||
+      cursor != blox7::runtime::g_last_cursor ||
+      allowed != blox7::runtime::g_last_allowed) {
+    blox7::runtime::g_last_service = mouse_service;
+    blox7::runtime::g_last_cursor = cursor;
+    blox7::runtime::g_last_allowed = allowed;
+    blox7::window::HardwareCursorPicture picture;
+    blox7::runtime::g_unreadable =
+        blox7::runtime::g_unreadable ||
+        (cursor != nullptr && !blox7::runtime::ReadPicture(cursor, &picture));
+    blox7::runtime::g_too_large = !blox7::window::HardwareCursorFits(picture);
+    if (blox7::runtime::g_unreadable || blox7::runtime::g_too_large) {
+      picture = {};
+    }
+    blox7::window::PostHardwareCursor(std::move(picture));
   }
-  blox7::runtime::g_last_service = mouse_service;
-  blox7::runtime::g_last_cursor = cursor;
-  blox7::runtime::g_last_allowed = allowed;
-  blox7::window::HardwareCursorPicture picture;
-  if (cursor != nullptr && !blox7::runtime::ReadPicture(cursor, &picture)) {
-    blox7::runtime::g_unreadable = true;
-    flags = static_cast<std::uint8_t>(flags & ~g_frame.hardware_bit);
-    picture = {};
+  std::uint8_t& flags = mouse_service[g_frame.flags];
+  const auto wanted = static_cast<std::uint8_t>(
+      allowed && !blox7::runtime::g_unreadable && !blox7::runtime::g_too_large
+          ? flags | g_frame.hardware_bit
+          : flags & ~g_frame.hardware_bit);
+  if (flags != wanted) {
+    flags = wanted;
   }
-  blox7::window::PostHardwareCursor(std::move(picture));
 }

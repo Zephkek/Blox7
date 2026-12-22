@@ -36,6 +36,7 @@ std::atomic<uint64_t> g_moves{0};
 std::atomic<int> g_state_saves{0};
 std::filesystem::path g_state_path;
 std::atomic<int> g_cursor_builds{0};
+int g_cursor_made[4] = {};
 std::atomic<SDL_Cursor*> g_last_destroyed{nullptr};
 std::atomic<int> g_hidden_reports{0};
 std::atomic<int> g_shown_reports{0};
@@ -309,6 +310,15 @@ void CursorPictures() {
          "a picture over 128 px is not kept once another one replaces it");
   Show(big);
   Expect(g_cursor_builds.load() == 2, "so it is built again when it comes back, and the arrow is not");
+  blox7::window::HardwareCursorPicture stock = Picture(64, 30);
+  for (int i = 0; i < 64 * 64; ++i) {
+    const int x = i % 64, y = i / 64;
+    stock.rgba[static_cast<std::size_t>(i) * 4 + 3] = x >= 27 && x < 48 && y >= 32 && y < 60 ? 255 : 0;
+  }
+  const SDL_Cursor* cut = Show(stock);
+  Expect(cut != nullptr && cut != SDL_GetDefaultCursor() && g_cursor_made[0] == 32 && g_cursor_made[1] == 32 &&
+             g_cursor_made[2] == 5 && g_cursor_made[3] == 0,
+         "the stock arrow becomes a 32x32 Windows cursor with its tip in the same place");
   Show({});
 }
 
@@ -657,6 +667,7 @@ extern "C" void SDL_PumpEvents(void) {
 
 extern "C" SDL_Cursor* SDL_CreateColorCursor(SDL_Surface* surface, int hot_x, int hot_y) {
   g_cursor_builds.fetch_add(1);
+  g_cursor_made[0] = surface->w, g_cursor_made[1] = surface->h, g_cursor_made[2] = hot_x, g_cursor_made[3] = hot_y;
   if (TakeSlow(0)) Spin(0.03);
   static const auto real =
       reinterpret_cast<SDL_Cursor* (*)(SDL_Surface*, int, int)>(dlsym(RTLD_NEXT, "SDL_CreateColorCursor"));

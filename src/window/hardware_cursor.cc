@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstddef>
+#include <cstring>
 #include <mutex>
 #include <utility>
 
@@ -13,10 +15,44 @@ namespace {
 std::atomic<bool> g_hooked{false};
 std::atomic<bool> g_allowed{true};
 std::atomic<bool> g_refused{false};
+std::atomic<int> g_limit{0};
 std::atomic<std::uint64_t> g_posted{0};
 std::mutex g_mutex;
 std::uint64_t g_generation = 0;
 HardwareCursorPicture g_picture;
+
+constexpr int kSystemCursorSize = 32;
+
+struct CursorBox {
+  int left;
+  int top;
+  int right;
+  int bottom;
+};
+
+CursorBox VisibleBox(const HardwareCursorPicture& picture) {
+  const int hot_x = picture.width / 2;
+  const int hot_y = picture.height / 2;
+  CursorBox box{hot_x, hot_y, hot_x + 1, hot_y + 1};
+  const std::uint8_t* alpha = picture.rgba.data() + 3;
+  for (int y = 0; y < picture.height; ++y) {
+    for (int x = 0; x < picture.width; ++x, alpha += 4) {
+      if (*alpha == 0) continue;
+      box.left = std::min(box.left, x);
+      box.top = std::min(box.top, y);
+      box.right = std::max(box.right, x + 1);
+      box.bottom = std::max(box.bottom, y + 1);
+    }
+  }
+  return box;
+}
+
+void Widen(int* first, int* last, int size) {
+  const int wanted = std::min(kSystemCursorSize, size);
+  if (*last - *first >= wanted) return;
+  *first = std::min(*first, size - wanted);
+  *last = *first + wanted;
+}
 
 }  // namespace
 
@@ -113,6 +149,51 @@ HardwareCursorPicture ScaleHardwareCursor(const HardwareCursorPicture& picture,
     }
   }
   return out;
+}
+
+HardwareCursorCut CutHardwareCursor(HardwareCursorPicture picture) {
+  HardwareCursorCut cut;
+  cut.hot_x = picture.width / 2;
+  cut.hot_y = picture.height / 2;
+  if (picture.rgba.empty()) {
+    cut.picture = std::move(picture);
+    return cut;
+  }
+  CursorBox box = VisibleBox(picture);
+  Widen(&box.left, &box.right, picture.width);
+  Widen(&box.top, &box.bottom, picture.height);
+  const int width = box.right - box.left;
+  const int height = box.bottom - box.top;
+  if (width == picture.width && height == picture.height) {
+    cut.picture = std::move(picture);
+    return cut;
+  }
+  cut.hot_x -= box.left;
+  cut.hot_y -= box.top;
+  cut.picture.width = width;
+  cut.picture.height = height;
+  const std::size_t row = static_cast<std::size_t>(width) * 4;
+  cut.picture.rgba.resize(row * height);
+  for (int y = 0; y < height; ++y) {
+    std::memcpy(cut.picture.rgba.data() + row * y,
+                picture.rgba.data() +
+                    (static_cast<std::size_t>(box.top + y) * picture.width + box.left) * 4,
+                row);
+  }
+  return cut;
+}
+
+void LimitHardwareCursor(int pixels) {
+  g_limit.store(pixels, std::memory_order_relaxed);
+}
+
+bool HardwareCursorFits(const HardwareCursorPicture& picture) {
+  const int limit = g_limit.load(std::memory_order_relaxed);
+  if (limit <= 0 || picture.rgba.empty()) {
+    return true;
+  }
+  const CursorBox box = VisibleBox(picture);
+  return box.right - box.left <= limit && box.bottom - box.top <= limit;
 }
 
 }  // namespace window
