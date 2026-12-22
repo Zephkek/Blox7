@@ -55,8 +55,9 @@ PARTS = [
      '2.7.0, unmodified, built from source (not Cisco\'s binary), under the BSD 2-clause license below.',
      [f'{SRC}/openh264/LICENSE']),
     ('SDL3', 'https://libsdl.org', 'Windows, input, audio and graphics setup (SDL3.dll). SDL 3.4.20 built from its '
-     'source release with two changes: a wait for events no longer misses a wake-up from another thread, taken from '
-     'SDL 3.4.22, and threads get their names without raising an exception.', [f'{SRC}/sdl3-win/LICENSE.txt']),
+     'source release with three changes: a wait for events no longer misses a wake-up from another thread, taken from '
+     'SDL 3.4.22, threads get their names without raising an exception, and it runs on Windows XP, with pads and '
+     'sound devices that are plugged in later.', [f'{SRC}/sdl3-win/LICENSE.txt']),
     ('SDL3_ttf', 'https://github.com/libsdl-org/SDL_ttf', 'Text rendering (SDL3_ttf.dll).',
      [f'{SRC}/sdl3ttf-win/LICENSE.txt']),
     ('ANGLE', 'https://chromium.googlesource.com/angle/angle', 'OpenGL ES on Direct3D 11 (libEGL.dll and '

@@ -67,6 +67,13 @@ constexpr std::size_t kGetDefaultEndpoint = 4;
 constexpr std::size_t kOpenPropertyStore = 4;
 constexpr std::size_t kGetValue = 5;
 
+constexpr std::uintptr_t kWaveMapper = 0xFFFFFFFFU;
+constexpr std::uint32_t kPreferredGet = 0x2015;
+constexpr std::uint32_t kNoDevice = 0xFFFFFFFFU;
+constexpr std::uint32_t kWaveInCapsSize = 80;
+constexpr std::size_t kWaveNameOffset = 8;
+constexpr std::size_t kWaveNameLength = 32;
+
 using ReleaseFn = std::uint32_t(BLOX7_MS*)(void*);
 using GetDefaultEndpointFn = Result(BLOX7_MS*)(void*, std::uint32_t,
                                                std::uint32_t, void**);
@@ -177,6 +184,67 @@ bool ReadEndpoint(const Ole* api, void* endpoint, std::string* name,
   return read;
 }
 
+struct WaveApi {
+  std::uint32_t(BLOX7_MS* message)(std::uintptr_t, std::uint32_t, void*,
+                                   void*) = nullptr;
+  std::uint32_t(BLOX7_MS* caps)(std::uintptr_t, void*,
+                                std::uint32_t) = nullptr;
+  Result(BLOX7_MS* enumerate)(int(BLOX7_MS*)(const Guid*, const char16_t*,
+                                             const char16_t*, void*),
+                              void*) = nullptr;
+};
+
+struct WaveDevice {
+  std::u16string start;
+  std::string name;
+};
+
+BLOX7_MS int MatchWaveDevice(const Guid* id, const char16_t* description,
+                             const char16_t*, void* context) {
+  auto* device = static_cast<WaveDevice*>(context);
+  if (id == nullptr || std::u16string(description).rfind(device->start, 0) != 0) {
+    return 1;
+  }
+  device->name = Utf8(description);
+  return 0;
+}
+
+bool PreferredWaveDevice(bool recording, std::string* name) {
+  void* winmm = __w32_pe_open("winmm.dll");
+  void* dsound = __w32_pe_open("dsound.dll");
+  WaveApi api;
+  if (!Bind(winmm, recording ? "waveInMessage" : "waveOutMessage",
+            &api.message) ||
+      !Bind(winmm, recording ? "waveInGetDevCapsW" : "waveOutGetDevCapsW",
+            &api.caps) ||
+      !Bind(dsound,
+            recording ? "DirectSoundCaptureEnumerateW" : "DirectSoundEnumerateW",
+            &api.enumerate)) {
+    return false;
+  }
+  std::uint32_t preferred = kNoDevice;
+  std::uint32_t flags = 0;
+  if (api.message(kWaveMapper, kPreferredGet, &preferred, &flags) != 0) {
+    return false;
+  }
+  if (preferred == kNoDevice) {
+    return true;
+  }
+  alignas(8) std::uint8_t caps[kWaveInCapsSize] = {};
+  if (api.caps(preferred, caps, sizeof(caps)) != 0) {
+    return false;
+  }
+  char16_t start[kWaveNameLength] = {};
+  std::memcpy(start, caps + kWaveNameOffset, sizeof(start) - sizeof(start[0]));
+  if (start[0] == 0) {
+    return false;
+  }
+  WaveDevice device{start, {}};
+  api.enumerate(MatchWaveDevice, &device);
+  *name = device.name;
+  return !name->empty();
+}
+
 }  // namespace
 
 bool HostDefaultAudioEndpoint(bool recording, std::string* name,
@@ -208,6 +276,8 @@ bool HostDefaultAudioEndpoint(bool recording, std::string* name,
     }
     Release(endpoint);
     Release(enumerator);
+  } else {
+    known = PreferredWaveDevice(recording, name);
   }
   if (entered >= 0) {
     api->uninitialize();
