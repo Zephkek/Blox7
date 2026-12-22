@@ -141,6 +141,7 @@ static int test_cpuid(CONTEXT *c) {
         if (g_missing & G_SSE41) r[2] &= ~(1u << 19);
         if (g_missing & G_SSE42) r[2] &= ~(1u << 20);
         if (g_missing & G_POPCNT) r[2] &= ~(1u << 23);
+        if (g_missing & G_CX16) r[2] &= ~(1u << 13);
     } else if (leaf == 7) {
         r[0] = r[1] = r[2] = r[3] = 0;
     } else if (leaf == 0x80000001u) {
@@ -287,7 +288,7 @@ static DWORD WINAPI test_stats(LPVOID unused) {
 }
 
 static void test_tune(void) {
-    if (!g_prefetchw) return;
+    if (!g_prefetchw && !(g_missing & G_CX16)) return;
     g_lahf = 0;
     g_slow_unaligned = 1;
 }
@@ -307,6 +308,7 @@ static int test_start(void) {
             g_missing = G_SSSE3 | G_SSE41 | G_SSE42 | G_POPCNT;
             g_prefetchw = 1;
         }
+        if (v[0] == L'e') g_missing = G_SSSE3 | G_SSE41 | G_SSE42 | G_POPCNT | G_CX16;
     }
     if (GetEnvironmentVariableW(L"BLOX7_ISA_LOG", v, 2)) {
         wchar_t base[MAX_PATH];

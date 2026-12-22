@@ -134,8 +134,8 @@ static int tencode(const tins *t, uint8_t *out, uint64_t at) {
     else rex |= t->rm & 8 ? 1 : 0;
     if (rex != 0x40 || t->rexpad) b[n++] = (uint8_t)rex;
     b[n++] = 0x0F;
-    if (t->map == 0xB8) {
-        b[n++] = 0xB8;
+    if (t->map == 0xB8 || t->map == 0xC7) {
+        b[n++] = (uint8_t)t->map;
     } else {
         b[n++] = (uint8_t)t->map;
         b[n++] = (uint8_t)t->op;
@@ -184,6 +184,7 @@ static void list_specs(void) {
     g_specs[g_nspecs++] = (kspec){K_CRC32, 0xF2, 0x38, 0xF0};
     g_specs[g_nspecs++] = (kspec){K_CRC32, 0xF2, 0x38, 0xF1};
     g_specs[g_nspecs++] = (kspec){K_POPCNT, 0xF3, 0xB8, 0xB8};
+    g_specs[g_nspecs++] = (kspec){K_CMPXCHG16B, 0xF0, 0xC7, 0xC7};
 }
 
 static int is_float(int k) { return k >= K_ROUNDPS && k <= K_ROUNDSD; }
@@ -272,6 +273,18 @@ static int pick_gpr(int avoid1, int avoid2) {
     }
 }
 
+static void expect_pair(const tins *t, cpu *c) {
+    uint64_t at = (uint64_t)(int64_t)t->disp, pair[2];
+    const uint8_t *from;
+    if (t->base == 16) at = t->target;
+    else at += c->g[t->base] + (t->index >= 0 ? c->g[t->index] * (uint64_t)t->scale : 0);
+    from = at - (uint64_t)(uintptr_t)g_data < DATA_SIZE ? g_data_init + (at - (uint64_t)(uintptr_t)g_data)
+                                                        : g_stack_init + (at - (uint64_t)(uintptr_t)g_stack);
+    memcpy(pair, from, sizeof pair);
+    if (t->base && t->index && rnd() % 8) c->g[0] = pair[0];
+    if (t->base != 2 && t->index != 2 && rnd() % 8) c->g[2] = pair[1];
+}
+
 static int gen(tins *t, cpu *c, const kspec *k) {
     int i, kind = k->kind, gpr_reg = kind == K_POPCNT || kind == K_CRC32;
     int gpr_rm = kind == K_PEXTRB || kind == K_PEXTRW || kind == K_PEXTRD || kind == K_EXTRACTPS || kind == K_PINSRB ||
@@ -289,6 +302,7 @@ static int gen(tins *t, cpu *c, const kspec *k) {
     t->reg = gpr_reg ? pick_gpr(-1, -1) : (int)(rnd() % 16);
     t->mem = kind == K_MOVNTDQA || rnd() % 2;
     t->base = t->index = -1;
+    if (kind == K_CMPXCHG16B) t->w = t->reg = t->mem = 1;
     for (i = 0; i < 16; i++) rand_x(&c->x[i], kind);
     for (i = 0; i < 16; i++) c->g[i] = rnd();
     if (kind == K_POPCNT && rnd() % 4 == 0) c->g[rnd() % 16] = 0;
@@ -339,6 +353,7 @@ static int gen(tins *t, cpu *c, const kspec *k) {
             if (a & (uint64_t)(align - 1)) c->g[4] -= a & (uint64_t)(align - 1);
         }
     }
+    if (kind == K_CMPXCHG16B) expect_pair(t, c);
     return 1;
 }
 
@@ -816,7 +831,7 @@ static int perf(uint64_t n, int with_free) {
             double native, stub;
             size_t used0[64], nrec0[64];
             int narenas0 = g_narenas;
-            if (k->kind == K_MOVNTDQA && !form) continue;
+            if ((k->kind == K_MOVNTDQA && !form) || k->kind == K_CMPXCHG16B) continue;
             if (form == 2 && k->kind != K_PTEST && k->kind != K_PEXTRB) continue;
             memset(&t, 0, sizeof t);
             t.kind = k->kind;
@@ -946,7 +961,7 @@ int main(int argc, char **argv) {
         int caught = traps(page, ud2, sizeof ud2);
         RemoveVectoredExceptionHandler(h);
         printf("really_missing(all) on this cpu: %d, ud2 caught: %d\n",
-               really_missing(G_SSSE3 | G_SSE41 | G_SSE42 | G_POPCNT), caught);
+               really_missing(G_SSSE3 | G_SSE41 | G_SSE42 | G_POPCNT | G_CX16), caught);
         return 0;
     }
 #endif
@@ -971,8 +986,11 @@ int main(int argc, char **argv) {
         if (argc > 4 && argv[4][0] == 'n') g_missing = 0;
         if (argc > 4 && argv[4][0] == 'p') g_missing = G_POPCNT;
         if (argc > 4 && argv[4][0] == '2') g_missing = G_SSE42;
+        if (argc > 4 && argv[4][0] == 'c') g_missing = G_CX16;
+        if (argc > 4 && argv[4][0] == 'e') g_missing = G_SSSE3 | G_SSE41 | G_SSE42 | G_POPCNT | G_CX16;
         return scan_check(argv[2], argv[3]);
     }
+    g_missing |= G_CX16;
     g_region = VirtualAlloc(NULL, 1 << 20, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
     g_site = g_region + SITE_OFF;
     g_data = g_region + DATA_OFF;

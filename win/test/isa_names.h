@@ -8,6 +8,6 @@ static const char *const k_kind_names[K_COUNT] = {
     "packusdw", "pmovzxbw", "pmovzxbd", "pmovzxbq", "pmovzxwd", "pmovzxwq", "pmovzxdq", "pcmpgtq", "pminsb",
     "pminsd", "pminuw", "pminud", "pmaxsb", "pmaxsd", "pmaxuw", "pmaxud", "pmulld", "phminposuw", "roundps",
     "roundpd", "roundss", "roundsd", "blendps", "blendpd", "pblendw", "pextrb", "pextrw", "pextrd", "extractps",
-    "pinsrb", "insertps", "pinsrd", "crc32", "popcnt"};
+    "pinsrb", "insertps", "pinsrd", "crc32", "popcnt", "cmpxchg16b"};
 
 #endif

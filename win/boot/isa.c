@@ -34,7 +34,7 @@ enum {
     K_PMULLD, K_PHMINPOSUW,
     K_ROUNDPS, K_ROUNDPD, K_ROUNDSS, K_ROUNDSD, K_BLENDPS, K_BLENDPD, K_PBLENDW,
     K_PEXTRB, K_PEXTRW, K_PEXTRD, K_EXTRACTPS, K_PINSRB, K_INSERTPS, K_PINSRD,
-    K_CRC32, K_POPCNT,
+    K_CRC32, K_POPCNT, K_CMPXCHG16B,
     K_COUNT
 };
 
@@ -83,8 +83,12 @@ static uint8_t memsize(int kind) {
     }
 }
 
+static int g_missing;
+
+enum { G_SSSE3 = 1, G_SSE41 = 2, G_SSE42 = 4, G_POPCNT = 8, G_CX16 = 16 };
+
 static int decode(const uint8_t *c, uint64_t at, insn *in) {
-    int i = 0, p66 = 0, rep = 0, rex = 0, imm = 0, mod, rm;
+    int i = 0, p66 = 0, rep = 0, rex = 0, imm = 0, lock = 0, mod, rm;
     uint8_t modrm;
     memset(in, 0, sizeof *in);
     in->base = in->index = -1;
@@ -93,10 +97,11 @@ static int decode(const uint8_t *c, uint64_t at, insn *in) {
         if (c[i] == 0x66) p66 = 1;
         else if (c[i] == 0xF2 || c[i] == 0xF3) rep = c[i];
         else if (c[i] == 0x67) in->a32 = 1;
+        else if (c[i] == 0xF0) lock = 1;
         else if (c[i] != 0x2E && c[i] != 0x3E && c[i] != 0x26 && c[i] != 0x36) break;
     }
     if ((c[i] & 0xF0) == 0x40) rex = c[i++];
-    if (c[i++] != 0x0F) return 0;
+    if (c[i++] != 0x0F || (lock && c[i] != 0xC7)) return 0;
     in->w = (uint8_t)(rex >> 3 & 1);
     in->rex = rex != 0;
     if (c[i] == 0xB8) {
@@ -120,6 +125,9 @@ static int decode(const uint8_t *c, uint64_t at, insn *in) {
         i += 2;
         if (p66 && !rep) in->kind = op3a[op];
         imm = 1;
+    } else if (c[i] == 0xC7 && in->w && (g_missing & G_CX16) && (c[i + 1] >> 3 & 7) == 1 && c[i + 1] >> 6 != 3) {
+        i++;
+        in->kind = K_CMPXCHG16B;
     }
     if (!in->kind) return 0;
     if (!in->msize) in->msize = (in->kind == K_PEXTRD || in->kind == K_PINSRD) && in->w ? 8 : memsize(in->kind);
@@ -356,12 +364,11 @@ static void refs(const uint8_t *p, int len, unsigned *xm, unsigned *gm) {
     *gm |= g;
 }
 
-enum { G_SSSE3 = 1, G_SSE41 = 2, G_SSE42 = 4, G_POPCNT = 8 };
-
 static int group_of(int kind) {
     if (kind >= K_PSHUFB && kind <= K_PALIGNR) return G_SSSE3;
     if (kind == K_PCMPGTQ || kind == K_CRC32) return G_SSE42;
     if (kind == K_POPCNT) return G_POPCNT;
+    if (kind == K_CMPXCHG16B) return G_CX16;
     return G_SSE41;
 }
 
@@ -378,12 +385,14 @@ typedef struct {
 } memfault;
 
 uint64_t isa_mem(void *dst, const void *src, uint64_t size, memfault *fault);
+uint64_t isa_pair(void *memory, uint64_t *pair, uint64_t unused, memfault *fault);
 extern const char isa_mem_begin[], isa_mem_end[], isa_mem_fault[];
 
 __asm__(".intel_syntax noprefix\n"
         ".text\n"
         ".p2align 4\n"
         ".globl isa_mem\n"
+        ".globl isa_pair\n"
         ".globl isa_mem_begin\n"
         ".globl isa_mem_end\n"
         ".globl isa_mem_fault\n"
@@ -418,6 +427,50 @@ __asm__(".intel_syntax noprefix\n"
         "    mov rax, qword ptr [rdx]\n"
         "    mov qword ptr [rcx], rax\n"
         "    xor eax, eax\n"
+        "    ret\n"
+        "isa_pair:\n"
+        "    lock or qword ptr [rcx], 0\n"
+        ".Lisa_pair_again:\n"
+        "    mov r10, qword ptr [rcx]\n"
+        "    mov r11, qword ptr [rcx + 8]\n"
+        "    cmp r10, qword ptr [rdx]\n"
+        "    jne .Lisa_pair_other\n"
+        "    cmp r11, qword ptr [rdx + 8]\n"
+        "    jne .Lisa_pair_other\n"
+        "    mov rax, r11\n"
+        "    mov r11, qword ptr [rdx + 24]\n"
+        "    lock cmpxchg qword ptr [rcx + 8], r11\n"
+        "    jne .Lisa_pair_again\n"
+#ifdef BLOX7_ISA_GAP
+        "    sub rsp, 88\n"
+        "    mov qword ptr [rsp + 40], rcx\n"
+        "    mov qword ptr [rsp + 48], rdx\n"
+        "    mov qword ptr [rsp + 56], r9\n"
+        "    mov qword ptr [rsp + 64], r10\n"
+        "    mov qword ptr [rsp + 72], r11\n"
+        "    call isa_gap\n"
+        "    mov rcx, qword ptr [rsp + 40]\n"
+        "    mov rdx, qword ptr [rsp + 48]\n"
+        "    mov r9, qword ptr [rsp + 56]\n"
+        "    mov r10, qword ptr [rsp + 64]\n"
+        "    mov r11, qword ptr [rsp + 72]\n"
+        "    add rsp, 88\n"
+#endif
+        "    mov rax, r10\n"
+        "    mov r10, qword ptr [rdx + 16]\n"
+        "    lock cmpxchg qword ptr [rcx], r10\n"
+        "    jne .Lisa_pair_back\n"
+        "    xor eax, eax\n"
+        "    ret\n"
+        ".Lisa_pair_back:\n"
+        "    mov rax, r11\n"
+        "    mov r11, qword ptr [rdx + 8]\n"
+        "    lock cmpxchg qword ptr [rcx + 8], r11\n"
+        "    jmp .Lisa_pair_again\n"
+        ".Lisa_pair_other:\n"
+        "    mov qword ptr [rdx], r10\n"
+        "    mov qword ptr [rdx + 8], r11\n"
+        "    mov eax, 2\n"
         "    ret\n"
         "isa_mem_end:\n"
         "isa_mem_fault:\n"
@@ -489,12 +542,58 @@ static uint64_t ea(const insn *in, const uint64_t *g) {
     return in->a32 ? (uint32_t)a : a;
 }
 
+typedef BOOLEAN (NTAPI *shutdown_fn)(void);
+
+static volatile LONG g_pair_lock;
+static shutdown_fn g_shutdown;
+
+static void pair_lock(void) {
+    int turns = 0;
+    while (InterlockedExchange(&g_pair_lock, 1)) {
+        for (; g_pair_lock; turns++) {
+            if (turns < 200) {
+                YieldProcessor();
+                continue;
+            }
+            if (g_shutdown && g_shutdown()) return;
+            if (turns < 1000) SwitchToThread();
+            else Sleep(1);
+        }
+    }
+}
+
+static int run_pair(uint64_t at, regs *r, memfault *f) {
+    uint64_t pair[4], result;
+    if (at & 15) {
+        f->code = STATUS_ACCESS_VIOLATION;
+        f->write = 0;
+        f->addr = ~(uintptr_t)0;
+        return 1;
+    }
+    pair[0] = r->g[0];
+    pair[1] = r->g[2];
+    pair[2] = r->g[3];
+    pair[3] = r->g[1];
+    pair_lock();
+    result = isa_pair((void *)(uintptr_t)at, pair, 0, f);
+    InterlockedExchange(&g_pair_lock, 0);
+    if (result == 1) return 1;
+    *r->flags = (*r->flags & ~0x40u) | (result ? 0 : 0x40u);
+    if (result) {
+        r->g[0] = pair[0];
+        r->g[2] = pair[1];
+    }
+    return 0;
+}
+
 static int run(const insn *in, regs *r, memfault *f) {
     v128 *d = &r->x[in->reg], s, t;
     uint64_t a = in->mem ? ea(in, r->g) : 0, v = 0;
     int i, k = in->kind, mode;
     memset(&s, 0, sizeof s);
     switch (k) {
+    case K_CMPXCHG16B:
+        return run_pair(a, r, f);
     case K_POPCNT:
     case K_CRC32:
         if (in->mem) {
@@ -2494,7 +2593,7 @@ typedef struct {
 static SRWLOCK g_lock = SRWLOCK_INIT;
 static volatile DWORD g_owner;
 static void *g_veh;
-static int g_patching = 1, g_bulk, g_missing, g_prefetchw, g_fs_gs;
+static int g_patching = 1, g_bulk, g_prefetchw, g_fs_gs;
 static uint32_t g_fs_disp[3];
 static arena g_arenas[64];
 static int g_narenas;
@@ -3589,7 +3688,9 @@ static void replay(plans *ps, uint64_t start, uint64_t end) {
 static int has_escape(const uint8_t *p, size_t n) {
     size_t i;
     for (i = 0; i + 1 < n; i++)
-        if (p[i] == 0x0F && (p[i + 1] == 0x38 || p[i + 1] == 0x3A || p[i + 1] == 0xB8)) return 1;
+        if (p[i] == 0x0F && (p[i + 1] == 0x38 || p[i + 1] == 0x3A || p[i + 1] == 0xB8 ||
+                             (p[i + 1] == 0xC7 && (g_missing & G_CX16))))
+            return 1;
     return 0;
 }
 
@@ -4322,7 +4423,8 @@ static int traps(uint8_t *page, const uint8_t *code, size_t n) {
 static int really_missing(int groups) {
     static const uint8_t k_pshufb[] = {0x66, 0x0F, 0x38, 0x00, 0xC0}, k_pminsd[] = {0x66, 0x0F, 0x38, 0x39, 0xC0},
                          k_pcmpgtq[] = {0x66, 0x0F, 0x38, 0x37, 0xC0}, k_popcnt[] = {0xF3, 0x0F, 0xB8, 0xC0},
-                         k_prefetchw[] = {0x0F, 0x0D, 0x08};
+                         k_prefetchw[] = {0x0F, 0x0D, 0x08},
+                         k_cx16[] = {0xF0, 0x48, 0x0F, 0xC7, 0x0D, 0x10, 0x00, 0x00, 0x00};
     uint8_t *page = VirtualAlloc(NULL, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
     void *h = page ? AddVectoredExceptionHandler(1, probe_veh) : NULL;
     int out = groups;
@@ -4334,6 +4436,7 @@ static int really_missing(int groups) {
     if ((groups & G_SSE41) && !traps(page, k_pminsd, sizeof k_pminsd)) out &= ~G_SSE41;
     if ((groups & G_SSE42) && !traps(page, k_pcmpgtq, sizeof k_pcmpgtq)) out &= ~G_SSE42;
     if ((groups & G_POPCNT) && !traps(page, k_popcnt, sizeof k_popcnt)) out &= ~G_POPCNT;
+    if ((groups & G_CX16) && !traps(page, k_cx16, sizeof k_cx16)) out &= ~G_CX16;
     g_prefetchw = traps(page, k_prefetchw, sizeof k_prefetchw);
     RemoveVectoredExceptionHandler(h);
     VirtualFree(page, 0, MEM_RELEASE);
@@ -4345,7 +4448,7 @@ static int old_cpu_start(struct w32boot *boot) {
     unsigned a = 0, b, c = 0, d, fam, model;
     if (!__get_cpuid(1, &a, &b, &c, &d)) a = c = 0;
     g_missing = (c >> 9 & 1 ? 0 : G_SSSE3) | (c >> 19 & 1 ? 0 : G_SSE41) | (c >> 20 & 1 ? 0 : G_SSE42) |
-                (c >> 23 & 1 ? 0 : G_POPCNT);
+                (c >> 23 & 1 ? 0 : G_POPCNT) | (c >> 13 & 1 ? 0 : G_CX16);
 #ifdef BLOX7_ISA_TEST
     if (!test_start()) return 0;
 #else
@@ -4364,6 +4467,7 @@ static int old_cpu_start(struct w32boot *boot) {
 #ifdef BLOX7_ISA_TEST
     test_tune();
 #endif
+    g_shutdown = (shutdown_fn)(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlDllShutdownInProgress");
     g_veh = AddVectoredExceptionHandler(1, veh);
     if (!g_veh) {
         g_missing = 0;
