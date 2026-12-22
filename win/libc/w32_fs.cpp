@@ -827,10 +827,7 @@ long sys_fcntl(long fd_l, long cmd, long arg, long, long, long) {
     case F_SETFL: {
       int changeable = O_APPEND | O_NONBLOCK;
       f->flags = (f->flags & ~changeable) | (static_cast<int>(arg) & changeable);
-      if (f->kind == W32Kind::kSocket) {
-        uint32_t nb = (f->flags & O_NONBLOCK) ? 1 : 0;
-        w32.ioctlsocket(reinterpret_cast<SOCKET>(f->handle), static_cast<long>(0x8004667e) /* FIONBIO */, &nb);
-      }
+      if (f->kind == W32Kind::kSocket) w32_socket_mode(reinterpret_cast<SOCKET>(f->handle), f->flags & O_NONBLOCK);
       break;
     }
     case F_GETLK:
@@ -2015,10 +2012,7 @@ long sys_ioctl(long fd, long request, long arg, long, long, long) {
       case FIONBIO: {
         int nb = *reinterpret_cast<int*>(arg);
         f->flags = nb ? (f->flags | O_NONBLOCK) : (f->flags & ~O_NONBLOCK);
-        if (f->kind == W32Kind::kSocket) {
-          uint32_t v = nb ? 1 : 0;
-          w32.ioctlsocket(reinterpret_cast<SOCKET>(f->handle), static_cast<long>(0x8004667e), &v);
-        }
+        if (f->kind == W32Kind::kSocket) w32_socket_mode(reinterpret_cast<SOCKET>(f->handle), nb);
         return 0;
       }
       case FIONREAD: {

@@ -50,6 +50,9 @@ void w32_socket_poll_end(W32File* f);
 short w32_socket_shut(W32File* f, short events, bool* polling);
 void w32_epoll_refresh();
 SOCKET w32_wait_breaker();
+void w32_wait_broken();
+void w32_socket_mode(SOCKET s, bool nonblocking);
+long w32_private_pair(SOCKET* r, SOCKET* w);
 
 W32File* w32_socket_file(SOCKET s);
 

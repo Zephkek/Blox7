@@ -48,8 +48,8 @@ constexpr long W_FIONBIO = static_cast<long>(0x8004667e);
 constexpr long W_FIONREAD = 0x4004667f;
 constexpr DWORD W_SIO_KEEPALIVE_VALS = 0x98000004, W_SIO_UDP_CONNRESET = 0x9800000c, W_SIO_UDP_NETRESET = 0x9800000f,
                 W_SIO_GET_EXTENSION_FUNCTION_POINTER = 0xc8000006;
-constexpr int W_WSAEINTR = 10004, W_WSAEINVAL = 10022, W_WSAEWOULDBLOCK = 10035, W_WSAEMSGSIZE = 10040, W_WSAENETRESET = 10052,
-              W_WSAECONNABORTED = 10053, W_WSAECONNRESET = 10054, W_WSAESHUTDOWN = 10058, W_WSAETIMEDOUT = 10060,
+constexpr int W_WSAEINTR = 10004, W_WSAEACCES = 10013, W_WSAEINVAL = 10022, W_WSAEWOULDBLOCK = 10035, W_WSAEMSGSIZE = 10040, W_WSAENETRESET = 10052,
+              W_WSAEADDRINUSE = 10048, W_WSAECONNABORTED = 10053, W_WSAECONNRESET = 10054, W_WSAESHUTDOWN = 10058, W_WSAETIMEDOUT = 10060,
               W_WSA_IO_PENDING = 997;
 
 constexpr int kLinuxRmemDefault = 212992, kLinuxWmemDefault = 212992;
@@ -130,9 +130,11 @@ bool tcp_socket(const SocketInfo* s) { return inet_socket(s) && s->type == SOCK_
 
 bool netlink_socket(const SocketInfo* s) { return s && s->domain == AF_NETLINK; }
 
-bool ready_in_time(W32File* f, const SocketInfo* s, int64_t timeout_ns, int flags, bool write);
 bool reading_shut(const SocketInfo* s) { return __atomic_load_n(&s->shut_rd, __ATOMIC_SEQ_CST); }
 bool busy(const long* count) { return __atomic_load_n(count, __ATOMIC_SEQ_CST) > 0; }
+bool impatient(const W32File* f, int flags);
+int64_t time_limit(const W32File* f, int64_t timeout_ns, int flags);
+bool wait_ready(W32File* f, const SocketInfo* s, int64_t give_up, bool write);
 long next_datagram(W32File* f, SocketInfo* s, int* out);
 long apply_keepalive(SOCKET sk, const SocketInfo* s);
 void nl_release(SocketInfo* s);
@@ -245,10 +247,7 @@ long install(SOCKET s, SocketInfo* info, int flags, bool set_mode) {
   }
   f->extra = info;
   f->destroy = destroy_socket;
-  if ((flags & SOCK_NONBLOCK) || set_mode) {
-    uint32_t nb = (flags & SOCK_NONBLOCK) ? 1 : 0;
-    w32.ioctlsocket(s, W_FIONBIO, &nb);
-  }
+  if ((flags & SOCK_NONBLOCK) || set_mode || !w32.CancelIoEx) w32_socket_mode(s, flags & SOCK_NONBLOCK);
   int fd = w32_fd_install(f, flags & SOCK_CLOEXEC);
   w32_file_put(f);
   return fd;
@@ -258,7 +257,25 @@ long install_socket(SOCKET s, int domain, int type, int protocol, int flags) {
   return install(s, new_info(domain, type & 0xf, protocol, false), flags, false);
 }
 
-long loopback_pair(int type, SOCKET out[2]) {
+bool choose_port(SOCKET s, int family, uint32_t address) {
+  constexpr uint32_t kFirst = 49152, kPorts = 16384;
+  static uint32_t next;
+  sockaddr_in6 six{};
+  sockaddr_in four{};
+  six.sin6_family = W_AF_INET6;
+  four.sin_family = AF_INET;
+  four.sin_addr.s_addr = address;
+  if (!__atomic_load_n(&next, __ATOMIC_RELAXED)) __atomic_store_n(&next, static_cast<uint32_t>(w32_monotonic_ns() >> 10) | 1, __ATOMIC_RELAXED);
+  for (int tries = 0; tries < 200; tries++) {
+    four.sin_port = six.sin6_port = htons(static_cast<uint16_t>(kFirst + __atomic_fetch_add(&next, 1, __ATOMIC_RELAXED) % kPorts));
+    if ((family == AF_INET ? w32.bind(s, &four, sizeof four) : w32.bind(s, &six, sizeof six)) == 0) return true;
+    const int error = w32.WSAGetLastError();
+    if (error != W_WSAEADDRINUSE && error != W_WSAEACCES) break;
+  }
+  return false;
+}
+
+long make_pair(int type, SOCKET out[2]) {
   sockaddr_in a{};
   a.sin_family = AF_INET;
   a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -281,13 +298,15 @@ long loopback_pair(int type, SOCKET out[2]) {
   SOCKET listener = raw_socket(W_AF_INET, SOCK_STREAM, 0);
   if (listener == INVALID_SOCKET) return wsa_fail();
   if (type == SOCK_SEQPACKET) room_for_packets(listener);
-  if (w32.bind(listener, &a, sizeof a) || w32.getsockname(listener, &a, &alen) || w32.listen(listener, 1)) {
+  const bool chosen = !w32.CancelIoEx && choose_port(listener, AF_INET, a.sin_addr.s_addr);
+  if ((!chosen && w32.bind(listener, &a, sizeof a)) || w32.getsockname(listener, &a, &alen) || w32.listen(listener, 1)) {
     long r = wsa_fail();
     w32.closesocket(listener);
     return r;
   }
   SOCKET x = raw_socket(W_AF_INET, SOCK_STREAM, 0);
   if (type == SOCK_SEQPACKET && x != INVALID_SOCKET) room_for_packets(x);
+  if (chosen && x != INVALID_SOCKET) choose_port(x, AF_INET, a.sin_addr.s_addr);
   if (x == INVALID_SOCKET || w32.connect(x, &a, alen)) {
     long r = wsa_fail();
     if (x != INVALID_SOCKET) w32.closesocket(x);
@@ -318,6 +337,12 @@ long loopback_pair(int type, SOCKET out[2]) {
   return 0;
 }
 
+long loopback_pair(int type, SOCKET out[2]) {
+  long result = make_pair(type, out);
+  for (int tries = 0; result == -EADDRINUSE && tries < 50; tries++) result = make_pair(type, out);
+  return result;
+}
+
 void unix_port_file(const sockaddr_un* sun, socklen_t len, char* out) {
   size_t n = len > offsetof(sockaddr_un, sun_path) ? len - offsetof(sockaddr_un, sun_path) : 0;
   if (n > sizeof(sun->sun_path)) n = sizeof(sun->sun_path);
@@ -336,6 +361,22 @@ void unix_port_file(const sockaddr_un* sun, socklen_t len, char* out) {
 
 void w32_init_net();
 
+void w32_socket_mode(SOCKET s, bool nonblocking) {
+  uint32_t on = nonblocking || !w32.CancelIoEx;
+  w32.ioctlsocket(s, W_FIONBIO, &on);
+}
+
+long w32_private_pair(SOCKET* r, SOCKET* w) {
+  SOCKET pair[2];
+  const long result = loopback_pair(SOCK_STREAM, pair);
+  if (result < 0) return result;
+  const uint16_t reset[2] = {1, 0};
+  for (SOCKET s : pair) w32.setsockopt(s, W_SOL_SOCKET, W_SO_LINGER, reinterpret_cast<const char*>(reset), sizeof reset);
+  *r = pair[0];
+  *w = pair[1];
+  return 0;
+}
+
 W32File* w32_socket_file(SOCKET s) {
   int type = 0, len = sizeof type;
   if (w32.getsockopt(s, W_SOL_SOCKET, W_SO_TYPE, reinterpret_cast<char*>(&type), &len) != 0) return nullptr;
@@ -348,6 +389,7 @@ W32File* w32_socket_file(SOCKET s) {
   }
   f->extra = info;
   f->destroy = destroy_socket;
+  if (!w32.CancelIoEx) w32_socket_mode(s, false);
   return f;
 }
 
@@ -391,9 +433,16 @@ static_assert(offsetof(WinAdapter, phys_len) == 88 && offsetof(WinAdapter, luid)
 using GetAdaptersAddressesFn = DWORD(WINAPI*)(DWORD, DWORD, void*, void*, DWORD*);
 using GetBestInterfaceExFn = DWORD(WINAPI*)(const void*, DWORD*);
 
+struct WinIpRow {
+  uint32_t address, index, mask, broadcast, reassembly;
+  uint16_t unused, type;
+};
+using GetIpAddrTableFn = DWORD(WINAPI*)(void*, DWORD*, BOOL);
+
 struct IpHelper {
   GetAdaptersAddressesFn adapters;
   GetBestInterfaceExFn best_interface;
+  GetIpAddrTableFn addresses;
 };
 
 const IpHelper& iphlpapi() {
@@ -404,6 +453,7 @@ const IpHelper& iphlpapi() {
     if (void* dll = w32_boot->LoadLibraryW(reinterpret_cast<const uint16_t*>(u"iphlpapi.dll"))) {
       a.adapters = reinterpret_cast<GetAdaptersAddressesFn>(w32_boot->GetProcAddress(dll, "GetAdaptersAddresses"));
       a.best_interface = reinterpret_cast<GetBestInterfaceExFn>(w32_boot->GetProcAddress(dll, "GetBestInterfaceEx"));
+      a.addresses = reinterpret_cast<GetIpAddrTableFn>(w32_boot->GetProcAddress(dll, "GetIpAddrTable"));
     }
     api = a;
     __atomic_store_n(&loaded, 1, __ATOMIC_RELEASE);
@@ -497,6 +547,19 @@ Link linux_link(const WinAdapter* a, const char** prefix, int* fixed) {
   return Link::kEther;
 }
 
+uint8_t prefix_length(const WinUnicast* u, uint32_t address) {
+  if (u->length > offsetof(WinUnicast, prefix_len)) return u->prefix_len;
+  struct {
+    uint32_t count;
+    WinIpRow rows[128];
+  } table;
+  DWORD size = sizeof table;
+  if (!iphlpapi().addresses || iphlpapi().addresses(&table, &size, 0)) return 24;
+  for (uint32_t k = 0; k < table.count; k++)
+    if (table.rows[k].address == address) return static_cast<uint8_t>(__builtin_popcount(table.rows[k].mask));
+  return 24;
+}
+
 void add_address(IfBuild* b, const Iface& i, const WinUnicast* u, bool p2p) {
   if (b->t.addr_count >= kMaxIfAddrs || !u->sockaddr) return;
   uint16_t family;
@@ -507,7 +570,10 @@ void add_address(IfBuild* b, const Iface& i, const WinUnicast* u, bool p2p) {
     if (u->dad_state != 3 && u->dad_state != 4) return;  // Windows lists the 169.254 an unplugged adapter would try
     a.family = AF_INET;
     memcpy(a.addr, u->sockaddr + 4, 4);
-    a.prefixlen = u->prefix_len > 32 ? 32 : u->prefix_len;
+    uint32_t address;
+    memcpy(&address, a.addr, 4);
+    a.prefixlen = prefix_length(u, address);
+    if (a.prefixlen > 32) a.prefixlen = 32;
     a.scope = a.addr[0] == 127 ? RT_SCOPE_HOST : a.addr[0] == 169 && a.addr[1] == 254 ? RT_SCOPE_LINK : RT_SCOPE_UNIVERSE;
     if (!p2p && a.scope != RT_SCOPE_HOST && a.prefixlen <= 30) {
       uint32_t addr, mask = a.prefixlen ? htonl(~0u << (32 - a.prefixlen)) : 0;
@@ -519,8 +585,9 @@ void add_address(IfBuild* b, const Iface& i, const WinUnicast* u, bool p2p) {
   } else if (family == W_AF_INET6) {
     a.family = AF_INET6;
     memcpy(a.addr, u->sockaddr + 8, 16);
-    a.prefixlen = u->prefix_len > 128 ? 128 : u->prefix_len;
     static const uint8_t kLoopback6[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+    a.prefixlen = u->length > offsetof(WinUnicast, prefix_len) ? u->prefix_len : memcmp(a.addr, kLoopback6, 16) == 0 ? 128 : 64;
+    if (a.prefixlen > 128) a.prefixlen = 128;
     if (memcmp(a.addr, kLoopback6, 16) == 0) a.scope = RT_SCOPE_HOST;
     else if (a.addr[0] == 0xfe && (a.addr[1] & 0xc0) == 0x80) a.scope = RT_SCOPE_LINK;
     else if (a.addr[0] == 0xfe && (a.addr[1] & 0xc0) == 0xc0) a.scope = RT_SCOPE_SITE;
@@ -553,6 +620,7 @@ void add_loopback(IfBuild* b) {
   } v4{W_AF_INET, {0, 0, 127, 0, 0, 1}}, v6{W_AF_INET6, {}};
   v6.rest[21] = 1;
   WinUnicast u{};
+  u.length = sizeof u;
   u.dad_state = 4;
   u.valid = u.preferred = 0xffffffffu;
   u.sockaddr = reinterpret_cast<const uint8_t*>(&v4);
@@ -579,7 +647,8 @@ void build_ifaces(IfBuild* b) {
   for (auto* a = rc == 0 ? reinterpret_cast<WinAdapter*>(buf) : nullptr; a && b->t.count < kMaxIfaces; a = a->next) {
     const int index = static_cast<int>(a->if_index ? a->if_index : a->ipv6_if_index);
     // 6to4, isatap, teredo, ip-https: windows-only tunnels, no linux box has these
-    if (index <= 0 || a->tunnel_type == 11 || a->tunnel_type == 13 || a->tunnel_type == 14 || a->tunnel_type == 15) continue;
+    const bool vista = a->length > offsetof(WinAdapter, tunnel_type);
+    if (index <= 0 || (vista ? a->tunnel_type == 11 || a->tunnel_type == 13 || a->tunnel_type == 14 || a->tunnel_type == 15 : a->if_type == 131)) continue;
     const char* prefix;
     int fixed;
     const Link link = linux_link(a, &prefix, &fixed);
@@ -590,7 +659,7 @@ void build_ifaces(IfBuild* b) {
     const int k = b->t.count;
     Iface& i = b->t.ifaces[k];
     i.index = index;
-    i.luid = a->luid;
+    i.luid = vista ? a->luid : a->if_index;
     b->prefix[k] = prefix;
     b->fixed[k] = fixed;
     const bool present = a->oper_status != 6, carrier = a->oper_status == 1 || a->oper_status == 4;
@@ -1270,11 +1339,17 @@ long sys_connect(long fd, long addr_l, long len, long, long, long) {
         return 0;
       }
     }
-    int failed;
+    const bool lend_blocking = !w32.CancelIoEx && !(f->flags & O_NONBLOCK) && s->type != SOCK_DGRAM;
+    uint32_t on = 0;
+    if (!w32.CancelIoEx && s->type == SOCK_STREAM) choose_port(sock(f), *reinterpret_cast<uint16_t*>(buf) == AF_INET ? AF_INET : AF_INET6, 0);
+    if (lend_blocking) w32.ioctlsocket(sock(f), W_FIONBIO, &on);
+    int failed, err;
     {
       const W32Io io;
       failed = w32.connect(sock(f), buf, wlen);
+      err = failed ? w32.WSAGetLastError() : 0;
     }
+    if (lend_blocking) w32_socket_mode(sock(f), false);
     if (failed == 0) {
       if (udp_socket(s) && !s->connected) {
         s->connected = true;
@@ -1282,7 +1357,6 @@ long sys_connect(long fd, long addr_l, long len, long, long, long) {
       }
       return 0;
     }
-    int err = w32.WSAGetLastError();
     if (err == W_WSAEWOULDBLOCK) return -EINPROGRESS;
     return -w32_errno_from_wsa(err);
   });
@@ -1298,15 +1372,24 @@ long sys_accept4(long fd, long addr_l, long len_l, long flags, long, long) {
     __atomic_add_fetch(&s->accepting, 1, __ATOMIC_SEQ_CST);
     auto shut = [s] { return s->listening && reading_shut(s); };
     if (shut()) return -EINVAL;
-    if (!ready_in_time(f, s, s->rcvtimeo_ns, 0, false)) return shut() ? -EINVAL : -EAGAIN;
+    const int64_t give_up = time_limit(f, s->rcvtimeo_ns, 0);
+    if (give_up && w32.CancelIoEx && !wait_ready(f, s, give_up, false)) return shut() ? -EINVAL : -EAGAIN;
     char buf[128];
-    int wlen = sizeof buf;
+    int wlen;
     SOCKET c;
-    {
-      const W32Io io;
-      c = w32.accept(sock(f), buf, &wlen);
+    for (;;) {
+      {
+        const W32Io io;
+        wlen = sizeof buf;
+        c = w32.accept(sock(f), buf, &wlen);
+      }
+      if (c != INVALID_SOCKET) break;
+      const long failed = wsa_fail();
+      if (shut()) return -EINVAL;
+      if (failed != -EAGAIN || impatient(f, 0)) return failed;
+      if (!wait_ready(f, s, give_up, false)) return shut() ? -EINVAL : -EAGAIN;
+      if (shut()) return -EINVAL;
     }
-    if (c == INVALID_SOCKET) return shut() ? -EINVAL : wsa_fail();
     w32.SetHandleInformation(reinterpret_cast<HANDLE>(c), 1, 0);
     SocketInfo* info = new_info(s->domain, s->type, s->protocol, s->unix_emulated);
     if (info) {
@@ -1397,8 +1480,12 @@ long sys_shutdown(long fd, long how, long, long, long, long) {
     for (int tries = 0; tries < 2000; tries++) {
       const bool blocked = busy(&s->accepting) || busy(&s->receiving) || (how == SHUT_RDWR && busy(&s->sending));
       if (!blocked && !busy(&s->polling)) break;
-      if (blocked) w32.CancelIoEx(reinterpret_cast<HANDLE>(sock(f)), nullptr);
-      w32.CancelIoEx(reinterpret_cast<HANDLE>(g_wait_breaker), nullptr);
+      if (w32.CancelIoEx) {
+        if (blocked) w32.CancelIoEx(reinterpret_cast<HANDLE>(sock(f)), nullptr);
+        w32.CancelIoEx(reinterpret_cast<HANDLE>(g_wait_breaker), nullptr);
+      } else {
+        w32.send(g_wait_breaker, "", 1, 0);
+      }
       w32.Sleep(1);
     }
     return r;
@@ -1409,15 +1496,23 @@ namespace {
 
 int wait_one(SOCKET s, bool write, int64_t wait_ns, SOCKET breaker = INVALID_SOCKET) {
   const W32Io io;
-  struct { uint32_t count; SOCKET fd[2]; } set{1, {s, INVALID_SOCKET}};
-  if (breaker != INVALID_SOCKET) set = {2, {breaker, s}};
+  struct Set {
+    uint32_t count;
+    SOCKET fd[2];
+  } readable{0, {}}, writable{0, {}};
+  Set& wanted = write ? writable : readable;
+  if (breaker != INVALID_SOCKET) readable.fd[readable.count++] = breaker;
+  wanted.fd[wanted.count++] = s;
   struct { int32_t sec, usec; } tv{0, 0};
   if (wait_ns > 0) {
     const int64_t us = (wait_ns + 999) / 1000;
     tv.sec = static_cast<int32_t>(us / 1000000);
     tv.usec = static_cast<int32_t>(us % 1000000);
   }
-  return w32.select(0, write ? nullptr : &set, write ? &set : nullptr, nullptr, wait_ns < 0 ? nullptr : &tv);
+  const int got = w32.select(0, readable.count ? &readable : nullptr, write ? &writable : nullptr, nullptr, wait_ns < 0 ? nullptr : &tv);
+  if (got <= 0 || breaker == INVALID_SOCKET || !readable.count || readable.fd[0] != breaker) return got;
+  w32_wait_broken();
+  return got > 1 ? got : -1;
 }
 
 bool socket_ready(SOCKET s, bool write, int64_t wait_ns) { return wait_one(s, write, wait_ns) > 0; }
@@ -1535,8 +1630,10 @@ long send_packet(W32File* f, const void* buf, size_t len, int flags) {
           r = -EAGAIN;
           break;
         }
-        wait_socket(s, true);
-        continue;
+        wait_ready(f, info, 0, true);
+        if (!info->shut_wr) continue;
+        r = -EPIPE;
+        break;
       }
       r = err == W_WSAECONNABORTED || err == W_WSAECONNRESET || err == W_WSAESHUTDOWN || err == W_WSAEINTR
               ? -EPIPE
@@ -1554,7 +1651,7 @@ int recv_now(W32File* f, char* buf, uint32_t len, DWORD flags, int* err) {
   SOCKET sk = sock(f);
   W32_WSABUF b{len, buf};
   DWORD got = 0, wflags = flags;
-  if (f->flags & O_NONBLOCK) {
+  if ((f->flags & O_NONBLOCK) || !w32.CancelIoEx) {
     if (w32.WSARecv(sk, &b, 1, &got, &wflags, nullptr, nullptr) == 0) return static_cast<int>(got);
     *err = w32.WSAGetLastError();
     return -1;
@@ -1687,15 +1784,31 @@ long io_errno(const SocketInfo* s, int err, bool sending, bool* again) {
 
 bool impatient(const W32File* f, int flags) { return (f->flags & O_NONBLOCK) || (flags & MSG_DONTWAIT); }
 
-bool ready_in_time(W32File* f, const SocketInfo* s, int64_t timeout_ns, int flags, bool write) {
-  if (timeout_ns <= 0 || impatient(f, flags)) return true;
-  const int64_t give_up = w32_monotonic_ns() + timeout_ns;
-  for (int64_t left = timeout_ns; left > 0; left = give_up - w32_monotonic_ns()) {
+int64_t time_limit(const W32File* f, int64_t timeout_ns, int flags) {
+  return timeout_ns > 0 && !impatient(f, flags) ? w32_monotonic_ns() + timeout_ns : 0;
+}
+
+bool wait_ready(W32File* f, const SocketInfo* s, int64_t give_up, bool write) {
+  for (;;) {
+    const int64_t left = give_up ? give_up - w32_monotonic_ns() : -1;
+    if (give_up && left <= 0) return false;
     const int got = wait_one(sock(f), write, left, g_wait_breaker);
     if (got >= 0) return got > 0;
     if (write ? s->shut_wr : reading_shut(s)) return true;
+    if (!w32.CancelIoEx) w32.Sleep(1);
   }
-  return false;
+}
+
+bool use_up(W32_WSABUF** list, DWORD* count, size_t done) {
+  while (*count && done >= (*list)->len) {
+    done -= (*list)->len;
+    ++*list;
+    --*count;
+  }
+  if (!*count) return false;
+  (*list)->len -= static_cast<uint32_t>(done);
+  (*list)->buf += done;
+  return true;
 }
 
 class Blocking {
@@ -1719,25 +1832,40 @@ long recv_buffers(W32File* f, const SocketInfo* s, Buffers& b, int flags, void* 
   const bool emulate_dontwait = (flags & MSG_DONTWAIT) && !(f->flags & O_NONBLOCK);
   const int from_size = fromlen ? *fromlen : 0;
   if (impatient(f, flags) || s->type != SOCK_STREAM || (flags & MSG_PEEK)) flags &= ~MSG_WAITALL;
-  if (!ready_in_time(f, s, s->rcvtimeo_ns, flags, false)) return -EAGAIN;
+  const int64_t give_up = time_limit(f, s->rcvtimeo_ns, flags);
+  if (give_up && w32.CancelIoEx && !wait_ready(f, s, give_up, false)) return -EAGAIN;
+  const bool fill = (flags & MSG_WAITALL) && !w32.CancelIoEx;
+  if (fill) flags &= ~MSG_WAITALL;
+  W32_WSABUF* list = b.list();
+  DWORD count = b.count();
+  long done = 0;
   for (int tries = 0;; tries++) {
-    if (reading_shut(s) && !readable_now(sk)) return 0;
+    if (reading_shut(s) && !readable_now(sk)) return done;
     if (emulate_dontwait && !readable_now(sk)) return -EAGAIN;
     DWORD got = 0, wflags = static_cast<DWORD>(to_winsock_msg_flags(flags));
     int rc;
     if (from) {
       *fromlen = from_size;
-      rc = w32.WSARecvFrom(sk, b.list(), b.count(), &got, &wflags, from, fromlen, nullptr, nullptr);
+      rc = w32.WSARecvFrom(sk, list, count, &got, &wflags, from, fromlen, nullptr, nullptr);
     } else {
-      rc = w32.WSARecv(sk, b.list(), b.count(), &got, &wflags, nullptr, nullptr);
+      rc = w32.WSARecv(sk, list, count, &got, &wflags, nullptr, nullptr);
     }
-    if (rc == 0) return static_cast<long>(got);
+    if (rc == 0) {
+      done += static_cast<long>(got);
+      if (fill && got && use_up(&list, &count, got)) continue;
+      return done;
+    }
     const int err = w32.WSAGetLastError();
     if (err == W_WSAEINTR) continue;
+    if (err == W_WSAEWOULDBLOCK && !impatient(f, flags)) {
+      if (wait_ready(f, s, give_up, false)) continue;
+      return done ? done : -EAGAIN;
+    }
     if (err == W_WSAEMSGSIZE && s->type != SOCK_STREAM) {
       if (msg_flags) *msg_flags |= MSG_TRUNC;
       return static_cast<long>(b.total());
     }
+    if (done) return done;
     bool again;
     long r = io_errno(s, err, false, &again);
     if (r == -ECONNREFUSED) drop_icmp_entries(f);
@@ -1750,15 +1878,28 @@ long send_buffers(W32File* f, const SocketInfo* s, W32_WSABUF* list, DWORD count
   SOCKET sk = sock(f);
   const bool emulate_dontwait = (flags & MSG_DONTWAIT) && !(f->flags & O_NONBLOCK);
   const DWORD wflags = static_cast<DWORD>(to_winsock_msg_flags(flags));
-  if (!ready_in_time(f, s, s->sndtimeo_ns, flags, true)) return -EAGAIN;
+  const int64_t give_up = time_limit(f, s->sndtimeo_ns, flags);
+  if (give_up && w32.CancelIoEx && !wait_ready(f, s, give_up, true)) return -EAGAIN;
+  const bool all = s->type == SOCK_STREAM && !impatient(f, flags);
+  long done = 0;
   for (int tries = 0;; tries++) {
     if (emulate_dontwait && !writable_now(sk)) return -EAGAIN;
     DWORD sent = 0;
     int rc = to ? w32.WSASendTo(sk, list, count, &sent, wflags, to, tolen, nullptr, nullptr)
                 : w32.WSASend(sk, list, count, &sent, wflags, nullptr, nullptr);
-    if (rc == 0) return static_cast<long>(sent);
+    if (rc == 0) {
+      done += static_cast<long>(sent);
+      if (all && sent && use_up(&list, &count, sent)) continue;
+      return done;
+    }
+    const int err = w32.WSAGetLastError();
+    if (err == W_WSAEWOULDBLOCK && !impatient(f, flags)) {
+      if (wait_ready(f, s, give_up, true) && !s->shut_wr) continue;
+      if (!done) return s->shut_wr ? -EPIPE : -EAGAIN;
+    }
+    if (done) return done;
     bool again;
-    long r = io_errno(s, w32.WSAGetLastError(), true, &again);
+    long r = io_errno(s, err, true, &again);
     if (!again || tries >= 16) return r;
   }
 }
@@ -1931,7 +2072,8 @@ long recv_with_control(W32File* f, const SocketInfo* s, WsaRecvMsgFn fn, Buffers
   SOCKET sk = sock(f);
   const bool emulate_dontwait = (flags & MSG_DONTWAIT) && !(f->flags & O_NONBLOCK);
   flags &= ~MSG_WAITALL;
-  if (!ready_in_time(f, s, s->rcvtimeo_ns, flags, false)) return -EAGAIN;
+  const int64_t give_up = time_limit(f, s->rcvtimeo_ns, flags);
+  if (give_up && w32.CancelIoEx && !wait_ready(f, s, give_up, false)) return -EAGAIN;
   for (int tries = 0;; tries++) {
     if (reading_shut(s) && !readable_now(sk)) return 0;
     if (emulate_dontwait && !readable_now(sk)) return -EAGAIN;
@@ -1949,6 +2091,10 @@ long recv_with_control(W32File* f, const SocketInfo* s, WsaRecvMsgFn fn, Buffers
     } else {
       const int err = w32.WSAGetLastError();
       if (err == W_WSAEINTR) continue;
+      if (err == W_WSAEWOULDBLOCK && !impatient(f, flags)) {
+        if (wait_ready(f, s, give_up, false)) continue;
+        return -EAGAIN;
+      }
       if (err != W_WSAEMSGSIZE) {
         bool again;
         r = io_errno(s, err, false, &again);
@@ -2159,6 +2305,11 @@ short w32_socket_shut(W32File* f, short events, bool* polling) {
 }
 
 SOCKET w32_wait_breaker() { return g_wait_breaker; }
+
+void w32_wait_broken() {
+  char none[8];
+  while (w32.recv(g_wait_breaker, none, sizeof none, 0) > 0) {}
+}
 
 short w32_socket_readable(W32File* f, short events) {
   auto* s = static_cast<SocketInfo*>(f->extra);
@@ -3199,6 +3350,7 @@ static SOCKET make_wait_breaker() {
     w32.closesocket(s);
     return INVALID_SOCKET;
   }
+  if (!w32.CancelIoEx) w32_socket_mode(s, true);
   return s;
 }
 

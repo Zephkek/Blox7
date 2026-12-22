@@ -83,20 +83,6 @@ struct Lock {
   ~Lock() { w32.ReleaseSRWLockExclusive(l); }
 };
 
-long internal_pair(SOCKET* r, SOCKET* w) {
-  int pair[2];
-  long res = sys_socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, reinterpret_cast<long>(pair), 0, 0);
-  if (res < 0) return res;
-  for (int i = 0; i < 2; i++) {
-    W32File* s = w32_fd_get(pair[i]);
-    (i == 0 ? *r : *w) = reinterpret_cast<SOCKET>(s->handle);
-    s->handle = reinterpret_cast<HANDLE>(INVALID_SOCKET);
-    w32_file_put(s);
-    sys_close(pair[i], 0, 0, 0, 0, 0);
-  }
-  return 0;
-}
-
 struct Counter {
   W32_SRWLOCK lock;
   uint64_t count;
@@ -337,6 +323,7 @@ long wait_items(Item* items, size_t n, int64_t deadline, SOCKET extra_wake = INV
       const W32Waiting waiting;
       w32.Sleep(wait < 0 ? 0xfffffffe : static_cast<DWORD>((wait + 999999) / 1000000));
     }
+    if (got > 0 && breaker != INVALID_SOCKET && in_set(rd, breaker)) w32_wait_broken();
     if (got > 0) {
       for (size_t i = 0; i < n; i++) {
         Item& it = items[i];
@@ -555,7 +542,7 @@ long sys_epoll_create1(long flags, long, long, long, long, long) {
   if (flags & ~EPOLL_CLOEXEC) return -EINVAL;
   W32File* f = w32_file_new(W32Kind::kEpoll, nullptr, O_RDWR);
   Epoll* e = static_cast<Epoll*>(calloc(1, sizeof(Epoll)));
-  if (!f || !e || internal_pair(&e->wake_r, &e->wake_w) < 0) {
+  if (!f || !e || w32_private_pair(&e->wake_r, &e->wake_w) < 0) {
     free(f);
     free(e);
     return -ENOMEM;
@@ -771,7 +758,7 @@ long sys_eventfd2(long initial, long flags, long, long, long, long) {
     free(c);
     return -ENOMEM;
   }
-  long r = internal_pair(&c->r, &c->w);
+  long r = w32_private_pair(&c->r, &c->w);
   if (r < 0) {
     free(f);
     free(c);
@@ -841,7 +828,7 @@ long sys_timerfd_create(long clock, long flags, long, long, long, long) {
     free(t);
     return -ENOMEM;
   }
-  long r = internal_pair(&t->r, &t->w);
+  long r = w32_private_pair(&t->r, &t->w);
   if (r < 0) {
     free(f);
     free(t);
