@@ -917,6 +917,8 @@ bool webview2_failed() { return webview2_row() && g.webview2.state == WV2_STATE_
 bool webview2_retry() { return webview2_failed() && !g.webview2_job; }
 bool webview2_bar() { return webview2_row() && g.webview2.state < WV2_STATE_DONE; }
 
+bool wrong_clock_row() { return g.stage == Stage::Ready && (!webview2_row() || webview2_failed()) && !wrong_clock_date({}).empty(); }
+
 float webview2_fraction() {
   const wv2_status& s = g.webview2;
   if (s.state == WV2_STATE_PREPARING || s.total <= 0) return -1;
@@ -997,6 +999,7 @@ std::wstring status_line() {
       else std::swprintf(line, 160, L"It exited with code %lu. Try OpenGL ES in Settings if it keeps happening.", g.exit_code);
       return line;
     default:
+      if (wrong_clock_row()) return L"Windows says it's " + wrong_clock_date({}) + L". Roblox needs the right date.";
       if (webview2_row()) return webview2_line();
       if (g.detail.empty() && !g.waiting_version.empty() && !g.version.empty())
         return L"Roblox " + g.waiting_version + L" doesn't run on Direct3D 9 yet, " + g.version + L" stays for now.";
@@ -1063,7 +1066,7 @@ void draw_main() {
   if (!status.empty()) {
     const float rows = status_height(status);
     text(status, rows > 15 ? g.fonts.paragraph : g.fonts.body, rect(x, y, tw, rows),
-         g.stage == Stage::Failed || webview2_failed() ? theme.error : theme.text);
+         g.stage == Stage::Failed || webview2_failed() || wrong_clock_row() ? theme.error : theme.text);
     y += rows + 5;
   }
   if (g.stage == Stage::Failed && !g.wrong_date.empty()) {

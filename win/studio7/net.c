@@ -257,40 +257,34 @@ static BOOL root_missing(DWORD error, DWORD bits) {
     return (error == (DWORD)CERT_E_UNTRUSTEDROOT || error == (DWORD)CERT_E_CHAINING) && (bits & ROOT_MISSING);
 }
 
+static BOOL cert_checked(PCCERT_CONTEXT cert, BOOL first, BOOL last) {
+    Parts p;
+
+    return !CertFindExtension(szOID_NAME_CONSTRAINTS, cert->pCertInfo->cExtension, cert->pCertInfo->rgExtension) &&
+           !revoked(cert) && cert_parts(cert, &p) && !constrained(&p.subject) && !(last && constrained(&p.issuer)) &&
+           purposes_checked(p.extensions, first);
+}
+
 static BOOL path_checked(PCCERT_CHAIN_CONTEXT chain, size_t used) {
     PCCERT_SIMPLE_CHAIN path = chain->rgpChain[0];
     DWORD past = 0;
-    Parts p;
     size_t i;
 
-    for (i = 0; i < used; i++) {
-        PCCERT_CONTEXT cert = path->rgpElement[i]->pCertContext;
-
+    for (i = 0; i < used; i++)
         if ((path->rgpElement[i]->TrustStatus.dwErrorStatus & ~ROOT_MISSING) ||
-            CertFindExtension(szOID_NAME_CONSTRAINTS, cert->pCertInfo->cExtension, cert->pCertInfo->rgExtension) ||
-            revoked(cert) || !cert_parts(cert, &p) || constrained(&p.subject) ||
-            (i + 1 == used && constrained(&p.issuer)) || !purposes_checked(p.extensions, i == 0))
+            !cert_checked(path->rgpElement[i]->pCertContext, i == 0, i + 1 == used))
             return FALSE;
-    }
     for (; i < path->cElement; i++) past |= path->rgpElement[i]->TrustStatus.dwErrorStatus;
     return !(past & ~PAST_ANCHOR) && !((chain->TrustStatus.dwErrorStatus | path->TrustStatus.dwErrorStatus) &
                                        ~(ROOT_MISSING | (past & CERT_TRUST_IS_NOT_TIME_VALID))) &&
            leaf_checked(path->rgpElement[0]->pCertContext);
 }
 
-static const br_x509_pkey *trust_roots(Trust *t, PCCERT_CHAIN_CONTEXT chain) {
-    const br_x509_class **x = &t->minimal.vtable;
-    PCCERT_SIMPLE_CHAIN path;
-    PCCERT_CONTEXT cert;
+static const br_x509_class **start_roots(Trust *t) {
     FILETIME clock;
     ULONG64 now;
-    size_t live = 0, used = 0, i;
-    unsigned error;
+    size_t live = 0, i;
 
-    if (!t->host[0] || chain->cChain != 1 || !chain->rgpChain[0]->cElement) return NULL;
-    path = chain->rgpChain[0];
-    cert = path->rgpElement[0]->pCertContext;
-    if (cert->cbCertEncoded != t->lengths[0] || memcmp(cert->pbCertEncoded, t->certs[0], t->lengths[0])) return NULL;
     GetSystemTimeAsFileTime(&clock);
     now = ((((ULONG64)clock.dwHighDateTime << 32) | clock.dwLowDateTime) - 116444736000000000ull) / 10000000;
     for (i = 0; i < sizeof(g_roots) / sizeof(g_roots[0]); i++)
@@ -304,13 +298,30 @@ static const br_x509_pkey *trust_roots(Trust *t, PCCERT_CHAIN_CONTEXT chain) {
     br_x509_minimal_set_ecdsa(&t->minimal, &br_ec_prime_i31, &br_ecdsa_i31_vrfy_asn1);
     br_x509_minimal_set_minrsa(&t->minimal, 256);
     br_x509_minimal_set_time(&t->minimal, (uint32_t)(now / 86400 + 719528), (uint32_t)(now % 86400));
-    (*x)->start_chain(x, t->host);
-    while (used < path->cElement && t->minimal.err != BR_ERR_X509_OK) {
-        cert = path->rgpElement[used++]->pCertContext;
-        (*x)->start_cert(x, cert->cbCertEncoded);
-        (*x)->append(x, cert->pbCertEncoded, cert->cbCertEncoded);
-        (*x)->end_cert(x);
-    }
+    t->minimal.vtable->start_chain(&t->minimal.vtable, t->host);
+    return &t->minimal.vtable;
+}
+
+static void feed_roots(const br_x509_class **x, PCCERT_CONTEXT cert) {
+    (*x)->start_cert(x, cert->cbCertEncoded);
+    (*x)->append(x, cert->pbCertEncoded, cert->cbCertEncoded);
+    (*x)->end_cert(x);
+}
+
+static const br_x509_pkey *trust_roots(Trust *t, PCCERT_CHAIN_CONTEXT chain) {
+    const br_x509_class **x;
+    PCCERT_SIMPLE_CHAIN path;
+    PCCERT_CONTEXT cert;
+    size_t used = 0;
+    unsigned error;
+
+    if (!t->host[0] || chain->cChain != 1 || !chain->rgpChain[0]->cElement) return NULL;
+    path = chain->rgpChain[0];
+    cert = path->rgpElement[0]->pCertContext;
+    if (cert->cbCertEncoded != t->lengths[0] || memcmp(cert->pbCertEncoded, t->certs[0], t->lengths[0])) return NULL;
+    x = start_roots(t);
+    while (used < path->cElement && t->minimal.err != BR_ERR_X509_OK)
+        feed_roots(x, path->rgpElement[used++]->pCertContext);
     error = (*x)->end_chain(x);
     if (error) {
         t->error = error;
@@ -318,6 +329,48 @@ static const br_x509_pkey *trust_roots(Trust *t, PCCERT_CHAIN_CONTEXT chain) {
     }
     if (!path_checked(chain, used)) return NULL;
     return (*x)->get_pkey(x, &t->usages);
+}
+
+static BOOL windows_knows_sha256(void) {
+    HMODULE crypt32 = LoadLibraryW(L"crypt32.dll");
+
+    return crypt32 && GetProcAddress(crypt32, "CryptImportPublicKeyInfoEx2") != NULL;
+}
+
+static int issuer_of(Trust *t, PCCERT_CONTEXT *sent, const BOOL *used, PCCERT_CONTEXT cert) {
+    Parts below, above;
+    int i;
+
+    if (!cert_parts(cert, &below)) return -1;
+    for (i = 1; i < t->count; i++)
+        if (!used[i] && sent[i] && cert_parts(sent[i], &above) && above.subject.size == below.issuer.size &&
+            !memcmp(above.subject.at, below.issuer.at, below.issuer.size))
+            return i;
+    return -1;
+}
+
+static const br_x509_pkey *trust_roots_alone(Trust *t) {
+    PCCERT_CONTEXT sent[MAX_CHAIN], path[MAX_CHAIN];
+    BOOL used[MAX_CHAIN] = {FALSE}, good = t->host[0] != 0;
+    const br_x509_class **x = start_roots(t);
+    int length = 0, next = 0, i;
+    unsigned error;
+
+    for (i = 0; i < t->count; i++)
+        sent[i] = CertCreateCertificateContext(X509_ASN_ENCODING, t->certs[i], (DWORD)t->lengths[i]);
+    while (next >= 0 && sent[next] && t->minimal.err != BR_ERR_X509_OK) {
+        used[next] = TRUE;
+        path[length++] = sent[next];
+        feed_roots(x, sent[next]);
+        next = issuer_of(t, sent, used, sent[next]);
+    }
+    error = (*x)->end_chain(x);
+    if (error) t->error = error;
+    for (i = 0; i < length; i++) good = good && cert_checked(path[i], i == 0, i + 1 == length);
+    good = good && !error && length && leaf_checked(path[0]);
+    for (i = 0; i < t->count; i++)
+        if (sent[i]) CertFreeCertificateContext(sent[i]);
+    return good ? (*x)->get_pkey(x, &t->usages) : NULL;
 }
 
 static unsigned trust_end_chain(const br_x509_class **context) {
@@ -336,6 +389,10 @@ static unsigned trust_end_chain(const br_x509_class **context) {
 
     t->error = BR_ERR_X509_NOT_TRUSTED;
     if (t->overflow || !t->count) return t->error;
+    if (!windows_knows_sha256()) {
+        if (!(key = trust_roots_alone(t))) return t->error;
+        goto keep;
+    }
     store = CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, CERT_STORE_CREATE_NEW_FLAG, NULL);
     if (!store) return t->error;
     for (i = 0; i < t->count; i++) {
@@ -378,6 +435,7 @@ static unsigned trust_end_chain(const br_x509_class **context) {
                !(key = trust_roots(t, chain))) {
         goto done;
     }
+keep:
     t->key = *key;
     if (key->key_type == BR_KEYTYPE_RSA) {
         if (key->key.rsa.nlen + key->key.rsa.elen > sizeof(t->key_data)) goto done;
@@ -564,9 +622,26 @@ static BOOL link_ended(Link *l) {
     return !l->secure || br_ssl_engine_last_error(&l->client.eng) == BR_ERR_OK;
 }
 
+static BOOL not_valid_yet(const Trust *t) {
+    PCCERT_CONTEXT leaf = t->error == BR_ERR_X509_EXPIRED ? CertCreateCertificateContext(X509_ASN_ENCODING, t->certs[0], (DWORD)t->lengths[0]) : NULL;
+    FILETIME clock;
+    BOOL early;
+
+    GetSystemTimeAsFileTime(&clock);
+    early = leaf && CertVerifyTimeValidity(&clock, leaf->pCertInfo) < 0;
+    if (leaf) CertFreeCertificateContext(leaf);
+    return early;
+}
+
 static void link_problem(Link *l, const char *host, char *error, size_t room) {
     int tls = l->secure ? br_ssl_engine_last_error(&l->client.eng) : 0;
+    char today[40];
 
+    if (tls == BR_ERR_X509_EXPIRED && not_valid_yet(&l->trust) &&
+        GetDateFormatA(MAKELCID(MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US), SORT_DEFAULT), 0, NULL, "d MMMM yyyy", today, sizeof(today))) {
+        text_format(error, room, "Windows says it's %s. Set the right date and try again", today);
+        return;
+    }
     if (tls == BR_ERR_X509_NOT_TRUSTED || (tls >= 32 && tls < 64)) {
         text_format(error, room, "%s did not present a certificate this Windows trusts (TLS error %d)", host, tls);
         return;
