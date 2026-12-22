@@ -2479,7 +2479,9 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(
     if (queue_families[family].queueCount <= used || flagged ||
         (requested != host_queues.end() &&
          (requested->pQueuePriorities == nullptr ||
-          requested->queueCount == 0))) {
+          requested->queueCount == 0)) ||
+        (ReShadeLoaded() && (queue_families[family].queueFlags &
+                             VK_QUEUE_GRAPHICS_BIT) != 0)) {
       continue;
     }
     spare_family = family;
@@ -2663,7 +2665,8 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(
                    spare_family);
     } else {
       std::fprintf(stderr,
-                   "  [vulkan] no spare queue on this GPU, minimized frames %s\n",
+                   "  [vulkan] no spare queue %s, minimized frames %s\n",
+                   ReShadeLoaded() ? "with ReShade" : "on this GPU",
                    hidden_path == 1
                        ? "go back to Roblox with its next submit"
                        : "wait until the window is restored");
