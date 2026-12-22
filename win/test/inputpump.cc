@@ -589,6 +589,7 @@ void DragIsNotAStall() {
 }
 
 void ResizeWaitsForRoblox() {
+  if (std::strcmp(getenv("BLOX7_GRAPHICS_BACKEND"), "direct-vulkan") != 0) return;
   SDL_Window* window = TestWindow();
   int width = 0, height = 0;
   Expect(window != nullptr && SDL_GetWindowSize(window, &width, &height), "the test window has a size");

@@ -886,7 +886,7 @@ void NoteRefreshRate() {
   }
 }
 
-void NoteDesktopComposition();
+void NoteDesktopComposition(uint64_t now_ns);
 
 bool ActivateWindowEventLifecycles() {
   g_state.display_refresh =
@@ -899,7 +899,7 @@ bool ActivateWindowEventLifecycles() {
     fprintf(stderr, "  [window] display refresh unavailable\n");
   }
   NoteRefreshRate();
-  NoteDesktopComposition();
+  NoteDesktopComposition(SDL_GetTicksNS());
   int pixel_width = 0;
   int pixel_height = 0;
   SDL_GetWindowSizeInPixels(g_state.sdl_window, &pixel_width, &pixel_height);
@@ -1689,18 +1689,14 @@ void HoldPriorityWhileVsyncSpins() {
                       g_pacing.load(std::memory_order_relaxed) == kPacingFixed);
 }
 
-void NoteDesktopComposition() {
+void NoteDesktopComposition(uint64_t now_ns) {
   uint64_t failed_ns = g_flush_failed_ns.load(std::memory_order_relaxed);
-  if (failed_ns != 0 && SDL_GetTicksNS() - failed_ns >= 1000000000ULL &&
+  if (failed_ns != 0 && now_ns >= failed_ns + 1000000000ULL &&
       g_flush_failed_ns.compare_exchange_strong(failed_ns, 0,
                                                 std::memory_order_relaxed)) {
     g_paced_period_ns.store(~uint64_t{0}, std::memory_order_relaxed);
   }
-  if (!WindowsBefore8()) {
-    return;
-  }
-  const uint64_t now_ns = SDL_GetTicksNS();
-  if (now_ns < g_composition_check_ns) {
+  if (!WindowsBefore8() || now_ns < g_composition_check_ns) {
     return;
   }
   g_composition_check_ns = now_ns + 500000000;
@@ -2852,7 +2848,7 @@ bool PumpEvents() {
     SDL_PumpEvents();
     spent[1] = static_cast<int64_t>(__rdtsc() - before);
   }
-  NoteDesktopComposition();
+  NoteDesktopComposition(turn_ns);
   if (turn_ns >= g_gamepads_due_ns) {
     g_gamepads_due_ns = turn_ns + kProductionInputPumpIntervalNs / 2;
     const uint64_t before = __rdtsc();
