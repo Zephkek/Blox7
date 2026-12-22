@@ -1,14 +1,11 @@
-#include <d2d1.h>
-#include <dwrite.h>
+#include <windows.h>
 #include <commdlg.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
-#include <wincodec.h>
 
 #include <algorithm>
 #include <atomic>
-#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -27,6 +24,7 @@
 #include "../webview2/wv2setup.h"
 #include "blox7.h"
 #include "forced_flags.h"
+#include "paint.h"
 
 namespace blox7 {
 namespace {
@@ -79,7 +77,6 @@ Palette theme = kLight;
 
 uint32_t tone(uint32_t light, uint32_t dark) { return theme.dark ? dark : light; }
 
-D2D1_COLOR_F rgb(uint32_t hex, float alpha = 1.0f) { return D2D1::ColorF(hex, alpha); }
 D2D1_RECT_F rect(float x, float y, float w, float h) { return D2D1::RectF(x, y, x + w, y + h); }
 D2D1_RECT_F inset(const D2D1_RECT_F& r, float by) { return D2D1::RectF(r.left + by, r.top + by, r.right - by, r.bottom - by); }
 D2D1_POINT_2F pt(float x, float y) { return D2D1::Point2F(x, y); }
@@ -210,12 +207,6 @@ struct Hit {
   std::function<void(float)> drag;
 };
 
-struct Stop {
-  float at;
-  uint32_t color;
-  float alpha = 1;
-};
-
 struct Popup {
   bool active = false;
   D2D1_RECT_F anchor{};
@@ -225,23 +216,14 @@ struct Popup {
 };
 
 struct Fonts {
-  IDWriteTextFormat *body = nullptr, *centered = nullptr, *field = nullptr, *instruction = nullptr, *paragraph = nullptr,
-                    *mono = nullptr;
-};
-
-struct Mask {
-  ID2D1Bitmap* bitmap = nullptr;
-  D2D1_RECT_F at{};
+  Font body = Font::Body, centered = Font::Centered, field = Font::Field, instruction = Font::Instruction,
+       paragraph = Font::Paragraph, mono = Font::Mono;
 };
 
 struct Canvas {
   HWND hwnd = nullptr;
   float dpi = 96, width = 0, height = 0;
-  ID2D1RenderTarget* rt = nullptr;
-  ID2D1HwndRenderTarget* window_rt = nullptr;
-  ID2D1SolidColorBrush* brush = nullptr;
-  std::map<uint64_t, ID2D1LinearGradientBrush*> gradients;
-  std::unordered_map<std::wstring, std::vector<Mask>> masks;
+  std::unique_ptr<Painter> painter;
   std::vector<Hit> hits;
   std::map<int, Spring> springs;
   Popup popup;
@@ -264,14 +246,7 @@ struct App {
   int monitor_hz = 60, screen_w = 1920, screen_h = 1080;
   SIZE client{};
 
-  ID2D1Factory* d2d = nullptr;
-  IDWriteFactory* dw = nullptr;
-  IDWriteRenderingParams* text_params = nullptr;
-  bool glyph_text = false;
-  bool text_checked = false;
-  ID2D1StrokeStyle* round = nullptr;
-  ID2D1PathGeometry* logo[4] = {};
-  ID2D1PathGeometry* discord = nullptr;
+  Drawing* drawing = nullptr;
   Fonts fonts;
   Canvas main, dialog, advanced;
   Settings advanced_before;
@@ -342,178 +317,61 @@ void open_advanced();
 HWND create_window(Canvas& canvas, const wchar_t* klass, const wchar_t* title, DWORD style, DWORD ex_style, float width,
                    float height, HWND owner);
 
-IDWriteTextFormat* make_font(float size, DWRITE_FONT_WEIGHT weight, DWRITE_TEXT_ALIGNMENT align, bool middle, bool single_line,
-                             const wchar_t* family = L"Segoe UI") {
-  IDWriteTextFormat* format = nullptr;
-  if (FAILED(g.dw->CreateTextFormat(family, nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size,
-                                    L"en-us", &format)))
-    return nullptr;
-  format->SetTextAlignment(align);
-  if (middle) format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-  if (single_line) {
-    format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-    IDWriteInlineObject* dots = nullptr;
-    if (SUCCEEDED(g.dw->CreateEllipsisTrimmingSign(format, &dots))) {
-      DWRITE_TRIMMING trimming{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
-      format->SetTrimming(&trimming, dots);
-      dots->Release();
-    }
-  }
-  return format;
+Ink ink(uint32_t color, float alpha = 1) {
+  Ink made;
+  made.color = color;
+  made.alpha = alpha;
+  return made;
 }
 
-void create_fonts() {
-  g_fitted.clear();
-  constexpr auto lead = DWRITE_TEXT_ALIGNMENT_LEADING;
-  constexpr auto normal = DWRITE_FONT_WEIGHT_NORMAL;
-  Fonts& f = g.fonts;
-  f.body = make_font(12, normal, lead, false, true);
-  f.centered = make_font(12, normal, DWRITE_TEXT_ALIGNMENT_CENTER, true, true);
-  f.field = make_font(12, normal, lead, true, true);
-  f.instruction = make_font(16, normal, lead, false, true);
-  f.paragraph = make_font(12, normal, lead, false, false);
-  if (f.paragraph) f.paragraph->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, 15, 12);
-  f.mono = make_font(12, normal, lead, false, true, L"Consolas");
+Ink gradient(std::initializer_list<Stop> stops, D2D1_POINT_2F from, D2D1_POINT_2F to, float alpha = 1) {
+  Ink made;
+  for (const Stop& stop : stops)
+    if (made.count < made.stops.size()) made.stops[made.count++] = stop;
+  made.from = from;
+  made.to = to;
+  made.alpha = alpha;
+  return made;
 }
 
-void drop_masks(Canvas& canvas) {
-  for (auto& entry : canvas.masks)
-    for (Mask& mask : entry.second) release(mask.bitmap);
-  canvas.masks.clear();
-}
+void fill_rect(const D2D1_RECT_F& r, const Ink& ink) { c->painter->fill_rect(r, ink); }
 
-void drop_device(Canvas& canvas) {
-  for (auto& entry : canvas.gradients) release(entry.second);
-  canvas.gradients.clear();
-  drop_masks(canvas);
-  release(canvas.brush);
-  canvas.rt = nullptr;
-  release(canvas.window_rt);
-}
-
-bool create_device(Canvas& canvas) {
-  if (canvas.rt) return true;
-  RECT client;
-  GetClientRect(canvas.hwnd, &client);
-  const D2D1_SIZE_U size = D2D1::SizeU(static_cast<UINT32>(client.right), static_cast<UINT32>(client.bottom));
-  const D2D1_RENDER_TARGET_TYPE type =
-      os_info().windows8_preview() ? D2D1_RENDER_TARGET_TYPE_SOFTWARE : D2D1_RENDER_TARGET_TYPE_DEFAULT;
-  const D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
-      type, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE), canvas.dpi, canvas.dpi);
-  if (FAILED(g.d2d->CreateHwndRenderTarget(props, D2D1::HwndRenderTargetProperties(canvas.hwnd, size), &canvas.window_rt)))
-    return false;
-  if (FAILED(canvas.window_rt->CreateSolidColorBrush(rgb(theme.text), &canvas.brush))) {
-    release(canvas.window_rt);
-    return false;
-  }
-  canvas.rt = canvas.window_rt;
-  return true;
-}
-
-ID2D1Brush* ink(uint32_t color, float alpha = 1) {
-  c->brush->SetColor(rgb(color, alpha));
-  return c->brush;
-}
-
-// d2d charges per gradient so we cache them
-ID2D1LinearGradientBrush* gradient(std::initializer_list<Stop> stops, D2D1_POINT_2F from, D2D1_POINT_2F to) {
-  uint64_t key = 1469598103934665603ULL;
-  const auto feed = [&key](uint64_t value) { key = (key ^ value) * 1099511628211ULL; };
-  D2D1_GRADIENT_STOP raw[8];
-  UINT32 count = 0;
-  for (const Stop& stop : stops) {
-    feed(static_cast<uint64_t>(stop.at * 10000));
-    feed(stop.color);
-    feed(static_cast<uint64_t>(stop.alpha * 1000));
-    if (count < 8) raw[count++] = {stop.at, rgb(stop.color, stop.alpha)};
-  }
-  const auto found = c->gradients.find(key);
-  ID2D1LinearGradientBrush* brush = found == c->gradients.end() ? nullptr : found->second;
-  if (!brush) {
-    ID2D1GradientStopCollection* collection = nullptr;
-    if (SUCCEEDED(c->rt->CreateGradientStopCollection(raw, count, &collection))) {
-      c->rt->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(from, to), collection, &brush);
-      collection->Release();
-    }
-    if (!brush) return nullptr;
-    c->gradients[key] = brush;
-  }
-  brush->SetStartPoint(from);
-  brush->SetEndPoint(to);
-  brush->SetOpacity(1);
-  return brush;
-}
-
-void fill_rect(const D2D1_RECT_F& r, ID2D1Brush* brush) {
-  if (brush) c->rt->FillRectangle(&r, brush);
-}
-
-void fill_round(const D2D1_RECT_F& r, float radius, ID2D1Brush* brush) {
-  if (!brush) return;
-  if (radius <= 0) {
-    c->rt->FillRectangle(&r, brush);
-    return;
-  }
-  const D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(r, radius, radius);
-  c->rt->FillRoundedRectangle(&rr, brush);
+void fill_round(const D2D1_RECT_F& r, float radius, const Ink& ink) {
+  if (radius <= 0) c->painter->fill_rect(r, ink);
+  else c->painter->fill_round(r, radius, ink);
 }
 
 void stroke_round(const D2D1_RECT_F& r, float radius, uint32_t color, float alpha = 1) {
-  const D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(r, radius, radius);
-  c->rt->DrawRoundedRectangle(&rr, ink(color, alpha), 1);
+  c->painter->stroke_round(r, radius, ink(color, alpha));
 }
 
 void stroke_rect(const D2D1_RECT_F& r, uint32_t color, float alpha = 1) {
-  const D2D1_RECT_F edge = inset(r, 0.5f);
-  c->rt->DrawRectangle(&edge, ink(color, alpha), 1);
+  c->painter->stroke_rect(inset(r, 0.5f), ink(color, alpha));
 }
 
 void fill_vgrad(const D2D1_RECT_F& r, float radius, std::initializer_list<Stop> stops, float opacity = 1) {
-  ID2D1LinearGradientBrush* brush = gradient(stops, pt(r.left, r.top), pt(r.left, r.bottom));
-  if (!brush) return;
-  brush->SetOpacity(opacity);
-  fill_round(r, radius, brush);
+  fill_round(r, radius, gradient(stops, pt(r.left, r.top), pt(r.left, r.bottom), opacity));
 }
 
 void hline(float x1, float x2, float y, uint32_t color, float alpha = 1) {
-  c->rt->DrawLine(pt(x1, y + 0.5f), pt(x2, y + 0.5f), ink(color, alpha), 1);
+  c->painter->line(pt(x1, y + 0.5f), pt(x2, y + 0.5f), ink(color, alpha));
 }
 
 void vline(float x, float y1, float y2, uint32_t color, float alpha = 1) {
-  c->rt->DrawLine(pt(x + 0.5f, y1), pt(x + 0.5f, y2), ink(color, alpha), 1);
+  c->painter->line(pt(x + 0.5f, y1), pt(x + 0.5f, y2), ink(color, alpha));
 }
 
-void dot(D2D1_POINT_2F center, float rx, float ry, ID2D1Brush* brush) {
-  if (!brush) return;
-  const D2D1_ELLIPSE e = D2D1::Ellipse(center, rx, ry);
-  c->rt->FillEllipse(&e, brush);
-}
+void dot(D2D1_POINT_2F center, float rx, float ry, const Ink& ink) { c->painter->fill_ellipse(center, rx, ry, ink); }
 
-void ring(D2D1_POINT_2F center, float radius, ID2D1Brush* brush) {
-  const D2D1_ELLIPSE e = D2D1::Ellipse(center, radius, radius);
-  c->rt->DrawEllipse(&e, brush, 1);
-}
+void ring(D2D1_POINT_2F center, float radius, const Ink& ink) { c->painter->stroke_ellipse(center, radius, ink); }
 
-void path(std::initializer_list<D2D1_POINT_2F> points, ID2D1Brush* brush, float width, bool closed, bool filled = false) {
-  ID2D1PathGeometry* geometry = nullptr;
-  ID2D1GeometrySink* sink = nullptr;
-  if (!brush || FAILED(g.d2d->CreatePathGeometry(&geometry)) || FAILED(geometry->Open(&sink))) {
-    release(geometry);
-    return;
-  }
-  const D2D1_POINT_2F* p = points.begin();
-  sink->BeginFigure(*p, filled ? D2D1_FIGURE_BEGIN_FILLED : D2D1_FIGURE_BEGIN_HOLLOW);
-  for (++p; p != points.end(); ++p) sink->AddLine(*p);
-  sink->EndFigure(closed ? D2D1_FIGURE_END_CLOSED : D2D1_FIGURE_END_OPEN);
-  sink->Close();
-  sink->Release();
-  if (filled) c->rt->FillGeometry(geometry, brush);
-  else c->rt->DrawGeometry(geometry, brush, width, g.round);
-  geometry->Release();
+void path(Points points, const Ink& ink, float width, bool closed, bool filled = false) {
+  if (filled) c->painter->fill_path(points, ink);
+  else c->painter->stroke_path(points, ink, width, closed);
 }
 
 void heart(float cx, float cy) {
-  ID2D1Brush* red = ink(0xD13438);
+  const Ink red = ink(0xD13438);
   dot(pt(cx - 2.2f, cy - 1.6f), 2.6f, 2.6f, red);
   dot(pt(cx + 2.2f, cy - 1.6f), 2.6f, 2.6f, red);
   path({pt(cx - 4.7f, cy - 0.9f), pt(cx + 4.7f, cy - 0.9f), pt(cx, cy + 4.2f)}, red, 1, true, true);
@@ -527,28 +385,20 @@ void warning_sign(float x, float y) {
   dot(pt(x + 7, y + 10.6f), 0.9f, 0.9f, ink(0x000000));
 }
 
-float text_width(const std::wstring& s, IDWriteTextFormat* format) {
-  IDWriteTextLayout* layout = nullptr;
-  DWRITE_TEXT_METRICS metrics{};
-  if (format && SUCCEEDED(g.dw->CreateTextLayout(s.c_str(), static_cast<UINT32>(s.size()), format, 4000, 200, &layout))) {
-    layout->GetMetrics(&metrics);
-    layout->Release();
-  }
-  return metrics.widthIncludingTrailingWhitespace;
-}
+float text_width(const std::wstring& s, Font font) { return g.drawing->text_width(s, font); }
 
 // directwrite's trimming ellipsis isn't ascii, three dots it is
 
-const std::wstring& fitted(const std::wstring& s, IDWriteTextFormat* format, float room) {
-  std::wstring key = s + L'\x1f' + std::to_wstring(reinterpret_cast<uintptr_t>(format)) + L'\x1f' +
+const std::wstring& fitted(const std::wstring& s, Font font, float room) {
+  std::wstring key = s + L'\x1f' + std::to_wstring(static_cast<int>(font)) + L'\x1f' +
                      std::to_wstring(static_cast<int>(room * 4));
   if (const auto found = g_fitted.find(key); found != g_fitted.end()) return found->second;
   std::wstring shown = s;
-  if (text_width(s, format) > room + 0.5f) {
+  if (text_width(s, font) > room + 0.5f) {
     size_t lo = 0, hi = s.size();
     while (lo < hi) {
       const size_t mid = (lo + hi + 1) / 2;
-      if (text_width(s.substr(0, mid) + L"...", format) <= room) lo = mid;
+      if (text_width(s.substr(0, mid) + L"...", font) <= room) lo = mid;
       else hi = mid - 1;
     }
     shown = s.substr(0, lo);
@@ -559,187 +409,13 @@ const std::wstring& fitted(const std::wstring& s, IDWriteTextFormat* format, flo
   return g_fitted.emplace(std::move(key), std::move(shown)).first->second;
 }
 
-float pixels_per_dip() {
-  FLOAT x = 96, y = 96;
-  c->rt->GetDpi(&x, &y);
-  return x / 96;
-}
-
-void rasterize(std::vector<Mask>& out, float x, float y, DWRITE_MEASURING_MODE measuring, const DWRITE_GLYPH_RUN* run) {
-  D2D1_MATRIX_3X2_F t;
-  c->rt->GetTransform(&t);
-  const float scale = pixels_per_dip();
-  if (t._12 == 0 && t._21 == 0 && t._22 != 0) {
-    const float pixel_y = (y * t._22 + t._32) * scale;
-    y += (std::floor(pixel_y + 0.5f) - pixel_y) / (t._22 * scale);
-  }
-  const DWRITE_MATRIX m{t._11, t._12, t._21, t._22, t._31 * scale, t._32 * scale};
-  DWRITE_RENDERING_MODE mode = DWRITE_RENDERING_MODE_CLEARTYPE_NATURAL_SYMMETRIC;
-  if (g.text_params) run->fontFace->GetRecommendedRenderingMode(run->fontEmSize, scale, measuring, g.text_params, &mode);
-  if (mode == DWRITE_RENDERING_MODE_DEFAULT || mode == DWRITE_RENDERING_MODE_OUTLINE)
-    mode = DWRITE_RENDERING_MODE_CLEARTYPE_NATURAL_SYMMETRIC;
-  const DWRITE_TEXTURE_TYPE type = mode == DWRITE_RENDERING_MODE_ALIASED ? DWRITE_TEXTURE_ALIASED_1x1 : DWRITE_TEXTURE_CLEARTYPE_3x1;
-  IDWriteGlyphRunAnalysis* analysis = nullptr;
-  if (FAILED(g.dw->CreateGlyphRunAnalysis(run, scale, &m, mode, measuring, x, y, &analysis))) return;
-  RECT b{};
-  std::vector<BYTE> texture;
-  const UINT32 depth = type == DWRITE_TEXTURE_CLEARTYPE_3x1 ? 3 : 1;
-  bool ok = SUCCEEDED(analysis->GetAlphaTextureBounds(type, &b)) && b.right > b.left && b.bottom > b.top;
-  const UINT32 w = ok ? static_cast<UINT32>(b.right - b.left) : 0, h = ok ? static_cast<UINT32>(b.bottom - b.top) : 0;
-  if (ok) {
-    texture.resize(size_t{w} * h * depth);
-    ok = SUCCEEDED(analysis->CreateAlphaTexture(type, &b, texture.data(), static_cast<UINT32>(texture.size())));
-  }
-  analysis->Release();
-  if (!ok) return;
-  const UINT32 pitch = (w + 3) & ~3u;
-  std::vector<BYTE> alpha(size_t{pitch} * h);
-  for (UINT32 row = 0; row < h; ++row)
-    for (UINT32 col = 0; col < w; ++col) {
-      const BYTE* p = &texture[(size_t{row} * w + col) * depth];
-      alpha[size_t{row} * pitch + col] = depth == 3 ? static_cast<BYTE>((p[0] + p[1] + p[2] + 1) / 3) : p[0];
-    }
-  Mask mask;
-  const D2D1_BITMAP_PROPERTIES props =
-      D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96 * scale, 96 * scale);
-  if (FAILED(c->rt->CreateBitmap(D2D1::SizeU(w, h), alpha.data(), pitch, props, &mask.bitmap))) return;
-  mask.at = D2D1::RectF(static_cast<float>(b.left), static_cast<float>(b.top), static_cast<float>(b.right),
-                        static_cast<float>(b.bottom));
-  out.push_back(mask);
-}
-
-void bar(std::vector<Mask>& out, float x, float y, float width, float thickness) {
-  D2D1_MATRIX_3X2_F t;
-  c->rt->GetTransform(&t);
-  const float scale = pixels_per_dip();
-  const auto at = [&](float px, float py) { return pt((px * t._11 + py * t._21 + t._31) * scale, (px * t._12 + py * t._22 + t._32) * scale); };
-  const D2D1_POINT_2F a = at(x, y), b = at(x + width, y + thickness);
-  Mask mask;
-  mask.at = D2D1::RectF(std::min(a.x, b.x), std::min(a.y, b.y), std::max(a.x, b.x), std::max(a.y, b.y));
-  out.push_back(mask);
-}
-
-class MaskRenderer final : public IDWriteTextRenderer {
- public:
-  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** out) override {
-    *out = id == __uuidof(IUnknown) || id == __uuidof(IDWritePixelSnapping) || id == __uuidof(IDWriteTextRenderer) ? this : nullptr;
-    return *out ? S_OK : E_NOINTERFACE;
-  }
-  ULONG STDMETHODCALLTYPE AddRef() override { return 1; }
-  ULONG STDMETHODCALLTYPE Release() override { return 1; }
-  HRESULT STDMETHODCALLTYPE IsPixelSnappingDisabled(void*, BOOL* disabled) override {
-    *disabled = FALSE;
-    return S_OK;
-  }
-  HRESULT STDMETHODCALLTYPE GetCurrentTransform(void*, DWRITE_MATRIX* m) override {
-    D2D1_MATRIX_3X2_F t;
-    c->rt->GetTransform(&t);
-    *m = {t._11, t._12, t._21, t._22, t._31, t._32};
-    return S_OK;
-  }
-  HRESULT STDMETHODCALLTYPE GetPixelsPerDip(void*, FLOAT* scale) override {
-    *scale = pixels_per_dip();
-    return S_OK;
-  }
-  HRESULT STDMETHODCALLTYPE DrawGlyphRun(void* out, FLOAT x, FLOAT y, DWRITE_MEASURING_MODE measuring, const DWRITE_GLYPH_RUN* run,
-                                         const DWRITE_GLYPH_RUN_DESCRIPTION*, IUnknown*) override {
-    rasterize(*static_cast<std::vector<Mask>*>(out), x, y, measuring, run);
-    return S_OK;
-  }
-  HRESULT STDMETHODCALLTYPE DrawUnderline(void* out, FLOAT x, FLOAT y, const DWRITE_UNDERLINE* line, IUnknown*) override {
-    bar(*static_cast<std::vector<Mask>*>(out), x, y + line->offset, line->width, line->thickness);
-    return S_OK;
-  }
-  HRESULT STDMETHODCALLTYPE DrawStrikethrough(void* out, FLOAT x, FLOAT y, const DWRITE_STRIKETHROUGH* line, IUnknown*) override {
-    bar(*static_cast<std::vector<Mask>*>(out), x, y + line->offset, line->width, line->thickness);
-    return S_OK;
-  }
-  HRESULT STDMETHODCALLTYPE DrawInlineObject(void* out, FLOAT x, FLOAT y, IDWriteInlineObject* object, BOOL sideways, BOOL rtl,
-                                             IUnknown* effect) override {
-    return object->Draw(out, this, x, y, sideways, rtl, effect);
-  }
-};
-
-MaskRenderer g_masks;
-
-const std::vector<Mask>& masks_for(const std::wstring& s, IDWriteTextFormat* format, float x, float y, float w, float h) {
-  D2D1_MATRIX_3X2_F t;
-  c->rt->GetTransform(&t);
-  std::wstring key = s;
-  for (const float v : {x, y, w, h, t._11, t._12, t._21, t._22, t._31, t._32, pixels_per_dip()})
-    key += L'\x1f' + std::to_wstring(std::bit_cast<uint32_t>(v));
-  key += L'\x1f' + std::to_wstring(reinterpret_cast<uintptr_t>(format));
-  if (const auto found = c->masks.find(key); found != c->masks.end()) return found->second;
-  std::vector<Mask>& out = c->masks[key];
-  IDWriteTextLayout* layout = nullptr;
-  if (SUCCEEDED(g.dw->CreateTextLayout(s.c_str(), static_cast<UINT32>(s.size()), format, w, h, &layout))) {
-    layout->Draw(&out, &g_masks, x, y);
-    layout->Release();
-  }
-  return out;
-}
-
-void draw_masks(const std::vector<Mask>& masks, ID2D1Brush* brush) {
-  D2D1_MATRIX_3X2_F saved;
-  c->rt->GetTransform(&saved);
-  const float scale = pixels_per_dip();
-  const D2D1_ANTIALIAS_MODE aa = c->rt->GetAntialiasMode();
-  c->rt->SetTransform(D2D1::Matrix3x2F::Scale(1 / scale, 1 / scale));
-  c->rt->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
-  for (const Mask& mask : masks) {
-    if (mask.bitmap) c->rt->FillOpacityMask(mask.bitmap, brush, D2D1_OPACITY_MASK_CONTENT_TEXT_NATURAL, &mask.at, nullptr);
-    else c->rt->FillRectangle(mask.at, brush);
-  }
-  c->rt->SetAntialiasMode(aa);
-  c->rt->SetTransform(saved);
-}
-
-void text(const std::wstring& s, IDWriteTextFormat* format, const D2D1_RECT_F& area, uint32_t color, float alpha = 1) {
-  if (!format) return;
-  const bool one_line = format->GetWordWrapping() == DWRITE_WORD_WRAPPING_NO_WRAP;
-  const std::wstring& shown = one_line ? fitted(s, format, area.right - area.left) : s;
+void text(const std::wstring& s, Font font, const D2D1_RECT_F& area, uint32_t color) {
+  const bool one_line = font != Font::Paragraph;
+  const std::wstring& shown = one_line ? fitted(s, font, area.right - area.left) : s;
   const float height = area.bottom - area.top;
-  const D2D1_RECT_F clip = one_line ? D2D1::RectF(area.left, area.top - height, area.right, area.bottom + height) : area;
-  c->rt->PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
-  if (g.glyph_text)
-    draw_masks(masks_for(shown, format, area.left, area.top, area.right - area.left, area.bottom - area.top), ink(color, alpha));
-  else
-    c->rt->DrawText(shown.c_str(), static_cast<UINT32>(shown.size()), format, &area, ink(color, alpha));
-  c->rt->PopAxisAlignedClip();
-}
-
-ID2D1PathGeometry* combine(ID2D1Geometry* a, ID2D1Geometry* b, D2D1_COMBINE_MODE mode) {
-  ID2D1PathGeometry* out = nullptr;
-  ID2D1GeometrySink* sink = nullptr;
-  if (!a || !b || FAILED(g.d2d->CreatePathGeometry(&out)) || FAILED(out->Open(&sink))) {
-    release(out);
-    return nullptr;
-  }
-  const HRESULT hr = a->CombineWithGeometry(b, mode, nullptr, 0.02f, sink);
-  sink->Close();
-  sink->Release();
-  if (FAILED(hr)) release(out);
-  return out;
-}
-
-void build_logo() {
-  constexpr float half = 50, gap = 3.4f, counter = 14, corner = 7;
-  ID2D1RoundedRectangleGeometry* outer = nullptr;
-  ID2D1RectangleGeometry* hole = nullptr;
-  g.d2d->CreateRoundedRectangleGeometry(D2D1::RoundedRect(D2D1::RectF(-half, -half, half, half), corner, corner), &outer);
-  g.d2d->CreateRectangleGeometry(D2D1::RectF(-counter, -counter, counter, counter), &hole);
-  const D2D1_RECT_F panes[4] = {D2D1::RectF(-half, -half, -gap / 2, -gap / 2), D2D1::RectF(gap / 2, -half, half, -gap / 2),
-                                D2D1::RectF(-half, gap / 2, -gap / 2, half), D2D1::RectF(gap / 2, gap / 2, half, half)};
-  for (int i = 0; i < 4; ++i) {
-    ID2D1RectangleGeometry* pane = nullptr;
-    g.d2d->CreateRectangleGeometry(panes[i], &pane);
-    ID2D1PathGeometry* clipped = combine(outer, pane, D2D1_COMBINE_MODE_INTERSECT);
-    g.logo[i] = combine(clipped, hole, D2D1_COMBINE_MODE_EXCLUDE);
-    release(clipped);
-    release(pane);
-  }
-  release(outer);
-  release(hole);
+  c->painter->clip(one_line ? D2D1::RectF(area.left, area.top - height, area.right, area.bottom + height) : area, false);
+  c->painter->text(shown, font, area, color);
+  c->painter->unclip();
 }
 
 // d2d1 is loaded by hand so no Rotation() for us. trig time
@@ -753,122 +429,38 @@ void draw_logo(float cx, float cy, float size) {
   static const uint32_t deep[4] = {0xD8391A, 0x5BA526, 0x0E6CC3, 0xEE9D0E};
   static const float tops[4] = {-50, -50, 1.7f, 1.7f};
   static const float bottoms[4] = {-1.7f, -1.7f, 50, 50};
-  D2D1_MATRIX_3X2_F saved;
-  c->rt->GetTransform(&saved);
+  static const Shape panes[4] = {Shape::LogoTopLeft, Shape::LogoTopRight, Shape::LogoBottomLeft, Shape::LogoBottomRight};
+  const D2D1_MATRIX_3X2_F saved = c->painter->transform();
   const float k = size / 100;
   const auto place = [&](float dy) {
-    c->rt->SetTransform(D2D1::Matrix3x2F::Scale(k, k) * tilt() * D2D1::Matrix3x2F::Translation(cx, cy + dy) * saved);
+    c->painter->set_transform(D2D1::Matrix3x2F::Scale(k, k) * tilt() * D2D1::Matrix3x2F::Translation(cx, cy + dy) * saved);
   };
   place(size * 0.04f);
-  for (ID2D1PathGeometry* part : g.logo)
-    if (part) c->rt->FillGeometry(part, ink(0x0A1E3C, 0.14f));
+  for (const Shape pane : panes) c->painter->fill_shape(pane, ink(0x0A1E3C, 0.14f));
   place(0);
   for (int i = 0; i < 4; ++i) {
-    if (!g.logo[i]) continue;
-    if (ID2D1Brush* body = gradient({{0, light[i]}, {1, deep[i]}}, pt(0, tops[i]), pt(0, bottoms[i])))
-      c->rt->FillGeometry(g.logo[i], body);
-    if (ID2D1Brush* gloss =
-            gradient({{0, kWhite, 0.36f}, {0.5f, kWhite, 0.08f}, {0.5f, kWhite, 0}, {1, kWhite, 0}}, pt(0, -50), pt(0, 50)))
-      c->rt->FillGeometry(g.logo[i], gloss);
-    c->rt->DrawGeometry(g.logo[i], ink(deep[i], 0.6f), std::max(1.0f, 1.1f / k));
+    c->painter->fill_shape(panes[i], gradient({{0, light[i]}, {1, deep[i]}}, pt(0, tops[i]), pt(0, bottoms[i])));
+    c->painter->fill_shape(panes[i], gradient({{0, kWhite, 0.36f}, {0.5f, kWhite, 0.08f}, {0.5f, kWhite, 0}, {1, kWhite, 0}},
+                                              pt(0, -50), pt(0, 50)));
+    c->painter->stroke_shape(panes[i], ink(deep[i], 0.6f), std::max(1.0f, 1.1f / k));
   }
-  c->rt->SetTransform(saved);
+  c->painter->set_transform(saved);
 }
 
 constexpr wchar_t kDiscordInvite[] = L"https://discord.gg/UnCqMfBW6A";
-constexpr char kDiscordMark[] =
-    "M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495"
-    "-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00"
-    "-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561"
-    "c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942"
-    "a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923"
-    ".3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246"
-    ".1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719"
-    " 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552"
-    "c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286z"
-    "M8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568"
-    " 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189z"
-    "m7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568"
-    " 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z";
-
-ID2D1PathGeometry* svg_path(const char* d) {
-  ID2D1PathGeometry* geometry = nullptr;
-  ID2D1GeometrySink* sink = nullptr;
-  if (FAILED(g.d2d->CreatePathGeometry(&geometry)) || FAILED(geometry->Open(&sink))) {
-    release(geometry);
-    return nullptr;
-  }
-  const auto skip = [&d] {
-    while (*d == ' ' || *d == ',') ++d;
-  };
-  const auto number = [&] {
-    skip();
-    char* end = nullptr;
-    const float v = std::strtof(d, &end);
-    d = end;
-    return v;
-  };
-  const auto flag = [&] {
-    skip();
-    return *d++ == '1';
-  };
-  D2D1_POINT_2F at = pt(0, 0), start = at;
-  char op = 0;
-  for (skip(); *d; skip()) {
-    if ((*d | 32) >= 'a' && (*d | 32) <= 'z') op = *d++;
-    const auto to = [&, rel = op >= 'a'](float x, float y) { return rel ? pt(at.x + x, at.y + y) : pt(x, y); };
-    switch (op | 32) {
-      case 'm': {
-        const float x = number(), y = number();
-        at = start = to(x, y);
-        sink->BeginFigure(at, D2D1_FIGURE_BEGIN_FILLED);
-        break;
-      }
-      case 'c': {
-        const float x1 = number(), y1 = number(), x2 = number(), y2 = number(), x = number(), y = number();
-        const D2D1_BEZIER_SEGMENT curve = {to(x1, y1), to(x2, y2), to(x, y)};
-        sink->AddBezier(curve);
-        at = curve.point3;
-        break;
-      }
-      case 'a': {
-        const float rx = number(), ry = number(), angle = number();
-        const bool large = flag(), sweep = flag();
-        const float x = number(), y = number();
-        at = to(x, y);
-        sink->AddArc(D2D1::ArcSegment(at, D2D1::SizeF(rx, ry), angle,
-                                      sweep ? D2D1_SWEEP_DIRECTION_CLOCKWISE : D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
-                                      large ? D2D1_ARC_SIZE_LARGE : D2D1_ARC_SIZE_SMALL));
-        break;
-      }
-      case 'z':
-        sink->EndFigure(D2D1_FIGURE_END_CLOSED);
-        at = start;
-        break;
-      default: d = "";
-    }
-  }
-  const bool ok = SUCCEEDED(sink->Close());
-  sink->Release();
-  if (!ok) release(geometry);
-  return geometry;
-}
 
 void discord_mark(float x, float y, float width) {
-  if (!g.discord) return;
-  D2D1_MATRIX_3X2_F saved;
-  c->rt->GetTransform(&saved);
+  const D2D1_MATRIX_3X2_F saved = c->painter->transform();
   const float k = width / 24;
-  c->rt->SetTransform(D2D1::Matrix3x2F::Scale(k, k) * D2D1::Matrix3x2F::Translation(x, y) * saved);
-  c->rt->FillGeometry(g.discord, ink(0x5865F2));
-  c->rt->SetTransform(saved);
+  c->painter->set_transform(D2D1::Matrix3x2F::Scale(k, k) * D2D1::Matrix3x2F::Translation(x, y) * saved);
+  c->painter->fill_shape(Shape::Discord, ink(0x5865F2));
+  c->painter->set_transform(saved);
 }
 
 void draw_glyph(Glyph glyph, float x, float y, float size) {
-  D2D1_MATRIX_3X2_F saved;
-  c->rt->GetTransform(&saved);
+  const D2D1_MATRIX_3X2_F saved = c->painter->transform();
   const float k = size / 16;
-  c->rt->SetTransform(D2D1::Matrix3x2F::Scale(k, k) * D2D1::Matrix3x2F::Translation(x, y) * saved);
+  c->painter->set_transform(D2D1::Matrix3x2F::Scale(k, k) * D2D1::Matrix3x2F::Translation(x, y) * saved);
   switch (glyph) {
     case Glyph::Phone:
       fill_vgrad(D2D1::RectF(3.5f, 0.5f, 12.5f, 15.5f), 2, {{0, 0x4B5A6E}, {1, 0x222C38}});
@@ -883,7 +475,7 @@ void draw_glyph(Glyph glyph, float x, float y, float size) {
       fill_vgrad(D2D1::RectF(4, 13.4f, 12, 15), 0.7f, {{0, 0x9AA6B5}, {1, 0x5D6A7C}});
       break;
   }
-  c->rt->SetTransform(saved);
+  c->painter->set_transform(saved);
 }
 
 float spring(int key, float target) {
@@ -1157,7 +749,7 @@ void progress_bar(const D2D1_RECT_F& r, float fraction, bool marquee) {
     fill.right = in.left + span * std::clamp(fraction, 0.0f, 1.0f);
   }
   if (fill.right - fill.left < 1) return;
-  c->rt->PushAxisAlignedClip(&fill, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+  c->painter->clip(fill, true);
   fill_vgrad(in, 0, {{0, 0xB7F2B2}, {0.1f, 0x7FE07E}, {0.48f, 0x43CC47}, {0.52f, 0x14AE22}, {1, 0x3ED04A}});
   fill_vgrad(D2D1::RectF(in.left, in.top, in.right, (in.top + in.bottom) / 2), 0, {{0, kWhite, 0.35f}, {1, kWhite, 0.05f}});
   if (marquee) {
@@ -1174,7 +766,7 @@ void progress_bar(const D2D1_RECT_F& r, float fraction, bool marquee) {
     fill_rect(D2D1::RectF(gx, in.top, gx + band, in.bottom),
               gradient({{0, kWhite, 0}, {0.5f, kWhite, 0.6f}, {1, kWhite, 0}}, pt(gx, 0), pt(gx + band, 0)));
   }
-  c->rt->PopAxisAlignedClip();
+  c->painter->unclip();
 }
 
 void text_field(int id, const D2D1_RECT_F& r, const std::wstring& value) {
@@ -1196,21 +788,10 @@ void text_field(int id, const D2D1_RECT_F& r, const std::wstring& value) {
   const D2D1_RECT_F in = D2D1::RectF(r.left + 4, r.top + 1, r.right - 4, r.bottom - 1);
   const float caret_x = focused ? text_width(value.substr(0, std::min(g.caret, value.size())), g.fonts.field) : 0;
   const float shift = std::max(0.0f, caret_x - (in.right - in.left - 2));
-  c->rt->PushAxisAlignedClip(&in, D2D1_ANTIALIAS_MODE_ALIASED);
-  const D2D1_RECT_F line = D2D1::RectF(in.left - shift, in.top, in.left - shift + 2000, in.bottom);
-  if (c->rt && g.fonts.field && g.glyph_text) {
-    draw_masks(masks_for(value, g.fonts.field, line.left, line.top, 2000, in.bottom - in.top), ink(theme.text));
-  } else if (c->rt && g.fonts.field) {
-    IDWriteTextLayout* layout = nullptr;
-    if (SUCCEEDED(g.dw->CreateTextLayout(value.c_str(), static_cast<UINT32>(value.size()), g.fonts.field, 2000,
-                                         in.bottom - in.top, &layout))) {
-      layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-      c->rt->DrawTextLayout(pt(line.left, line.top), layout, ink(theme.text));
-      layout->Release();
-    }
-  }
+  c->painter->clip(in, false);
+  c->painter->text_line(value, g.fonts.field, pt(in.left - shift, in.top), in.bottom - in.top, theme.text);
   if (focused && g.caret_on) vline(in.left - shift + caret_x, in.top + 3, in.bottom - 3, theme.text);
-  c->rt->PopAxisAlignedClip();
+  c->painter->unclip();
   clickable(id, r, [id, &value] {
     g.focus = id;
     g.caret = value.size();
@@ -1430,14 +1011,7 @@ bool page_file_row() { return g.stage == Stage::Failed && g.low_memory && g.wron
 std::wstring shown_status() { return fitted(status_line(), g.fonts.body, kStatusWidth * 3.5f); }
 
 float status_height(const std::wstring& status) {
-  IDWriteTextLayout* layout = nullptr;
-  DWRITE_TEXT_METRICS metrics{};
-  if (g.fonts.paragraph && SUCCEEDED(g.dw->CreateTextLayout(status.c_str(), static_cast<UINT32>(status.size()),
-                                                            g.fonts.paragraph, kStatusWidth, 200, &layout))) {
-    layout->GetMetrics(&metrics);
-    layout->Release();
-  }
-  return 15.0f * static_cast<float>(std::max<UINT32>(1, metrics.lineCount));
+  return 15.0f * static_cast<float>(std::max<size_t>(1, g.drawing->text_lines(status, g.fonts.paragraph, kStatusWidth)));
 }
 
 float main_content_height() {
@@ -2195,8 +1769,7 @@ void slider(Control control, float x, float y, float w, float value, float lo, f
       {{0x6A6A6A, 0x505050, 0x3C3C3C}, {0x5AA0D6, 0x3D5468, 0x2B4054}, {0x4A8CC2, 0x283A4A, 0x1E3042},
        {0x464646, 0x2F2F2F, 0x2F2F2F}}};
   const auto thumb = [&](const uint32_t* face, float alpha) {
-    ID2D1LinearGradientBrush* fill = gradient({{0, face[1]}, {1, face[2]}}, pt(0, y + 1), pt(0, y + 17));
-    if (fill) fill->SetOpacity(alpha);
+    const Ink fill = gradient({{0, face[1]}, {1, face[2]}}, pt(0, y + 1), pt(0, y + 17), alpha);
     path({pt(cx - 5, y + 1), pt(cx + 5, y + 1), pt(cx + 5, y + 13), pt(cx, y + 18), pt(cx - 5, y + 13)}, fill, 0, true, true);
     path({pt(cx - 5, y + 1), pt(cx + 5, y + 1), pt(cx + 5, y + 13), pt(cx, y + 18), pt(cx - 5, y + 13)}, ink(face[0], alpha), 1,
          true);
@@ -2588,68 +2161,21 @@ void draw_dialog() {
   }, true);
 }
 
-bool d2d_draws_text() {
-  ID2D1DCRenderTarget* rt = nullptr;
-  const D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
-      D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE));
-  if (!g.fonts.body || FAILED(g.d2d->CreateDCRenderTarget(&props, &rt))) return true;
-  BITMAPINFO info{};
-  info.bmiHeader.biSize = sizeof info.bmiHeader;
-  info.bmiHeader.biWidth = 8;
-  info.bmiHeader.biHeight = -8;
-  info.bmiHeader.biPlanes = 1;
-  info.bmiHeader.biBitCount = 32;
-  void* bits = nullptr;
-  HDC dc = CreateCompatibleDC(nullptr);
-  HBITMAP pixels = dc ? CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0) : nullptr;
-  HGDIOBJ previous = pixels ? SelectObject(dc, pixels) : nullptr;
-  ID2D1SolidColorBrush* brush = nullptr;
-  const RECT area{0, 0, 8, 8};
-  bool drawn = true;
-  if (previous && SUCCEEDED(rt->BindDC(dc, &area)) && SUCCEEDED(rt->CreateSolidColorBrush(rgb(theme.text), &brush))) {
-    rt->BeginDraw();
-    rt->DrawText(L"x", 1, g.fonts.body, D2D1::RectF(0, 0, 8, 8), brush);
-    drawn = SUCCEEDED(rt->EndDraw());
-  }
-  release(brush);
-  release(rt);
-  if (previous) SelectObject(dc, previous);
-  if (pixels) DeleteObject(pixels);
-  if (dc) DeleteDC(dc);
-  return drawn;
-}
-
-HRESULT draw_frame() {
+void draw_scene() {
   c->hits.clear();
   c->popup.active = false;
   c->popup.pick = nullptr;
   for (auto& entry : c->springs)
     if (entry.first < kStateFirst) entry.second.target = 0;
-  if (c->masks.size() > 512) drop_masks(*c);
-  c->rt->BeginDraw();
-  c->rt->SetTransform(D2D1::Matrix3x2F::Identity());
   if (c->draw) c->draw();
   draw_popup();
-  return c->rt->EndDraw();
-}
-
-HRESULT frame() {
-  HRESULT result = draw_frame();
-  if (FAILED(result) && result != D2DERR_RECREATE_TARGET && !g.text_checked) {
-    g.text_checked = true;
-    if (os_info().vista() && !d2d_draws_text()) {
-      g.glyph_text = true;
-      g.dw->CreateRenderingParams(&g.text_params);
-      result = draw_frame();
-    }
-  }
-  return result;
 }
 
 void paint() {
   g.clock = static_cast<float>(GetTickCount64() % 3600000) / 1000.0f;
-  if (!create_device(*c)) return;
-  if (frame() == D2DERR_RECREATE_TARGET) drop_device(*c);
+  if (!c->painter) c->painter = g.drawing->window(c->hwnd, c->dpi);
+  if (!c->painter) return;
+  if (!c->painter->frame(draw_scene)) c->painter.reset();
   sync_timer();
 }
 
@@ -3403,7 +2929,7 @@ LRESULT handle(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
       if (wp == SIZE_MINIMIZED) return 0;
       c->width = static_cast<float>(LOWORD(lp)) * 96.0f / c->dpi;
       c->height = static_cast<float>(HIWORD(lp)) * 96.0f / c->dpi;
-      if (c->window_rt) c->window_rt->Resize(D2D1::SizeU(LOWORD(lp), HIWORD(lp)));
+      if (c->painter) c->painter->resize(LOWORD(lp), HIWORD(lp));
       InvalidateRect(hwnd, nullptr, FALSE);
       return 0;
     case WM_DPICHANGED: {
@@ -3411,7 +2937,7 @@ LRESULT handle(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
       const RECT* suggested = reinterpret_cast<const RECT*>(lp);
       SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, suggested->right - suggested->left,
                    suggested->bottom - suggested->top, SWP_NOZORDER | SWP_NOACTIVATE);
-      if (c->rt) c->rt->SetDpi(c->dpi, c->dpi);
+      if (c->painter) c->painter->set_dpi(c->dpi);
       return 0;
     }
     case WM_DISPLAYCHANGE:
@@ -3595,7 +3121,7 @@ LRESULT handle(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
       }
       break;
     case WM_DESTROY:
-      drop_device(*c);
+      c->painter.reset();
       KillTimer(hwnd, kAnimTimer);
       KillTimer(hwnd, kCaretTimer);
       c->timer_on = false;
@@ -3701,24 +3227,8 @@ void open_settings(Tab tab) {
 }
 
 bool init_graphics() {
-  HMODULE d2d1 = system_library(L"d2d1.dll");
-  HMODULE dwrite = system_library(L"dwrite.dll");
-  using CreateD2D = HRESULT(WINAPI*)(D2D1_FACTORY_TYPE, REFIID, const D2D1_FACTORY_OPTIONS*, void**);
-  using CreateDWrite = HRESULT(WINAPI*)(DWRITE_FACTORY_TYPE, REFIID, IUnknown**);
-  auto create_d2d = d2d1 ? reinterpret_cast<CreateD2D>(GetProcAddress(d2d1, "D2D1CreateFactory")) : nullptr;
-  auto create_dw = dwrite ? reinterpret_cast<CreateDWrite>(GetProcAddress(dwrite, "DWriteCreateFactory")) : nullptr;
-  if (!create_d2d || !create_dw ||
-      FAILED(create_d2d(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory), nullptr, reinterpret_cast<void**>(&g.d2d))) ||
-      FAILED(create_dw(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(&g.dw)))) {
-    return false;
-  }
-  const D2D1_STROKE_STYLE_PROPERTIES round =
-      D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND);
-  g.d2d->CreateStrokeStyle(round, nullptr, 0, &g.round);
-  build_logo();
-  g.discord = svg_path(kDiscordMark);
-  create_fonts();
-  return true;
+  g.drawing = direct2d_drawing();
+  return g.drawing != nullptr;
 }
 
 void read_machine() {
@@ -3738,43 +3248,17 @@ void read_machine() {
   }
 }
 
-bool save_png(IWICImagingFactory* wic, IWICBitmap* bitmap, const std::wstring& file) {
-  IWICStream* stream = nullptr;
-  IWICBitmapEncoder* encoder = nullptr;
-  IWICBitmapFrameEncode* frame = nullptr;
-  bool ok = SUCCEEDED(wic->CreateStream(&stream)) && SUCCEEDED(stream->InitializeFromFilename(file.c_str(), GENERIC_WRITE)) &&
-            SUCCEEDED(wic->CreateEncoder(kPngContainer, nullptr, &encoder)) && SUCCEEDED(encoder->Initialize(stream, WICBitmapEncoderNoCache)) &&
-            SUCCEEDED(encoder->CreateNewFrame(&frame, nullptr)) && SUCCEEDED(frame->Initialize(nullptr)) &&
-            SUCCEEDED(frame->WriteSource(bitmap, nullptr)) && SUCCEEDED(frame->Commit()) && SUCCEEDED(encoder->Commit());
-  release(frame);
-  release(encoder);
-  release(stream);
-  return ok;
-}
-
-bool render_canvas(IWICImagingFactory* wic, Canvas& canvas, float scale, const std::wstring& file) {
-  IWICBitmap* bitmap = nullptr;
-  if (FAILED(wic->CreateBitmap(static_cast<UINT>(std::lround(canvas.width * scale)), static_cast<UINT>(std::lround(canvas.height * scale)),
-                               kPremultipliedBgra, WICBitmapCacheOnLoad, &bitmap)))
-    return false;
-  const D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
-      D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96 * scale, 96 * scale);
-  bool ok = false;
+bool render_canvas(Canvas& canvas, float scale, const std::wstring& file) {
   canvas.dpi = 96 * scale;
-  if (SUCCEEDED(g.d2d->CreateWicBitmapRenderTarget(bitmap, props, &canvas.rt)) &&
-      SUCCEEDED(canvas.rt->CreateSolidColorBrush(rgb(theme.text), &canvas.brush))) {
-    Canvas* previous = c;
-    c = &canvas;
-    frame();
-    c = previous;
-    ok = save_png(wic, bitmap, file);
-  }
-  for (auto& entry : canvas.gradients) release(entry.second);
-  canvas.gradients.clear();
-  drop_masks(canvas);
-  release(canvas.brush);
-  release(canvas.rt);
-  release(bitmap);
+  canvas.painter = g.drawing->picture(static_cast<UINT>(std::lround(canvas.width * scale)),
+                                      static_cast<UINT>(std::lround(canvas.height * scale)), canvas.dpi);
+  if (!canvas.painter) return false;
+  Canvas* previous = c;
+  c = &canvas;
+  canvas.painter->frame(draw_scene);
+  c = previous;
+  const bool ok = canvas.painter->save(file);
+  canvas.painter.reset();
   return ok;
 }
 
@@ -3782,15 +3266,6 @@ bool render_canvas(IWICImagingFactory* wic, Canvas& canvas, float scale, const s
 
 int render_ui(const std::wstring& dir) {
   if (!init_graphics()) return 1;
-  HMODULE ole = system_library(L"ole32.dll");
-  using CoInit = HRESULT(WINAPI*)(LPVOID, DWORD);
-  using CoCreate = HRESULT(WINAPI*)(REFCLSID, LPUNKNOWN, DWORD, REFIID, LPVOID*);
-  auto init = ole ? reinterpret_cast<CoInit>(GetProcAddress(ole, "CoInitializeEx")) : nullptr;
-  auto create = ole ? reinterpret_cast<CoCreate>(GetProcAddress(ole, "CoCreateInstance")) : nullptr;
-  if (!init || !create) return 1;
-  init(nullptr, COINIT_APARTMENTTHREADED);
-  IWICImagingFactory* wic = nullptr;
-  if (FAILED(create(kWicFactory, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IWICImagingFactory), reinterpret_cast<void**>(&wic)))) return 1;
   g.paths = resolve_paths();
   read_machine();
   g.settings = Settings{};
@@ -3942,7 +3417,7 @@ int render_ui(const std::wstring& dir) {
       g.main.height = main_content_height() + kCommandHeight;
       wchar_t file[64];
       std::swprintf(file, 64, L"\\%ls%ls@%gx.png", shot.name, suffix, scale);
-      written += render_canvas(wic, g.main, scale, dir + file);
+      written += render_canvas(g.main, scale, dir + file);
     }
     g.stage = Stage::Ready;
     const OsInfo machine = g.os;
@@ -3990,7 +3465,7 @@ int render_ui(const std::wstring& dir) {
       g.dialog.height = kDialogHeight;
       wchar_t file[64];
       std::swprintf(file, 64, L"\\%ls%ls@%gx.png", shot.name, suffix, scale);
-      written += render_canvas(wic, g.dialog, scale, dir + file);
+      written += render_canvas(g.dialog, scale, dir + file);
     }
     struct AdvancedShot {
       const wchar_t* name;
@@ -4023,10 +3498,9 @@ int render_ui(const std::wstring& dir) {
       g.advanced.height = kAdvancedHeight;
       wchar_t file[64];
       std::swprintf(file, 64, L"\\%ls%ls@%gx.png", shot.name, suffix, scale);
-      written += render_canvas(wic, g.advanced, scale, dir + file);
+      written += render_canvas(g.advanced, scale, dir + file);
     }
   }
-  release(wic);
   return written ? 0 : 1;
 }
 
