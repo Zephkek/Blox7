@@ -160,7 +160,7 @@ void TestWatcher() {
   Expect(watcher.Start(&error), "the watcher starts again after a stop");
 }
 
-int Live(std::size_t step_mb, std::size_t max_mb) {
+int Live(std::size_t step_mb, std::size_t max_mb, bool touch) {
   MemoryPressureWatcher watcher;
   std::string error;
   if (!watcher.Start(&error)) {
@@ -177,7 +177,7 @@ int Live(std::size_t step_mb, std::size_t max_mb) {
       std::printf("mmap stopped at %zu MB held\n", held_mb);
       break;
     }
-    std::memset(block, 0x5a, step_mb * kMebibyte);
+    if (touch) std::memset(block, 0x5a, step_mb * kMebibyte);
     blocks.push_back(block);
     held_mb += step_mb;
     usleep(250 * 1000);
@@ -207,8 +207,10 @@ int Live(std::size_t step_mb, std::size_t max_mb) {
 
 int main(int argc, char** argv) {
   setvbuf(stdout, nullptr, _IONBF, 0);
-  if (argc > 1 && std::strcmp(argv[1], "live") == 0) {
-    return Live(argc > 2 ? std::strtoul(argv[2], nullptr, 10) : 64, argc > 3 ? std::strtoul(argv[3], nullptr, 10) : 7168);
+  const bool touch = argc > 1 && std::strcmp(argv[1], "live") == 0;
+  if (touch || (argc > 1 && std::strcmp(argv[1], "commit") == 0)) {
+    return Live(argc > 2 ? std::strtoul(argv[2], nullptr, 10) : 64, argc > 3 ? std::strtoul(argv[3], nullptr, 10) : 7168,
+                touch);
   }
   TestLevels();
   TestPolicy();

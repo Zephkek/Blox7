@@ -16,6 +16,7 @@ namespace {
 
 constexpr std::uint64_t kMebibyte = 1024U * 1024U;
 constexpr std::uint64_t kRecoveryMilliseconds = 30000;
+constexpr std::uint64_t kCommitReserve = 256 * kMebibyte;
 constexpr std::uint32_t kPollMilliseconds = 1000;
 constexpr std::uint32_t kWaitObject0 = 0;
 constexpr std::uint32_t kWaitFailed = 0xffffffffU;
@@ -138,11 +139,14 @@ bool ReadSample(void* const* conditions, MemoryPressureSample* sample) {
   sample->available_ram_bytes = status.avail_phys;
   sample->commit_limit_bytes = status.total_page_file;
   sample->commit_bytes = status.total_page_file - status.avail_page_file;
+  const bool used_up = status.avail_page_file < kCommitReserve;
+  const bool without_event[] = {false, used_up, used_up};
   bool* const flags[] = {&sample->low_memory, &sample->high_commit,
                          &sample->maximum_commit};
   for (std::size_t i = 0; i < 3; ++i) {
-    *flags[i] = conditions[i] != nullptr &&
-                g_api.wait_one(conditions[i], 0) == kWaitObject0;
+    *flags[i] = conditions[i] != nullptr
+                    ? g_api.wait_one(conditions[i], 0) == kWaitObject0
+                    : without_event[i];
   }
   return true;
 }

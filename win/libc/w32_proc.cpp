@@ -286,7 +286,9 @@ HANDLE g_commit_event;
 uint64_t g_commit_next_ms;
 bool g_commit_opened, g_commit_full;
 
-bool commit_at_maximum() {
+bool commit_at_maximum(const W32_MEMORYSTATUSEX& m) {
+  constexpr uint64_t kReserve = 256u << 20;
+  constexpr int kNameNotFound = static_cast<int>(0xC0000034);
   const uint64_t now_ms = w32.GetTickCount64();
   int status = 0;
   w32.AcquireSRWLockExclusive(&g_commit_lock);
@@ -303,9 +305,9 @@ bool commit_at_maximum() {
     g_commit_full = w32.WaitForSingleObject(g_commit_event, 0) == 0;
     g_commit_next_ms = now_ms + 1000;
   }
-  const bool full = g_commit_full;
+  const bool full = g_commit_event ? g_commit_full : m.avail_page < kReserve;
   w32.ReleaseSRWLockExclusive(&g_commit_lock);
-  if (status < 0) {
+  if (status < 0 && status != kNameNotFound) {
     char line[96];
     const int n = snprintf(line, sizeof line, "  [memory] cannot watch for a full page file: 0x%08x\n",
                            static_cast<unsigned>(status));
@@ -1035,7 +1037,7 @@ W32Available g_available;
 uint64_t g_w32_told_ram;
 
 uint64_t w32_available_ram(const W32_MEMORYSTATUSEX& m) {
-  const uint64_t windows = m.avail_page < m.avail_phys && commit_at_maximum() ? m.avail_page : m.avail_phys;
+  const uint64_t windows = m.avail_page < m.avail_phys && commit_at_maximum(m) ? m.avail_page : m.avail_phys;
   w32.AcquireSRWLockExclusive(&g_available_lock);
   const uint64_t told = w32_available_next(&g_available, windows, w32_monotonic_ns());
   w32.ReleaseSRWLockExclusive(&g_available_lock);
