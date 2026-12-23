@@ -14,6 +14,10 @@ Windows XP x64, Vista, 10 and 11 too.
 </p>
 
 <p align="center">
+  <img src="docs/windowsxp.jpg" alt="Roblox running on Windows XP Professional x64 Edition">
+</p>
+
+<p align="center">
   <img src="docs/bedwars.jpg" width="32%" alt="BedWars">
   <img src="docs/shooter.png" width="32%" alt="yahu tactical shooter">
   <img src="docs/lobby.jpg" width="32%" alt="A murder mystery lobby">
