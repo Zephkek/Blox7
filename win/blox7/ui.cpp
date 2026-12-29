@@ -2882,14 +2882,22 @@ std::wstring image_path(HANDLE process) {
   return path;
 }
 
+bool replaced(const std::wstring& path) { return path.ends_with(L".old"); }
+
+std::wstring program_path(HANDLE process) {
+  std::wstring path = image_path(process);
+  if (replaced(path)) path.resize(path.size() - 4);
+  return path;
+}
+
 HWND game_window() {
-  const std::wstring own = image_path(GetCurrentProcess());
+  const std::wstring own = program_path(GetCurrentProcess());
   HWND game = nullptr;
   while ((game = FindWindowExW(nullptr, game, kGameClass, nullptr)) != nullptr) {
     DWORD pid = 0;
     GetWindowThreadProcessId(game, &pid);
     HANDLE process = IsWindowVisible(game) ? OpenProcess(query_right(), FALSE, pid) : nullptr;
-    const bool ours = process && _wcsicmp(image_path(process).c_str(), own.c_str()) == 0;
+    const bool ours = process && _wcsicmp(program_path(process).c_str(), own.c_str()) == 0;
     if (process) CloseHandle(process);
     if (ours) return game;
   }
@@ -3765,7 +3773,7 @@ int show_start(HINSTANCE instance) {
 }
 
 void open_launcher() {
-  const std::wstring exe = image_path(GetCurrentProcess());
+  const std::wstring exe = program_path(GetCurrentProcess());
   std::wstring command = L"\"" + exe + L"\" --starting";
   STARTUPINFOW startup{};
   startup.cb = sizeof startup;
