@@ -26,6 +26,7 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #ifndef BLOX7_PROJECT_VERSION
 #define BLOX7_PROJECT_VERSION "unknown"
@@ -177,6 +178,42 @@ int CreateSessionFile(const std::filesystem::path& sessions,
   }
   *error = "too many Blox7 sessions started in the same second";
   return -1;
+}
+
+constexpr std::size_t kKeptSessions = 100;
+constexpr std::size_t kRemovedPerStart = 200;
+
+bool IsSessionFile(const std::string& name) {
+  constexpr std::string_view kPattern = "0000-00-00_00-00-00";
+  constexpr std::string_view kExtension = ".log";
+  if (name.size() < kPattern.size() + kExtension.size() ||
+      name.compare(name.size() - kExtension.size(), kExtension.size(),
+                   kExtension) != 0) {
+    return false;
+  }
+  for (std::size_t at = 0; at < kPattern.size(); ++at) {
+    if (kPattern[at] == '0' ? name[at] < '0' || name[at] > '9'
+                            : name[at] != kPattern[at]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+void RemoveOldSessions(const std::filesystem::path& sessions) {
+  std::vector<std::string> names;
+  std::error_code ignored;
+  for (std::filesystem::directory_iterator entry(sessions, ignored), end;
+       !ignored && entry != end; entry.increment(ignored)) {
+    std::string name = entry->path().filename().string();
+    if (IsSessionFile(name)) names.push_back(std::move(name));
+  }
+  if (names.size() <= kKeptSessions) return;
+  std::sort(names.begin(), names.end());
+  names.resize(std::min(names.size() - kKeptSessions, kRemovedPerStart));
+  for (const std::string& name : names) {
+    (void)unlink((sessions / name).c_str());
+  }
 }
 
 bool UpdateLatestLink(const std::filesystem::path& logs_root,
@@ -537,6 +574,7 @@ SessionLog SessionLog::Start(const Environment& environment,
   const int log_descriptor =
       CreateSessionFile(sessions, started_at, &result.path_, &result.error_);
   if (log_descriptor < 0) return result;
+  RemoveOldSessions(sessions);
 
   std::array<int, 2> stdout_pipe = {-1, -1};
   std::array<int, 2> stderr_pipe = {-1, -1};
