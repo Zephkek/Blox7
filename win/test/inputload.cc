@@ -40,6 +40,9 @@ using ThreadFn = void*(__attribute__((ms_abi)) *)();
 using SetThreadPriorityFn = int(__attribute__((ms_abi)) *)(void*, int);
 using GetThreadPriorityFn = int(__attribute__((ms_abi)) *)(void*);
 using SetAffinityFn = uintptr_t(__attribute__((ms_abi)) *)(void*, uintptr_t);
+using HoldFn = uint32_t(__attribute__((ms_abi)) *)(void*);
+using OpenThreadFn = void*(__attribute__((ms_abi)) *)(uint32_t, int, uint32_t);
+using ThreadIdFn = uint32_t(__attribute__((ms_abi)) *)();
 using SetTopFn = int(__attribute__((ms_abi)) *)(void*, void*, int, int, int, int, uint32_t);
 
 SendInputFn g_send = nullptr;
@@ -48,7 +51,10 @@ ThreadFn g_this_thread = nullptr;
 SetThreadPriorityFn g_priority = nullptr;
 GetThreadPriorityFn g_level = nullptr;
 SetAffinityFn g_affinity = nullptr;
+HoldFn g_suspend = nullptr;
+HoldFn g_resume = nullptr;
 SetTopFn g_place = nullptr;
+void* g_main_thread = nullptr;
 
 int g_failures = 0;
 std::atomic<int> g_rate{0};
@@ -180,6 +186,16 @@ double ThreadCpuMs() {
   return static_cast<double>(t.tv_sec) * 1e3 + static_cast<double>(t.tv_nsec) / 1e6;
 }
 
+void* HoldUpInput(void*) {
+  for (int i = 0; i < 3; ++i) {
+    usleep(100000);
+    g_suspend(g_main_thread);
+    usleep(40000);
+    g_resume(g_main_thread);
+  }
+  return nullptr;
+}
+
 struct Result {
   long work = 0;
   double cpu = 0;
@@ -265,6 +281,10 @@ int main(int argc, char** argv) {
   g_this_thread = reinterpret_cast<ThreadFn>(__w32_pe_symbol(kernel32, "GetCurrentThread"));
   g_priority = reinterpret_cast<SetThreadPriorityFn>(__w32_pe_symbol(kernel32, "SetThreadPriority"));
   g_level = reinterpret_cast<GetThreadPriorityFn>(__w32_pe_symbol(kernel32, "GetThreadPriority"));
+  g_suspend = reinterpret_cast<HoldFn>(__w32_pe_symbol(kernel32, "SuspendThread"));
+  g_resume = reinterpret_cast<HoldFn>(__w32_pe_symbol(kernel32, "ResumeThread"));
+  g_main_thread = reinterpret_cast<OpenThreadFn>(__w32_pe_symbol(kernel32, "OpenThread"))(
+      0x0002, 0, reinterpret_cast<ThreadIdFn>(__w32_pe_symbol(kernel32, "GetCurrentThreadId"))());
   g_affinity = reinterpret_cast<SetAffinityFn>(__w32_pe_symbol(kernel32, "SetThreadAffinityMask"));
   setenv("BLOX7_GRAPHICS_BACKEND", "direct3d9", 1);
   if (!blox7::window::Init(640, 400, "input under load test")) {
@@ -316,23 +336,30 @@ int main(int argc, char** argv) {
   g_still.store(false);
   const Result busy = Measure(1000, true);
   Expect(busy.delay < 12 && busy.sent - busy.got < 3, "a busy pc: " + Text(busy));
-  const Result fast = Measure(fast_rate, true);
+  Result fast = Measure(fast_rate, true);
   Expect(fast.delay < 12, "a busy pc and a fast mouse: " + Text(fast));
-  const int raised = g_level(g_this_thread());
-  if (jobs) {
-    Expect(raised == 0, "input was never late, so its thread stays like the others");
-  } else {
-    Expect(raised == 1, "input was late, so its thread goes first");
-    Expect(fast.cpu < 10, "a fast mouse can't keep a core busy");
-    SDL_MinimizeWindow(window);
-    Run(500);
-    Expect(g_level(g_this_thread()) == 0, "not while the window is minimized");
-    SDL_RestoreWindow(window);
-    SDL_RaiseWindow(window);
-    Run(500);
-    Expect(SDL_GetKeyboardFocus() != window || g_level(g_this_thread()) == 1, "and again once it is back in front");
+  const bool late = g_level(g_this_thread()) == 1;
+  std::printf("      input %s\n", late ? "was late, so its thread goes first" : "was never late, so its thread stays like the others");
+  Expect(!late || !jobs, "threads that pause now and then leave input its turn");
+  if (!late) {
+    pthread_t holder;
+    pthread_create(&holder, nullptr, HoldUpInput, nullptr);
+    Run(600);
+    pthread_join(holder, nullptr);
+    Expect(g_level(g_this_thread()) == 1, "input that was held up three times goes first");
+    const Result first = Measure(1000, true);
+    Expect(first.delay < 12 && first.sent - first.got < 3, "then on a busy pc: " + Text(first));
+    fast = Measure(fast_rate, true);
+    Expect(fast.delay < 12, "then on a busy pc with a fast mouse: " + Text(fast));
   }
-
+  Expect(fast.cpu < 10, "a fast mouse can't keep a core busy");
+  SDL_MinimizeWindow(window);
+  Run(500);
+  Expect(g_level(g_this_thread()) == 0, "not while the window is minimized");
+  SDL_RestoreWindow(window);
+  SDL_RaiseWindow(window);
+  Run(500);
+  Expect(SDL_GetKeyboardFocus() != window || g_level(g_this_thread()) == 1, "and again once it is back in front");
   std::printf("      the busy threads get %.1f%% of their work done while the mouse moves, %.1f%% with the fast mouse\n",
               100.0 * static_cast<double>(busy.work) / static_cast<double>(still.work),
               100.0 * static_cast<double>(fast.work) / static_cast<double>(still.work));
