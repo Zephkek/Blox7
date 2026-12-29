@@ -53,6 +53,7 @@ extern "C" void* __w32_pe_open(const char* utf8_path);
 extern "C" void* __w32_pe_symbol(void* module, const char* name);
 extern "C" const char* __w32_exe_dir(void);
 extern "C" void __w32_present_priority_hold(int reason, int on);
+extern "C" int __w32_input_priority(int on);
 extern "C" void __w32_present_begin();
 extern "C" void __w32_present_pacing(int on);
 extern "C" void __w32_frame_beat();
@@ -177,6 +178,11 @@ struct BuiltCursor {
 static constexpr int kLargestKeptCursor = 128;
 static constexpr int kLargestXpCursor = 48;
 static constexpr int64_t kNamedPumpTurnNs = 1000000;
+static constexpr uint64_t kLateWaitNs = 20000000;
+static constexpr uint64_t kLateWaitsWithinNs = 5000000000;
+static constexpr int kLateWaitsToActOn = 3;
+static constexpr uint64_t kTurnBudgetNs = 500000;
+static constexpr uint64_t kSpareTurnsNs = 2000000;
 static BuiltCursor g_built_cursors[4];
 static SDL_Cursor* g_large_cursor = nullptr;
 static uint64_t g_hardware_cursor_seen = 0;
@@ -185,6 +191,13 @@ static float g_hardware_cursor_scale = 0.0f;
 static uint64_t g_gamepads_due_ns = 0;
 static int64_t g_turn_delivery_tsc = 0;
 static bool g_wait_pumped = false;
+static uint64_t g_wait_due_ns = 0;
+static uint64_t g_first_late_wait_ns = 0;
+static int g_late_waits = 0;
+static uint64_t g_turns_used_ns = 0;
+static bool g_window_away = true;
+static bool g_input_starved = false;
+static bool g_input_goes_first = false;
 static bool g_auto_angle_retry_attempted = false;
 static bool g_angle_failed_first = false;
 static std::string g_remembered_angle;
@@ -2836,8 +2849,37 @@ static int PumpTurnStep(const int64_t (&spent)[4], uint64_t turn_cycles) {
   return 2 * (spent[longest] - lost) >= ticks ? longest : -1;
 }
 
+void LetStarvedInputGoFirst() {
+  g_input_goes_first =
+      __w32_input_priority(g_input_starved && !g_window_away) != 0;
+}
+
+void NoteInputWait(uint64_t turn_ns) {
+  const uint64_t due_ns = std::exchange(g_wait_due_ns, 0);
+  if (due_ns == 0 || turn_ns <= due_ns + kLateWaitNs || g_input_starved ||
+      g_window_away || g_in_live_resize_tick) {
+    return;
+  }
+  if (turn_ns > g_first_late_wait_ns + kLateWaitsWithinNs) {
+    g_first_late_wait_ns = turn_ns;
+    g_late_waits = 0;
+  }
+  if (++g_late_waits < kLateWaitsToActOn) {
+    return;
+  }
+  g_input_starved = true;
+  LetStarvedInputGoFirst();
+  if (g_input_goes_first) {
+    fprintf(stderr,
+            "  [input] the PC is busy and input had to wait %llu ms, so it "
+            "goes first from now on\n",
+            static_cast<unsigned long long>((turn_ns - due_ns) / 1000000));
+  }
+}
+
 bool PumpEvents() {
   const uint64_t turn_ns = SDL_GetTicksNS();
+  NoteInputWait(turn_ns);
   const uint64_t turn_cycles = __w32_perf_thread_cycles();
   const uint64_t turn_tsc = __rdtsc();
   int64_t spent[4] = {};
@@ -2957,9 +2999,10 @@ bool PumpEvents() {
         event.type == SDL_EVENT_WINDOW_SHOWN ||
         event.type == SDL_EVENT_WINDOW_HIDDEN) {
       const SDL_WindowFlags flags = SDL_GetWindowFlags(g_state.sdl_window);
-      __w32_present_priority_hold(kHoldWindow,
-                                  (flags & SDL_WINDOW_INPUT_FOCUS) == 0 ||
-                                  (flags & SDL_WINDOW_MINIMIZED) != 0);
+      g_window_away = (flags & SDL_WINDOW_INPUT_FOCUS) == 0 ||
+                      (flags & SDL_WINDOW_MINIMIZED) != 0;
+      __w32_present_priority_hold(kHoldWindow, g_window_away);
+      LetStarvedInputGoFirst();
       __w32_perf_shown((flags & SDL_WINDOW_MINIMIZED) == 0);
       __w32_minimized((flags & SDL_WINDOW_MINIMIZED) != 0);
     }
@@ -3161,16 +3204,35 @@ bool UnthrottledPresentationRequested() {
          policy == graphics::PresentModePolicy::kImmediate;
 }
 
+static void PauseForMessages() {
+  using MsgWait = uint32_t(__attribute__((ms_abi)) *)(
+      uint32_t, void* const*, int32_t, uint32_t, uint32_t);
+  static const auto wait = reinterpret_cast<MsgWait>(__w32_pe_symbol(
+      __w32_pe_open("user32.dll"), "MsgWaitForMultipleObjects"));
+  if (wait != nullptr) {
+    wait(0, nullptr, 0, 1, 0);
+  }
+}
+
 uint64_t PaceInputPump() {
   if (!g_state.initialised) {
     return 0;
   }
+  if (__builtin_expect(g_input_goes_first, 0)) {
+    const uint64_t now_ns = SDL_GetTicksNS();
+    g_turns_used_ns =
+        std::max(g_turns_used_ns + kTurnBudgetNs, now_ns - kSpareTurnsNs);
+    if (g_turns_used_ns > now_ns) {
+      PauseForMessages();
+    }
+  }
   if (__builtin_expect(SDL_HasEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST), 0)) {
     return 0;
   }
-  const uint64_t delay_ns =
-      g_input_pump_pacer.DelayBeforeNextPump(SDL_GetTicksNS());
+  const uint64_t now_ns = SDL_GetTicksNS();
+  const uint64_t delay_ns = g_input_pump_pacer.DelayBeforeNextPump(now_ns);
   if (delay_ns != 0) {
+    g_wait_due_ns = now_ns + delay_ns;
     g_wait_pumped = SDL_WaitEventTimeout(
         nullptr, static_cast<Sint32>((delay_ns + 999999) / 1000000));
   }
@@ -3251,6 +3313,12 @@ void Shutdown() {
   g_driver_vsync.store(false, std::memory_order_relaxed);
   __w32_present_priority_hold(kHoldVsync, 0);
   __w32_present_priority_hold(kHoldOldDesktop, 0);
+  g_window_away = true;
+  g_input_starved = false;
+  LetStarvedInputGoFirst();
+  g_wait_due_ns = 0;
+  g_first_late_wait_ns = 0;
+  g_late_waits = 0;
   g_composited_seen = -1;
   g_composition_check_ns = 0;
   g_gamepads_due_ns = 0;

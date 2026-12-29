@@ -472,6 +472,21 @@ extern "C" __attribute__((visibility("default"))) void __w32_present_priority_ho
   }
 }
 
+extern "C" __attribute__((visibility("default"))) int __w32_input_priority(int on) {
+  static bool raised;
+  if (!g_present_priority || raised == (on != 0)) return raised;
+  const HANDLE thread = w32.GetCurrentThread();
+  const int priority = w32.GetThreadPriority(thread);
+  if (on) {
+    raised = priority == 0 && usable_cores() >= 2 && w32.SetThreadPriority(thread, kAboveNormal);
+  } else {
+    if (priority == kAboveNormal) w32.SetThreadPriority(thread, 0);
+    raised = false;
+  }
+  w32_debug("sched: input thread priority %s", raised ? "raised" : "back to normal");
+  return raised;
+}
+
 extern "C" __attribute__((visibility("default"))) void __w32_minimized(int on) {
   let_windows_throttle_when(kMinimized, on);
 }
