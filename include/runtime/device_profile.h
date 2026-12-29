@@ -43,7 +43,7 @@ struct DeviceProfile {
   std::string release{};
 };
 
-inline constexpr std::string_view kDefaultDeviceProfileName = "mobile-s22-ultra";
+inline constexpr std::string_view kDefaultDeviceProfileName = "pc-windows-11";
 inline constexpr std::string_view kRobloxDesktopHttpUserAgent =
     "Roblox/WinInet";
 // the real client's ua, built like the apk's cl/i.c()

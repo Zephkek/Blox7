@@ -64,7 +64,7 @@ struct Settings {
   float sharpen = 0, vibrance = 0, contrast = 1, brightness = 0;
   bool fxaa = false;
   std::wstring shader;
-  std::wstring device = L"mobile-s22-ultra";
+  std::wstring device = L"pc-windows-11";
   std::wstring quality = L"auto";
   std::wstring gpu;
   bool join_links = false;

@@ -29,7 +29,7 @@ version: 1
 # One-line device preset. Short aliases pc, mobile, and console are accepted.
 # Presets: mobile-s22-ultra, mobile-pixel-7, pc-windows-11, console-ps5.
 # Use the mapping below for a custom profile.
-device: mobile-s22-ultra
+device: pc-windows-11
 
 # Detailed alternative (replace the scalar device line above):
 # device:
