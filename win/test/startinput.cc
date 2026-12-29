@@ -347,7 +347,7 @@ void Images(const std::string& dir) {
       continue;
     }
     StartGamesOnMouse(reinterpret_cast<std::uintptr_t>(image.base), cache);
-    const std::string expected = c.damage == Damage::kTwoSites ? "1 " + kIdText + " none\n"
+    const std::string expected = c.damage == Damage::kTwoSites ? "1 " + kIdText + " none-unknown\n"
                                                                 : "1 " + kIdText + " " + Hex(image.touch) + "\n";
     const bool cache_ok = c.cached ? ReadText(cache) == expected : !std::filesystem::exists(cache);
     Expect(image.base[image.value] == c.value && cache_ok, c.what);
@@ -482,8 +482,8 @@ void Cache(const std::string& library, std::uintptr_t rva, const std::string& di
          "cached start does not scan");
   std::printf("      scan %.1f ms, cached start %.2f ms\n", scan, cached);
 
-  WriteText(cache, "1 " + id + " none kept\n");
-  Expect(Start(library, cache, rva, nullptr) == 7 && ReadText(cache) == "1 " + id + " none kept\n",
+  WriteText(cache, "1 " + id + " none-unknown kept\n");
+  Expect(Start(library, cache, rva, nullptr) == 7 && ReadText(cache) == "1 " + id + " none-unknown kept\n",
          "a build without a touch start is not scanned again");
 
   const std::string stale[] = {

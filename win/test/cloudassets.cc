@@ -368,12 +368,12 @@ void Cached() {
   Expect(run(Damage::kNone, 0x11) == "sounds/action_jump.mp3" && ReadText(cache) == "1 " + id + " 4000\n",
          "the first start finds the table and remembers it");
   Expect(run(Damage::kTwoUses, 0x11) == "sounds/action_jump.mp3", "the next start takes the remembered place");
-  Expect(run(Damage::kTwoUses, 0x22) == "nothing" && ReadText(cache) == "1 " + std::string(40, '2') + " none\n",
+  Expect(run(Damage::kTwoUses, 0x22) == "nothing" && ReadText(cache) == "1 " + std::string(40, '2') + " none-unknown\n",
          "another build is searched again, and a miss is remembered");
   std::ofstream(cache) << "1 " + id + " 4001\n";
   Expect(run(Damage::kNone, 0x11) == "sounds/action_jump.mp3" && ReadText(cache) == "1 " + id + " 4000\n",
          "a wrong remembered place is searched again");
-  std::ofstream(cache) << "1 " + id + " none\n";
+  std::ofstream(cache) << "1 " + id + " none-unknown\n";
   Expect(run(Damage::kNone, 0x11) == "nothing", "a remembered miss is not searched again");
   std::filesystem::remove_all(root);
 }
