@@ -167,6 +167,7 @@ void w32_count_log(int64_t ns);
 void w32_stall_start();
 void w32_perf_start();
 void w32_perf_frame();
+int64_t w32_unlimited_frame_ns();
 void w32_perf_wait(bool on, bool io = false);
 struct W32Waiting {
   __attribute__((always_inline)) W32Waiting() { w32_perf_wait(true); }

@@ -68,9 +68,9 @@ struct FrameLog {
 
 uint32_t g_state_at, g_frame_at;
 int64_t g_present_begin_ns, g_pacing_begin_ns, g_frame_pacing_ns, g_last_ns, g_average_ns;
-int64_t g_longest_ns, g_longest_present_ns, g_blocked_ns;
+int64_t g_longest_ns, g_longest_present_ns, g_blocked_ns, g_pace_ns;
 uint32_t g_shown_epoch, g_frame_epoch, g_ring_head;
-bool g_hidden, g_in_game, g_idle, g_started, g_finish, g_dlls_changed;
+bool g_hidden, g_in_game, g_idle, g_started, g_finish, g_dlls_changed, g_unlimited;
 FrameLog g_log;
 Hitch g_ring[kRing];
 HANDLE g_wake, g_done;
@@ -1418,6 +1418,7 @@ void frame_cap_text(char* out, size_t size) {
   g_limit_display = limit && strcmp(limit, "display") == 0;
   g_limit = limit && !g_limit_display ? atof(limit) : 0;
   g_saved = saved ? atof(saved) : 0;
+  put(&g_unlimited, g_saved >= 9999);
   const bool unlimited = limit && strcmp(limit, "unlimited") == 0;
   if (frame_cap() > 0) snprintf(out, size, "%.0f", frame_cap());
   else snprintf(out, size, "%s", unlimited ? "none" : g_limit_display ? "display" : "roblox default");
@@ -1703,8 +1704,15 @@ void w32_perf_frame() {
   if (idle) put(&g_log.idle_ns, g_log.idle_ns + static_cast<uint64_t>(frame));
   else if (counts) note_frame(now, frame, present, pacing);
   g_frame_epoch = epoch;
+  if (last) put(&g_pace_ns, g_pace_ns + (frame - g_pace_ns) / (frame < g_pace_ns ? 4 : 32));
   __atomic_store_n(&g_last_ns, now, __ATOMIC_RELEASE);
   if (!get(&g_started) && !__atomic_exchange_n(&g_started, true, __ATOMIC_ACQ_REL)) start_reporter();
+}
+
+int64_t w32_unlimited_frame_ns() {
+  if (!get(&g_unlimited)) return 0;
+  const int64_t pace = get(&g_pace_ns), since = w32_monotonic_ns() - get(&g_last_ns);
+  return since > pace ? since : pace;
 }
 
 extern "C" __attribute__((visibility("default"))) void __w32_present_begin() {

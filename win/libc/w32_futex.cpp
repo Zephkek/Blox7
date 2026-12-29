@@ -151,17 +151,31 @@ bool word_moved(const Waiter& w, const volatile int* addr, int value) {
 
 constexpr int64_t kShortBelowNs = 2000000;
 constexpr int64_t kSlackNs = 50000;
+constexpr int64_t kNapNs = 400000, kLongNapNs = 900000, kLongNapFrameNs = 4000000, kAwakeNs = 50000;
+constexpr int64_t kFastFrameNs = 1000000, kFastFrameWithoutHiresNs = 1500000;
+constexpr int64_t kPollingWithinNs = 2000000;
+int64_t g_short_deadline;
+
+int64_t nap_instead_of_spinning(int64_t deadline, bool hires) {
+  const int64_t frame = w32_unlimited_frame_ns();
+  const int64_t apart = deadline - __atomic_exchange_n(&g_short_deadline, deadline, __ATOMIC_RELAXED);
+  const bool polling = apart < kPollingWithinNs && apart > -kPollingWithinNs;
+  if (!polling || frame < (hires ? kFastFrameNs : kFastFrameWithoutHiresNs)) return 0;
+  return frame < kLongNapFrameNs ? kNapNs : kLongNapNs;
+}
 
 long wait_on_slot(Bucket& b, Waiter& w, Slot& s, const volatile int* addr, int value, int64_t deadline, bool realtime) {
   int64_t now = clock_now(realtime);
   const bool short_wait = deadline - now < kShortBelowNs;
   const int64_t tail = short_wait ? g_w32_tail_ns : kSlackNs;
-  bool consumed = false;
+  const int64_t nap = deadline - now <= tail ? nap_instead_of_spinning(deadline, s.timer != nullptr) : 0;
+  const int64_t spin_end = nap ? now + kAwakeNs : deadline;
+  bool consumed = false, napped = nap == 0;
   long result = 0;
   for (;;) {
     if (w.woken) break;
     const int64_t left = deadline - now;
-    if (left <= 0) {
+    if (left <= 0 && napped) {
       result = -ETIMEDOUT;
       break;
     }
@@ -169,21 +183,23 @@ long wait_on_slot(Bucket& b, Waiter& w, Slot& s, const volatile int* addr, int v
     consumed = false;
     {
       const W32Waiting waiting;
-      if (left <= tail) {
+      if (left <= tail && now < spin_end) {
         int64_t last = now;
         while (!__atomic_load_n(&w.woken, __ATOMIC_ACQUIRE) && !word_moved(w, addr, value) &&
-               (last = clock_now(realtime)) < deadline) {
+               (last = clock_now(realtime)) < spin_end) {
           w32.SwitchToThread();
         }
         if (last > now) __atomic_add_fetch(&g_w32_futex_spin_ns, last - now, __ATOMIC_RELAXED);
       } else if (s.timer) {
-        const int64_t due = -((left - (short_wait ? tail : 0) + 99) / 100);
+        const int64_t due = -(((nap ? nap : left - (short_wait ? tail : 0)) + 99) / 100);
+        napped = true;
         w32.SetWaitableTimer(s.timer, &due, 0, nullptr, nullptr, 0);
         HANDLE both[2] = {s.event, s.timer};
         consumed = w32.WaitForMultipleObjects(2, both, 0, 0xffffffff) == 0;
         if (consumed) w32.CancelWaitableTimer(s.timer);
       } else {
         const int64_t due = short_wait ? -1 : -((left + 99) / 100);
+        napped = true;
         consumed = g_nt_wait(s.event, 0, &due) == 0;
       }
     }
