@@ -14,9 +14,12 @@
 
 namespace {
 
+using blox7::window::KeepFrameOnDisplay;
 using blox7::window::LoadWindowState;
 using blox7::window::PersistedWindowState;
 using blox7::window::StoreWindowState;
+using blox7::window::WindowArea;
+using blox7::window::WindowFrame;
 using blox7::window::WindowStateLoadResult;
 
 int g_failures = 0;
@@ -68,11 +71,39 @@ extern "C" int fsync(int fd) {
   return real != nullptr ? real(fd) : 0;
 }
 
+namespace {
+
+void Placed(const char* what, const WindowArea& client, const WindowFrame& frame, const WindowArea& usable,
+            const WindowArea& expected) {
+  const WindowArea got = KeepFrameOnDisplay(client, frame, usable);
+  char line[200];
+  std::snprintf(line, sizeof line, "%s: %dx%d at %d,%d", what, got.width, got.height, got.x, got.y);
+  Expect(got.x == expected.x && got.y == expected.y && got.width == expected.width && got.height == expected.height,
+         line);
+}
+
+void FrameStaysOnTheDisplay() {
+  const WindowFrame seven{8, 30, 8, 8};
+  const WindowArea laptop{0, 0, 1366, 728};
+  const WindowArea desktop{0, 0, 1920, 1040};
+  Placed("the default size on a 1366x768 laptop", {43, 4, 1280, 720}, seven, laptop, {43, 30, 1280, 690});
+  Placed("the laptop's own size", {0, 0, 1366, 768}, seven, laptop, {8, 30, 1350, 690});
+  Placed("a saved 0,0 on a larger screen", {0, 0, 1600, 900}, seven, desktop, {0, 30, 1600, 900});
+  Placed("a window that fits stays put", {320, 160, 1280, 720}, seven, desktop, {320, 160, 1280, 720});
+  Placed("a window hanging off the right stays put", {1500, 700, 1280, 720}, seven, desktop, {1500, 700, 1280, 720});
+  Placed("a taskbar on top", {100, 50, 1280, 720}, seven, {0, 40, 1920, 1040}, {100, 70, 1280, 720});
+  Placed("a display on the left", {-1920, 0, 1920, 1080}, seven, {-1920, 0, 1920, 1040}, {-1912, 30, 1904, 1002});
+  Placed("no frame", {0, 0, 1366, 728}, {}, laptop, {0, 0, 1366, 728});
+}
+
+}  // namespace
+
 int main(int argc, char** argv) {
   if (argc < 2) {
     std::printf("usage: windowstate <empty directory>\n");
     return 2;
   }
+  FrameStaysOnTheDisplay();
   const std::filesystem::path dir = argv[1];
   const std::filesystem::path path = dir / "window-state.json";
   std::filesystem::remove(path);
