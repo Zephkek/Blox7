@@ -89,6 +89,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
   if (argv && argc == 2 && wcscmp(argv[1], L"--d3d9-check") == 0) return blox7::direct3d9_check();
   if (argv && argc == 2 && wcscmp(argv[1], L"--opengl-check") == 0) return blox7::opengl_check();
   if (argv && argc == 2 && wcscmp(argv[1], L"--starting") == 0) return blox7::show_start(instance);
+  if (argv && argc == 2 && wcscmp(argv[1], L"--unpack") == 0) return blox7::unpack_update();
   if (argv && argc >= 3 && wcscmp(argv[1], L"--render-ui") == 0) return blox7::render_ui(argv[2], argc == 4 && wcscmp(argv[3], L"gdi") == 0);
   return blox7::run_launcher(instance, show);
 }

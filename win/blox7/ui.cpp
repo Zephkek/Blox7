@@ -3772,16 +3772,33 @@ int show_start(HINSTANCE instance) {
   return run_launcher(instance, SW_HIDE);
 }
 
-void open_launcher() {
-  const std::wstring exe = program_path(GetCurrentProcess());
-  std::wstring command = L"\"" + exe + L"\" --starting";
+void start_own(const std::wstring& exe, const wchar_t* argument, DWORD flags) {
+  std::wstring command = L"\"" + exe + L"\" " + argument;
   STARTUPINFOW startup{};
   startup.cb = sizeof startup;
+  startup.dwFlags = flags;
   PROCESS_INFORMATION process{};
   if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &process))
     return;
   CloseHandle(process.hThread);
   CloseHandle(process.hProcess);
+}
+
+void update_after_game(DWORD code) {
+  if (!g.window_seen || code == kMadeRoomExit || replaced(image_path(GetCurrentProcess()))) return;
+  if (FindWindowW(kMainClass, nullptr) || running_game()) return;
+  const Paths paths = resolve_paths();
+  tidy_update(paths);
+  remove_old_runtimes(paths);
+  if (load_settings(paths).self_update && update_self(paths)) start_own(paths.exe, L"--unpack", STARTF_FORCEOFFFEEDBACK);
+}
+
+int unpack_update() {
+  const Paths paths = resolve_paths();
+  const std::wstring error = install_runtime(paths, nullptr);
+  tidy_update(paths);
+  if (error.empty()) remove_old_runtimes(paths);
+  return error.empty() ? 0 : 1;
 }
 
 int watch_link(HINSTANCE instance, const wchar_t* process, const wchar_t* link) {
@@ -3799,7 +3816,7 @@ int watch_link(HINSTANCE instance, const wchar_t* process, const wchar_t* link) 
     if (shown || g.window_seen || GetTickCount64() < quiet_until || child_shows(kMessageBoxClass) || running_game())
       continue;
     shown = true;
-    open_launcher();
+    start_own(program_path(GetCurrentProcess()), L"--starting", 0);
   }
   DWORD code = 0;
   GetExitCodeProcess(g.child.hProcess, &code);
@@ -3814,7 +3831,11 @@ int watch_link(HINSTANCE instance, const wchar_t* process, const wchar_t* link) 
     if (IsIconic(game)) ShowWindow(game, SW_RESTORE);
     SetForegroundWindow(game);
   }
-  if ((ended_well(code) && !refused) || tell_launcher(link)) return 0;
+  if (ended_well(code) && !refused) {
+    update_after_game(code);
+    return 0;
+  }
+  if (tell_launcher(link)) return 0;
   g.stage = Stage::Launching;
   g.link = link;
   return run_launcher(instance, SW_SHOWNORMAL);
