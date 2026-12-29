@@ -915,6 +915,15 @@ void MaybePrintLibRobloxConstructorSummary(size_t idx) {
             << std::flush;
 }
 
+void SetUpRobloxStreams() {
+  if (g_original_ctors.empty() || g_libroblox_ctor_start_index == 0) {
+    return;
+  }
+  reinterpret_cast<void (*)()>(g_original_ctors.front())();
+  --g_libroblox_ctor_skipped_range_count;
+  ++g_libroblox_ctor_executed_count;
+}
+
 extern "C" void Blox7ConstructorWrapper() {
   if (g_current_ctor_index >= g_original_ctors.size()) {
     std::cerr << "  [ctor] Warning: constructor index " << g_current_ctor_index
@@ -974,6 +983,7 @@ extern "C" void Blox7ConstructorWrapper() {
       std::cout << "  [ctor] Native mimalloc thread state initialized after ["
                 << idx << "]\n"
                 << std::flush;
+      SetUpRobloxStreams();
     } else if (bootstrap_status ==
                blox7::compat::NativeMimallocBootstrapStatus::kFailed) {
       std::cerr << "  [ctor] Native mimalloc thread state initialization "
