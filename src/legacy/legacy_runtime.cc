@@ -1454,12 +1454,10 @@ jobject BuildPlatformParams(JNIEnv* env, jobject surface) {
   SetIntField(env, params, "width", platform_window.width);
   SetIntField(env, params, "height", platform_window.height);
   SetIntField(env, params, "densityDpi", 160);
-  SetIntField(env, params, "viewportWidthMm",
-              blox7::runtime::PixelsToMillimetersAt160Dpi(
-                  platform_window.width));
-  SetIntField(env, params, "viewportHeightMm",
-              blox7::runtime::PixelsToMillimetersAt160Dpi(
-                  platform_window.height));
+  const blox7::runtime::DisplaySize display_mm =
+      blox7::runtime::HostDisplayMillimeters();
+  SetIntField(env, params, "viewportWidthMm", display_mm.width);
+  SetIntField(env, params, "viewportHeightMm", display_mm.height);
   const blox7::window::WindowViewportSnapshot viewport =
       blox7::window::GetWindowViewportSnapshot();
   SetFloatField(env, params, "dpiScale", viewport.dpi_scale);
@@ -2366,6 +2364,7 @@ int blox7::legacy::Run(const runtime::CommandLineOptions& options,
   std::cout << "  Pseudo-JVM instance created successfully.\n";
 
   g_vm_for_main_thread_pump = jni_vm.get();
+  jni_vm->SetDisplayMillimetersGetter(&blox7::runtime::HostDisplayMillimeters);
 
   const int win_w = runtime_config.window().width;
   const int win_h = runtime_config.window().height;

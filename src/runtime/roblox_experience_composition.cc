@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "jnivm/jnivm.h"
+#include "runtime/display_size.h"
 #include "runtime/external_launch_broker.h"
 #include "runtime/roblox_launch_uri.h"
 #include "runtime/webview_helper_launcher.h"
@@ -1884,6 +1885,7 @@ Status RobloxExperienceComposition::BuildLaunchObjects(
   jstring asset_path = nullptr;
   if (status.ok()) {
     asset_path = env->NewStringUTF(surface_config_.asset_folder_path.c_str());
+    const DisplaySize display_mm = HostDisplayMillimeters();
     const bool populated =
         asset_path != nullptr &&
         SetField<jobject>(env, params_local, params_class, "assetFolderPath",
@@ -1893,9 +1895,9 @@ Status RobloxExperienceComposition::BuildLaunchObjects(
                              ? surface.dpi_scale
                              : surface_config_.dpi_scale) &&
         SetField<jint>(env, params_local, params_class, "viewportWidthMm", "I",
-                       surface_config_.viewport_width_mm) &&
+                       display_mm.width) &&
         SetField<jint>(env, params_local, params_class, "viewportHeightMm", "I",
-                       surface_config_.viewport_height_mm) &&
+                       display_mm.height) &&
         SetField<jboolean>(
             env, params_local, params_class, "isTouchDevice", "Z",
             surface_config_.is_touch_device ? JNI_TRUE : JNI_FALSE) &&

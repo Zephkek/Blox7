@@ -101,15 +101,12 @@ struct RobloxGameSessionJniObjects {
 struct RobloxGameSurfaceJniConfig {
   std::string asset_folder_path = "rbx_bin/assets";
   float dpi_scale = 1.0f;
-  int32_t viewport_width_mm = 203;
-  int32_t viewport_height_mm = 114;
   bool is_touch_device = false;
   bool is_mouse_device = true;
   bool is_keyboard_device = true;
 
   bool complete() const {
-    return !asset_folder_path.empty() && dpi_scale > 0.0f &&
-           viewport_width_mm > 0 && viewport_height_mm > 0;
+    return !asset_folder_path.empty() && dpi_scale > 0.0f;
   }
 };
 

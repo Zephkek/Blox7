@@ -189,6 +189,7 @@ add_library(blox7_runtime STATIC
   src/runtime/d3d9_failure.cc
   src/runtime/device_memory_profile.cc
   src/runtime/device_profile.cc
+  src/runtime/display_size.cc
   src/runtime/environment.cc
   src/runtime/external_launch_broker.cc
   src/runtime/frame_rate_policy.cc

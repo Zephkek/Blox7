@@ -54,10 +54,9 @@ inline DisplaySize ParseDisplaySize(const char* value) {
           static_cast<std::int32_t>(parts[1])};
 }
 
-inline std::int32_t PixelsToMillimetersAt160Dpi(std::int32_t pixels) {
-  return static_cast<std::int32_t>(static_cast<std::int64_t>(pixels) * 254 /
-                                   1600);
-}
+DisplaySize RealisticMillimeters(DisplaySize reported);
+
+DisplaySize HostDisplayMillimeters();
 
 }  // namespace runtime
 }  // namespace blox7

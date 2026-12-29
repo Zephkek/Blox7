@@ -13,6 +13,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "runtime/display_size.h"
+
 namespace jnivm {
 
 class VM;
@@ -65,6 +67,7 @@ using RobloxImageSavedToAlbumFinished = void (*)(JNIEnv* env, jclass clazz,
                                                  jboolean success,
                                                  jstring message);
 using RobloxGameLoadedHook = void (*)();
+using DisplayMillimetersGetter = blox7::runtime::DisplaySize (*)();
 using RobloxSignedInHook = void (*)(bool signed_in);
 
 struct RobloxCredentialSinkCallbacks {
@@ -244,6 +247,9 @@ public:
   void SetPlatformIdentity(const PlatformIdentity &identity);
   PlatformIdentity GetPlatformIdentitySnapshot() const;
 
+  void SetDisplayMillimetersGetter(DisplayMillimetersGetter getter);
+  jobject MakeDisplayMillimetersPoint();
+
   void SetRobloxCredentialProvider(const void *context,
                                    RobloxCredentialProvider provider);
   void ClearRobloxCredentialProvider();
@@ -407,6 +413,7 @@ private:
   RobloxImageSavedToAlbumFinished roblox_image_saved_to_album_finished_ =
       nullptr;
 
+  std::atomic<DisplayMillimetersGetter> display_millimeters_getter_{nullptr};
   mutable std::mutex roblox_game_loaded_hook_mutex_;
   RobloxGameLoadedHook roblox_game_loaded_hook_ = nullptr;
   std::atomic<RobloxSignedInHook> roblox_signed_in_hook_{nullptr};

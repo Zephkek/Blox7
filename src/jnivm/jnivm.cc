@@ -2820,6 +2820,10 @@ jobject StaticObjectResultForMethod(jmethodID method_id) {
   if (android_object) {
     return android_object;
   }
+  if (std::strcmp(name, "getScreenPhysicalSizeInMillimeters") == 0) {
+    VM* vm = CurrentVM();
+    return vm != nullptr ? vm->MakeDisplayMillimetersPoint() : nullptr;
+  }
   if (std::strcmp(name, "getLocale") == 0 ||
       std::strcmp(name, "getRobloxLocale") == 0 ||
       std::strcmp(name, "getGameLocale") == 0) {
@@ -4978,6 +4982,31 @@ void VM::SetPlatformIdentity(const PlatformIdentity& identity) {
 PlatformIdentity VM::GetPlatformIdentitySnapshot() const {
   std::lock_guard<std::mutex> lock(platform_identity_mutex_);
   return platform_identity_;
+}
+
+void VM::SetDisplayMillimetersGetter(DisplayMillimetersGetter getter) {
+  display_millimeters_getter_.store(getter, std::memory_order_release);
+}
+
+jobject VM::MakeDisplayMillimetersPoint() {
+  const DisplayMillimetersGetter getter =
+      display_millimeters_getter_.load(std::memory_order_acquire);
+  JNIEnv* env = GetJNIEnv();
+  if (getter == nullptr || env == nullptr) {
+    return nullptr;
+  }
+  jclass point_class = env->FindClass("android/graphics/Point");
+  if (point_class == nullptr) {
+    return nullptr;
+  }
+  jobject point = env->AllocObject(point_class);
+  env->DeleteLocalRef(point_class);
+  if (point != nullptr) {
+    const blox7::runtime::DisplaySize millimeters = getter();
+    SetIntFieldRaw(point, "x", millimeters.width);
+    SetIntFieldRaw(point, "y", millimeters.height);
+  }
+  return point;
 }
 
 void VM::SetRobloxCredentialProvider(const void* context,
