@@ -390,6 +390,44 @@ void ApplyRestoredWindowPosition() {
   }
 }
 
+void KeepWindowFrameOnDisplay() {
+  SDL_Window* window = g_state.sdl_window;
+  if (window == nullptr || SelfTestWindow() ||
+      (SDL_GetWindowFlags(window) &
+       (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED |
+        SDL_WINDOW_MINIMIZED)) != 0) {
+    return;
+  }
+  WindowArea client;
+  WindowFrame frame;
+  SDL_Rect usable{};
+  if (!SDL_GetWindowPosition(window, &client.x, &client.y) ||
+      !SDL_GetWindowSize(window, &client.width, &client.height) ||
+      !SDL_GetWindowBordersSize(window, &frame.top, &frame.left, &frame.bottom,
+                                &frame.right) ||
+      !SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(window), &usable)) {
+    return;
+  }
+  const WindowArea placed = KeepFrameOnDisplay(
+      client, frame, {usable.x, usable.y, usable.w, usable.h});
+  const bool resized =
+      placed.width != client.width || placed.height != client.height;
+  if (!resized && placed.x == client.x && placed.y == client.y) {
+    return;
+  }
+  if ((resized && !SDL_SetWindowSize(window, placed.width, placed.height)) ||
+      !SDL_SetWindowPosition(window, placed.x, placed.y)) {
+    std::fprintf(stderr, "  [window] SDL placement failed: %s\n",
+                 SDL_GetError());
+    return;
+  }
+  std::fprintf(stderr,
+               "  [window] %dx%d at %d,%d doesn't fit the display with its "
+               "frame, now %dx%d at %d,%d\n",
+               client.width, client.height, client.x, client.y, placed.width,
+               placed.height, placed.x, placed.y);
+}
+
 void CaptureWindowState() {
   if (!g_state.state_persistence_active || g_state.sdl_window == nullptr) {
     return;
@@ -1178,6 +1216,7 @@ bool Init(int width, int height, const char* title) {
     ApplyWindowIcon(g_state.sdl_window);
     ApplyMinimumWindowSize(g_state.sdl_window);
     ApplyRestoredWindowPosition();
+    KeepWindowFrameOnDisplay();
     ApplyRestoredWindowMaximization(g_state.sdl_window, presentation);
     ApplyFullscreenRefreshMode(g_state.sdl_window);
     WatchOwnModeChanges(g_state.sdl_window);
@@ -1238,6 +1277,7 @@ bool Init(int width, int height, const char* title) {
     ApplyWindowIcon(g_state.sdl_window);
     ApplyMinimumWindowSize(g_state.sdl_window);
     ApplyRestoredWindowPosition();
+    KeepWindowFrameOnDisplay();
     ApplyRestoredWindowMaximization(g_state.sdl_window, presentation);
     ApplyFullscreenRefreshMode(g_state.sdl_window);
     g_state.direct_vulkan = true;
@@ -1361,6 +1401,7 @@ bool Init(int width, int height, const char* title) {
   ApplyWindowIcon(g_state.sdl_window);
   ApplyMinimumWindowSize(g_state.sdl_window);
   ApplyRestoredWindowPosition();
+  KeepWindowFrameOnDisplay();
   ApplyRestoredWindowMaximization(g_state.sdl_window, presentation);
   ApplyFullscreenRefreshMode(g_state.sdl_window);
   fprintf(stderr, "  [window] SDL3 window created (%dx%d)\n", width, height);
@@ -2931,6 +2972,9 @@ bool PumpEvents() {
         event.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN ||
         event.type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN;
     if (geometry_changed || fullscreen_changed) {
+      if (event.type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN) {
+        KeepWindowFrameOnDisplay();
+      }
       CaptureWindowState();
       if (fullscreen_changed) {
         g_state.persisted_window.fullscreen =

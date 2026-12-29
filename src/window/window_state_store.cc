@@ -5,6 +5,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <cstdint>
@@ -115,6 +116,24 @@ WindowStartupPresentationPlan PlanWindowStartupPresentation(
     return {true, false};
   }
   return {false, state.maximized};
+}
+
+WindowArea KeepFrameOnDisplay(WindowArea client, const WindowFrame& frame,
+                              const WindowArea& usable) {
+  const int widest = std::max(usable.width - frame.left - frame.right,
+                              kMinimumWindowWidth);
+  const int tallest = std::max(usable.height - frame.top - frame.bottom,
+                               kMinimumWindowHeight);
+  if (client.width > widest) {
+    client.width = widest;
+    client.x = usable.x + frame.left;
+  }
+  if (client.height > tallest) {
+    client.height = tallest;
+    client.y = usable.y + frame.top;
+  }
+  client.y = std::max(client.y, usable.y + frame.top);
+  return client;
 }
 
 WindowStateLoadResult LoadWindowState(const std::filesystem::path& path) {

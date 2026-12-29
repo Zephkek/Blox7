@@ -53,6 +53,23 @@ struct WindowStartupPresentationPlan {
 WindowStartupPresentationPlan PlanWindowStartupPresentation(
     const PersistedWindowState& state);
 
+struct WindowArea {
+  int x = 0;
+  int y = 0;
+  int width = 0;
+  int height = 0;
+};
+
+struct WindowFrame {
+  int left = 0;
+  int top = 0;
+  int right = 0;
+  int bottom = 0;
+};
+
+WindowArea KeepFrameOnDisplay(WindowArea client, const WindowFrame& frame,
+                              const WindowArea& usable);
+
 struct WindowStateLoadResult {
   bool found = false;
   PersistedWindowState state;
