@@ -189,6 +189,38 @@ void LastLinesAreKept() {
 
 }  // namespace
 
+void OldSessionsGoAway() {
+  std::error_code ignored;
+  std::filesystem::remove_all(kRoot, ignored);
+  MapEnvironment environment;
+  environment.values["HOME"] = kRoot;
+  environment.values["BLOX7_STATE_ROOT"] = std::string(kRoot) + "/state";
+  const blox7::runtime::RuntimePaths paths = blox7::runtime::RuntimePaths::FromEnvironment(environment, kRoot);
+  const std::filesystem::path sessions = paths.logs_root() / "sessions";
+  std::filesystem::create_directories(sessions, ignored);
+  for (int i = 0; i < 130; ++i) {
+    char name[64];
+    std::snprintf(name, sizeof name, "2026-11-%02d_%02d-00-00.log", 1 + i / 24, i % 24);
+    std::ofstream(sessions / name) << "old\n";
+  }
+  const char* const others[] = {"notes.log", "2026-11-01_00-00-00.txt", "2026-11-01.log"};
+  for (const char* other : others) std::ofstream(sessions / other) << "not a session\n";
+  { const blox7::runtime::SessionLog log = blox7::runtime::SessionLog::Start(environment, paths); }
+  std::vector<std::string> left;
+  for (const auto& entry : std::filesystem::directory_iterator(sessions, ignored))
+    left.push_back(entry.path().filename().string());
+  std::sort(left.begin(), left.end());
+  const auto there = [&left](const std::string& name) { return std::binary_search(left.begin(), left.end(), name); };
+  check(left.size() == 103, "100 sessions and the 3 other files stay: " + std::to_string(left.size()));
+  check(std::any_of(left.begin(), left.end(),
+                    [](const std::string& name) { return name > "2026-11-06_09-00-00.log" && name < "a"; }),
+        "the new session stays");
+  check(!there("2026-11-02_06-00-00.log") && there("2026-11-02_07-00-00.log") && there("2026-11-06_09-00-00.log"),
+        "the oldest sessions are the ones that go");
+  check(there(others[0]) && there(others[1]) && there(others[2]), "files that aren't sessions are left alone");
+  std::filesystem::remove_all(kRoot, ignored);
+}
+
 int main(int argc, char** argv) {
   if (argc > 1 && std::string_view(argv[1]) == "fatal") return FailWhileSigningIn();
   if (argc > 1 && std::string_view(argv[1]) == "nap") {
@@ -247,6 +279,7 @@ int main(int argc, char** argv) {
         "a line written in pieces gets one time at its start: " + auth);
 
   std::filesystem::remove_all(kRoot, ignored);
+  OldSessionsGoAway();
   FatalExitsAtOnce();
   LastLinesAreKept();
   std::printf(g_failed ? "FAILED\n" : "ok\n");
