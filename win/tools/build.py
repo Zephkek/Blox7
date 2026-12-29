@@ -301,12 +301,15 @@ def boot_objects(folder, *names):
 
 def build_boot():
     os.makedirs(OUT, exist_ok=True)
+    src = os.path.join(WIN, 'boot')
+    res = os.path.join(OUT, 'boot.res.o')
+    subprocess.check_call([f'{MINGW}/bin/llvm-windres.exe', '-I', src, '-O', 'coff', os.path.join(src, 'boot.rc'), res])
     cmd = [f'{MINGW}/bin/clang.exe', '-O2', '-Wall', '-Wextra', isa_scanner(), '-municode', '-mwindows', '-o',
            os.path.join(OUT, 'blox7.exe'),
            os.path.join(WIN, 'boot', 'blox7.c'), os.path.join(WIN, 'boot', 'boot.c'), os.path.join(WIN, 'boot', 'isa.c'),
            os.path.join(WIN, 'boot', 'vista.c'), os.path.join(WIN, 'boot', 'xp.c'), os.path.join(WIN, 'boot', 'xp_calls.c'),
            os.path.join(WIN, 'boot', 'xp_load.c'), os.path.join(WIN, 'boot', 'xp_crash.c'),
-           os.path.join(WIN, 'boot', 'xp_cores.c'), *VISTA, '-static']
+           os.path.join(WIN, 'boot', 'xp_cores.c'), res, *VISTA, '-static']
     subprocess.check_call(cmd)
     print('built', os.path.join(OUT, 'blox7.exe'))
     console = [c.replace('blox7.exe', 'blox7-console.exe') if c.endswith('blox7.exe') else c for c in cmd]
