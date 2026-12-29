@@ -98,16 +98,25 @@ static BOOL file_digest(const WCHAR *path, char *out, FILETIME *built) {
     return ok;
 }
 
-static const char *value_of(const char *from, const char *until, const char *key) {
-    const char *at = strstr(from, key);
+static const char *past_blanks(const char *at) {
+    while (*at == ' ' || *at == '\t' || *at == '\r' || *at == '\n') at++;
+    return at;
+}
 
-    return at && at < until ? at + strlen(key) : NULL;
+static const char *value_of(const char *from, const char *until, const char *key) {
+    const char *at = from;
+
+    while ((at = strstr(at, key)) != NULL && at < until) {
+        at = past_blanks(at + strlen(key));
+        if (*at == ':') return past_blanks(at + 1);
+    }
+    return NULL;
 }
 
 static BOOL copy_text(const char *at, char *out, size_t room) {
     size_t n = 0;
 
-    if (!at) return FALSE;
+    if (!at || *at++ != '"') return FALSE;
     for (; *at && *at != '"'; at++) {
         if (n + 1 >= room || *at == '\\' || (unsigned char)*at < 32) return FALSE;
         out[n++] = *at;
@@ -132,25 +141,26 @@ static BOOL moment(const char *text, FILETIME *out) {
 }
 
 static BOOL read_feed(const char *json, const char *asset, UpdateInfo *info) {
-    char key[96], stamp[32], digest[80];
-    const char *entry, *end, *at;
+    char name[64], stamp[32], digest[80];
+    const char *last = json + strlen(json), *entry = json, *end, *at;
 
     memset(info, 0, sizeof(*info));
-    if (!copy_text(value_of(json, json + strlen(json), "\"tag_name\":\""), info->tag, sizeof(info->tag))) return FALSE;
-    text_format(key, sizeof(key), "\"name\":\"%s\"", asset);
-    entry = strstr(json, key);
-    end = entry ? strstr(entry, "\"browser_download_url\":\"") : NULL;
-    if (!end) return FALSE;
-    if (!copy_text(end + strlen("\"browser_download_url\":\""), info->url, sizeof(info->url))) return FALSE;
+    if (!copy_text(value_of(json, last, "\"tag_name\""), info->tag, sizeof(info->tag))) return FALSE;
+    do {
+        entry = value_of(entry, last, "\"name\"");
+        if (!entry) return FALSE;
+    } while (!copy_text(entry, name, sizeof(name)) || strcmp(name, asset));
+    end = value_of(entry, last, "\"browser_download_url\"");
+    if (!copy_text(end, info->url, sizeof(info->url))) return FALSE;
     if (strncmp(info->url, UPDATE_FILES, strlen(UPDATE_FILES))) return FALSE;
-    at = value_of(entry, end, "\"size\":");
+    at = value_of(entry, end, "\"size\"");
     if (!at) return FALSE;
     info->size = _strtoui64(at, NULL, 10);
-    if (!copy_text(value_of(entry, end, "\"digest\":\""), digest, sizeof(digest)) || strncmp(digest, "sha256:", 7) ||
+    if (!copy_text(value_of(entry, end, "\"digest\""), digest, sizeof(digest)) || strncmp(digest, "sha256:", 7) ||
         strlen(digest) != 7 + 64)
         return FALSE;
     strcpy(info->digest, digest + 7);
-    return copy_text(value_of(entry, end, "\"updated_at\":\""), stamp, sizeof(stamp)) && moment(stamp, &info->uploaded) && info->size > 0;
+    return copy_text(value_of(entry, end, "\"updated_at\""), stamp, sizeof(stamp)) && moment(stamp, &info->uploaded) && info->size > 0;
 }
 
 static BOOL fetch(const char *url, HttpSink sink, void *context, HttpResult *result) {
