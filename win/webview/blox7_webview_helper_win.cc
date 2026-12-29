@@ -3031,7 +3031,7 @@ std::wstring ExplanationText(const Explanation& explanation, bool* ask) {
   }
   *ask = wv2_windows_major() >= 10;
   return std::wstring(L"This Roblox page needs Microsoft Edge WebView2, which isn't installed.") +
-         (*ask ? L"\n\nOpen Microsoft's WebView2 page?" : L"");
+         (*ask ? L"\n\nDownload the installer from Microsoft?" : L"");
 }
 
 int Explain(const Explanation& explanation) {
@@ -3041,7 +3041,7 @@ int Explain(const Explanation& explanation) {
   const UINT style = (ask ? MB_YESNO : MB_OK) | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND;
   if (MessageBoxW(nullptr, text.c_str(), L"Blox7", style) == IDYES && ask &&
       SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) {
-    ShellExecuteW(nullptr, L"open", L"https://developer.microsoft.com/microsoft-edge/webview2/", nullptr, nullptr,
+    ShellExecuteW(nullptr, L"open", L"https://go.microsoft.com/fwlink/p/?LinkId=2124703", nullptr, nullptr,
                   SW_SHOWNORMAL);
     CoUninitialize();
   }
