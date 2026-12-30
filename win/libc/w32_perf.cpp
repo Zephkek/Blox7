@@ -1270,7 +1270,9 @@ void report_memory(const Totals& t) {
 
 void report_input(const Totals& t) {
   if (!t.pump_turns && !t.jni_objects) return;
-  static const char* const kSteps[] = {"", " (window work)", " (Windows messages)", " (input delivery)"};
+  static const char* const kSteps[] = {"", " (window work)", " (Windows messages)", " (input delivery)",
+                                       " (stuck in window work)", " (stuck in Windows messages)",
+                                       " (stuck in input delivery)"};
   char jni[96] = "";
   if (t.jni_objects) {
     snprintf(jni, sizeof jni, " | jni objects %lld, largest local frame %lld",
@@ -1749,7 +1751,7 @@ extern "C" __attribute__((visibility("default"))) void __w32_perf_pump(int64_t n
   if (events) put(&g_pump_input, g_pump_input + 1);
   put(&g_pump_busy_ns, g_pump_busy_ns + static_cast<uint64_t>(ns));
   put(&g_pump_moves, g_pump_moves + static_cast<uint64_t>(moves));
-  const int64_t longest = ns << 3 | (step >= 0 && step < 3 ? step + 1 : 0);
+  const int64_t longest = ns << 3 | (step >= 0 && step < 6 ? step + 1 : 0);
   if (longest > get(&g_pump_longest)) put(&g_pump_longest, longest);
 }
 

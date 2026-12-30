@@ -178,6 +178,7 @@ struct BuiltCursor {
 static constexpr int kLargestKeptCursor = 128;
 static constexpr int kLargestXpCursor = 48;
 static constexpr int64_t kNamedPumpTurnNs = 1000000;
+static constexpr int kStuckPumpStep = 3;
 static constexpr uint64_t kLateWaitNs = 20000000;
 static constexpr uint64_t kLateWaitsWithinNs = 5000000000;
 static constexpr int kLateWaitsToActOn = 3;
@@ -2845,7 +2846,8 @@ static int PumpTurnStep(const int64_t (&spent)[3], uint64_t turn_cycles) {
   }
   const int64_t lost =
       std::max<int64_t>(0, ticks - static_cast<int64_t>(cycles - turn_cycles));
-  return 2 * (spent[longest] - lost) >= ticks ? longest : -1;
+  if (2 * (spent[longest] - lost) >= ticks) return longest;
+  return 2 * spent[longest] >= ticks ? longest + kStuckPumpStep : -1;
 }
 
 void LetStarvedInputGoFirst() {
