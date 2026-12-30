@@ -585,7 +585,7 @@ std::vector<Wanted> wanted_flags(const Settings& s, SIZE client) {
   if (tenths >= 2 && tenths <= 8) {
     put("FFlagAutomaticDRS5", kTrue, owner);
     put("FIntAutomaticDRSHundredthPercent", "10000", owner);
-    put("FFlagAutomaticDRSPlaceDenyListEnabled", kFalse, owner);
+    put("FStringAutomaticDRSPlaceDenyList", "\"\"", owner);
     put("FFlagRenderLoadExperimentalUpscalers", kTrue, owner);
     const long pixels = std::lround(static_cast<double>(client.cx) * client.cy * tenths / 10000.0);
     put("DFIntDebugDynamicRenderKiloPixels", std::to_string(std::max(1L, pixels)), owner);
