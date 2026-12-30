@@ -194,8 +194,8 @@ static void pump_turns(void) {
   static const int64_t objects = 1234, locals = 17;
   __w32_perf_jni(&objects, &locals);
   for (int i = 0; i < 19999; i++) __w32_perf_pump(20000, i % 4 == 0, i % 4 == 0 ? 3 : 0, i % 4);
-  __w32_perf_pump(7 * 1000000, 1, 1, 2);
-  __w32_perf_pump(7 * 1000000 - 1, 1, 1, 1);
+  __w32_perf_pump(7 * 1000000, 1, 1, 5);
+  __w32_perf_pump(7 * 1000000 - 1, 1, 1, 2);
 }
 
 static void run_steady(double seconds) {
@@ -246,7 +246,7 @@ static void check_steady(void) {
   expect(number_after(input, "taking ") > 0.018 * turns && number_after(input, "taking ") < 0.024 * turns,
          "the pump time is about 20 us a turn");
   expect(number_after(input, "longest ") > 6.9 && number_after(input, "longest ") < 7.1, "the longest turn is 7 ms");
-  expect(in_line(input, "longest 7.0 ms (input delivery), "), "the longest turn names the step that took it");
+  expect(in_line(input, "longest 7.0 ms (stuck in input delivery), "), "the longest turn names where it was stuck");
   expect(number_after(input, "jni objects ") == 1234 && number_after(input, "largest local frame ") == 17,
          "jni objects and the largest local frame");
   const char* render = session ? strstr(session, "[perf] render thread ") : NULL;

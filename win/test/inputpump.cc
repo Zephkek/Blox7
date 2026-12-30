@@ -58,6 +58,7 @@ int64_t g_last_ns = 0;
 sem_t g_spin_go;
 std::atomic<bool> g_spin_stop{false};
 constexpr int kOtherThread = 3;
+constexpr int kAsleep = 4;
 
 bool TakeSlow(int step) {
   int expected = step;
@@ -137,6 +138,7 @@ void Observe(void*, const blox7::platform::PlatformEvent& event) {
   if (std::holds_alternative<blox7::platform::MouseMotionEvent>(event.payload)) g_moves.fetch_add(1);
   if (!std::holds_alternative<blox7::platform::KeyEvent>(event.payload)) return;
   if (TakeSlow(2)) Spin(0.03);
+  if (TakeSlow(kAsleep)) usleep(30000);
   if (TakeSlow(kOtherThread)) {
     sem_post(&g_spin_go);
     sched_yield();
@@ -362,7 +364,7 @@ void HoldTurn(int step) {
   Pump(0.05, 0);
   g_slow_step.store(step);
   if (step == 0) blox7::window::PostHardwareCursor(Picture(64, static_cast<std::uint8_t>(77)));
-  if (step == 2 || step == kOtherThread) PushKey();
+  if (step >= 2) PushKey();
   for (int turn = 0; turn < 200 && g_slow_step.load() == step; ++turn) {
     blox7::window::PumpEvents();
     blox7::window::PaceInputPump();
@@ -396,6 +398,14 @@ void* SpinWhenTold(void*) {
   return nullptr;
 }
 
+void StuckNames() {
+  if (__w32_perf_thread_cycles() == 0) return;
+  HoldTurn(kAsleep);
+  Expect(g_slow_step.load() == -1 && g_last_step == 5 && g_last_ns >= 25000000,
+         "a turn that waits 30 ms in input delivery is stuck there (step " + std::to_string(g_last_step) + ", " +
+             std::to_string(g_last_ns / 1000000) + " ms)");
+}
+
 void OtherThread() {
   void* kernel32 = __w32_pe_open("kernel32.dll");
   const auto process = reinterpret_cast<Win32Handle>(__w32_pe_symbol(kernel32, "GetCurrentProcess"));
@@ -413,8 +423,8 @@ void OtherThread() {
   Expect(!g_spin_stop.load(), "the other thread runs at time-critical priority");
   for (int round = 0; round < 3 && !g_spin_stop.load(); ++round) {
     HoldTurn(kOtherThread);
-    Expect(g_slow_step.load() == -1 && g_last_step == -1 && g_last_ns >= 25000000,
-           "a turn held up 30 ms only by another thread on its CPU is not named for a step (step " +
+    Expect(g_slow_step.load() == -1 && g_last_step == 5 && g_last_ns >= 25000000,
+           "a turn held up 30 ms only by another thread on its CPU is stuck in the step it was in (step " +
                std::to_string(g_last_step) + ", " + std::to_string(g_last_ns / 1000000) + " ms)");
   }
   g_spin_stop.store(true);
@@ -740,6 +750,7 @@ int main(int argc, char** argv) {
   CursorPictures();
   TurnCounters();
   StepNames();
+  StuckNames();
   OtherThread();
   PumpsPerWake();
   HiddenIsNotMinimized();
