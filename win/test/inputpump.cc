@@ -17,6 +17,7 @@
 #include <string>
 #include <utility>
 
+#include "blox7/platform/sdl_gamepad_manager.h"
 #include "window/hardware_cursor.h"
 #include "window/window.h"
 #include "window/window_state_store.h"
@@ -30,6 +31,9 @@ namespace {
 
 int g_failures = 0;
 std::atomic<uint64_t> g_pad_reads{0};
+std::atomic<uint64_t> g_pad_reads_in_turns{0};
+std::atomic<int> g_search_ms{0};
+pthread_t g_main_thread;
 std::atomic<int> g_push_rate{0};
 std::atomic<bool> g_stop{false};
 std::atomic<uint64_t> g_moves{0};
@@ -53,7 +57,7 @@ int g_last_step = -2;
 int64_t g_last_ns = 0;
 sem_t g_spin_go;
 std::atomic<bool> g_spin_stop{false};
-constexpr int kOtherThread = 4;
+constexpr int kOtherThread = 3;
 
 bool TakeSlow(int step) {
   int expected = step;
@@ -132,7 +136,7 @@ void* PushMotion(void*) {
 void Observe(void*, const blox7::platform::PlatformEvent& event) {
   if (std::holds_alternative<blox7::platform::MouseMotionEvent>(event.payload)) g_moves.fetch_add(1);
   if (!std::holds_alternative<blox7::platform::KeyEvent>(event.payload)) return;
-  if (TakeSlow(3)) Spin(0.03);
+  if (TakeSlow(2)) Spin(0.03);
   if (TakeSlow(kOtherThread)) {
     sem_post(&g_spin_go);
     sched_yield();
@@ -148,60 +152,52 @@ bool GameLock(void*, blox7::window::MouseLockState* lock) {
 
 struct Pumped {
   double turns_per_s = 0;
-  double reads_per_s = 0;
   double moves_per_s = 0;
-  int late_reads = 0;
-  int early_reads = 0;
+  double longest_ms = 0;
 };
 
 Pumped Pump(double seconds, int push_rate) {
   g_push_rate.store(push_rate);
   usleep(20000);
-  const uint64_t reads = g_pad_reads.load();
   const uint64_t moves = g_moves.load();
   uint64_t turns = 0;
-  int late = 0;
-  int early = 0;
-  double read_began = -1;
-  double read_ended = -1;
+  double longest = 0;
   const double start = NowS();
   while (NowS() - start < seconds) {
-    const uint64_t reads_before = g_pad_reads.load();
     const double began = NowS();
     blox7::window::PumpEvents();
-    const double ended = NowS();
-    const bool read = g_pad_reads.load() != reads_before;
-    if (read_ended >= 0 && !read && began - read_ended >= 2.2e-3) ++late;
-    if (read_began >= 0 && read && ended - read_began < 2.0e-3) ++early;
-    if (read) {
-      read_began = began;
-      read_ended = ended;
-    }
+    longest = std::max(longest, NowS() - began);
     blox7::window::PaceInputPump();
     ++turns;
   }
   const double elapsed = NowS() - start;
-  const Pumped pumped{static_cast<double>(turns) / elapsed, static_cast<double>(g_pad_reads.load() - reads) / elapsed,
-                      static_cast<double>(g_moves.load() - moves) / elapsed, late, early};
+  const Pumped pumped{static_cast<double>(turns) / elapsed, static_cast<double>(g_moves.load() - moves) / elapsed,
+                      longest * 1e3};
   g_push_rate.store(0);
   usleep(20000);
   for (int i = 0; i < 20; ++i) blox7::window::PumpEvents();
   return pumped;
 }
 
-void GamepadReads() {
-  const Pumped idle = Pump(1.0, 0);
-  std::printf("      idle: %.0f turns/s, %.0f gamepad reads/s, %d turns skipped a due read, %d read too soon\n",
-              idle.turns_per_s, idle.reads_per_s, idle.late_reads, idle.early_reads);
-  Expect(idle.reads_per_s >= 100, "gamepads are read while the pump idles");
-  const Pumped moving = Pump(1.0, 4000);
-  std::printf("      4000 mouse reports/s: %.0f turns/s, %.0f moves/s to roblox, %.0f gamepad reads/s, %d turns "
-              "skipped a due read, %d read too soon\n",
-              moving.turns_per_s, moving.moves_per_s, moving.reads_per_s, moving.late_reads, moving.early_reads);
-  Expect(moving.turns_per_s >= 1000, "the pump turns for every mouse report it can");
-  Expect(moving.reads_per_s >= 150 && moving.reads_per_s <= 500, "gamepads are read a few hundred times a second");
-  Expect(idle.late_reads + moving.late_reads == 0, "every turn 2.2 ms or more after the last read reads the gamepads");
-  Expect(idle.early_reads + moving.early_reads == 0, "no turn reads them again within 2 ms");
+void IgnorePad(void*, const blox7::platform::PlatformEvent&) {}
+
+void ControllerSearch() {
+  blox7::platform::SdlGamepadManager pads;
+  const bool started = pads.Initialize(nullptr, &IgnorePad).ok();
+  Expect(started, "the gamepads get their own thread");
+  if (!started) return;
+  const Pumped before = Pump(0.5, 4000);
+  g_search_ms.store(300);
+  const Pumped during = Pump(1.0, 4000);
+  const int searched = g_search_ms.load();
+  std::printf("      4000 mouse reports/s: %.0f turns/s, %.0f moves/s to roblox, longest turn %.1f ms; with a 300 ms "
+              "search for controllers %.0f turns/s, %.0f moves/s, longest %.1f ms\n",
+              before.turns_per_s, before.moves_per_s, before.longest_ms, during.turns_per_s, during.moves_per_s,
+              during.longest_ms);
+  Expect(before.turns_per_s >= 1000, "the pump turns for every mouse report it can");
+  Expect(searched == 0 && during.longest_ms < 30, "and a slow search for controllers doesn't hold the mouse up");
+  Expect(g_pad_reads.load() > 0 && g_pad_reads_in_turns.load() == 0, "no turn looks for controllers itself");
+  pads.Shutdown();
 }
 
 void PushF11() {
@@ -366,7 +362,7 @@ void HoldTurn(int step) {
   Pump(0.05, 0);
   g_slow_step.store(step);
   if (step == 0) blox7::window::PostHardwareCursor(Picture(64, static_cast<std::uint8_t>(77)));
-  if (step == 3 || step == kOtherThread) PushKey();
+  if (step == 2 || step == kOtherThread) PushKey();
   for (int turn = 0; turn < 200 && g_slow_step.load() == step; ++turn) {
     blox7::window::PumpEvents();
     blox7::window::PaceInputPump();
@@ -374,10 +370,10 @@ void HoldTurn(int step) {
 }
 
 void StepNames() {
-  static const char* const kNames[] = {"window work", "Windows messages", "gamepad reads", "input delivery"};
+  static const char* const kNames[] = {"window work", "Windows messages", "input delivery"};
   const bool cycles = __w32_perf_thread_cycles() != 0;
   if (!cycles) std::printf("      no invariant TSC here, so no turn may be named\n");
-  for (int step = 0; step < 4; ++step) {
+  for (int step = 0; step < 3; ++step) {
     HoldTurn(step);
     Expect(g_slow_step.load() == -1 && g_last_step == (cycles ? step : -1) && g_last_ns >= 25000000,
            std::string("a turn that runs 30 ms in ") + kNames[step] + (cycles ? " is named for it" : " is not named") +
@@ -690,7 +686,8 @@ extern "C" int rename(const char* from, const char* to) {
 
 extern "C" void SDL_UpdateJoysticks(void) {
   g_pad_reads.fetch_add(1);
-  if (TakeSlow(2)) Spin(0.03);
+  if (pthread_equal(pthread_self(), g_main_thread)) g_pad_reads_in_turns.fetch_add(1);
+  usleep(static_cast<useconds_t>(g_search_ms.exchange(0)) * 1000);
   static const auto real = reinterpret_cast<void (*)(void)>(dlsym(RTLD_NEXT, "SDL_UpdateJoysticks"));
   if (real != nullptr) real();
 }
@@ -721,6 +718,7 @@ int main(int argc, char** argv) {
     std::printf("usage: inputpump <empty directory>\n");
     return 2;
   }
+  g_main_thread = pthread_self();
   g_state_path = std::filesystem::path(argv[1]) / "window-state.json";
   std::filesystem::remove(g_state_path);
   setenv("BLOX7_GRAPHICS_BACKEND", "direct-vulkan", 0);
@@ -736,7 +734,7 @@ int main(int argc, char** argv) {
   blox7::window::SetMouseLockQueryCallback(&GameLock, &context);
   pthread_t pusher;
   pthread_create(&pusher, nullptr, PushMotion, nullptr);
-  GamepadReads();
+  ControllerSearch();
   FullscreenSave();
   LockedInTheBackground();
   CursorPictures();

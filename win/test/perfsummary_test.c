@@ -194,7 +194,7 @@ static void pump_turns(void) {
   static const int64_t objects = 1234, locals = 17;
   __w32_perf_jni(&objects, &locals);
   for (int i = 0; i < 19999; i++) __w32_perf_pump(20000, i % 4 == 0, i % 4 == 0 ? 3 : 0, i % 4);
-  __w32_perf_pump(7 * 1000000, 1, 1, 3);
+  __w32_perf_pump(7 * 1000000, 1, 1, 2);
   __w32_perf_pump(7 * 1000000 - 1, 1, 1, 1);
 }
 

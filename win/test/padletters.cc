@@ -1,8 +1,12 @@
 #include <SDL3/SDL.h>
+#include <time.h>
+#include <unistd.h>
 
 #include <cstdint>
 #include <cstdio>
+#include <mutex>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -29,7 +33,14 @@ void Expect(bool ok, const std::string& what) {
   if (!ok) ++g_failures;
 }
 
+double NowMs() {
+  timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  return now.tv_sec * 1e3 + now.tv_nsec / 1e6;
+}
+
 struct Seen {
+  std::mutex mutex;
   std::int64_t pad = 0;
   std::uint32_t buttons = 0;
   std::vector<GamepadButtonEvent> presses;
@@ -37,6 +48,7 @@ struct Seen {
 
 void Collect(void* context, const PlatformEvent& event) {
   auto* seen = static_cast<Seen*>(context);
+  std::lock_guard<std::mutex> lock(seen->mutex);
   if (const auto* connection =
           std::get_if<GamepadConnectionEvent>(&event.payload)) {
     if (connection->connected) {
@@ -49,8 +61,7 @@ void Collect(void* context, const PlatformEvent& event) {
   }
 }
 
-void Drain(SDL_Window* window, SdlGamepadManager* manager) {
-  SDL_UpdateJoysticks();
+void Turn(SDL_Window* window, SdlGamepadManager* manager) {
   SDL_PumpEvents();
   SDL_Event event;
   while (SDL_PollEvent(&event)) {
@@ -59,6 +70,37 @@ void Drain(SDL_Window* window, SdlGamepadManager* manager) {
       manager->HandleEvent(converted);
     }
   }
+  usleep(1000);
+}
+
+std::vector<GamepadButtonEvent> Presses(SDL_Window* window,
+                                        SdlGamepadManager* manager, Seen* seen,
+                                        std::size_t at_least) {
+  const double start = NowMs();
+  double changed = start;
+  std::size_t count = 0;
+  while (NowMs() - start < 2000 &&
+         (count < at_least || NowMs() - changed < 12)) {
+    Turn(window, manager);
+    std::lock_guard<std::mutex> lock(seen->mutex);
+    if (seen->presses.size() != count) changed = NowMs();
+    count = seen->presses.size();
+  }
+  std::lock_guard<std::mutex> lock(seen->mutex);
+  return std::exchange(seen->presses, {});
+}
+
+bool Connected(SDL_Window* window, SdlGamepadManager* manager, Seen* seen,
+               SDL_JoystickID id) {
+  const double start = NowMs();
+  while (NowMs() - start < 2000) {
+    {
+      std::lock_guard<std::mutex> lock(seen->mutex);
+      if (seen->pad == id) return true;
+    }
+    Turn(window, manager);
+  }
+  return false;
 }
 
 struct Pad {
@@ -89,19 +131,19 @@ SDL_JoystickID Attach(const Pad& pad) {
 bool Arrives(SDL_Window* window, SdlGamepadManager* manager, Seen* seen,
              SDL_Joystick* joystick, int position, int expected) {
   bool ok = true;
+  Presses(window, manager, seen, 0);
   for (const bool down : {true, false}) {
-    seen->presses.clear();
     SDL_SetJoystickVirtualButton(joystick, position, down);
-    Drain(window, manager);
-    ok = ok && seen->presses.size() == 1 &&
-         seen->presses[0].button == expected && seen->presses[0].pressed == down;
-    seen->presses.clear();
+    const auto sent = Presses(window, manager, seen, 1);
+    ok = ok && sent.size() == 1 && sent[0].button == expected &&
+         sent[0].pressed == down;
     manager->ResendState();
     int held = -1;
-    for (const auto& press : seen->presses) {
+    const auto state = Presses(window, manager, seen, 2);
+    for (const auto& press : state) {
       if (press.pressed) held = held == -1 ? press.button : -2;
     }
-    ok = ok && held == (down ? expected : -1);
+    ok = ok && state.size() >= 2 && held == (down ? expected : -1);
   }
   return ok;
 }
@@ -110,15 +152,15 @@ void Check(SDL_Window* window, SdlGamepadManager* manager, Seen* seen,
            const Pad& pad) {
   const std::string name = pad.name;
   const SDL_JoystickID id = Attach(pad);
-  Drain(window, manager);
+  const bool connected = Connected(window, manager, seen, id);
   SDL_Joystick* joystick = SDL_OpenJoystick(id);
-  if (id == 0 || joystick == nullptr || seen->pad != id) {
+  if (id == 0 || joystick == nullptr || !connected) {
     Expect(false, name + " connects: " + SDL_GetError());
     return;
   }
   if (pad.mapping != nullptr) {
     Expect(SDL_SetGamepadMapping(id, pad.mapping), name + " takes a mapping");
-    Drain(window, manager);
+    Presses(window, manager, seen, 1);
   }
   Expect(Arrives(window, manager, seen, joystick, 0, pad.south) &&
              Arrives(window, manager, seen, joystick, 1, pad.east) &&
@@ -134,7 +176,7 @@ void Check(SDL_Window* window, SdlGamepadManager* manager, Seen* seen,
   }
   SDL_CloseJoystick(joystick);
   SDL_DetachVirtualJoystick(id);
-  Drain(window, manager);
+  Presses(window, manager, seen, 0);
 }
 
 }  // namespace
@@ -178,8 +220,7 @@ int main() {
   const SDL_JoystickID id =
       Attach({"HORI Switch pad", 0x0f0d, 0x00f6, kB, kA, kY, kX, nullptr,
               1u << SDL_GAMEPAD_BUTTON_SOUTH});
-  Drain(window, &manager);
-  Expect(seen.pad == id && seen.buttons == 1u << kB,
+  Expect(Connected(window, &manager, &seen, id) && seen.buttons == 1u << kB,
          "a Switch pad with only its bottom button has a B and no A");
 
   manager.Shutdown();

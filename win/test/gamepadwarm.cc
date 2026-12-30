@@ -1,8 +1,10 @@
 #include <SDL3/SDL.h>
 #include <time.h>
+#include <unistd.h>
 
 #include <cstdint>
 #include <cstdio>
+#include <mutex>
 #include <string>
 #include <variant>
 
@@ -25,6 +27,7 @@ void Expect(bool ok, const std::string& what) {
 }
 
 struct Seen {
+  std::mutex mutex;
   SDL_JoystickID pads[2] = {0, 0};
   int connected = 0;
   int disconnected = 0;
@@ -32,6 +35,7 @@ struct Seen {
 
 void Collect(void* context, const PlatformEvent& event) {
   auto* seen = static_cast<Seen*>(context);
+  std::lock_guard<std::mutex> lock(seen->mutex);
   const auto* connection = std::get_if<GamepadConnectionEvent>(&event.payload);
   if (connection != nullptr && connection->instance_id != 0 &&
       (connection->instance_id == seen->pads[0] ||
@@ -58,27 +62,38 @@ SDL_JoystickID AttachPad(const char* name) {
 
 bool GamepadsOn() { return SDL_WasInit(SDL_INIT_GAMEPAD) != 0; }
 
-void Drain(SDL_Window* window, SdlGamepadManager* manager) {
-  SDL_UpdateJoysticks();
-  SDL_PumpEvents();
-  SDL_Event event;
-  while (SDL_PollEvent(&event)) {
-    PlatformEvent converted;
-    if (ConvertSdlEvent(window, event, &converted, false)) {
-      manager->HandleEvent(converted);
+int Count(Seen* seen, int Seen::*what) {
+  std::lock_guard<std::mutex> lock(seen->mutex);
+  return seen->*what;
+}
+
+template <typename Done>
+bool Until(SDL_Window* window, SdlGamepadManager* manager, double limit_ms,
+           Done done) {
+  const double start = NowMs();
+  while (!done() && NowMs() - start < limit_ms) {
+    SDL_PumpEvents();
+    SDL_Event event;
+    while (SDL_PollEvent(&event)) {
+      PlatformEvent converted;
+      if (ConvertSdlEvent(window, event, &converted, false)) {
+        manager->HandleEvent(converted);
+      }
     }
+    usleep(1000);
   }
+  return done();
 }
 
 }  // namespace
 
 int main() {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
+  SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
   SDL_SetHint(SDL_HINT_AUTO_UPDATE_JOYSTICKS, "0");
-  SDL_Window* window =
-      SDL_Init(SDL_INIT_VIDEO)
-          ? SDL_CreateWindow("gamepadwarm", 64, 64, SDL_WINDOW_HIDDEN)
-          : nullptr;
+  SDL_Window* window = SDL_Init(SDL_INIT_VIDEO)
+                           ? SDL_CreateWindow("gamepadwarm", 64, 64, 0)
+                           : nullptr;
   if (window == nullptr) {
     std::printf("FAIL  no SDL window: %s\n", SDL_GetError());
     return 1;
@@ -104,7 +119,7 @@ int main() {
   warmup.Release();
 
   Expect(first != 0 && initialized, "the manager takes the gamepads over");
-  Expect(seen.connected == 1,
+  Expect(Count(&seen, &Seen::connected) == 1,
          "the pad plugged in before the manager existed is reported");
   char timing[160];
   std::snprintf(timing, sizeof timing,
@@ -116,15 +131,20 @@ int main() {
          "letting the warm-up go, twice even, leaves the manager's gamepads "
          "on");
 
-  Drain(window, &manager);
-  Expect(seen.connected == 1,
+  Expect(!Until(window, &manager, 200,
+                [&] { return Count(&seen, &Seen::connected) != 1; }),
          "the queued added event for that pad does not report it again");
-  seen.pads[1] = AttachPad("pad plugged in later");
-  Drain(window, &manager);
-  Expect(seen.connected == 2, "a pad plugged in later is reported");
+  {
+    std::lock_guard<std::mutex> lock(seen.mutex);
+    seen.pads[1] = AttachPad("pad plugged in later");
+  }
+  Expect(Until(window, &manager, 2000,
+               [&] { return Count(&seen, &Seen::connected) == 2; }),
+         "a pad plugged in later is reported");
   SDL_DetachVirtualJoystick(seen.pads[1]);
-  Drain(window, &manager);
-  Expect(seen.disconnected == 1, "unplugging it is reported");
+  Expect(Until(window, &manager, 2000,
+               [&] { return Count(&seen, &Seen::disconnected) == 1; }),
+         "unplugging it is reported");
 
   manager.Shutdown();
   Expect(!GamepadsOn(),
