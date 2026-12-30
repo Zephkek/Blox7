@@ -188,7 +188,6 @@ static SDL_Cursor* g_large_cursor = nullptr;
 static uint64_t g_hardware_cursor_seen = 0;
 static HardwareCursorPicture g_hardware_picture;
 static float g_hardware_cursor_scale = 0.0f;
-static uint64_t g_gamepads_due_ns = 0;
 static int64_t g_turn_delivery_tsc = 0;
 static bool g_wait_pumped = false;
 static uint64_t g_wait_due_ns = 0;
@@ -2834,12 +2833,12 @@ static void ApplyHardwareCursor() {
   g_pointer_capture_owner->ShowHardwareCursor(cursor != nullptr);
 }
 
-static int PumpTurnStep(const int64_t (&spent)[4], uint64_t turn_cycles) {
+static int PumpTurnStep(const int64_t (&spent)[3], uint64_t turn_cycles) {
   const uint64_t cycles = turn_cycles != 0 ? __w32_perf_thread_cycles() : 0;
   if (cycles <= turn_cycles) return -1;
   int64_t ticks = 0;
   int longest = 0;
-  for (int step = 0; step < 4; ++step) {
+  for (int step = 0; step < 3; ++step) {
     if (spent[step] < 0) return -1;
     ticks += spent[step];
     if (spent[step] > spent[longest]) longest = step;
@@ -2882,7 +2881,7 @@ bool PumpEvents() {
   NoteInputWait(turn_ns);
   const uint64_t turn_cycles = __w32_perf_thread_cycles();
   const uint64_t turn_tsc = __rdtsc();
-  int64_t spent[4] = {};
+  int64_t spent[3] = {};
   g_turn_delivery_tsc = 0;
   const uint64_t live_resize_ticks = g_live_resize_ticks;
   g_pump_thread_id.store(SDL_GetCurrentThreadID(), std::memory_order_release);
@@ -2932,12 +2931,6 @@ bool PumpEvents() {
     spent[1] = static_cast<int64_t>(__rdtsc() - before);
   }
   NoteDesktopComposition(turn_ns);
-  if (turn_ns >= g_gamepads_due_ns) {
-    g_gamepads_due_ns = turn_ns + kProductionInputPumpIntervalNs / 2;
-    const uint64_t before = __rdtsc();
-    SDL_UpdateJoysticks();
-    spent[2] = static_cast<int64_t>(__rdtsc() - before);
-  }
   while (SDL_PeepEvents(&event, 1, SDL_GETEVENT, SDL_EVENT_FIRST,
                         SDL_EVENT_LAST) > 0) {
     if (event.type != SDL_EVENT_MOUSE_MOTION) {
@@ -3187,9 +3180,9 @@ bool PumpEvents() {
     NoteDirect3D9Closing();
   }
   if (g_live_resize_ticks == live_resize_ticks) {
-    spent[3] = g_turn_delivery_tsc;
+    spent[2] = g_turn_delivery_tsc;
     spent[0] = static_cast<int64_t>(__rdtsc() - turn_tsc) - spent[1] -
-               spent[2] - spent[3];
+               spent[2];
     const int64_t ns = static_cast<int64_t>(SDL_GetTicksNS() - turn_ns);
     __w32_perf_pump(ns, delivered + moves, moves,
                     ns >= kNamedPumpTurnNs ? PumpTurnStep(spent, turn_cycles)
@@ -3321,7 +3314,6 @@ void Shutdown() {
   g_late_waits = 0;
   g_composited_seen = -1;
   g_composition_check_ns = 0;
-  g_gamepads_due_ns = 0;
   g_wait_pumped = false;
   g_flush_failed_ns.store(0, std::memory_order_relaxed);
   g_state.fullscreen_readiness_requested = false;

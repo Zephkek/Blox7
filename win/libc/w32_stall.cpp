@@ -230,6 +230,7 @@ using DefaultCpuSetsFn = BOOL(WINAPI*)(HANDLE, DWORD*, DWORD, DWORD*);
 using ProcessorNumberFn = void(WINAPI*)(ProcessorNumber*);
 
 bool g_present_priority;
+bool g_input_raised;
 int g_logical_count;
 int g_present_hold;
 DWORD g_raised_tid;
@@ -473,7 +474,7 @@ extern "C" __attribute__((visibility("default"))) void __w32_present_priority_ho
 }
 
 extern "C" __attribute__((visibility("default"))) int __w32_input_priority(int on) {
-  static bool raised;
+  bool raised = __atomic_load_n(&g_input_raised, __ATOMIC_RELAXED);
   if (!g_present_priority || raised == (on != 0)) return raised;
   const HANDLE thread = w32.GetCurrentThread();
   const int priority = w32.GetThreadPriority(thread);
@@ -483,8 +484,15 @@ extern "C" __attribute__((visibility("default"))) int __w32_input_priority(int o
     if (priority == kAboveNormal) w32.SetThreadPriority(thread, 0);
     raised = false;
   }
+  __atomic_store_n(&g_input_raised, raised, __ATOMIC_RELAXED);
   w32_debug("sched: input thread priority %s", raised ? "raised" : "back to normal");
   return raised;
+}
+
+extern "C" __attribute__((visibility("default"))) void __w32_follow_input_priority() {
+  const int wanted = __atomic_load_n(&g_input_raised, __ATOMIC_RELAXED) ? kAboveNormal : 0;
+  const HANDLE thread = w32.GetCurrentThread();
+  if (w32.GetThreadPriority(thread) != wanted) w32.SetThreadPriority(thread, wanted);
 }
 
 extern "C" __attribute__((visibility("default"))) void __w32_minimized(int on) {
