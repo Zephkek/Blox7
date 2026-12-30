@@ -59,6 +59,7 @@
 #include "runtime/display_size.h"
 #include "runtime/environment.h"
 #include "runtime/external_launch_broker.h"
+#include "runtime/frame_rate_policy.h"
 #include "runtime/game_activity.h"
 #include "runtime/jnivm_platform_web_callbacks.h"
 #include "runtime/memory_pressure.h"
@@ -71,6 +72,7 @@
 #include "runtime/roblox_capture_source.h"
 #include "runtime/roblox_cloud_assets.h"
 #include "runtime/roblox_preview_buffers.h"
+#include "runtime/roblox_resolution_target.h"
 #include "runtime/roblox_start_input.h"
 #include "runtime/roblox_texture_filter.h"
 #include "runtime/texture_memory_policy.h"
@@ -999,6 +1001,12 @@ extern "C" void Blox7ConstructorWrapper() {
   MaybePrintLibRobloxConstructorSummary(idx);
 }
 
+static bool FrameCapAboveScheduler() {
+  const char* const cap = std::getenv("BLOX7_ROBLOX_FRAMERATE_CAP");
+  return cap != nullptr &&
+         std::atoi(cap) > blox7::runtime::kMaximumSupportedRobloxSchedulerFps;
+}
+
 extern "C" void blox7_before_soinfo_constructors(const char* realpath,
                                                     uintptr_t base) {
   if (realpath == nullptr || std::strstr(realpath, "libroblox.so") == nullptr ||
@@ -1014,6 +1022,10 @@ extern "C" void blox7_before_soinfo_constructors(const char* realpath,
       base, CurrentRuntimePaths().cache_root() / "input/hardware-cursor");
   g_preview_buffers_apart = blox7::runtime::KeepPreviewBuffersApart(
       base, CurrentRuntimePaths().cache_root() / "graphics/preview-buffers");
+  if (blox7::window::UsesDirectVulkan() && FrameCapAboveScheduler()) {
+    blox7::runtime::KeepResolutionOffFrameCap(
+        base, CurrentRuntimePaths().cache_root() / "graphics/resolution-target");
+  }
   if (!blox7::window::UsesDirectVulkan()) {
     blox7::runtime::LetCaptureSourceRun(
         base, CurrentRuntimePaths().cache_root() / "graphics/capture-source",
