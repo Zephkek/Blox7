@@ -84,6 +84,27 @@
           "size": 56419290
         }
       ]
+    },
+    {
+      "package": "com.roblox.client",
+      "version_name": "2.751.1608",
+      "version_code": 27600,
+      "abi": "x86_64",
+      "elf_build_id": "c2b4718d660122c3dcbe8e76d81c607180f8a8e7",
+      "archives": [
+        {
+          "filename": "base.apk",
+          "url": "https://github.com/SPDMTiahh/roblox-updates/releases/download/v2.751.1608/roblox-base-vc27600.apk",
+          "sha256": "e27b32822a81504af7df66906a1b60b20181ee4ece0ca6d62d2401e6f610262a",
+          "size": 85111392
+        },
+        {
+          "filename": "split_config.x86_64.apk",
+          "url": "https://github.com/SPDMTiahh/roblox-updates/releases/download/v2.751.1608/roblox-x86_64-vc27600.apk",
+          "sha256": "60a149937b5fa3318e65d2d1246a8f1847cb96a13878584938015fcd6b823c01",
+          "size": 57005018
+        }
+      ]
     }
   ]
 }
